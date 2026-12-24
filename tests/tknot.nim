@@ -18,7 +18,8 @@
 ## A job title holding either path separator is left out (`{DirSep, AltSep}`).
 ## Checking only `DirSep` keeps a Windows title that uses '/'. Checking only
 ## for '/' left "List the files in" and a temporary Windows path in the
-## prepared file's job sequence.
+## prepared file's job sequence. Omitting the survey probe from that sequence
+## failed the comparison when browsing the folder.
 ##
 ## The sequences (swap, revive, reopen, changed on disk) compare the chosen file,
 ## `opening`, the jobs that ran and viewSEG's own words, once no job is left. A
@@ -628,6 +629,7 @@ proc main*() =
       doAssert st.sceneIs("""chosen b.sgy
 opening
 jobs
+  Check for survey files
   Read what the files are
   Open a.sgy
   Read the positions in a.sgy

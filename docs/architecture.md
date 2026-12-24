@@ -529,8 +529,9 @@ Vibrator analysis lives in these modules.
 
 `core/app/surveydoor.nim` holds canonical survey paths from window requests. For a
 single-file show the file list can identify the kind immediately, or the open job
-can report it through `mkOpenSurvey`. A browse offers the named survey files together
-after listing. The UI drains the holder each frame and offers the paths to Import survey.
+can report it through `mkOpenSurvey`. A browse offers its named survey files together
+through `mkNamedSurvey` independently of the Files listing. The UI drains the holder
+each frame and offers the paths to Import survey.
 The window's Import action applies the survey admission checks.
 
 `core/app/surveypreview.nim` submits a cancellable job on the peeks lane. The job reads
@@ -1150,11 +1151,15 @@ the list fills as the scan goes and no file is opened. Survey files are listed a
 they are. Stepping through the list passes them by. Clicking a survey row or pressing
 Enter or Space on it passes its path through `FileListOutput` to `JoinUi.offer` for preview
 in Import survey; a row on the map or being loaded sends `ckLoadSurvey` instead, which reads
-it again only if it changed. For `ckBrowse` from a window, the scan identifies the named
-survey files and hands them to Import survey in selection order. `loadNamed` carries
-the window intent with those paths across listing changes. Agent and startup browse
-requests load named survey files directly. Survey files found when browsing a folder
-stay listed until you choose a row.
+it again only if it changed. For each `ckBrowse`, `core/app/namedfiles.nim` starts an interactive
+job that reads the first 4 KiB of each named regular file with the same `sniff` as
+the scan. It sends the survey paths in selection order and their destination in
+one `mkNamedSurvey` message. The job ID ties the reply to the original survey
+admission check. Window selections go to Import survey. Startup and agent requests
+load those files directly if admitted. A single drop starts the same probe alongside
+the project check. The resulting listing skips a second probe. Replacing a listing
+leaves the probes alone. Survey files inside a named folder stay listed until a row
+is chosen.
 What is not a regular file (a named
 pipe, a socket, a device) is counted and never opened: opening a named pipe waits for a
 writer, which would hold the scan, the background lane and the quit. One file named alone stands for its
@@ -2918,6 +2923,7 @@ type
                              # or for a confirmation from the database
     remembered: PathList[Remembered] # per file opened: its stamp and where it stands
     bound: Table[int64, Bound] # per content open files are bound to: its revision, the write in flight
+    namedFiles: NamedFiles   # survey probes outstanding for the current project
     survey: SurveyState      # core/app/surveystate: the survey's own data, held as one field
                              # before `jobs`, so it is destroyed after them:
       layers: Survey # core/survey: the survey files loaded, the open files' and shot logs'
@@ -2935,8 +2941,6 @@ type
       qcHeld: seq[tuple[job: JobId; relations: ref SurveyGeometry]]
         # relations and stations geometry held for record QC (the file's join's, else the
         # project's survey)
-      loadNamed: tuple[paths: seq[string]; busyAtOpen: SurveyRefusal; chosen: string; toWindow: bool]
-        # files requested for the listing, with their survey destination
       saidPositions: HashSet[string] # open-file position problems already reported per folder
       surveyLeave: SurveyLeave # project close or open held until survey work ends
       surveyDbJobs: seq[JobId] # accepted survey reads and database writes still listed:

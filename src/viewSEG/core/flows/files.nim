@@ -16,7 +16,7 @@ import ../[analysisreader, appstate, command, correlatejobs, correlateread, disk
   panels, pathlist, project, reader, recordingkind, references, selection, session, settings,
   shots, signatures, spectra, spectrumreader, stationmoves, sweeppairs, survey, surveyjobs,
   vendormaps, watch]
-import ../app/[browsedrop, crsstate, gathersources, surveydoor, surveystate]
+import ../app/[browsedrop, crsstate, gathersources, namedfiles, surveydoor, surveystate]
 import ../records/[queries, storeprotocol, storethread]
 from ../cutfile import readProblem
 from ../settingsnif import MaxRecent
@@ -1304,6 +1304,15 @@ proc showSurvey*(state: var AppState; path: string; by: CommandOrigin) =
   ## Offers a listed survey file to Import survey or admits an agent's direct load.
   if opensWindow(by): state.surveyDoor.offer(path)
   elif not state.refuseSurveyWork(): state.loadSurvey(path)
+
+proc takeNamedSurvey*(state: var AppState; m: Msg) =
+  ## Offers one selection together or checks admission once for all its direct loads.
+  var refusal: SurveyRefusal
+  if state.namedFiles.take(m.job, refusal):
+    if m.toWindow:
+      state.surveyDoor.offer(m.namedPaths)
+    elif not state.refuseSurveyWork(refusal):
+      for path in m.namedPaths: state.loadSurvey(path, quiet = true)
 
 proc takeSurveyProbe*(state: var AppState; opening: Pending) =
   ## Routes a wanted survey probe to Import survey or the direct-load admission gate.

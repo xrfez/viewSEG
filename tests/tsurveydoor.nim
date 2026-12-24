@@ -12,11 +12,15 @@
 ## behind a project open or during an import. Using the listing's origin lost an offer
 ## after an agent's show file. Sending startup or agent selections to the window
 ## left those files off the map.
+## Waiting for Files delayed selections, single drops and direct loads on a held scan.
+## Replacing that scan lost the named files. Probing again after the project check
+## offered the same drop twice. Ignoring cancellation read the next path or posted
+## a cancelled result. Accepting late mail offered a retired probe. Checking admission
+## for an empty result logged a busy warning on a seismic browse.
 
 import std/[assertions, options, os, sequtils, strutils]
-import viewSEG/core/state
-from viewSEG/core/reads/survey import listedSurvey
-import utils/[fixtures, waiting]
+import viewSEG/core/state {.all.}
+import utils/[faultyfs, fixtures, waiting]
 
 const Busy = "Survey work is running: try again when it ends"
 
@@ -103,6 +107,111 @@ proc holdFile(st: var AppState; path: string) =
   let job = st.jobs.submit(JobSpec(title: "Hold the survey file", lane: jlBackground,
     exclusive: @[path]), proc (ctx: JobContext) {.gcsafe.} = fileGate.waitAt(ctx))
   doAssert waitUntil(st.jobs.info(job).get.state == jsRunning)
+
+proc settleInteractive(st: var AppState) =
+  doAssert st.settle(st.jobs.active.allIt(it.spec.lane != jlInteractive) and
+    not st.jobs.finishPending), "interactive work did not finish"
+
+proc checkHeld(paths, surveys: seq[string]; listed, record: string) =
+  block selected:
+    var st = initAppState()
+    defer: st.shutdown()
+    st.holdFile(listed & ".hold")
+    defer: fileGate.open()
+    st.apply Command(kind: ckBrowse, paths: paths, showFirst: true)
+    st.settleInteractive()
+    doAssert st.fileList.scanning and st.surveyOffers == surveys, "selection waited for Files"
+    st.apply Command(kind: ckShowFile, panel: MainPanel, path: record, listFolder: true)
+    st.apply Command(kind: ckBrowse, paths: @[record], origin: coAgent)
+    st.apply Command(kind: ckBrowse, paths: @[listed], projectDrop: true, showFirst: true)
+    st.settleInteractive()
+    doAssert st.surveyOffers == surveys & listed, "another listing lost a selection or drop"
+    fileGate.open()
+    doAssert st.settle(st.jobs.active.len == 0)
+    for entry in st.log.since(0):
+      doAssert "Not opened" notin entry.text, entry.text
+
+  block single:
+    var st = initAppState()
+    defer: st.shutdown()
+    st.holdFile(record & ".hold")
+    defer: fileGate.open()
+    st.apply Command(kind: ckBrowse, paths: @[listed], projectDrop: true, showFirst: true)
+    st.settleInteractive()
+    doAssert st.fileList.entries.len == 0 and st.takeSurveyOffers() == @[listed],
+      "single drop waited for Files"
+    fileGate.open()
+    doAssert st.settle(st.jobs.active.len == 0)
+    doAssert st.fileList.folder == listed.parentDir and st.shownPath.len == 0
+    doAssert st.surveyOffers.len == 0, "drop offered twice"
+
+  for start in [false, true]:
+    for replace in [false, true]:
+      var st = initAppState()
+      defer: st.shutdown()
+      st.holdFile(listed)
+      defer: fileGate.open()
+      let by = if start: coWindow else: coAgent
+      st.apply Command(kind: ckBrowse, paths: paths, origin: by, atStart: start)
+      if replace: st.apply Command(kind: ckBrowse, paths: @[record])
+      st.settleInteractive()
+      doAssert st.fileList.scanning and st.surveyOffers.len == 0, "direct load was offered"
+      for path in surveys:
+        doAssert st.survey.findFile(path) >= 0, "direct load waited for Files"
+
+  block folder:
+    var st = initAppState()
+    defer: st.shutdown()
+    st.apply Command(kind: ckBrowse, paths: @[listed.parentDir])
+    doAssert st.settle(st.jobs.active.len == 0)
+    doAssert st.listedSurvey(listed) and st.surveyOffers.len == 0, "folder offered its files"
+
+  for last in [true, false]:
+    var st = initAppState()
+    defer: st.shutdown()
+    st.holdFile(record)
+    defer: fileGate.open()
+    install()
+    defer:
+      releaseAll()
+      setFsHook(nil)
+      setIoHook(nil)
+    fault(listed, fkHang, {foOpen})
+    let chosen = if last: @[listed] else: @[listed, surveys[0]]
+    let before = calls(foOpen, surveys[0])
+    st.apply Command(kind: ckBrowse, paths: chosen)
+    doAssert waitUntil(hung() > 0), "no probe before the listing"
+    let probe = st.jobs.active.filterIt(it.spec.lane == jlInteractive)
+    doAssert probe.len == 1, "expected one probe"
+    doAssert st.jobs.cancel(probe[0].id)
+    release(listed)
+    st.settleInteractive()
+    doAssert calls(foOpen, surveys[0]) == before, "cancelled probe read the next file"
+    doAssert st.surveyOffers.len == 0, "cancelled probe offered a survey"
+    st.mailbox.post Msg(kind: mkNamedSurvey, job: probe[0].id, namedPaths: @[listed],
+        toWindow: true)
+    discard st.drainInbox()
+    doAssert st.surveyOffers.len == 0, "late mail revived a retired probe"
+
+  block unreadable:
+    var st = initAppState()
+    defer: st.shutdown()
+    install()
+    defer:
+      releaseAll()
+      setFsHook(nil)
+      setIoHook(nil)
+    fault(listed, fkFail, {foOpen})
+    st.apply Command(kind: ckBrowse, paths: @[listed, surveys[0]])
+    doAssert st.settle(st.jobs.active.len == 0)
+    doAssert st.fileList.unreadable == 1 and st.takeSurveyOffers() == @[surveys[0]],
+      "unreadable file changed the remaining offers"
+    let missing = listed & ".missing"
+    st.apply Command(kind: ckBrowse, paths: @[missing])
+    doAssert st.settle(st.jobs.active.len == 0)
+    doAssert st.fileList.error == "there is no file or folder at " & missing
+    doAssert st.surveyOffers.len == 0
+
 
 proc checkProjectChange(root, record, listed, unlisted: string) =
   let folder = listed.parentDir
@@ -212,6 +321,7 @@ proc main*() =
 
     let paths = @[survey.x, survey.s, record, survey.r]
     let surveyPaths = @[survey.x, survey.s, survey.r]
+    checkHeld(paths, surveyPaths, listed, record)
     checkSelections(paths, surveyPaths, record)
     checkStartup(fx.dir / "startup", paths, surveyPaths)
 
@@ -320,11 +430,23 @@ proc main*() =
         doAssert st.importing
         st.apply Command(kind: ckBrowse, paths: @[listed], showFirst: true, projectDrop: true)
         doAssert st.settle(st.fileList.folder == folder and not st.fileList.scanning)
+        doAssert st.settle(not st.jobs.active.anyIt(it.spec.title == "Check for survey files") and
+          not st.jobs.finishPending)
         doAssert st.takeSurveyOffers() == @[listed], "busy import refused a dropped survey"
+        st.apply Command(kind: ckBrowse, paths: @[record], origin: coAgent)
+        doAssert st.settle(not st.jobs.active.anyIt(it.spec.title == "Check for survey files") and
+          not st.jobs.finishPending)
+        doAssert st.settle(not st.fileList.scanning)
         for entry in st.log.since(before):
-          doAssert Busy notin entry.text, "a window offer logged a busy refusal"
+          doAssert Busy notin entry.text, "an offer or seismic browse logged a busy refusal"
 
-        # The drop listed its folder. Exercise both direct-load routes there.
+        let beforeBrowse = st.log.nextSerial
+        st.apply Command(kind: ckBrowse, paths: @[listed, record], origin: coAgent)
+        doAssert st.settle(not st.jobs.active.anyIt(it.spec.title == "Check for survey files") and
+          not st.jobs.finishPending and not st.fileList.scanning)
+        doAssert st.log.since(beforeBrowse).toSeq.countIt(it.text == Busy) == 1,
+          "busy survey browse was not refused once"
+        # Exercise both direct-load routes with one file in the list.
         doAssert st.listedSurvey(listed) and not st.listedSurvey(unlisted)
         for path in [listed, unlisted]:
           let beforeAgent = st.log.nextSerial

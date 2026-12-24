@@ -262,7 +262,7 @@ const
     ("namePattern", 81), ("outputText", 78), ("sensorCommand", 65),
     ("outputBinary", 78),
     ("applyCommand", 283),
-    ("drainInbox", 246)]
+    ("drainInbox", 248)]
   ## The same for the files `include`d into it: (file below src/viewSEG, name, length).
   IncludedLong: array[0, (string, string, int)] = []
   ## The same for the modules of core/flows/: (file below src/viewSEG, name, length).
@@ -396,7 +396,7 @@ const
       "session files options units plan survey words geometry relations"),
     ("surveystate.SurveyState",
       "layers loading droppedLoads checking leftChecks joining joins joinReports " &
-      "batchSurvey loadNamed surveyLeave surveyDbJobs surveyCount")]
+      "batchSurvey surveyLeave surveyDbJobs surveyCount")]
   # Every loose field of `AppState`, by the group of fields it belongs to. Shrinks only.
   OwnerOf = [
     ("crs",

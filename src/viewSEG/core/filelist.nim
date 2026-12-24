@@ -128,6 +128,7 @@ type
     ## What the file list shows. Changed only by `AppState`.
     title*: string           ## the folder listed, or "3 files"; "" before any listing
     folder*: string          ## the folder listed; "" for files chosen one by one
+    listChosen*: string      ## single file to show once its folder has been scanned
     asked*: seq[string]      ## the paths the listing was asked for (for a refresh)
     entries*: seq[FileEntry] ## the seismic and survey files, in natural order of their names
     others*: int             ## files that are neither, so not listed

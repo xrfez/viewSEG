@@ -20,7 +20,7 @@ from writeest import sizeWords
 import command
 import app/[browsedrop, comparestate, crsstate, dbfind, defaultproject, gatheredits,
   gathersources, jobcountpoll, jobcountsstate, layoutreads, leaveask, listsync, mapcounts, mapfold,
-  messagefile, pickstate, plotchoices,
+  messagefile, namedfiles, pickstate, plotchoices,
   projectdbs, recordspage, refindexask, relaunch, reportruns, shotimport, shottable, surveygrids,
   rulechanges, surveydoor, surveydraft, surveypreview, surveystate, vibchoices]
 
@@ -518,6 +518,7 @@ type
     earlierSaid: HashSet[string]
       ## the keys of earlier outputs said in the log, once each
     crs: CrsState
+    namedFiles: NamedFiles
     surveyDoor: SurveyDoor
     surveyDraft: SurveyDraft
     surveyPreview: SurveyPreviewState

@@ -11,6 +11,7 @@
 import appstate
 import app/[browsedrop, comparestate, crsstate, dbfind, defaultproject, gatheredits, gathersources,
   jobcountpoll, jobcountsstate, layoutreads, leaveask, listsync, mapcounts, mapfold, messagefile,
+  namedfiles,
   pickstate, projectdbs, recordspage, refindexask, relaunch, reportruns, shotimport, shottable,
   surveydoor, surveydraft, surveypreview, surveystate]
 
@@ -47,6 +48,7 @@ refuseWalk(MessageFile)
 refuseWalk(DerivedReceivers)
 refuseWalk(BreakFilterFind)
 refuseWalk(BrowseDrop)
+refuseWalk(NamedFiles)
 refuseWalk(CompareState)
 refuseWalk(CrsState)
 refuseWalk(DbFind)

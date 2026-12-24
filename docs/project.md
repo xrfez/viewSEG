@@ -331,6 +331,8 @@ shown. A file already on the map (pinned) or being loaded is read again instead 
 changed on disk, and the window is left as it is.
 Choosing files with **File > Open** or dropping them opens **Import survey** with the
 survey files in the order you chose them. The window shows the first survey file's lines.
+It can open while **Files** is still listing a folder. Listing another folder leaves
+your survey selection in place.
 If the selection includes seismic files, Files lists them and shows a seismic file as
 usual. Choosing a folder lists its files. **Open recent** and the Seismic panel's recent
 files also open **Import survey** on a survey file, even if it is already on the map.

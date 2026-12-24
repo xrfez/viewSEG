@@ -131,7 +131,7 @@ from inboxshutdown import drainForShutdown
 from writeest import sizeWords
 import command
 import app/agentoptions
-import app/browsedrop
+import app/[browsedrop, namedfiles]
 import app/comparestate
 import app/leaveask
 import app/jobcountsstate
@@ -1984,7 +1984,7 @@ proc takeListed(state: var AppState; m: sink Msg) =
       if text.len > 0 and text != state.project.doc.lastFolder:
         state.project.doc.lastFolder = text # the project opens on it again
         state.projectChanged()
-  if m.listChosen.len > 0: state.survey.loadNamed.chosen = m.listChosen
+  if m.listChosen.len > 0: f.listChosen = m.listChosen
   var target = ""
   f.looked = max(f.looked, m.listVisited)
   if m.listCapped: f.capped = true
@@ -1994,17 +1994,7 @@ proc takeListed(state: var AppState; m: sink Msg) =
   f.subfolders.add m.subfolders
   if m.listDone:
     f.scanning = false
-    let named = move state.survey.loadNamed
-    reset(state.survey.loadNamed)
-    target = named.chosen
-    var files: seq[string] = @[]
-    for path in named.paths:
-      let i = f.find(path)
-      if i >= 0 and f.entries[i].kind.isSurvey: files.add path
-    if named.toWindow:
-      state.surveyDoor.offer(files)
-    elif files.len > 0 and not state.refuseSurveyWork(named.busyAtOpen):
-      for path in files: state.loadSurvey(path, quiet = true)
+    target = move f.listChosen
     state.refreshPairs()
     # Watched from what the scan found: a folder listed, or the files chosen.
     let paths = if f.folder.len > 0: @[f.folder] else: f.asked
@@ -2013,7 +2003,7 @@ proc takeListed(state: var AppState; m: sink Msg) =
   state.startKinds()
   if state.showFound != NoPanel:
     for e in f.entries:
-      if target.len == 0 and state.survey.loadNamed.chosen.len == 0 and e.kind.isSeismic:
+      if target.len == 0 and f.listChosen.len == 0 and e.kind.isSeismic:
         target = e.path
     if target.len > 0 or m.listDone:
       let k = state.findPanel(state.showFound)
@@ -3168,16 +3158,15 @@ proc applyCmdBrowse(state: var AppState; cmd: Command) =
     if p.len > 0: paths.add canonical(p)
   if paths.len == 0: state.ignore(cmd, "no file or folder was named")
   else:
-    let refusal = if cmd.surveyRefusalAtDrop == srfNone: state.surveyRefusal
-                  else: cmd.surveyRefusalAtDrop
+    if not cmd.listOnly:
+      state.namedFiles.probe(state.jobs, state.inbox.poster, paths,
+        opensWindow(cmd.origin) and not cmd.atStart, state.surveyRefusal)
     if cmd.projectDrop and paths.len == 1:
       state.browseDrop.cancel(state.jobs)
-      state.browseDrop.classify(paths[0], cmd, state.jobs, state.inbox.poster, refusal)
+      state.browseDrop.classify(paths[0], cmd, state.jobs, state.inbox.poster)
       return
     # A copy: as an argument beside `paths`, `paths[0]` would be moved.
     let title = if paths.len == 1: paths[0] else: $paths.len & " chosen files"
-    state.survey.loadNamed = (paths: paths, busyAtOpen: refusal, chosen: "",
-      toWindow: opensWindow(cmd.origin) and not cmd.atStart)
     state.startListing(paths, title, "", cmd.origin)
     state.quietScan = if cmd.quiet: state.files.job else: NoJob
     state.showFound = if cmd.showFirst: MainPanel else: NoPanel
@@ -4097,6 +4086,7 @@ proc drainInbox*(state: var AppState): bool =
     of mkGathered: state.takeGathered(move m)
     of mkRead: state.takeIn(m)
     of mkListed: state.takeListed(move m)
+    of mkNamedSurvey: state.takeNamedSurvey(m)
     of mkDropped:
       let browse = state.browseDrop.take(m.job)
       if browse.isSome:
@@ -4260,6 +4250,7 @@ proc drainInbox*(state: var AppState): bool =
         state.requestView(k)
   state.mail.setLen 0
   for job in finished:
+    state.namedFiles.finish(job.id)
     discard state.browseDrop.take(job.id)
     state.onFinished(job)
     state.survey.releaseSurvey(job)

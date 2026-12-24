@@ -142,10 +142,6 @@ type
       ## for the next scan (`keepJoin`)
     qcHeld: seq[tuple[job: JobId; relations: ref SurveyGeometry]]
       # The map's record checks read their relations and stations in place.
-    loadNamed*: tuple[paths: seq[string]; busyAtOpen: SurveyRefusal; chosen: string; toWindow: bool]
-      ## The paths requested for the listing. Identified survey files go to Import survey
-      ## if `toWindow` is set, or load if survey work admits them both now and at the request.
-      ## `chosen` holds the path when a single file was listed.
     saidPositions: HashSet[string]
       ## what was said of open files' positions, once a folder: that its files carry no
       ## coordinates (or auxiliary ones only), and each list of position problems

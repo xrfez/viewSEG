@@ -465,6 +465,8 @@ type
       ## Toggles Raw on the panel using its current filters.
     processingForSession*: bool
       ## A spectrum window changes Aux for this session.
+    listOnly*: bool
+      ## Repeat a listing without opening any named survey files.
     projectDrop*: bool
       ## Set by the window for a user's drop. A single dropped project can be opened.
     overwriteIndex*: bool
@@ -480,7 +482,6 @@ type
         ## relative or absolute: one file opens once, however it is named
       showFirst*: bool ## ckBrowse: show the first file found in the main panel
       atStart*: bool ## ckBrowse: the paths supplied when the program started
-      surveyRefusalAtDrop*: SurveyRefusal ## ckBrowse: the survey refusal at the time of the drop
       quiet*: bool
         ## ckBrowse: a folder that is not there (any more) is said quietly, not
         ## as an error (the folder listed last, listed again at start)

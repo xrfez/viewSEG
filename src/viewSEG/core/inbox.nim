@@ -29,6 +29,7 @@ type
     mkTile           ## samples a panel asked for, from its reader
     mkRead           ## a document the disk thread read
     mkListed         ## files a folder scan found
+    mkNamedSurvey    ## survey files among the paths named together in a browse
     mkDropped        ## a single dropped path classified before browsing it
     mkWatched        ## what a look at the listed folder found changed
     mkKinds          ## the kinds of recording a job read from the trace headers of listed files
@@ -198,6 +199,9 @@ type
       listLooked*: seq[WatchedFile]
         ## with `listDone`: every file the scan looked at, seismic or not, as it
         ## found it: what the folder's watch starts from
+    of mkNamedSurvey:
+      namedPaths*: seq[string] ## canonical survey paths in the order supplied
+      toWindow*: bool ## offer to Import survey, otherwise request a direct load
     of mkDropped:
       droppedProject*: string ## project folder dropped on the window, or "" for an ordinary browse
     of mkPaired:
