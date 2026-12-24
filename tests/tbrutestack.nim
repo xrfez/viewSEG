@@ -6,7 +6,8 @@
 ## Bypassing the publication check sent a cancelled answer.
 ## A shift passed on without its sign turned moved the event the other way. Without the
 ## cut, empty and off-line findings a listed file was missing from the summary. Without the
-## check after the read, a file cut meanwhile was not named.
+## check after the read, a file cut meanwhile was not named. Counting filters before the
+## stack counted a trace that never entered it.
 
 import std/[assertions, atomics, math, options, os, sequtils, strutils, tempfiles]
 import parseSEG
@@ -164,7 +165,8 @@ proc main*() =
     doAssert got.info.state == jsDone and got.replies == 1 and got.answer.session != nil,
       "typed velocity produced no section: " & got.info.error
     for i in 0..1:
-      doAssert got.answer.session.samples(i)[300] > 0.9, "the typed velocity did not flatten the event"
+      doAssert got.answer.session.samples(i)[300] > 0.9,
+        "the typed velocity did not flatten the event"
     var slower = ask
     slower.velocity = @[VelocityKnot(tMs: 600, vrms: 1400)]
     let other = jobs.collect(slower)
@@ -188,7 +190,8 @@ proc main*() =
     doAssert c.file.len == 2 and c.file.traceKeys(1).inline == 13 and
       c.file.traceKeys(1).cmpY == 800, "wrong crossline membership or direction"
     for i in 0..1:
-      doAssert c.fold(i) == jobs.cmpCount(ask, i, 0), "crossline fold differs from the live CMP count"
+      doAssert c.fold(i) == jobs.cmpCount(ask, i, 0),
+        "crossline fold differs from the live CMP count"
     var twoD = ask
     twoD.line = StackLine(kind: Line2D)
     twoD.grid = lineBinning(1000, 1000, 90, 200, 3, firstCdp = 4, maxOffLine = 25, cdpStep = 2)
@@ -256,6 +259,24 @@ proc main*() =
     let relocated = jobs.collect(moved).answer
     doAssert relocated.session.file.traceKeys(0).crossline == 24,
       "a moved station did not move the trace to its new bin"
+
+    # Two traces with the same filter, one of them shifted off its own end.
+    var muted = ask
+    muted.files = @[second]
+    discard muted.files[0].edits.setOwnFilters([0, 1],
+      OwnFilter(spec: Processing(band: pbLowCut)))
+    doAssert "2 traces with their own filter" in jobs.collect(muted).answer.said
+    discard muted.files[0].edits.setTimeShifts([1], 5000.0, 2.0)
+    let kept = jobs.collect(muted).answer
+    doAssert kept.tracesStacked == 1 and "1 trace without live samples" in kept.said and
+      "1 trace with their own filter" in kept.said,
+      "a muted trace was counted as stacked unfiltered: " & kept.said
+
+    muted.files.add first
+    muted.files[0].kills = @[0]
+    let single = jobs.collect(muted).answer
+    doAssert single.tracesStacked == 2 and single.filesStacked == 1,
+      "a file whose only trace was muted was counted as stacked"
 
   block unknownStart:
     let raw = write(dir / "raw-delay.sgy", @[

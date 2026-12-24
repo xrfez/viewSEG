@@ -1137,9 +1137,10 @@ so the wait the user notices is never behind a long job.
   The item pool scans the next file's keys while the job stacks the current file. One
   accumulator adds files in list order, so changing the worker count preserves the result.
   The stack applies kills, reversals and whole-sample shifts, a positive shift moving the
-  trace later as in the display. Traces with their own filter go into the stack unfiltered
-  and are counted in the summary. The in-memory SEG-Y section holds one trace per occupied
-  bin, with its survey coordinates and maximum sample fold.
+  trace later as in the display. Traces with their own filter go into the stack unfiltered,
+  after the other traces of their file, and are counted in the summary once they are added.
+  The in-memory SEG-Y section holds one trace per occupied bin, with its survey coordinates
+  and maximum sample fold.
 - **A job** (`JobSpec`, `JobInfo`) has a title in plain words, a lane, a state (queued,
   running, done, failed, cancelled), progress (done of total, a phase label), and the
   files it reads or needs to itself. Queued jobs can be reordered. Cancelling a queued

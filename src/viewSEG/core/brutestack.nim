@@ -16,12 +16,12 @@ type
 
   StackLine* = object
     ## One row or column of the survey grid, or the whole 2D line.
-    kind*: StackLineKind
-    index*: Natural ## Zero-based inline or crossline index. Unused for Line2D.
+    kind*: StackLineKind ## An inline or crossline needs a 3D grid, Line2D a 2D one.
+    index*: Natural      ## Zero-based inline or crossline index. Unused for Line2D.
 
   BruteStackFile* = object
     ## One recording and its own edits.
-    path*: string
+    path*: string     ## Opened read-only. Its file name stands in the summary.
     kills*: seq[int]  ## Ascending source trace indices.
     edits*: FileEdits ## Additional kills, reversals, time shifts and own filters.
 
@@ -44,9 +44,11 @@ type
 
   BruteStackResult* = object
     ## The completed stack and its findings.
-    session*: Session ## Nil when no bin has fold.
-    said*: string
-    filesStacked*, tracesStacked*, binsWithFold*: int
+    session*: Session   ## Nil when no bin has fold.
+    said*: string       ## What was stacked, then what was left out and from which files.
+    filesStacked*: int  ## Files that gave at least one trace to the stack.
+    tracesStacked*: int ## Traces added over all bins.
+    binsWithFold*: int  ## Bins of the line with at least one trace, the traces of `session`.
 
   BruteStackReply* = proc (target: pointer; job: JobId; answer: sink BruteStackResult) {.
     nimcall, gcsafe.}
@@ -79,6 +81,11 @@ type
     empty: string ## Why the file has no trace to look for on the line.
     offLine: bool ## It has such traces and all are placed elsewhere.
     otherInterval: float64
+
+  Selection = object
+    ## Traces of one file for a single call of the stack, in file order.
+    traces: seq[int]
+    corrections: seq[TraceCorrection]
 
   Pick = object
     trace, bin, samples: int
@@ -337,8 +344,10 @@ proc makeSession(ctx: JobContext; title: string; stack: StackResult[float32];
     result.asGathered(title, @[], sources)
 
 proc readStackKeys(ctx: JobContext; path, cacheDir: string; scan: FileScan; axis: Axis;
-    headers: Binning; file: var SeismicFile; traces: var seq[int];
-    edits: var seq[TraceCorrection]; found: var Counts) =
+    headers: Binning; file: var SeismicFile; picked: var array[bool, Selection];
+    found: var Counts) =
+  ## Opens `path` for samples with the line's bins in its keys. `picked[true]` gets the traces
+  ## with their own filter.
   fs.unmappedFail(path)
   fs.mappedRead(path, headers = true)
   let progress: Progress = proc (done, total: int64): bool {.gcsafe, raises: [].} =
@@ -359,9 +368,8 @@ proc readStackKeys(ctx: JobContext; path, cacheDir: string; scan: FileScan; axis
         k.crossline = loc.crossline
         k.t0Ms = pick.start
         k.offset = pick.offset
-        traces.add t
-        edits.add pick.correction
-        inc found[Filter], ord(pick.filtered)
+        picked[pick.filtered].traces.add t
+        picked[pick.filtered].corrections.add pick.correction
         inc found[UnknownStart], ord(pick.unknownStart)
         inc found[RoundedShift], ord(pick.roundedShift)
 
@@ -479,15 +487,14 @@ proc bruteStackWork*(ask: sink BruteStackAsk; target: pointer;
         if outcome.ok:
           var file: SeismicFile
           defer: file.close()
-          var traces: seq[int] = @[]
-          var edits: seq[TraceCorrection] = @[]
+          var picked: array[bool, Selection]
           var counted: Counts
           try:
             ctx.setPhase "opening stack samples from " & path.extractFilename
             ctx.checkCancelled()
             {.cast(gcsafe).}:
               readStackKeys(ctx, path, mine.cacheDir, outcome.value, axis, line.headers,
-                file, traces, edits, counted)
+                file, picked, counted)
             fs.unmappedFail(path)
             fs.mappedRead(path)
           except SegCancelledError:
@@ -503,17 +510,26 @@ proc bruteStackWork*(ask: sink BruteStackAsk; target: pointer;
             when defined(testJobOrder):
               if done < total: ctx.setPhase("stacked a chunk")
             ctx.progress(done, total)
-          let failed = acc.failed
-          let skipped = acc.skipped
-          try:
-            {.cast(gcsafe).}:
-              acc.bruteStackInto(file, traces, line.headers, velocity, opts, edits, progress)
-          except SegCancelledError:
-            raise newException(JobCancelledError, "cancelled")
-          ctx.checkCancelled()
-          counted[Decode] = acc.failed - failed
-          counted[Muted] = acc.skipped - skipped
-          if traces.len > counted[Decode] + counted[Muted]: inc answer.filesStacked
+          var stacked = 0
+          # The accumulator only counts what a call left out, so the traces with their own
+          # filter go in by a call of their own.
+          for filtered, part in picked:
+            if part.traces.len > 0:
+              let (failed, skipped) = (acc.failed, acc.skipped)
+              try:
+                {.cast(gcsafe).}:
+                  acc.bruteStackInto(file, part.traces, line.headers, velocity, opts,
+                    part.corrections, progress)
+              except SegCancelledError:
+                raise newException(JobCancelledError, "cancelled")
+              ctx.checkCancelled()
+              let (undecoded, muted) = (acc.failed - failed, acc.skipped - skipped)
+              let added = part.traces.len - undecoded - muted
+              inc counted[Decode], undecoded
+              inc counted[Muted], muted
+              if filtered: counted[Filter] = added
+              inc stacked, added
+          if stacked > 0: inc answer.filesStacked
           # A cut found during the read gives zeros past it, so what was added may be incomplete.
           let cut = cutWhy(file)
           if cut.len > 0: findings[j].cut = cut
