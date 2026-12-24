@@ -18,7 +18,7 @@
 ## - `--jobs:N` works on N files at a time; the default is the number of CPU
 ##   cores. `--jobs:1` takes one file after another (`nim testSerial`).
 ## - `--runs:N`: of those, at most N are test runs (default an eighth of the
-##   jobs), the others compiles.
+##   CPU cores, also when `--jobs` is lower), the others compiles.
 ## - **Memory.** A job is started beside one already going only while at least
 ##   `NIM_DEV_MIN_GB` GB (6 when not set or no number) are available, by
 ##   `MemAvailable` of `/proc/meminfo`, read at most once a second; with none
@@ -404,7 +404,8 @@ proc parseOptions(params: seq[string]): Options =
     else:
       result.only.add p.changeFileExt("nim")
   result.jobs = max(1, result.jobs)
-  result.runs = if result.runs > 0: min(result.runs, result.jobs) else: max(1, result.jobs div 8)
+  result.runs = if result.runs > 0: min(result.runs, result.jobs)
+    else: min(result.jobs, max(1, countProcessors() div 8))
 
 proc testFiles(testDir, binDir, logDir: string; opts: Options): seq[TestFile] =
   ## The test files (all, or those named in `only`), then the reject tests.
