@@ -657,11 +657,14 @@ tests stay as they are.
 ## Missing traces PDF
 
 `core/missingpdf.writeMissingPdf` takes the rows in their display order, the figures for
-the whole result, the title, project and creation time. The caller supplies the filter text
-when it narrowed the rows. The report uses portrait Letter by default and also supports A4.
-The table reads down each column group, then across the page. Each group repeats the column
-headings, and each page has a numbered footer. The first page carries the figures and reports
-any characters replaced by question marks in the built-in Courier font.
+the whole result, whether the report is the Folder tab, the title, project and creation time.
+The caller supplies the filter text when it narrowed the rows. Figure lines are `countsLine`
+and `statisticLines` for that tab, the same words the Missing traces window shows. No row and
+no filter says that every station the template calls for is in the data. A filter that left
+no row says there is nothing to show. The report uses portrait Letter by default and also
+supports A4. The table reads down each column group, then across the page. Each group repeats
+the column headings, and each page has a numbered footer. The title is Courier-Bold. Other
+text is Courier. The first page reports any characters replaced by question marks.
 
 The writer passes one page at a time to a callback, followed by the cross-reference table
 and trailer. nimPDFio retains object offsets until that final chunk. The caller owns the

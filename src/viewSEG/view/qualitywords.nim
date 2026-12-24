@@ -2,9 +2,9 @@
 ## the frontend; this module holds the sentences.
 
 import std/[options, strutils]
-import ../core/[missingreport, qualityreport, reportdocs]
+import ../core/missingreport except NoRows, countsLine, statisticLines
+import ../core/[qualityreport, reportdocs]
 from ../core/reportside import unreadNote, notCheckedNote
-from missingwords import stationNoun
 export reportdocs.ReceiversOption, reportdocs.SourcesOption, reportdocs.UntoldLabel,
   reportdocs.UntoldTip, reportdocs.UntoldNames, stationNoun, unreadNote, notCheckedNote
 

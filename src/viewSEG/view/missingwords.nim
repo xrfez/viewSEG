@@ -21,7 +21,6 @@ const
   SignatureNote* = MissingSignatureWhy
   Continuous* = "This file is a continuous receiver recording; it is not checked."
   NoTemplateRecord* = "No record of the file has a record in the relation records."
-  NothingMissing* = "Every station the template calls for is in the data."
   FiguresTip* = moFigures.missingTip
   StopButton* = moFileStop.missingLabel
   ExportButton* = rwMissing.optionLabel(roExport)
@@ -44,7 +43,6 @@ const
   ExportFailed* = "The CSV could not be written."
   ExportIsData* = "The CSV was not written: that file is one the scan read, or one that is " &
     "open in viewSEG."
-  NoRows* = "Nothing to show."
   NoneSkipped* = "No file was skipped."
   NoneUnmatched* = "No record was left unmatched."
   SkippedFiles* = moSkipped.missingLabel
@@ -82,41 +80,6 @@ func columnNames*(side: StationSide): array[3, string] =
 func fileNotChecked*(why: string): string =
   ## What the File tab says of a file that is not checked.
   if why == ContinuousWhy: Continuous else: "This file is not checked: " & why & "."
-
-func stationNoun*(side: StationSide): string =
-  ## "Receiver" for a shot gather's stations, "Source" for a receiver gather's.
-  if side == ssReceivers: "Receiver" else: "Source"
-
-func templateName*(s: MissingStats): string =
-  ## The relation records the side is checked against.
-  if s.side == ssReceivers: "X records"
-  elif s.derived: "O records derived from the X records"
-  else: "O records"
-
-func statisticLines*(s: MissingStats; folder: bool): seq[string] =
-  ## One line for each figure, worded for what is counted; the counts per
-  ## record only when there is more than one record.
-  let noun = s.side.stationNoun
-  let where = if folder: "the files" else: "the file"
-  result.add noun & " stations expected by the " & s.templateName & "."
-  result.add noun & " stations in the template: " & $s.inTemplate
-  result.add noun & " stations found in " & where & ": " & $s.found
-  result.add noun & " stations missing: " & $s.missing
-  result.add "Percent of the template missing: " & percentText(s.percentMissing) & "%"
-  if s.records > 1:
-    let each = if s.side == ssSources: "receiver" else: "record"
-    result.add "Counted per " & each & ", each station once for each " & each &
-      " that calls for it: " &
-      $s.expectedInRecords & " expected, " & $s.presentInRecords & " present, " &
-      $s.missingInRecords & " missing, " & percentText(s.percentMissingInRecords) & "% missing"
-
-func countsLine*(s: MissingStats; folder: bool): string =
-  ## What was read: files (for a folder) and records; for a receiver side, the
-  ## receivers checked (a receiver cut into slices is one check).
-  let noun = if s.side == ssSources: "receiver" else: "record"
-  let records = $s.records & " " & noun & (if s.records == 1: "" else: "s")
-  if folder: $s.files & (if s.files == 1: " file, " else: " files, ") & records
-  else: records
 
 func countLabel*(what: string; n: int): string =
   ## A button label with its count.

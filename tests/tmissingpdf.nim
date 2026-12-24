@@ -2,6 +2,9 @@
 ## The CSV-only emitter failed "missing PDF header". Reversing the row order failed the CSV
 ## comparison, and numbering one extra page failed the footer check. Removing the cell width
 ## limit crossed a margin. Removing the cancellation check finalized a cancelled report.
+## Printing "Nothing to show." for an empty table with no filter failed the nothing-missing
+## sentence. Hardcoding the File tab's figure lines failed a one-file folder against the
+## window. Skipping the width break let a counted-per line cross the margin.
 
 import std/[assertions, strutils, times]
 import nimPDFio/[lexer, objects, parser]
@@ -111,15 +114,34 @@ func right(run: TextRun): float64 =
   run.x + float64(run.text.len) * run.size * 0.6
 
 proc pdf(rows: openArray[StationRow]; side: StationSide; stats: MissingStats;
-    project: string; paper = mppLetter; filter = ""): string =
+    project: string; paper = mppLetter; filter = ""; folder = false): string =
   var bytes = ""
   let created = dateTime(2026, mDec, 24, 14, 30, zone = utc())
   proc emit(chunk: string) =
     bytes.add chunk
-  let done = writeMissingPdf(rows, side, stats, "Missing traces", project, created,
+  let done = writeMissingPdf(rows, side, stats, folder, "Missing traces", project, created,
     emit, paper = paper, filter = filter)
   doAssert done, "export stopped without cancellation"
   result = bytes
+
+func joined(lines: openArray[string]): string =
+  for i, line in lines:
+    if i > 0: result.add ' '
+    result.add line
+
+proc windowFigures(s: MissingStats; folder: bool): seq[string] =
+  result = @[countsLine(s, folder)]
+  result.add statisticLines(s, folder)
+
+proc figureLines(page: Page; header: string): seq[string] =
+  var stop = 0
+  while stop < page.runs.len and page.runs[stop].text != header:
+    inc stop
+  doAssert stop >= 4, "first page lacks its figures"
+  if page.runs[stop - 1].text.startsWith("Filter:"):
+    dec stop
+  for run in page.runs[3 ..< stop]:
+    result.add run.text
 
 proc checkCancellation(stopAfter: int) =
   let rows = newSeq[StationRow](350)
@@ -131,8 +153,8 @@ proc checkCancellation(stopAfter: int) =
   proc cancelled(): bool =
     inc checks
     result = chunks == stopAfter
-  let done = writeMissingPdf(rows, ssReceivers, MissingStats(), "Missing traces", "Synthetic",
-    dateTime(2026, mDec, 24, zone = utc()), emit, cancelled = cancelled)
+  let done = writeMissingPdf(rows, ssReceivers, MissingStats(), false, "Missing traces",
+    "Synthetic", dateTime(2026, mDec, 24, zone = utc()), emit, cancelled = cancelled)
   doAssert not done and chunks == stopAfter and checks == stopAfter + 1,
     "cancellation did not stop at a page boundary"
 
@@ -162,9 +184,8 @@ proc main*() =
         doAssert chunk.count("/Type/Page/MediaBox") == (if final: 0 else: 1),
           "expected one page per output chunk"
         bytes.add chunk
-      let done = writeMissingPdf(rows, side, stats, "Missing traces", "Synthetic (north) Δ",
-        created,
-        emit, paper = paper, filter = "100")
+      let done = writeMissingPdf(rows, side, stats, true, "Missing traces",
+        "Synthetic (north) Δ", created, emit, paper = paper, filter = "100")
       doAssert done
       let pages = readPages(bytes)
       doAssert pages.len == 3, "expected three pages"
@@ -188,22 +209,15 @@ proc main*() =
             run.y + run.size * 0.8 <= page.height - 36 + Epsilon,
             "text crosses a vertical margin: " & run.text
         if i == 0:
-          let templateName = if side == ssReceivers: "X records"
-            else: "O records derived from the X records"
-          let each = if side == ssReceivers: "record" else: "receiver"
-          for line in ["Missing traces", "Project: Synthetic (north) ?",
-              "Made: 2026-12-24 14:30:00 " & created.format("zzz"),
-              "9 files, 19 " & each & "s", noun &
-              " stations expected by the " &
-              templateName & ".",
-              noun & " stations in the template: 913", noun & " stations found in the files: 800",
-              noun & " stations missing: 311", "Percent of the template missing: 34.06%",
-              "Counted per " & each & ", each station once for each " & each &
-              " that calls for it:",
-              "1234 expected, 834 present,", "400 missing, 32.41% missing", "Filter: 100"]:
-            doAssert at < page.runs.len and page.runs[at].text == line,
-              "missing or wrong first-page line: " & line
+          while at < page.runs.len and page.runs[at].text != noun & " line":
             inc at
+          doAssert page.runs[0].text == "Missing traces"
+          doAssert page.runs[1].text == "Project: Synthetic (north) ?"
+          doAssert page.runs[2].text == "Made: 2026-12-24 14:30:00 " & created.format("zzz")
+          doAssert page.runs[at - 1].text == "Filter: 100"
+          let figures = figureLines(page, noun & " line")
+          doAssert joined(figures) == joined(windowFigures(stats, true)),
+            "PDF figures differ from the window: " & joined(figures)
           doAssert page.runs[^2].text == "1 character replaced with ?.",
             "the replacement note belongs in the first-page footer"
           doAssert page.runs[at].y + 16 < page.runs[at - 1].y,
@@ -250,21 +264,45 @@ proc main*() =
     doAssert runs[^2].text == "4 characters replaced with ?.",
       "wrong replacement count or placement"
 
-  block empty:
+  block file_tab:
     let stats = MissingStats(side: ssSources, files: 1, records: 1)
     let pages = readPages(pdf([], ssSources, stats, "Synthetic"))
     doAssert pages.len == 1, "an empty report should have one page"
     doAssert pages[0].width == 612 and pages[0].height == 792, "the default paper is Letter"
     let runs = pages[0].runs
-    doAssert runs[3].text == "1 file, 1 receiver"
-    doAssert runs[4].text == "Source stations expected by the O records."
-    doAssert runs[6].text == "Source stations found in the file: 0"
-    doAssert runs[^2].text == "Nothing to show.", "empty report lacks its empty message"
-    doAssert runs[^5].text == "Source line", "the empty report lacks its table header"
+    let header = "Source line"
+    doAssert figureLines(pages[0], header) == windowFigures(stats, false),
+      "File tab figures differ from the window: " & $figureLines(pages[0], header)
+    doAssert runs[^2].text == NothingMissing, "empty report lacks its empty message"
+    doAssert runs[^5].text == header, "the empty report lacks its table header"
     doAssert runs[^1].text == "Page 1 of 1"
     for run in runs:
+      doAssert "Counted per" notin run.text, "one record shows the per-record block"
       doAssert not run.text.startsWith("Filter:"), "empty filter was printed"
       doAssert "replaced" notin run.text, "zero replacements were printed"
+      doAssert run.text != NoRows, "an unfiltered empty table uses the filter sentence"
+
+  block folder_one_file:
+    let stats = MissingStats(side: ssReceivers, files: 1, records: 1, inTemplate: 4, found: 4)
+    let pages = readPages(pdf([], ssReceivers, stats, "Synthetic", folder = true))
+    let header = "Receiver line"
+    doAssert figureLines(pages[0], header) == windowFigures(stats, true),
+      "one-file folder figures differ from the window: " & $figureLines(pages[0], header)
+    doAssert pages[0].runs[^2].text == NothingMissing, "empty report lacks its empty message"
+    for run in pages[0].runs:
+      doAssert "the file:" notin run.text, "a one-file folder says the file"
+      doAssert "Counted per" notin run.text, "one record shows the per-record block"
+
+  block filtered_empty:
+    let stats = MissingStats(side: ssReceivers, files: 2, records: 3)
+    let pages = readPages(pdf([], ssReceivers, stats, "Synthetic", folder = true, filter = "100"))
+    let header = "Receiver line"
+    doAssert figureLines(pages[0], header) == windowFigures(stats, true) or
+      joined(figureLines(pages[0], header)) == joined(windowFigures(stats, true)),
+      "filtered folder figures differ from the window"
+    doAssert pages[0].runs[^2].text == NoRows, "a filter that hid every row lacks its sentence"
+    for run in pages[0].runs:
+      doAssert run.text != NothingMissing, "a filter that hid every row says nothing is missing"
 
   block cancelled:
     checkCancellation(0)

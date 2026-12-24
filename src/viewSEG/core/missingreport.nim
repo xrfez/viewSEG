@@ -14,7 +14,8 @@
 ## when the traces were matched by channel too, where the library reports one
 ## entry for each channel: a station is missing only when all its entries are.
 ##
-## This module does not read files, start jobs or keep state.
+## This module does not read files, start jobs or keep state. `countsLine` and
+## `statisticLines` are the figure sentences the Missing traces window shows.
 
 import std/[algorithm, math, sets, strutils, tables]
 import parseSEG
@@ -73,6 +74,8 @@ type
 const
   DefaultStationSort*: SortSpec[StationSortColumn] = @[
     (column: scLine, descending: false), (column: scPoint, descending: false)]
+  NothingMissing* = "Every station the template calls for is in the data." ## no row, no filter
+  NoRows* = "Nothing to show."                                             ## a filter left no row
 
 func initTally*(side: StationSide; derived = false): StationTally =
   ## An empty tally. `derived` marks O records derived from the X records.
@@ -218,3 +221,38 @@ proc statsCsv*(s: MissingStats; filter = ""): string =
     $s.records, $s.inTemplate, $s.found, $s.missing, percentText(s.percentMissing),
     $s.expectedInRecords, $s.presentInRecords, $s.missingInRecords,
     percentText(s.percentMissingInRecords), filter)
+
+func stationNoun*(side: StationSide): string =
+  ## "Receiver" for a shot gather's stations, "Source" for a receiver gather's.
+  if side == ssReceivers: "Receiver" else: "Source"
+
+func templateName*(s: MissingStats): string =
+  ## The relation records the side is checked against.
+  if s.side == ssReceivers: "X records"
+  elif s.derived: "O records derived from the X records"
+  else: "O records"
+
+func statisticLines*(s: MissingStats; folder: bool): seq[string] =
+  ## One line for each figure, worded for what is counted; the counts per
+  ## record only when there is more than one record.
+  let noun = s.side.stationNoun
+  let where = if folder: "the files" else: "the file"
+  result.add noun & " stations expected by the " & s.templateName & "."
+  result.add noun & " stations in the template: " & $s.inTemplate
+  result.add noun & " stations found in " & where & ": " & $s.found
+  result.add noun & " stations missing: " & $s.missing
+  result.add "Percent of the template missing: " & percentText(s.percentMissing) & "%"
+  if s.records > 1:
+    let each = if s.side == ssSources: "receiver" else: "record"
+    result.add "Counted per " & each & ", each station once for each " & each &
+      " that calls for it: " &
+      $s.expectedInRecords & " expected, " & $s.presentInRecords & " present, " &
+      $s.missingInRecords & " missing, " & percentText(s.percentMissingInRecords) & "% missing"
+
+func countsLine*(s: MissingStats; folder: bool): string =
+  ## What was read: files (for a folder) and records; for a receiver side, the
+  ## receivers checked (a receiver cut into slices is one check).
+  let noun = if s.side == ssSources: "receiver" else: "record"
+  let records = $s.records & " " & noun & (if s.records == 1: "" else: "s")
+  if folder: $s.files & (if s.files == 1: " file, " else: " files, ") & records
+  else: records
