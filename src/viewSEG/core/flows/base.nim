@@ -697,7 +697,7 @@ proc closeSession*(state: var AppState; i: int; quiet = false; keepLayers = fals
   ## if that close was explicit (`quiet` is false), no open or prepare job is in flight
   ## for the path, and no open or prepared session holds it. With `keepLayers`, panels
   ## keep their display, order and view for the reopened file. They show nothing
-  ## meanwhile.
+  ## meanwhile. FFT windows keep their displayed spectra and finished images.
   var s = move state.sessions[i]
   state.sessions.delete(i)
   if s.gathered: # (its edits are its files', shown while it is open)
@@ -763,12 +763,13 @@ proc closeSession*(state: var AppState; i: int; quiet = false; keepLayers = fals
     template sw: untyped = state.spectra[k]
     if sw.traces.len > 0 and sw.traces[0] in s:
       if not state.spectrumReader.isNil: state.spectrumReader.cancel(sw.id)
+      sw.since = state.spectrumGen + 1
       if sw.waiting:
         sw.waiting = false
         if sw.spectrum.raw.len == 0:
           sw.spectrum.problem = "its file was closed"
         inc sw.revision
-  state.fftImages.dropFile(state.analysisReader, s.id, state.spectra)
+  state.fftImages.dropFile(state.analysisReader, s.id)
   let joined = state.joinedOf(s.id)
   if joined >= 0: state.survey.joins.delete(joined)
   let positions = state.survey.layers.findTraces(s.id)

@@ -43,7 +43,7 @@
 ## Spectrum computed an FFT waveform".
 ## With the analysis span shaded over the whole trace too, "the whole trace is marked". Without
 ## the lines at its ends, or with them under the trace, "no line at the span's start in
-## Everforest Dark". With a closed file's image kept, "the closed file's image is still drawn".
+## Everforest Dark". With a closed file's finished image dropped, "the closed file's image went".
 ##
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
 
@@ -536,13 +536,15 @@ proc main*() =
           result = not f.core.fftImage(w).image.isEmpty)
     step("its image is drawn", noop, proc (f: FrameInfo): bool =
       f.markOf("fft 1.image.data").size.x > 0)
-    step("the closed file's image leaves the strip", proc (f: FrameInfo) =
+    step("the closed file's finished image stays on the strip", proc (f: FrameInfo) =
+      doAssert not f.core.spectra[1].frozen
+      imageGen = f.core.fftImage(f.core.spectra[1]).gen
       f.apply(Command(kind: ckClose, file: f.core.sessions[^1].id)), proc (f: FrameInfo): bool =
       result = f.core.findSession(SessionId(f.core.spectra[1].spectrum.trace.session)) < 0
       if result:
         doAssert f.markOf("fft 1.trace.data").size.x > 0, "the closed file's trace went"
-        doAssert f.markOf("fft 1.image.data").size.x == 0,
-          "the closed file's image is still drawn")
+        doAssert f.markOf("fft 1.image.data").size.x > 0 and
+          f.core.fftImage(f.core.spectra[1]).gen == imageGen, "the closed file's image went")
 
     var at = 0
     var started = false

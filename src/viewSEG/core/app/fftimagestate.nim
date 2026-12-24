@@ -58,15 +58,14 @@ proc dropImage*(state: var FftImageState; reader: AnalysisReader; id: int) =
   reader.cancel(readerId(id))
   state.slots.del id
 
-proc dropFile*(state: var FftImageState; reader: AnalysisReader; session: SessionId;
-    windows: openArray[SpectrumWindow]) =
-  ## Cancels the image work of `windows` that reads a closing file and releases its images.
-  ## A frozen window keeps a finished image.
-  for w in windows:
-    if w.id in state.slots:
-      template slot: untyped = state.slots[w.id]
-      if slot.session == session and not (w.frozen and slot.answer.gen > 0):
-        state.dropImage(reader, w.id)
+proc dropFile*(state: var FftImageState; reader: AnalysisReader; session: SessionId) =
+  ## Cancels unanswered image requests for the closing file and keeps finished answers.
+  var dropped: seq[int]
+  for id, slot in state.slots.pairs:
+    if slot.session == session and slot.answer.gen == 0:
+      dropped.add id
+  for id in dropped:
+    state.dropImage(reader, id)
 
 proc takeImage*(state: var FftImageState; answer: sink AnalysisResult) =
   ## Accepts an answer only for the request still held by its window.

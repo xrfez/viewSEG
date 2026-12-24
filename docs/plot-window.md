@@ -2325,8 +2325,9 @@ are averaged. The waveform and Spectrogram share a time axis for the full trace 
 together. The image uses the Seismic plot's filters and the last-used Spectrogram options, and is
 computed in the background when its strip is visible. Tick **Phase** to replace the image with
 the phase plot for a single trace. For a short window, scroll to bring the lower strip into view.
-When the trace's file closes, its image goes, also one still being computed, and the strip says
-that the file is closed. A frozen window keeps the image it showed.
+When the trace's file closes, the window keeps its curves, waveform and any finished image,
+whether frozen or following the Seismic plot. Pending requests end and the updating indicator
+clears. An image still being computed gives way to the closed-file message.
 
 **The live Spectrum panel** (View > Windows > Spectrum; a tab behind the map in the first
 layout) shows the same for what the Seismic window shows: the selected traces of the
@@ -2336,7 +2337,8 @@ the plot as you pan, zoom, select, step to another record or file, kill a trace 
 a filter, asking again only when what it is of changed; an answer older than the one
 shown is dropped, and while a pan goes on each newer answer is shown as it comes. The
 **Freeze** pin, at the right of the first row, keeps the traces and the file it shows;
-the line under the controls names them. Unfreezing follows at once. It
+the line under the controls names them. If the file closes while the panel is frozen, the
+last displayed spectrum stays and the updating indicator clears. Unfreezing follows at once. It
 works only while it is on screen: hidden, behind another tab or collapsed it asks for
 nothing. A layout saved before the panel came keeps it hidden.
 

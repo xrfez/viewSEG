@@ -106,7 +106,7 @@
 ## replaced answer was taken, a late answer to a closed window raised KeyError, and a new spectrum
 ## showed an older image.
 ## With a closing file's images left alone, "a closed file's image request still waits"; dropped
-## whatever file they are of, "another file's close took the image"; with a frozen window's
+## whatever file they are of, "another file's close took the image request"; with a frozen window's
 ## unfinished request kept, the first again; with every finished image dropped, "the frozen window
 ## lost the image it showed". With the image left at an emptied window, "a window with no trace
 ## still waits for an image".
@@ -114,8 +114,10 @@
 ## see". With the whole trace marked too, "a shorter trace used whole is marked"; with no trace
 ## asked for first, "a span without a trace is marked"; not held to a shorter trace's own ends,
 ## "the marked span".
+## With the spectrum's generation cutoff omitted on file close, "a late spectrum replaced the
+## displayed spectrum". With a finished unfrozen image dropped, "the FFT lost its finished image".
 
-import std/[math, options, os, sequtils, strutils, times]
+import std/[assertions, math, options, os, sequtils, strutils, times]
 import parseSEG
 import processSEG/core/[rows, types]
 import processSEG/filter/design
@@ -157,6 +159,50 @@ func ratio(sp: Spectrum; hz: float64): float64 =
 
 proc filters(st: var AppState; pr: Processing) =
   st.apply Command(kind: ckProcessing, panel: MainPanel, processing: pr)
+
+proc closeDuringSpectrumRead(path: string; live, frozen, askTwice: bool) =
+  var st = initAppState()
+  defer: st.shutdown()
+  st.open(path)
+  let s = st.sessions[0]
+  st.apply Command(kind: ckSelect, traces: @[s.base], mode: smReplace)
+  let w = if live: 0 else: st.fft(@[s.base])
+  if live:
+    st.apply Command(kind: ckSpectrumPanel, onScreen: true)
+  template sw: untyped = st.spectra[w]
+  doAssert st.answered(w)
+  let shown = sw.spectrum.gen
+  if not live:
+    doAssert waitUntil((discard st.drainInbox(); st.syncFftImages([sw.id]);
+      not st.fftImage(sw).image.isEmpty)), "the FFT had no finished image"
+  let image = st.fftImage(sw)
+
+  block heldRead:
+    fault(path, fkHang, {foMapped})
+    defer: release(path)
+    let asks = sw.asks
+    st.apply Command(kind: ckSelect, traces: @[s.base + 2], mode: smReplace)
+    doAssert sw.waiting and sw.asks == asks + 1
+    doAssert waitUntil(hung() == 1), "the new trace's spectrum read was not held"
+    var display = sw.display
+    if askTwice:
+      display.time = stVisible
+    st.apply Command(kind: ckSpectrumDisplay, spectrum: sw.id, spectrumShow: display,
+        frozen: frozen)
+    doAssert sw.asks == asks + (if askTwice: 2 else: 1)
+    doAssert sw.frozen == frozen and sw.waiting
+    st.apply Command(kind: ckClose, file: s.id)
+    doAssert st.findSession(s.id) < 0 and not sw.waiting
+
+  # The reader posts its answer before it releases the hold that lets the close job run.
+  doAssert st.settle(st.jobsIdle), "the file did not close"
+  discard st.drainInbox()
+  doAssert sw.spectrum.gen == shown, "a late spectrum replaced the displayed spectrum"
+  doAssert not sw.waiting, "the closed file's spectrum is still updating"
+  if not live:
+    st.syncFftImages([sw.id])
+    doAssert st.fftImage(sw).gen == image.gen and st.fftImage(sw).image == image.image,
+      "the FFT lost its finished image"
 
 proc main*() =
 
@@ -415,6 +461,8 @@ proc main*() =
         doAssert images.needsImage(sp, params), "an image was asked for while a close waited"
       images.askImage(reader, jobs, session, sp, params)
       doAssert not images.needsImage(sp, params), "a pending image is requested again"
+      images.dropFile(reader, SessionId(int(session.id) + 1))
+      doAssert not images.needsImage(sp, params), "another file's close took the image request"
       var later = sp
       inc later.gen
       doAssert images.needsImage(later, params), "the new spectrum did not request an image"
@@ -432,8 +480,6 @@ proc main*() =
       images.hideImages(reader, [])
       doAssert images.imageFor(sp).gen == 2, "a completed image was lost when hidden"
       doAssert images.imageFor(later).gen == 0, "the new spectrum showed an older image"
-      images.dropFile(reader, SessionId(int(session.id) + 1), [st.spectra[1]])
-      doAssert images.imageFor(sp).gen == 2, "another file's close took the image"
       images.dropImage(reader, sp.id)
       images.takeImage(AnalysisResult(id: -2, gen: 2))
       doAssert images.imageFor(sp).gen == 0, "a closed FFT still has an image"
@@ -1000,6 +1046,13 @@ proc main*() =
       doAssert uiCalls().len == 0, "the file system was called on the UI thread: " & $uiCalls()
       three.shutdown()
 
+    block closedFileSpectra:
+      install()
+      for frozen in [false, true]:
+        for askTwice in [false, true]:
+          closeDuringSpectrumRead(path, live = false, frozen = frozen, askTwice = askTwice)
+      closeDuringSpectrumRead(path, live = true, frozen = true, askTwice = false)
+
     block spanInks:
       # The lines at the ends of the FFT's samples show on the plot, and beside the trace,
       # in every shipped theme.
@@ -1042,7 +1095,8 @@ proc main*() =
         not image(kept).image.isEmpty and not image(following).image.isEmpty))
       freeze(kept)
       freeze(frozenWaiting)
-      let shown = image(kept).image
+      let frozenImage = image(kept).image
+      let followingImage = image(following).image
       fault(path, fkHang, {foMapped})
       eight.drawn(ids)
       doAssert waitUntil(hung() == 1), "the image's read was not held"
@@ -1052,19 +1106,21 @@ proc main*() =
       eight.apply Command(kind: ckClose, file: s.id)
       doAssert eight.findSession(s.id) < 0
       doAssert eight.analysisQueued == 0, "a closed file's image request still waits"
-      for id in [following, computing, frozenWaiting]:
+      for id in [computing, frozenWaiting]:
         doAssert image(id).gen == 0, "window " & $id & " kept the closed file's image"
         doAssert window(id).spectrum.trace.samples.len > 0, "window " & $id & " lost its trace"
-      doAssert image(kept).image == shown, "the frozen window lost the image it showed"
+      doAssert image(kept).image == frozenImage, "the frozen window lost the image it showed"
+      doAssert image(following).image == followingImage, "the following window lost its image"
       # The two finished images were requests 1 and 2: the late answers are 3 and 4.
       for (id, gen) in [(computing, 3'u64), (frozenWaiting, 4'u64)]:
         eight.takeAnalysis(Msg(kind: mkAnalysis, analysis: AnalysisResult(id: -id - 1, gen: gen)))
       release(path)
       doAssert eight.settle(eight.jobsIdle), "the file did not close"
       eight.drawn(ids)
-      for id in [computing, frozenWaiting, following]:
+      for id in [computing, frozenWaiting]:
         doAssert image(id).gen == 0, "window " & $id & " took the closed file's late image"
-      doAssert image(kept).image == shown, "the frozen window lost the image it showed"
+      doAssert image(kept).image == frozenImage, "the frozen window lost the image it showed"
+      doAssert image(following).image == followingImage, "the following window lost its image"
       eight.shutdown()
 
     block movedOnImages:
