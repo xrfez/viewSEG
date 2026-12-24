@@ -5,8 +5,8 @@
 ## It also holds the underlays of the map: the list changed by a command (`underlayCommand`),
 ## each picture opened on a job (`takeUnderlay`), the project's list loaded and dropped, and the
 ## stall notes and job ends of those opens. It coordinates survey units and coordinate
-## systems, plot and map selection links, showing a point's shot record, and receiver
-## gather jobs and results.
+## systems, plot and map selection links, showing a point's shot record, and receiver and
+## CMP gather jobs and results.
 
 import std/[importutils, intsets, options, os, sequtils, strutils, times]
 import parseSEG
@@ -28,8 +28,8 @@ import ../app/[cmpgathers, crsstate, gatheredits, gathersources, surveystate]
 from ../reads/helpers import plural
 from ../reads/files import editsAt, gatherOf, recordsAccess, shownTraces, surveyLoaded, traceRules
 from ../reads/linking import noPointNote, pointsOfTrace
-from ../reads/panels import fileList, joinedOf, layerUnit, surveyPositionUnit, surveyLoading,
-  surveyMatchable
+from ../reads/panels import fileList, joinedOf, layerUnit, projectSurveyLoading, surveyLoading,
+  surveyMatchable, surveyPositionUnit
 from ../reads/settings import keeps, stores
 from ../reads/survey import joinOptions, copyKept, crsLocked, differingUnits, fileCrsLockedWords,
     gridFolders,
@@ -39,7 +39,7 @@ from base import enqueueMoves, followMap, holdGeometry, holdRef, ignore, newSour
     refuseBelowKeep,
   release, show, watchOpen
 from files import gatherWords, indexCache, mirrorGather, noteSessionFiles, refuseSurveyWork,
-  showListedShot, showReplacing
+  sayUnknownStarts, showListedShot, showReplacing
 from survey import dropChosenOnSurvey, keepChosenOnSurvey, loadSurvey, projectChanged,
   readPositions
 
@@ -671,6 +671,7 @@ proc showGathered(state: var AppState; s: sink Session; looks: sink seq[SourceLo
     state.putMoveBases(id, state.sessions[i].gatherMoved)
     state.enqueueMoves(id) # (a move may have changed while it was gathered)
     state.log.add(sevInfo, source, said & state.gatherWords(i))
+    state.sayUnknownStarts(state.sessions[i])
     state.watchOpen()
     let k = state.findPanel(MainPanel)
     if k >= 0: state.showReplacing(k, id, 0)
@@ -691,8 +692,8 @@ func surveyWait(state: AppState; gather: string): string =
     # already loaded while an import is in progress
     result = "the survey is being imported into the project: ask for the " & gather &
       " again when it is done"
-  elif (state.importing and not state.survey.joining.auto) or
-      state.project.survey in {srLoading, srKeeping} or
+  elif state.projectSurveyLoading or (state.importing and not state.survey.joining.auto) or
+      state.project.survey == srKeeping or
       state.survey.loading.anyIt(it.session == NoSession):
     result = "the survey is still loading: ask for the " & gather & " again when it is on the map"
 
@@ -753,20 +754,12 @@ proc cmpUnit(state: AppState): SurveyUnit =
            else: suNotGiven
   if result == suNotGiven: result = state.surveyPositionUnit
 
-proc followCmpGather*(state: var AppState) =
-  ## Drops the kept CMP grid, and the gather being collected, once the survey or the project's
-  ## bin sizes changed.
-  template doc: untyped = state.project.doc
-  state.cmpGathers.follow(state.jobs, state.log, state.survey.layers, doc.foldAlong,
-    doc.foldAcross)
-
 proc startCmpGather*(state: var AppState; cmd: Command) =
   ## Starts a job for `ckCmpGather` to collect the labelled bin from the current Files list.
-  ## Refused as a receiver gather is while the survey loads or updates, and for what
-  ## `prepare` checks.
-  state.followCmpGather()
+  ## Refused while a gather runs, while the survey loads or updates, or for the reasons
+  ## given by `prepare`. The job checks the bin even when it reuses a grid.
   var ask = CmpGatherAsk()
-  var why = state.surveyWait("CMP gather")
+  var why = if state.gatherJob != NoJob: GatherRunning else: state.surveyWait("CMP gather")
   if why.len == 0:
     why = state.cmpGathers.prepare(cmd, state.inProject, state.survey.layers, state.cmpUnit, ask)
   if why.len > 0:
@@ -786,18 +779,19 @@ proc startCmpGather*(state: var AppState; cmd: Command) =
       ask.cacheDir = state.indexCache
       ask.access = state.recordsAccess
       template doc: untyped = state.project.doc
-      let started = state.cmpGathers.start(state.jobs, state.inbox, state.log, cmd,
+      let started = state.cmpGathers.start(state.jobs, state.inbox, cmd,
         state.survey.layers, doc.foldAlong, doc.foldAcross, ask)
       state.holdRef(started.job, started.source)
 
 proc takeCmpMail*(state: var AppState; m: sink Msg) =
-  ## Keeps the grid a CMP gather job laid, or opens its gather through the common
-  ## source-backed session path.
+  ## Keeps a grid for reuse or opens a gather if the job, survey and bin sizes still match.
+  ## Releases stale answers without changing the panel.
   case m.kind
   of mkCmpGrid: state.cmpGathers.takeGrid(m)
   of mkCmpGathered:
-    state.followCmpGather()
-    if state.cmpGathers.current(m.job):
+    template doc: untyped = state.project.doc
+    if state.cmpGathers.accepts(m.job, state.survey.layers, doc.foldAlong, doc.foldAcross,
+        state.log):
       state.showGathered(move m.gathered, move m.gatherLooks, "CMP gather", m.gatherSaid)
     else:
       state.release(move m.gathered)

@@ -782,8 +782,9 @@ func sameView*(a, b: BreakView): bool =
 
 func madeView*(state: AppState; bi: int; v: BreakView): FirstBreaks =
   ## The result `bi` as view `v` says: with its model applied (`withModel`) and the note on
-  ## whose picks they are.
+  ## whose picks they are. A CMP gather is identified from the record's session.
   result = state.breaks[bi].withModel(v.model)
+  result.cmpGather = state.sessions.anyIt(it.id == v.key.file and it.isCmpGather)
   result.guided = v.guided
   if v.guided != gdOwn:
     result.guidedBy = state.breaks[bi].key.guide

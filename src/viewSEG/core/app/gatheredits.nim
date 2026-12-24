@@ -1,4 +1,4 @@
-## Edits made on a receiver gather: each is made in the source file of the trace (`gathersources`
+## Edits on receiver and CMP gathers are made in each trace's source file (`gathersources`
 ## binds the gather to its files), as one step of that file's history, kept in the records
 ## database in one request for all the files.
 ##
@@ -99,7 +99,7 @@ type
     sentRev*: int    ## the `keptRevision` they were taken at
 
   GatherWrite = object
-    gather: string
+    gather, source: string
     tag: int
     act: Act
     keep: bool             ## kept with the files; a step not kept is not written
@@ -108,13 +108,14 @@ type
 
   Written* = object
     ## What a gather step's write came to (`taken`).
+    source: string
     entries*: seq[WriteEntry] ## the files written, in the order of `results`
     results*: seq[WriteResult]
     refused*: bool            ## nothing written: the step is taken back in every file
     failed*: string           ## the request failed: why
 
   GatherEdits* = object
-    ## The edits made on the receiver gathers open: their history by the gather's key, and the
+    ## The edits made on the gathers open: their history by the gather's key, and the
     ## write under way.
     history: Table[string, History]
     contentRevision: int
@@ -133,10 +134,19 @@ type
     sent: int ## gather write requests handed over
     made: GatherWrite ## the step `ask` made, undid or made again last (its write to be sent)
 
+func source*(w: Written): lent string {.inline.} =
+  ## The gather kind for Messages, even after the gather closes.
+  w.source
+
+func editSource*(s: Session): string {.inline.} =
+  ## Names the kind of gather edited, for the message and its source.
+  if s.isCmpGather: "CMP gather" else: "receiver gather"
+
 func busy*(ge: GatherEdits): string =
   ## Why no edit can be made on a gather now: one is being written; "" when none is.
-  if ge.writes.len > 0: "the last edit made on a receiver gather is being written"
-  else: ""
+  result = ""
+  for write in ge.writes.values:
+    return "the last edit made on a " & write.source & " is being written"
 
 func undoText*(ge: GatherEdits; gather: string): string =
   ## What Undo on the gather of key `gather` takes back, in words; "" for nothing.
@@ -359,6 +369,7 @@ proc ask*(ge: var GatherEdits; cmd: Command; s: Session; looks: openArray[Source
     if list.len > 0: inc touched
   if touched == 0: return "no trace of the gather was named"
   refused = false
+  let source = s.editSource
   var h = ge.history.getOrDefault(key)
   case cmd.kind
   of ckUndoEdit, ckRedoEdit:
@@ -384,38 +395,40 @@ proc ask*(ge: var GatherEdits; cmd: Command; s: Session; looks: openArray[Source
       discard (if undo: edits[k].undo(keep) else: edits[k].redo(keep))
     if undo: h.redos.add h.undos.pop() else: h.undos.add h.redos.pop()
     paths = step.paths
-    ge.made = GatherWrite(gather: key, tag: step.tag, act: if undo: gaUndo else: gaRedo,
-      keep: keep, files: stepFiles)
+    ge.made = GatherWrite(gather: key, source: source, tag: step.tag,
+      act: if undo: gaUndo else: gaRedo, keep: keep, files: stepFiles)
     ge.history[key] = h
-    return (if undo: "Undone on the receiver gather: " else: "Redone on the receiver gather: ") &
-      step.said & "."
-  else: discard
-  inc ge.nextTag
-  var step = GatherStep(tag: ge.nextTag)
-  var stepFiles: seq[WriteEntry]
-  for f in 0 ..< min(traces.len, min(looks.len, keys.len)):
-    if traces[f].len > 0:
-      let k = keys[f]
-      if k notin edits and f < facts.len and not facts[f].opened:
-        inc ge.contentRevision
-        ge.held[looks[f].path] = Held(key: k, identity: looks[f].identity, content:
-          if looks[f].standing == ssRemembered: looks[f].content else: ContentId(0))
-      edits.seeded(k, looks[f])
-      edits.withValue(k, e):
-        if editOne(e[], cmd, dt, traces[f], keep) > 0:
-          e[].noteStep(step.tag)
-          step.paths.add looks[f].path
-          stepFiles.add WriteEntry(path: looks[f].path, key: k)
-  if step.paths.len == 0: return "Nothing changed: the traces were so already."
-  step.said = sayOf(cmd, step.paths.len)
-  paths = step.paths
-  ge.made = GatherWrite(gather: key, tag: step.tag, act: gaEdit, keep: keep, files: stepFiles)
-  h.undos.add step
-  h.redos.setLen 0
-  ge.history[key] = h
-  result = "Edited on the receiver gather: " & step.said & " (Edit > Undo on the gather takes " &
-    "it back in every file)."
-  if not keep: result.add " For this session only: " & AgentSessionEdit & "."
+    result = (if undo: "Undone" else: "Redone") & " on the " & source & ": " & step.said & "."
+  else:
+    inc ge.nextTag
+    var step = GatherStep(tag: ge.nextTag)
+    var stepFiles: seq[WriteEntry]
+    for f in 0 ..< min(traces.len, min(looks.len, keys.len)):
+      if traces[f].len > 0:
+        let k = keys[f]
+        if k notin edits and f < facts.len and not facts[f].opened:
+          inc ge.contentRevision
+          ge.held[looks[f].path] = Held(key: k, identity: looks[f].identity, content:
+            if looks[f].standing == ssRemembered: looks[f].content else: ContentId(0))
+        edits.seeded(k, looks[f])
+        edits.withValue(k, e):
+          if editOne(e[], cmd, dt, traces[f], keep) > 0:
+            e[].noteStep(step.tag)
+            step.paths.add looks[f].path
+            stepFiles.add WriteEntry(path: looks[f].path, key: k)
+    if step.paths.len == 0:
+      result = "Nothing changed: the traces were so already."
+    else:
+      step.said = sayOf(cmd, step.paths.len)
+      paths = step.paths
+      ge.made = GatherWrite(gather: key, source: source, tag: step.tag, act: gaEdit,
+        keep: keep, files: stepFiles)
+      h.undos.add step
+      h.redos.setLen 0
+      ge.history[key] = h
+      result = "Edited on the " & source & ": " & step.said & " (Edit > Undo on the gather " &
+        "takes it back in every file)."
+      if not keep: result.add " For this session only: " & AgentSessionEdit & "."
 
 proc writeOps*(ge: GatherEdits; paths: seq[string]; looks: openArray[SourceLook];
     keys: openArray[string]; opened: openArray[OpenedWrite]; edits: Table[string, FileEdits];
@@ -503,6 +516,7 @@ proc taken*(ge: var GatherEdits; ans: Answer; edits: var Table[string, FileEdits
   ## read. The result tells the caller what the files open came to.
   var w: GatherWrite
   if not ge.writes.pop(uint64(ans.request), w): return
+  result.source = w.source
   result.entries = w.entries
   result.results = ans.results
   if ans.kind != akOk:
@@ -514,7 +528,7 @@ proc taken*(ge: var GatherEdits; ans: Answer; edits: var Table[string, FileEdits
     if r.failed.len == 0 and r.edits.outcome != ewWritten and who.len == 0 and i < w.entries.len:
       who = w.entries[i].path
   if result.failed.len > 0:
-    said = "The edit made on the receiver gather could not be kept (" & result.failed &
+    said = "The edit made on the " & w.source & " could not be kept (" & result.failed &
       "): it is shown for this session only."
     ge.dropDeparted(w)
     return
@@ -562,7 +576,7 @@ proc taken*(ge: var GatherEdits; ans: Answer; edits: var Table[string, FileEdits
       of gaRedo:
         if h.undos.len > 0 and h.undos[^1].tag == w.tag: h.redos.add h.undos.pop()
     said = "Not kept: another viewSEG changed the edits of " & who.extractFilename &
-      " first, so the edit made on the receiver gather is taken back in every file and " &
+      " first, so the edit made on the " & w.source & " is taken back in every file and " &
       "nothing was written. The gather shows that file's edits as kept now: make the edit again."
     ge.dropDeparted(w)
     return

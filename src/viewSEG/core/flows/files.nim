@@ -3,7 +3,7 @@
 ## the selection, restore the survey join and update the plots of those traces.
 ##
 ## Identify opened files before applying remembered edits, mirror edits into
-## receiver gathers, and queue time reads after a leap-second change. The file on
+## receiver and CMP gathers, and queue time reads after a leap-second change. The file on
 ## disk stays open while its correlated view is shown. The recording job reads
 ## the file on a worker and keeps its result pinned until the job ends.
 
@@ -800,15 +800,20 @@ proc supersedeReturn(state: var AppState; path: string) =
     if o.returns and o.panel == MainPanel and o.path != path and not o.unwanted:
       dropOpen(state.jobs, o)
 
+proc sayUnknownStarts*(state: var AppState; s: Session) =
+  ## Reports how many traces in the opened file or gather are drawn from zero for lack
+  ## of a known start time.
+  let unknown = s.unknownStartCount
+  if unknown > 0:
+    state.log.add(sevInfo, s.name, s.name & ": the start time of " & $unknown & " of " &
+      plural(s.len, "trace") & " is not known; they are drawn from 0.")
+
 proc sayOpened(state: var AppState; s: Session) =
   state.log.add(s.file.log, s.name)
   state.log.add(sevInfo, "open", "Opened " & s.name & ": " & plural(s.len, "trace") &
     " in " & plural(s.gathers.len, "gather") &
     (if s.file.fromCache: " (index from the cache)." else: "."))
-  let unknown = s.unknownStartCount
-  if unknown > 0:
-    state.log.add(sevInfo, s.name, s.name & ": the start time of " & $unknown & " of " &
-      plural(s.len, "trace") & " is not known; they are drawn from 0.")
+  state.sayUnknownStarts(s)
   state.warnStatedCrs(s)
 
 proc adoptOpened*(state: var AppState; s: sink Session; job: JobId) =
@@ -1153,7 +1158,7 @@ proc noteSessionFiles*(state: AppState; looks: var seq[SourceLook]) =
       look.noteSessionChange(state.remembered[r].identity, not state.editsAt(look.path).isEmpty)
 
 proc mirrorGather*(state: var AppState; i: int) =
-  ## The edits receiver gather `sessions[i]` shows: each trace's file's, by the gather's
+  ## The edits gather `sessions[i]` shows: each trace's file's, by the gather's
   ## numbers (`gathersources`), those the file opened in this run shows when it holds what the
   ## gather read, else those remembered of it; as no step of the gather's own.
   let s = state.sessions[i]
@@ -1170,7 +1175,7 @@ proc mirrorGather*(state: var AppState; i: int) =
   if e.revision != was: state.editsChanged(s.path)
 
 func gatherWords*(state: AppState; i: int): string =
-  ## What receiver gather `sessions[i]` shows of its files' edits, in words (`words`).
+  ## What gather `sessions[i]` shows of its files' edits, in words (`words`).
   let s = state.sessions[i]
   var opened: seq[bool] = @[]
   for look in state.gatherSources.sourcesOf(s.path): opened.add state.showsOpen(look)

@@ -923,15 +923,21 @@ is still loading: ask for the CMP gather again when it is on the map”. While a
 loaded is updated or imported again, the refusal is “the survey is being imported into the
 project: ask for the CMP gather again when it is done”. Send the ask again after that.
 
-The first gather after the survey or its bin sizes changed also lays the grid. If its bin is
-outside the grid, the command is accepted and Messages then gives the grid's range. Once the grid
-is laid, such a bin is refused at once with the same sentence. When the survey or its bin sizes
-change while a gather is collected, that gather is cancelled and Messages says so.
+While a CMP gather is running, another request is refused with “a CMP gather is already being
+collected”. A running receiver gather also blocks a CMP request. The first job continues.
+Wait for it to finish before asking again.
+
+The job checks the bin, even when it can reuse the grid from a previous request. If the bin
+is outside the grid, the command is accepted and Messages gives the inline and crossline
+ranges once. If the survey or its bin sizes have changed by the time the answer arrives,
+Messages explains why the gather did not open. Leaving the project cancels the pending job.
 
 The gather uses station moves and trace rules in effect when requested. Killed traces stay in
 the gather and carry the K mark. Source edits and [pick verdicts](#verdicts-on-a-gather) work as
-on a receiver gather, including the check for a source that has changed on disk. A new request
-replaces a pending CMP gather. Leaving the project cancels its pending gather.
+on a receiver gather, including the check for a source that has changed on disk. Messages
+identifies edits as CMP gather edits and reports how many traces with an unknown start time
+are drawn from zero. The first-break fit describes the picks in the bin, which can include
+several shots and receivers.
 
 ### Paths
 

@@ -234,7 +234,8 @@ viewSEG is released often. Later:
 - [Quick start and user guide](docs/user/QUICKSTART.md)
 - [Agent control](docs/agent-control.md): let an AI assistant work the running program while
   you watch. Agent control is off by default and local only. It can open a
-  [CMP gather by fold-map bin](docs/agent-control.md#cmp-gathers).
+  [CMP gather by fold-map bin](docs/agent-control.md#cmp-gathers) and report the valid range
+  in Messages if the bin lies outside the grid.
   [MCP prompts](docs/agent-control.md#shipped-prompts) offer guides to first-break QC,
   receiver-position QC and map filters that clients can read through the bridge on Linux and
   macOS before the desktop program starts.

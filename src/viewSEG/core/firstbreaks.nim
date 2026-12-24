@@ -143,8 +143,9 @@ type
       ## the record's fit)
     guideWhy*: string ## with `gdFailed`: why picking for the model shown did not finish
     receiverGather*: bool
-      ## the record is a receiver gather: each trace is from another shot (`GatherShotNote`),
-      ## and the traces beside a trace are those nearest in offset
+      ## The picker used source stations for neighbours, as on a receiver gather.
+    cmpGather*: bool
+      ## The displayed picks belong to a CMP bin, which has no single receiver.
     snrDb*: seq[float64]
       ## per trace of the record: its signal-to-noise ratio in dB (`core/snrwindows`) around the
       ## default fit's time, independent of the picks shown and any given model. NaN for none
@@ -642,9 +643,13 @@ func ruleWords*(b: FirstBreaks; unit: SurveyUnit): string =
       if b.segments == 2:
         result.add " (" & number(b.fit.v2) & " beyond " & number(b.fit.crossover) & ")"
       result.add " with an intercept of " & formatFloat(b.fit.interceptMs, ffDecimal, 1) & " ms"
-  let s = r.statementWords(b.receiverGather)
-  if b.receiverGather: result.add "\n" & GatherShotNote
-  if s.len > 0: result.add "\nThe record: " & s
+  if b.cmpGather:
+    result.add "\nA CMP gather can include several shots and receivers. The shot statics " &
+      "are not removed."
+  else:
+    let s = r.statementWords(b.receiverGather)
+    if b.receiverGather: result.add "\n" & GatherShotNote
+    if s.len > 0: result.add "\nThe record: " & s
   if b.passNote.len > 0: result.add "\n" & b.passNote
   let g = b.guideNote
   if g.len > 0: result.add "\n" & g
@@ -679,7 +684,9 @@ func modelWordsOf(b: FirstBreaks; unit: SurveyUnit): string =
   let n = b.segments
   if n == 0: return ""
   result = "The model is a straight-line refraction fit to " &
-    (if b.receiverGather: "the picks of this receiver's gather" else: "this record's own picks") &
+    (if b.cmpGather: "the picks of this CMP gather"
+      elif b.receiverGather: "the picks of this receiver's gather"
+      else: "this record's own picks") &
     " against offset. No velocity is typed in: it is found from the picks."
   if n == 1:
     result.add "\nVelocity: " & number(b.fit.v1) & " " & v

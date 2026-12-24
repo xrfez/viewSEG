@@ -1,4 +1,7 @@
 ## Runs alone: the UI-thread CPU and elapsed-time assertions in manySources.
+## When the gather kind was lost, a CMP step and its write named a receiver gather.
+## Without the empty-step check a repeated kill made another step. Ignoring a pending
+## write lost its CMP label.
 ## Edits made on a receiver gather (`core/app/gatheredits`): each is made in the source file of
 ## the trace, as one step of each file's history, and kept in the records database in one
 ## request, all or none.
@@ -299,6 +302,25 @@ proc module(dir: string) =
     let w = ge2.taken(ans, edits2, parked, said2)
     doAssert w.refused and "f0.sgy" in said2, said2
     doAssert not edits2[paths[1]].has(teExcluded, t1), "the session-only file is taken back too"
+  block cmpStep:
+    let cmp = gatherSession([0, 1, 2])
+    cmp.markCmpGather()
+    var steps = GatherEdits()
+    var files = initTable[string, FileEdits]()
+    var parked = initTable[int64, FileEdits]()
+    for cmd in [Command(kind: ckEdit, edit: teKilled, on: true, edited: @[cmp.base]),
+        Command(kind: ckUndoEdit), Command(kind: ckRedoEdit)]:
+      let words = steps.run(cmd, cmp, looks, files, paths = changed)
+      doAssert "on the CMP gather" in words, words
+    let again = steps.run(Command(kind: ckEdit, edit: teKilled, on: true, edited: @[cmp.base]),
+      cmp, looks, files, paths = changed)
+    doAssert again.startsWith("Nothing changed") and changed.len == 0, "a repeated kill made a step"
+    steps.noteSent(RequestId(78), @[])
+    doAssert "CMP gather" in steps.busy, "the pending write lost its CMP label"
+    var said = ""
+    let written = steps.taken(Answer(request: RequestId(78), kind: akFailed, why: "store"),
+      files, parked, said)
+    doAssert written.source == "CMP gather" and "on the CMP gather" in said, said
   block sessionStepNotKept:
     var ge2 = GatherEdits()
     var edits2 = initTable[string, FileEdits]()

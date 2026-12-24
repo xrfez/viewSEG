@@ -25,7 +25,9 @@ const
   Built = 2
   NoRelations* = "The survey has no relation (X) records: the pre-plot fold counts " &
     "the source and receiver pairs they list."
+    ## Reason returned by `foldReason` without any X records.
   NoStations* = "The survey files give no source or receiver with coordinates."
+    ## Reason returned by `foldReason` when either side lacks station positions.
 
 type
   FoldStations* = object

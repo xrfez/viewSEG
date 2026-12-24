@@ -1,20 +1,19 @@
 ## The CMP command opens an editable, source-backed gather for a named fold bin.
 ##
-## Each was seen to fail with its guard removed:
-## - Without the survey check (`surveyWait`), or one of its conditions, an ask during a load,
-##   an import, a restore or an update was refused with another sentence or gathered.
-## - With the bin check removed, a bad bin was gathered. With `foldReason` left out of
-##   `prepare`, missing stations started a job.
+## Seen to fail with the checks removed or the older behaviour restored:
+## - Counting unrelated project jobs as gathers failed on the first drain after an open.
+## - Without projectSurveyLoading both gathers missed the first drain after an open.
+## - A second ask replaced the running job or ran alongside a receiver gather.
+## - A kept grid refused an outside bin at the ask.
+## - Passing a grid of other bin sizes gave the wrong range. Without comparing the survey
+##   at publication, the panel opened a stale answer.
+## - Without the CMP edit label, Messages called the gather a receiver gather.
+## - Without the survey check, an ask during an import, restore or update gave other words.
+## - With foldReason left out of prepare, missing stations started a job.
 ## - With the grid laid when the survey arrives, a job ran before the first ask.
-## - Without `follow`, a gather opened from the old survey or bin sizes. Without the job ID
-##   checks, a stale grid was kept or a replaced gather opened.
 ## - Without the checkpoint after the join, a cancelled job went on to lay the grid.
-## - With the basis not compared in `follow`, opening a file cancelled the gather. With the
-##   kept grid not handed to the job, each gather laid it again.
-## - Without the `follow` at an ask, a bin was checked against the grid of other bin sizes.
-## - Without `told`, the end of a gather given up was said again. Without `finish`'s failure
-##   and cancel lines, those ends were not said.
-## - Without project cancellation, leaving the project was said to be a changed survey.
+## - Without the kept grid, each gather laid it again. Without finish's failure and
+##   cancel lines, those ends were not said.
 ## - Without the CMP table flag, the geometry table reported a receiver gather. Without it in
 ##   `closeIfUnused`, a closed CMP gather was logged as a receiver gather.
 
@@ -37,7 +36,7 @@ const
   Loading = "the survey is still loading: ask for the CMP gather again when it is on the map."
   Updating = "the survey is being imported into the project: ask for the CMP gather again " &
     "when it is done."
-  Changed = "The CMP gather was cancelled: the survey or its bin sizes changed."
+  Changed = "The CMP gather was not opened because the survey or its bin sizes changed."
   JoinPhase = "gathering the survey"
   GridPhase = "laying out the CMP bins"
   PublishPhase = "publishing the CMP gather"
@@ -47,10 +46,16 @@ proc agent(st: var AppState; request: string): string =
   result = st.runCommand(Frontend(), request, applied)
 
 proc refused(st: var AppState; request, words: string) =
-  let before = st.jobs.list.len
+  proc gatherJobs(st: AppState): seq[JobId] =
+    # Applying a command can also advance the project open and start unrelated work.
+    result = @[]
+    for job in st.jobs.list:
+      if job.spec.title.startsWith("CMP gather ") or job.spec.title.startsWith("Receiver gather "):
+        result.add job.id
+  let before = st.gatherJobs
   let reply = st.agent(request)
   doAssert words in reply, "expected " & words & " in " & reply
-  doAssert st.jobs.list.len == before, "a refused CMP request started a job"
+  doAssert st.gatherJobs == before, "a refused gather request started a job"
 
 proc said(st: AppState; text: string): int =
   ## How many messages hold `text`.
@@ -148,39 +153,21 @@ proc main*() =
       surveyFoldGrid(st.survey, NaN, NaN).get
     let farBin = $(%*{"kind": "cmp gather", "cmpInline": natural.inlines + 1, "cmpCrossline": 1})
     block firstAsk:
-      # the job that lays the grid checks the first bin, and the grid it leaves the next
       st.apply Command(kind: ckBrowse, paths: @[dir])
       doAssert st.settle(not st.fileList.scanning and st.fileList.folder == dir)
-      let reply = st.agent(farBin)
-      doAssert not parseJson(reply)["isError"].getBool, reply
-      doAssert st.idle() and st.sessions.len == 0
-      doAssert st.said(outside(natural)) == 1 and st.said("could not be made") == 0,
-        $st.log.toSeq.mapIt(it.text)
-      st.refused(farBin, outside(natural))
+      for count in 1..2:
+        let reply = st.agent(farBin)
+        doAssert not parseJson(reply)["isError"].getBool, "the ask judged the bin: " & reply
+        doAssert st.idle() and st.sessions.len == 0
+        doAssert st.said(outside(natural)) == count and st.said("could not be made") == 0,
+          "expected one range per outside bin"
 
     let (along, across) = (40.0, 30.0)
     proc resize(st: var AppState; along, across: float64) =
       st.apply Command(kind: ckMapOptions,
         mapOptions: MapOptionEdit(fold: FoldEdit(along: some(along), across: some(across))))
 
-    block binSizesChange:
-      # the gather being collected is given up and that is said, in one line
-      installSteps()
-      defer: setJobHook(nil)
-      holdStep(JoinPhase)
-      defer: releaseStep(JoinPhase)
-      st.apply Command(kind: ckCmpGather, cmpInline: 1, cmpCrossline: 1)
-      doAssert waitUntil(inStep(JoinPhase).len == 1), "the CMP job did not start"
-      let job = inStep(JoinPhase)[0]
-      let before = st.said("CMP gather")
-      st.resize(along, across)
-      discard st.drainInbox()
-      doAssert st.said(Changed) == 1, "the changed bin sizes left the gather running"
-      releaseStep(JoinPhase)
-      doAssert st.idle()
-      doAssert st.jobs.info(job).get.state == jsCancelled and st.sessions.len == 0
-      doAssert st.said("CMP gather") == before + 1, "the cancel was said more than once"
-
+    st.resize(along, across)
     let grid = surveyFoldGrid(st.survey, along, across).get
     let (sx, sy) = mapSrc(0, 0)
     let (rx, ry) = mapRcv(0, 0)
@@ -195,41 +182,14 @@ proc main*() =
       defer: releaseStep(GridPhase)
       defer: releaseStep(JoinPhase)
       var cmp = CmpGathers()
-      var messages = initMessageLog()
       let box = initInbox()
-      let work = cmp.start(st.jobs, box, messages, cmd, st.survey, along, across, CmpGatherAsk())
+      let work = cmp.start(st.jobs, box, cmd, st.survey, along, across, CmpGatherAsk())
       doAssert waitUntil(work.job in inStep(JoinPhase)), "the CMP job did not start"
       cmp.cancel(st.jobs)
       releaseStep(JoinPhase)
       doAssert waitUntil(cameBack(work.job) or work.job in inStep(GridPhase))
       doAssert work.job notin inStep(GridPhase), "a cancelled CMP job went on to lay the grid"
       doAssert not box.hasMail and work.source != nil
-
-    block staleGrid:
-      var cmp = CmpGathers()
-      var messages = initMessageLog()
-      let box = initInbox()
-      let far = Command(kind: ckCmpGather, cmpInline: 0, cmpCrossline: 0) # (lays the grid alone)
-      let older = cmp.start(st.jobs, box, messages, far, st.survey, 0, 0, CmpGatherAsk())
-      doAssert waitUntil(st.jobs.info(older.job).get.state == jsFailed), "no default CMP grid"
-      cmp.follow(st.jobs, messages, st.survey, along, across)
-      let newer = cmp.start(st.jobs, box, messages, far, st.survey, along, across,
-        CmpGatherAsk())
-      doAssert waitUntil(st.jobs.info(newer.job).get.state == jsFailed), "no resized CMP grid"
-      doAssert older.source != nil and newer.source != nil
-      var mail: seq[Msg] = @[]
-      box.drainInto(mail)
-      doAssert mail.len == 2, "expected two CMP grids"
-      for i in [1, 0]: cmp.takeGrid(mail[i])
-      doAssert cmp.finish(messages, st.jobs.info(newer.job).get)
-      var ask = CmpGatherAsk()
-      var why = cmp.prepare(cmd, true, st.survey, suMetres, ask)
-      doAssert why.len == 0 and ask.grid == grid, "a stale CMP grid replaced the current grid"
-      # and other bin sizes forget it: the next job lays its own
-      cmp.follow(st.jobs, messages, st.survey, 0, 0)
-      ask = CmpGatherAsk()
-      why = cmp.prepare(far, true, st.survey, suMetres, ask)
-      doAssert why.len == 0, "a grid of other bin sizes was kept: " & why
 
     block jobEnds:
       # a failure and a cancel are each said once, and another job's end is not taken
@@ -238,43 +198,34 @@ proc main*() =
         var cmp = CmpGathers()
         var messages = initMessageLog()
         let box = initInbox()
-        let work = cmp.start(st.jobs, box, messages, cmd, st.survey, along, across,
+        let work = cmp.start(st.jobs, box, cmd, st.survey, along, across,
           CmpGatherAsk())
         doAssert waitUntil(st.jobs.info(work.job).get.state notin {jsQueued, jsRunning}) and
           work.source != nil
         var ended = JobInfo(id: JobId(int(work.job) + 1), state: state,
           error: "the disk is gone\nat a line")
-        doAssert not cmp.finish(messages, ended) and messages.len == 0 and
-          cmp.current(work.job), "another job's end was taken: " & $messages.toSeq.mapIt(it.text)
+        doAssert not cmp.finish(messages, ended) and messages.len == 0,
+          "another job's end was taken"
         ended.id = work.job
-        doAssert cmp.finish(messages, ended) and not cmp.current(work.job)
+        doAssert cmp.finish(messages, ended)
+        doAssert not cmp.accepts(work.job, st.survey, along, across, messages),
+          "an answer was accepted after the job was forgotten"
         doAssert messages.toSeq.mapIt(it.text) == (if words.len > 0: @[words] else: @[]),
           $messages.toSeq.mapIt(it.text)
         doAssert messages.toSeq.allIt(it.source == "CMP gather")
 
-    block firstBin:
-      # the grid of the new bin sizes comes with the first ask, whose bin its job checks
-      st.apply Command(kind: ckCmpGather, cmpInline: 0, cmpCrossline: 0)
-      doAssert st.idle() and st.sessions.len == 0 and st.said(outside(grid)) == 1
-
     block resizedAtOnce:
-      # an ask right after the bin sizes changed is not checked against the grid of the old ones
-      let far = Command(kind: ckCmpGather, cmpInline: 0, cmpCrossline: 0)
-      let (refused, told) = (st.said("Ignored \"cmp gather\""), st.said(outside(natural)))
+      let far = Command(kind: ckCmpGather, cmpInline: il, cmpCrossline: 0)
+      st.apply far
+      doAssert st.idle() and st.sessions.len == 0
+      doAssert st.said(outside(grid)) == 1, "the job used the old bin sizes"
       st.resize(0, 0)
       st.apply far
-      doAssert st.said("Ignored \"cmp gather\"") == refused, "the old grid checked the bin"
-      doAssert st.idle() and st.said(outside(natural)) == told + 1
+      doAssert st.idle() and st.said(outside(natural)) == 3
       st.resize(along, across)
       st.apply far
       doAssert st.idle() and st.said(outside(grid)) == 2
 
-    st.refused($(%*{"kind": "cmp gather", "cmpInline": grid.inlines + 1, "cmpCrossline": xl}),
-      "Choose a bin in the survey grid (inline 1 to " & $grid.inlines &
-      ", crossline 1 to " & $grid.crosslines & ").")
-    st.refused($(%*{"kind": "cmp gather", "cmpInline": il, "cmpCrossline": 0}),
-      "Choose a bin in the survey grid (inline 1 to " & $grid.inlines &
-      ", crossline 1 to " & $grid.crosslines & ").")
     st.refused($(%*{"kind": "cmp gather", "cmpInline": il, "cmpCrossline": xl,
           "cmpComponent": 256}), "A component is a number from 0 to 255, or -1 for any.")
     st.refused($(%*{"kind": "cmp gather", "cmpInline": il, "cmpCrossline": xl,
@@ -289,7 +240,6 @@ proc main*() =
     st.apply Command(kind: ckBrowse, paths: @[dir])
     doAssert st.settle(not st.fileList.scanning and st.fileList.folder == dir)
     doAssert st.fileList.entries.anyIt(it.path == listedSurvey), "the survey file was not listed"
-    let replacedBefore = st.log.toSeq.countIt("previous CMP gather request was replaced" in it.text)
     let all = st.agent(unfiltered)
     doAssert not parseJson(all)["isError"].getBool, all
     doAssert st.idle() and st.shown != nil and st.shown.len == 3,
@@ -300,6 +250,7 @@ proc main*() =
     doAssert not parseJson(reply)["isError"].getBool, reply
     doAssert st.idle(), "the CMP job is still running"
     let first = st.shown
+    doAssert st.said("they are drawn from 0") == 0, "a known start was called unknown"
     doAssert first != nil, "the agent command opened no CMP gather"
     doAssert first.gathered and first.len == 2 and first.gathers.len == 1,
       "the CMP command did not open the job's rows as one gather"
@@ -308,8 +259,6 @@ proc main*() =
     doAssert not st.log.anyIt(it.source == "CMP gather" and "survey.s" in it.text),
       "the CMP gather tried to open the listed survey file as a seismic file"
     doAssert "CMP gather " & $il & "/" & $xl in first.name, first.name
-    doAssert st.log.toSeq.countIt("previous CMP gather request was replaced" in it.text) ==
-      replacedBefore, "a finished CMP request was reported as replaced"
 
     block cancelledByUser:
       installSteps()
@@ -357,6 +306,8 @@ proc main*() =
         edited: @[first.base])
       doAssert st.settle(st.editsAt(a).has(teKilled, 0) and st.allWritten),
         "a kill made on the CMP gather did not reach its source"
+      doAssert st.log.anyIt(it.source == "CMP gather" and "Edited on the CMP gather" in it.text),
+        "the CMP edit named a receiver gather"
       st.apply Command(kind: ckEdit, panel: side, edit: teKilled, on: false,
         edited: @[source.base])
       doAssert st.settle(not st.editsAt(first.path).has(teKilled, 0) and st.allWritten),
@@ -484,22 +435,33 @@ proc main*() =
       doAssert st.settle(st.jobs.active.len == 0 or inStep(GridPhase).len > 0)
       doAssert inStep(GridPhase).len == 0, "the kept grid was laid again"
 
-    block replaced:
+    block receiverRunning:
+      const phase = "gathering the stations"
+      installSteps()
+      defer: setJobHook(nil)
+      holdStep(phase)
+      defer: releaseStep(phase)
+      st.apply Command(kind: ckReceiverGather, gatherLine: 100, gatherPoint: 101,
+        gatherComponent: -1)
+      doAssert waitUntil(inStep(phase).len == 1), "the receiver job did not start"
+      let job = inStep(phase)[0]
+      st.refused(request, GatherRunning)
+      releaseStep(phase)
+      doAssert st.idle() and st.jobs.info(job).get.state == jsDone
+
+    block alreadyRunning:
       installSteps()
       defer: setJobHook(nil)
       holdStep(PublishPhase)
       defer: releaseStep(PublishPhase)
+      let showing = st.shown.id
       st.apply cmd
       doAssert waitUntil(inStep(PublishPhase).len == 1), "no CMP job reached publication"
-      let older = inStep(PublishPhase)[0]
-      st.apply cmd
-      doAssert st.log.anyIt("The previous CMP gather request was replaced." in it.text),
-        "the second CMP request did not say it replaced the first"
+      let job = inStep(PublishPhase)[0]
+      st.refused(farBin, "a CMP gather is already being collected.")
       releaseStep(PublishPhase)
-      doAssert st.idle()
-      doAssert st.jobs.info(older).get.state == jsCancelled, "the replaced CMP job ran on"
-      doAssert not st.log.anyIt("CMP gather " & $il & "/" & $xl & " was cancelled" in it.text),
-        "the end of the replaced gather was said again"
+      doAssert st.idle() and st.jobs.info(job).get.state == jsDone
+      doAssert st.shown.id != showing and st.shown.len == 2, "the first gather did not open"
 
     block closedSaid:
       # replaced in the panel: closed, said under the gather's own source
@@ -508,15 +470,6 @@ proc main*() =
       doAssert st.settle(st.shown != nil and st.shown.path == a)
       doAssert st.log.anyIt(it.source == "CMP gather" and it.text == "The " & name &
         " was closed."), $st.log.toSeq.mapIt(it.source & ": " & it.text)
-
-    block staleAnswer:
-      let opened = st.log.toSeq.countIt(it.source == "CMP gather" and " gathered " in it.text)
-      st.apply cmd
-      doAssert waitUntil(st.jobs.active.len == 0), "the first CMP job did not finish"
-      st.apply cmd
-      doAssert st.idle()
-      doAssert st.log.toSeq.countIt(it.source == "CMP gather" and " gathered " in it.text) ==
-        opened + 1, "a replaced CMP answer opened a gather"
 
     block switchedProject:
       installSteps()
@@ -605,6 +558,15 @@ proc main*() =
         holdStep(phase)
         defer: releaseStep(phase)
         st.apply Command(kind: ckOpenProject, projectPath: kept)
+        doAssert waitUntil(block:
+          discard st.drainInbox()
+          st.project.dir == kept), "the project did not open"
+        doAssert st.projectSurveyLoading and st.project.survey != srLoading,
+          "missed the first drain before the restore"
+        st.refused(basic, Loading)
+        st.refused("""{"kind":"receiver gather","gatherLine":100,"gatherPoint":101,
+          "gatherComponent":-1}""", "the survey is still loading: ask for the receiver gather " &
+          "again when it is on the map.")
         doAssert st.settle(inStep(phase).len == 1), "the survey was not restored"
         st.refused(basic, Loading)
       doAssert st.settle(st.project.survey == srLoaded and st.project.offer and

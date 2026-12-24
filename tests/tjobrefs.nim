@@ -50,6 +50,7 @@
 ## to the window: their pins are held by the guard below (each `holdRef` removed alone:
 ## "`ui.listNote` is listed on PinnedRefs ...: take it off"; each `{.acyclic.}` removed alone:
 ## "`ListNote`, a pinned sink, is not `{.acyclic.}` on its object type").
+## Without the CMP job's survey pin, the guard reported `started.source` listed on PinnedRefs.
 ## With the shot-trace pins listed under `core/state.nim`, the guard reported both shot log
 ## flow pins as new on PinnedRefs.
 ## With the slice and SPS pins listed under `core/state.nim`, the guard reported both

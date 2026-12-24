@@ -27,7 +27,10 @@
 ## a receiver gather"; with the source file left out of the rows, "sourceFile"; with the
 ## session's key reused, "the old result stayed".
 
-import std/[algorithm, json, math, os, sequtils, strutils, tables]
+## With CMP rows described as a receiver gather, the model and shot note named a receiver.
+## Without the open message for unknown starts, the gather did not say how many used zero.
+
+import std/[algorithm, assertions, json, math, os, sequtils, strutils, tables]
 import parseSEG
 import viewSEG/core/[breakmodel, breakrule, firstbreakjobs, firstbreaks, inbox, jobs, join,
   mapkinds, receivergather, session, tracerules]
@@ -148,6 +151,27 @@ proc main*() =
         calls < 2, gather = true)
     except JobCancelledError: stopped = true
     doAssert stopped and calls == 2, "the stop after one chunk: " & $calls
+
+  block cmpWords:
+    var st = initAppState()
+    defer: st.shutdown()
+    let s = gatherSession(shownOrder())
+    s.markCmpGather()
+    s.carryUnknownStarts(@[1])
+    let name = s.name
+    st.showGather(s)
+    doAssert st.settle(st.sessions.len == 1 and st.panel(MainPanel).laidOut)
+    let words = name & ": the start time of 1 of " & $Traces &
+      " traces is not known; they are drawn from 0."
+    doAssert st.log.toSeq.countIt(it.source == name and it.text == words) == 1,
+      "the gather did not say how many starts used zero"
+    st.overlayOn()
+    doAssert st.settle(st.shownBreaks(0).state == bkDone)
+    let b = st.shownBreaks(0)
+    doAssert "this CMP gather" in b.modelWords(suMetres), "the fit named a receiver"
+    let note = b.ruleWords(suMetres)
+    doAssert "CMP gather" in note and "shot statics" in note and
+      "receiver gather" notin note, "the CMP shot note named a receiver"
 
   block theOverlayOnTheStateAndTheOldResultGoesWithTheOldGather:
     var st = initAppState()

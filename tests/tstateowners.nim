@@ -35,6 +35,7 @@
 ##   write made by a callee, an alias, a state parameter under another name, a one-line proc,
 ##   or a writer called without parentheses (`x.holdRef y`).
 ## - No file under `core/reads/` or `core/flows/` is over `MaxFileLines` lines.
+## - With the old length after the CMP check left the frame loop, `drainInbox` was one line shorter.
 ## - `LongRoutines` names every routine of `core/state.nim` of `MaxLines` lines or more, with
 ##   its exact length. `IncludedLong` names the same for every file that `include` pulls into
 ##   `state.nim`, with the file, and `FlowLong` for every module of `core/flows/`. One that
@@ -262,7 +263,7 @@ const
     ("namePattern", 81), ("outputText", 78), ("sensorCommand", 65),
     ("outputBinary", 78),
     ("applyCommand", 284),
-    ("drainInbox", 250)]
+    ("drainInbox", 249)]
   ## The same for the files `include`d into it: (file below src/viewSEG, name, length).
   IncludedLong: array[0, (string, string, int)] = []
   ## The same for the modules of core/flows/: (file below src/viewSEG, name, length).

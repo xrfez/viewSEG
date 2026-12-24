@@ -25,12 +25,13 @@ type
     inline, crossline: int
 
   CmpGathers* = object
-    ## The newest request's job and the grid of the survey it is made from.
-    basis: Basis           ## Of `grid` and `job`.
-    revision: int          ## The survey's when `basis` was last compared with it.
-    grid: Option[Binning]  ## None until a job has laid it.
-    job: JobId = NoJob     ## The gather being collected.
-    told: seq[JobId] = @[] ## Jobs given up whose end Messages has already said.
+    ## One pending gather and the grid kept for requests on the same survey and bin sizes.
+    basis: Basis          ## Of `grid` and `job`.
+    grid: Option[Binning] ## None until a job has laid it.
+    job: JobId = NoJob    ## The gather being collected.
+
+func basisOf(survey: Survey; along, across: float64): Basis {.inline.} =
+  Basis(signature: surveySignature(survey), along: along, across: across)
 
 proc place(ask: var CmpGatherAsk; grid: Binning; bin: Bin): string =
   ## Sets the grid and the bin of `ask`. Returns why not when the grid has no such bin.
@@ -86,34 +87,17 @@ proc gatherWork(ask: sink CmpGatherAsk; bin: Bin; basis: Basis; grid: Option[Bin
 proc cancel*(c: var CmpGathers; jobs: Jobs) =
   ## Cancels the gather being collected and forgets the grid.
   if c.job != NoJob: discard jobs.cancel(c.job)
-  c = CmpGathers(told: move c.told)
-
-proc follow*(c: var CmpGathers; jobs: Jobs; log: var MessageLog; survey: Survey;
-    along, across: float64) =
-  ## Forgets the grid when the survey files or the bin sizes are no longer those it was laid
-  ## from, and cancels the gather being collected, which Messages says. Cheap while nothing
-  ## changed and before the first request.
-  if (c.job != NoJob or c.grid.isSome) and (survey.revision != c.revision or
-      along != c.basis.along or across != c.basis.across):
-    c.revision = survey.revision
-    let basis = Basis(signature: surveySignature(survey), along: along, across: across)
-    if basis != c.basis:
-      if c.job != NoJob:
-        discard jobs.cancel(c.job)
-        c.told.add c.job
-        log.add(sevInfo, Source, "The CMP gather was cancelled: the survey or its bin sizes " &
-          "changed.")
-      c.job = NoJob
-      c.grid = none(Binning)
+  c = CmpGathers()
 
 proc prepare*(c: CmpGathers; cmd: Command; inProject: bool; survey: Survey; unit: SurveyUnit;
     ask: var CmpGatherAsk): string =
-  ## Why `cmd` is refused before a job starts, "" when it is not; then the sensor, title and
-  ## unit of `ask` are set. A bin is checked here once the grid is kept (`follow`), else by
-  ## the job that lays the grid.
+  ## Sets the sensor, title and unit, returning an empty string on success or the reason
+  ## for refusing the request. Only the job checks the bin against the grid.
   result = ""
   let missing = foldReason(survey)
-  if not inProject or surveySignature(survey).len == 0:
+  if c.job != NoJob:
+    result = "a CMP gather is already being collected"
+  elif not inProject or surveySignature(survey).len == 0:
     result = "Open a project with a survey to gather a CMP bin."
   elif unit in {suDegrees, suArcSeconds, suDms}:
     result = "CMP gathers need a project coordinate system in length units."
@@ -121,35 +105,29 @@ proc prepare*(c: CmpGathers; cmd: Command; inProject: bool; survey: Survey; unit
     result = "Import the survey (relations) to lay the bins."
   elif missing.len > 0:
     result = missing
+  elif cmd.cmpComponent notin AnyComponent..255:
+    result = "A component is a number from 0 to 255, or -1 for any."
+  elif cmd.cmpComponent != AnyComponent and cmd.cmpFamily == sfNotGiven and
+      cmd.cmpKind == ckOther:
+    result = "A component number names no sensor without the trace it is from: name " &
+      "the sensor in cmpKind (hydrophone, vertical, inline or crossline), or ask for any " &
+      "component (-1)."
   else:
-    if c.grid.isSome:
-      result = ask.place(c.grid.get, Bin(inline: cmd.cmpInline, crossline: cmd.cmpCrossline))
-    if result.len > 0: discard
-    elif cmd.cmpComponent notin AnyComponent..255:
-      result = "A component is a number from 0 to 255, or -1 for any."
-    elif cmd.cmpComponent != AnyComponent and cmd.cmpFamily == sfNotGiven and
-        cmd.cmpKind == ckOther:
-      result = "A component number names no sensor without the trace it is from: name " &
-        "the sensor in cmpKind (hydrophone, vertical, inline or crossline), or ask for any " &
-        "component (-1)."
-    else:
-      ask.title = "CMP gather " & $cmd.cmpInline & "/" & $cmd.cmpCrossline
-      ask.projectUnit = unit
-      if cmd.cmpKind != ckOther or cmd.cmpComponent != AnyComponent:
-        ask.component = some(TraceSensor(family: cmd.cmpFamily, kind: cmd.cmpKind,
-          component: cmd.cmpComponent))
+    ask.title = "CMP gather " & $cmd.cmpInline & "/" & $cmd.cmpCrossline
+    ask.projectUnit = unit
+    if cmd.cmpKind != ckOther or cmd.cmpComponent != AnyComponent:
+      ask.component = some(TraceSensor(family: cmd.cmpFamily, kind: cmd.cmpKind,
+        component: cmd.cmpComponent))
 
-proc start*(c: var CmpGathers; jobs: Jobs; inbox: Inbox; log: var MessageLog; cmd: Command;
+proc start*(c: var CmpGathers; jobs: Jobs; inbox: Inbox; cmd: Command;
     survey: Survey; along, across: float64; ask: sink CmpGatherAsk):
     tuple[job: JobId; source: FoldSurvey] =
-  ## Submits the request `prepare` passed, in place of one still being collected. Pin the
-  ## returned source until the job's work is back.
-  if c.job != NoJob:
-    discard jobs.cancel(c.job)
-    c.told.add c.job
-    log.add(sevInfo, Source, "The previous CMP gather request was replaced.")
-  c.basis = Basis(signature: surveySignature(survey), along: along, across: across)
-  c.revision = survey.revision
+  ## Submits a prepared request, reusing only a grid laid on this survey with these bin
+  ## sizes. Pin the returned source until the job's work is back.
+  let basis = basisOf(survey, along, across)
+  if basis != c.basis:
+    c.grid = none(Binning)
+  c.basis = basis
   let source = foldSurvey(survey)
   let spec = cmpGatherSpec(ask)
   c.job = jobs.submit(spec, gatherWork(ask, Bin(inline: cmd.cmpInline,
@@ -157,20 +135,24 @@ proc start*(c: var CmpGathers; jobs: Jobs; inbox: Inbox; log: var MessageLog; cm
   result = (c.job, source)
 
 proc takeGrid*(c: var CmpGathers; m: Msg) =
-  ## Keeps the grid that the newest request's job laid.
+  ## Keeps the grid that the pending job laid.
   if m.job == c.job: c.grid = some(m.cmpGrid)
 
-func current*(c: CmpGathers; job: JobId): bool {.inline.} =
-  ## Whether the job may publish its gather to the panel.
-  job == c.job
+proc accepts*(c: CmpGathers; job: JobId; survey: Survey; along, across: float64;
+    log: var MessageLog): bool =
+  ## Accepts only the pending job's answer. Reports a change of survey or bin sizes
+  ## when it prevents that answer from opening.
+  result = job == c.job
+  if result and c.basis != basisOf(survey, along, across):
+    result = false
+    log.add(sevInfo, Source, "The CMP gather was not opened because the survey or its " &
+      "bin sizes changed.")
 
 proc finish*(c: var CmpGathers; log: var MessageLog; job: JobInfo): bool =
-  ## Whether `job` was a gather whose end is said here: a failure, a refusal or a cancel of
-  ## the newest request, once.
-  let told = c.told.find(job.id)
-  result = told >= 0 or job.id == c.job
-  if told >= 0: c.told.del told
-  elif result:
+  ## Clears a pending job and reports its failure, refusal or cancellation once.
+  ## Returns false for other jobs.
+  result = job.id == c.job
+  if result:
     c.job = NoJob
     case job.state
     of jsFailed:

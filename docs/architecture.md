@@ -348,8 +348,8 @@ window still needs a file. It starts correlation with the chosen reference, show
 view while keeping the original open, and requests recording facts for the Files panel and
 the cut dialog. It also checks whether survey work can start (`surveyWorkRefusal` reads the reason, beside
 `refuseSurveyWork` which writes the warning), identifies files against the
-records database, mirrors source edits into receiver gathers, and schedules time reads after
-a leap-second change. It shows a listed file or shot, takes in completed opens and reopens
+records database, mirrors source edits into receiver and CMP gathers, and schedules time reads
+after a leap-second change. It shows a listed file or shot, takes in completed opens and reopens
 files after disk changes or a change of options. It calls `survey` to load survey files,
 read positions, check records and restore a join when a replacement has the same trace count.
 It handles correlation requests (`setCorrelate`, `stopCorrelate`) and results
@@ -510,7 +510,8 @@ disagree (`unitSources`, `unitsDisagree`, `followUnits`). It uses `base` for ref
 map's follow-up and releasing, showing and watching sessions, `files` to refuse survey work, and `survey` to mark the project document
 changed and to load or keep a file's system. The flow also refreshes plot and map selection
 links (`relink`), shows the shot record for a map point (`showPoints`), and collects and shows
-receiver gathers (`startReceiverGather`, `takeGathered`). It uses `files` to show records,
+receiver gathers (`startReceiverGather`, `takeGathered`) and CMP gathers (`startCmpGather`,
+`takeCmpMail`). It uses `files` to show records,
 replace the main panel's file, word the gather, mirror its edits, note its source files and
 keep the index cache. `core/state` passes on the unit and CRS names and the
 receiver-gather refusal messages that name no survey state.
@@ -1094,11 +1095,12 @@ so the wait the user notices is never behind a long job.
   borrows the loaded station tables until its work ends, joins them with the relations on its
   own thread, and frees that geometry when it returns. Nothing is made before the first `cmp
   gather`. The first job after the survey or the project's bin sizes changed lays the grid,
-  posts it (`mkCmpGrid`) and checks the labelled bin. Later requests check their bin against
-  the kept grid before a job starts. A changed survey or bin size drops the grid and cancels
-  the gather being collected, with a line in Messages. Leaving the project cancels it too, and
-  only the current gather can open in the panel. Receiver and CMP gathers are refused while the
-  survey loads or updates by one check (`surveyWait` in `core/flows/geometry`). Their flows
+  posts it (`mkCmpGrid`) and checks the labelled bin. Each subsequent job checks its own bin.
+  The survey signature and both bin sizes must match to reuse the grid at submission and to
+  open an answer in the panel. A stale answer is released with one explanation in Messages.
+  A CMP request is refused while either kind of gather runs. Leaving cancels the job.
+  Both gathers use `surveyWait` in `core/flows/geometry` to wait for the survey from the first
+  check of the project's stored files through loading, import or update. Their flows
   register the in-memory records and bind source keys to edits and picks through the same code.
 - The CMP gather job (`core/cmpgather`) scans joined keys on the item pool and collects one
   survey fold bin in memory, keeping source trace indices and kill marks. On a line or a grid
@@ -2583,7 +2585,7 @@ The recording probe and archived reference reader prepare their own keys. Reads
 from headers, including list and range reads on a file without stored keys, apply
 the rule to the decoded keys. Receiver times, gain, picks and output built from
 keys therefore use the same start as a trace with a recorded delay of 0 ms.
-Messages counts the affected traces at open. The inspector and the agent's headers
+Messages counts the affected traces when a file or gather opens. The inspector and the agent's headers
 read use the session's indices for the trace's label. The output log counts affected
 traces, for every kind of output: "3 traces have an unknown start time (drawn from 0)."
 The correlation job borrows start indices under its file hold and copies them

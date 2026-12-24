@@ -159,7 +159,7 @@ type
       gatherLooks*: seq[SourceLook]
         ## per source file of the gather (`gatherSources`), what is remembered of it
     of mkCmpGrid:
-      cmpGrid*: Binning
+      cmpGrid*: Binning                ## The grid laid by this job for its survey and bin sizes.
     of mkLog: entry*: LogEntry
     of mkLayout:
       panel*: PanelId

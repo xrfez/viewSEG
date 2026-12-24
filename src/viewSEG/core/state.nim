@@ -4275,7 +4275,6 @@ proc drainInbox*(state: var AppState): bool =
   state.prepareNext() # (once the main panel has its tile; or a prepare ended)
   if state.stoppedWaiting: state.followNewest() # (a stopped .dat's time may be up)
   state.followMap() # a layer came, or went with a file
-  state.followCmpGather()
   state.relink()
   state.followHidden()
   state.followAux()

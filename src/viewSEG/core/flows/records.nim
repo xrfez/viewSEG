@@ -25,7 +25,7 @@
 ## (`linkSame`) and the contents the user asked to forget (`forgetFiles`).
 ## File memory retries unanswered lookups, refuses edits while the file is being checked,
 ## lists remembered files and checks their locations, and handles the end of those jobs.
-## Trace edits update the shown file or the source files of a receiver gather. Open receiver
+## Trace edits update the shown file or the source files of a gather. Open
 ## gathers follow edits made to their source files.
 ## Kept edits can be exported to a file. Imported lists and earlier offers apply as one undo step.
 ## Store replies update bindings and revisions, merge conflicting edits, join duplicate
@@ -790,7 +790,7 @@ const
     "file itself (an edit made on the gather's traces is made in their files)"
 
 proc followGatherSources*(state: var AppState) =
-  ## Refreshes open receiver gathers when source edits change since the last check.
+  ## Refreshes open receiver and CMP gathers when source edits change since the last check.
   ## Compares the sum of `shownChangesHere` and `editsMoved` each frame.
   if not state.gatherSources.behind(shownChangesHere() + state.editsMoved): return
   for i in 0 ..< state.sessions.len:
@@ -798,7 +798,7 @@ proc followGatherSources*(state: var AppState) =
   state.gatherSources.saw(shownChangesHere() + state.editsMoved)
 
 proc editGather(state: var AppState; cmd: Command; i, k: int) =
-  # An edit asked on receiver gather `sessions[i]` (shown in `panels[k]`): made now in its
+  # An edit asked on gather `sessions[i]` (shown in `panels[k]`): made now in its
   # source files (`gatheredits.ask`), or refused with words. A kept edit goes to the records
   # database in ONE request, each file open in this run bound as for its own write.
   # An agent's edit is kept from level keep up (`stores`), at change not written. A file whose
@@ -824,7 +824,7 @@ proc editGather(state: var AppState; cmd: Command; i, k: int) =
   if saving: said.add " It is saved in the background. A file changed on disk since the " &
     "gather read it will not take it."
   if said.len > 0:
-    state.log.add(if paths.len > 0: sevInfo else: sevWarning, "receiver gather", said)
+    state.log.add(if paths.len > 0: sevInfo else: sevWarning, state.sessions[i].editSource, said)
   for p in paths: state.editsChanged(p)
   if not saving: return
   var opened = newSeq[OpenedWrite](looks.len)
@@ -1445,11 +1445,11 @@ proc takeJoinedEdits(state: var AppState; w: RecWrite; ans: Answer; failed: stri
     if state.remembered[i].content == ContentId(keep): state.linkSame(i)
 
 proc takeGatherWritten(state: var AppState; ans: Answer) =
-  ## What the write of an edit made on a receiver gather came to: the files open in this run
+  ## What the write of an edit made on a gather came to: the files open in this run
   ## take their part as their own write's (`takeEditsWritten`, `takeMade`); a refusal is said.
   var said = ""
   let w = state.gatherEdits.taken(ans, state.edits, state.parked, said)
-  if said.len > 0: state.log.add(sevWarning, "receiver gather", said)
+  if said.len > 0: state.log.add(sevWarning, w.source, said)
   var waiting: seq[int] # (the files made in it: each takes its own content, `takeMade`)
   for i in 0 ..< state.remembered.len:
     if state.remembered[i].making == ans.request: waiting.add i
