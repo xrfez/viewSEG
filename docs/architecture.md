@@ -1444,18 +1444,6 @@ and array placement use the same calculation, and meridian convergence uses the 
 The projection runs in plain Nim. Its tests use PROJ to check agreement within
 0.1 mm over a lattice extending 300 km along each axis from the surveyed origins.
 
-**Stamping a SEG-Y text header.** `core/stampjobs` reserves one closed file for an exclusive
-background write. It fills a template from the file's own binary and trace headers only:
-a template with a token that tells how the file was written (`{stem}`, `{file}`, `{source}`,
-`{date}`, `{clock}`, `{edits}`, `{reference}`, `{version}`) is refused by the token's name.
-The job checks the template against the file's own encoding and keys, and cards 39 and 40
-for control characters, which the editor does not write, before handing the indexed file to
-parseSEG's editor. The undo journal is always a new file: the job refuses a path where
-anything exists. It creates the journal after those checks and removes it when nothing was
-written. The editor syncs the undo entry before changing cards 1–38. The tape label, cards
-39–40 and everything after the text header stay in place. An error once the write was tried
-keeps the journal and names it.
-
 **Stamping a SEG-Y text header.**
 
 `core/stampjobs` reserves one closed file for an exclusive background write. It opens
