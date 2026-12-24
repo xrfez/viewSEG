@@ -17,15 +17,17 @@
 ##   tasks in config.nims).
 ## - `--jobs:N` works on N files at a time; the default is the number of CPU
 ##   cores. `--jobs:1` takes one file after another (`nim testSerial`).
-## - `--runs:N`: of those, at most N are test runs (default an eighth of the
-##   CPU cores, also when `--jobs` is lower), the others compiles.
+## - `--runs:N` limits concurrent test runs. The default is one run per eight
+##   processors, with at least one run. `--jobs` caps both limits.
 ## - **Memory.** A job is started beside one already going only while at least
 ##   `NIM_DEV_MIN_GB` GB (6 when not set or no number) are available, by
 ##   `MemAvailable` of `/proc/meminfo`, read at most once a second; with none
 ##   going one always starts. The one compile of all tests gets as many C
 ##   compilers as fit the memory beyond that at 3/4 GB each, at least 2 and at
-##   most one a core. No `/proc/meminfo` (Windows): no such limit. When jobs
-##   waited, a line before the counts says how often.
+##   most one a core. A caller-supplied `--parallelBuild` overrides that count.
+##   Without a usable `MemAvailable` reading, the runner uses the processor
+##   count. When jobs waited, a line before the counts reports how often and
+##   the peak number of jobs started concurrently.
 ## - `--once`: a failed run is not run again (below).
 ## - `--timeout:S` stops a test whose run takes more than S seconds (default
 ##   300), or whose compile takes more than four times that, and reports it as
@@ -57,11 +59,11 @@
 ##   `bin/alltests`, with one Nim cache; a file compiled alone keeps its own
 ##   executable in `bin/` and its own cache. A compile that shares the machine
 ##   with runs gets a share of the cores (`--parallelBuild`). The one program
-##   is compiled before any run, on every core that memory allows.
+##   is compiled before any run.
 ## - **The CPU.** The GUI tests step in frames, but Dear ImGui keeps time in
 ##   seconds (key repeat, double clicks), and slow frames change what a test
-##   sees. So compilers run at the lowest priority, at most an eighth of the
-##   jobs are runs, and a run comes before a compile.
+##   sees. So compilers run at the lowest priority, the run limit follows
+##   `--runs` or its processor-based default, and a run comes before a compile.
 ## - **Time.** A file whose header holds a line `## Runs alone: <why>` asserts a
 ##   time bound, measures times, or counts on frames as fast as an idle
 ##   machine's: it is compiled with the others and run by itself after all of
@@ -379,8 +381,13 @@ type
     rerun: bool             ## a failed run runs again alone, once
     memory: MemoryGate
 
+func defaultRuns*(processors: int; jobs: Positive): int =
+  ## Gives one run per eight processors, with a minimum of one and a maximum of `jobs`.
+  min(jobs, max(1, processors div 8))
+
 proc parseOptions(params: seq[string]): Options =
-  result = Options(jobs: countProcessors(), timeout: initDuration(seconds = DefaultTimeout))
+  let processors = countProcessors()
+  result = Options(jobs: processors, timeout: initDuration(seconds = DefaultTimeout))
   for p in params:
     let (key, value) = (p.split(':', 1)[0], p.split(':', 1)[^1])
     if key in ["--jobs", "-j"]:
@@ -405,7 +412,7 @@ proc parseOptions(params: seq[string]): Options =
       result.only.add p.changeFileExt("nim")
   result.jobs = max(1, result.jobs)
   result.runs = if result.runs > 0: min(result.runs, result.jobs)
-    else: min(result.jobs, max(1, countProcessors() div 8))
+    else: defaultRuns(processors, result.jobs)
 
 proc testFiles(testDir, binDir, logDir: string; opts: Options): seq[TestFile] =
   ## The test files (all, or those named in `only`), then the reject tests.
@@ -734,6 +741,7 @@ proc runAll(r: var Runner) =
       r.queue.delete k
       try:
         r.jobs.add r.start(i, step)
+        r.memory.recordStart(r.jobs.len)
       except OSError as e:
         r.files[i].failure = "could not start: " & e.msg
         r.report(r.files[i])
@@ -801,4 +809,5 @@ proc main() =
       failed.mapIt(it.name).join(", ") & "; " & flakyText
   echo "All ", r.files.len, " test files passed; 0 failed, ", flakyText, "."
 
-main()
+when isMainModule:
+  main()

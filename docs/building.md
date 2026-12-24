@@ -36,7 +36,10 @@ nim winRelease          # cross-build bin/viewSEG.exe for Windows (zig)
 ```
 
 The test runner starts a job beside others only while `NIM_DEV_MIN_GB` GB (6 by default) of
-memory are available, where `/proc/meminfo` says how much is (tests/tester.nim).
+memory are available, when `/proc/meminfo` supplies a usable reading. The runner reports how
+often it waited for memory and the peak number of jobs it started concurrently. The available
+memory also sets the aggregate build's default compiler count. A caller-supplied
+`--parallelBuild` overrides that count.
 
 `nim asan` builds and runs the tests under AddressSanitizer. LeakSanitizer suppresses
 the per-thread UTC and local timezones allocated by `std/times` (`tests/times-lsan.supp`);
