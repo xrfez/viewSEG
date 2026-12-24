@@ -93,6 +93,11 @@ func fftTracePlot*(sp: Spectrum; t: Theme): CurvePlot =
     result.curves = @[Curve(name: "Trace " & $(trace.index + 1), colour: t.roles[rlAccent],
       ys: trace.samples)]
 
+func spanInk*(t: Theme): Rgba =
+  ## The lines on the recorded trace at the ends of the samples that entered the FFT: the
+  ## theme's highlight, apart from the trace's accent, readable on the plot's background.
+  readable(withAlpha(t.roles[rlHighlight], 255), t.roles[rlPlotBackground], InkContrast)
+
 func phasePlot*(w: SpectrumWindow; t: Theme; along = saX): CurvePlot =
   ## A one-trace window's phase, in degrees against frequency, its raw and
   ## processed curves as its amplitude plot draws them, in the picture the

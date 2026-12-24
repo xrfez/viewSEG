@@ -41,6 +41,9 @@
 ## "a trace excluded for a NaN hid the usable trace". Without the axis links, "the FFT time axes
 ## zoom independently". With waveform preparation enabled for the live panel, "the live
 ## Spectrum computed an FFT waveform".
+## With the analysis span shaded over the whole trace too, "the whole trace is marked". Without
+## the lines at its ends, or with them under the trace, "no line at the span's start in
+## Everforest Dark". With a closed file's image kept, "the closed file's image is still drawn".
 ##
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
 
@@ -161,7 +164,7 @@ proc main*() =
     let notch = Processing(notches: @[NotchFilter(hz: 60, widthHz: 2, harmonics: 3)])
     step("the FFT draws its trace strip", noop, proc (f: FrameInfo): bool =
       doAssert f.markOf("fft 1.trace.data").size.x > 0, "the FFT trace strip is missing"
-      doAssert f.markOf("fft 1.trace.span").size.x > 0, "the FFT analysis span is missing"
+      doAssert f.markOf("fft 1.trace.span").size.x == 0, "the whole trace is marked"
       true)
     step("the FFT draws its spectrogram", noop,
       proc (f: FrameInfo): bool =
@@ -417,22 +420,20 @@ proc main*() =
     step("back", noop, proc (f: FrameInfo): bool =
       not f.core.settings.hideKilled and f.answered and f.panel.layout.traces == SpectrumTraces)
 
-    var wholeWidth: float32
     var wholeSamples: int
     var wholeGen: uint64
     step("set the visible time on Seismic", proc (f: FrameInfo) =
       var part = f.panel.view
       part.timeMs = Span(lo: 1000, hi: 2000)
       f.showView(part), after(5))
-    step("remember the full analysis span", proc (f: FrameInfo) =
+    step("remember the whole trace's analysis", proc (f: FrameInfo) =
       doAssert f.panel.view.timeMs.width < 1100, $f.panel.view.timeMs
       igSetWindowCollapsed_Str("###fft-1", false, ImGui_Cond_Always.cint)
       igSetWindowFocus_Str("###fft-1"),
       proc (f: FrameInfo): bool =
-      let rect = f.markOf("fft 1.trace.span")
-      result = rect.size.x > 0 and not f.core.spectra[1].waiting
+      result = f.markOf("fft 1.trace.data").size.x > 0 and not f.core.spectra[1].waiting
       if result:
-        wholeWidth = rect.size.x
+        doAssert f.markOf("fft 1.trace.span").size.x == 0, "the whole trace is marked"
         wholeSamples = f.core.spectra[1].spectrum.windowLen
         wholeGen = f.core.spectra[1].spectrum.gen)
     click("fft 1.time")
@@ -446,7 +447,8 @@ proc main*() =
         doAssert abs(sp.fromMs - f.panel.view.timeMs.lo) <= sp.dtMs and
           abs(sp.toMs - f.panel.view.timeMs.hi) <= sp.dtMs, w.summaryText
         let width = f.markOf("fft 1.trace.span").size.x
-        doAssert width > 0 and width < wholeWidth * 0.5, "the waveform still marks the whole trace"
+        doAssert width > 0 and width < f.markOf("fft 1.trace.data").size.x * 0.5,
+          "the marked span is not the visible time: " & $width
         doAssert f.core.fftImage(w).image.cols == image.cols,
           "Visible time shortened the Spectrogram")
     step("resize the FFT to its minimum", proc (f: FrameInfo) =
@@ -459,8 +461,6 @@ proc main*() =
       let readout = f.markOf("fft 1.readout")
       doAssert win.size.x in 500'f32..525'f32 and win.size.y in 580'f32..600'f32,
         "the FFT did not reach its minimum size: " & $win.size
-      if shots.len > 0:
-        doAssert f.savePng(shots / "fft-minimum.png"), "could not save the small FFT window"
       doAssert min(top.size.y, min(middle.size.y, bottom.size.y)) >= 28,
         "the small FFT has no room for a plot: " & $(top.size.y, middle.size.y, bottom.size.y)
       doAssert not igFindWindowByName("###fft-1").ScrollbarY and readout.size.y > 0 and
@@ -468,6 +468,35 @@ proc main*() =
         "the small FFT clips its readout: " & $(igFindWindowByName("###fft-1").ScrollMax.y,
           readout, win)
       true)
+    proc spanLinesDrawn(f: FrameInfo; t: Theme): bool =
+      ## False until the strip is drawn in theme `t`. Then checks the line at each end of the
+      ## span from the bottom to the top of the strip, over a trace dense enough to fill it.
+      let span = f.markOf("fft 1.trace.span")
+      let (top, bottom) = (int(span.pos.y), int(span.pos.y + span.size.y))
+      let ground = t.roles[rlPlotBackground]
+      result = span.size.x > 0
+      for (at, x) in {"start": int(span.pos.x), "end": int(span.pos.x + span.size.x) - 1}:
+        var lit = 0
+        for y in top + 1 ..< bottom - 1:
+          let px = f.readPixel(x, y)
+          if distance(px, t.spanInk) <= 8:
+            doAssert contrast(px, ground) >= InkContrast - 0.1, "a faint line in " & t.name
+            inc lit
+        # (the axis tick at 1000 or 2000 ms is drawn over its lowest pixels)
+        doAssert lit >= bottom - top - 10, "no line at the span's " & at & " in " & t.name &
+          ": " & $lit & " of " & $(bottom - top) & " rows"
+    step("the span's ends are marked in the dark theme", noop, proc (f: FrameInfo): bool =
+      result = f.spanLinesDrawn(EverforestDark)
+      if result and shots.len > 0:
+        doAssert f.savePng(shots / "fft-minimum-dark.png"), "could not save the small FFT window")
+    step("the light theme", proc (f: FrameInfo) =
+      f.apply(Command(kind: ckTheme, theme: "everforest-light")), after(10))
+    step("the span's ends are marked in the light theme", noop, proc (f: FrameInfo): bool =
+      result = f.spanLinesDrawn(EverforestLight)
+      if result and shots.len > 0:
+        doAssert f.savePng(shots / "fft-minimum-light.png"), "could not save the small FFT window")
+    step("the theme back", proc (f: FrameInfo) =
+      f.apply(Command(kind: ckTheme, theme: "")), after(10))
     click("fft 1.time")
     let survey = fx.surveySegy()
     step("open a survey with several records", proc (f: FrameInfo) =
@@ -505,6 +534,15 @@ proc main*() =
         if not w.waiting:
           doAssert w.spectrum.trace.index == 7, "a trace excluded for a NaN hid the usable trace"
           result = not f.core.fftImage(w).image.isEmpty)
+    step("its image is drawn", noop, proc (f: FrameInfo): bool =
+      f.markOf("fft 1.image.data").size.x > 0)
+    step("the closed file's image leaves the strip", proc (f: FrameInfo) =
+      f.apply(Command(kind: ckClose, file: f.core.sessions[^1].id)), proc (f: FrameInfo): bool =
+      result = f.core.findSession(SessionId(f.core.spectra[1].spectrum.trace.session)) < 0
+      if result:
+        doAssert f.markOf("fft 1.trace.data").size.x > 0, "the closed file's trace went"
+        doAssert f.markOf("fft 1.image.data").size.x == 0,
+          "the closed file's image is still drawn")
 
     var at = 0
     var started = false

@@ -110,13 +110,18 @@
 ## unfinished request kept, the first again; with every finished image dropped, "the frozen window
 ## lost the image it showed". With the image left at an emptied window, "a window with no trace
 ## still waits for an image".
+## With the FFT's samples marked in the theme's highlight as it is, "the span's lines are hard to
+## see". With the whole trace marked too, "a shorter trace used whole is marked"; with no trace
+## asked for first, "a span without a trace is marked"; not held to a shorter trace's own ends,
+## "the marked span".
 
-import std/[math, os, sequtils, strutils, times]
+import std/[math, options, os, sequtils, strutils, times]
 import parseSEG
 import processSEG/core/[rows, types]
 import processSEG/filter/design
 import viewSEG/core/[analysisreader, settingsnif, spectrumreader, state]
 import viewSEG/core/app/fftimagestate
+from viewSEG/core/explain import explainFftTrace
 from viewSEG/core/flows/plots import takeAnalysis
 import viewSEG/view/[curveplot, spectrumview, theme]
 import utils/[faultyfs, fixtures, records, waiting]
@@ -685,11 +690,26 @@ proc main*() =
       template sp: untyped = st.spectra[w].spectrum
       doAssert sp.fromMs == 1000 and sp.toMs == 2000 and sp.windowLen == 501, $sp.fromMs
       doAssert sp.nfft == 512 and sp.read == 0
+      # The samples that entered it, 1000 to 2000 ms at 2 ms, half an interval wider.
+      doAssert sp.partSpan == some(Span(lo: 999, hi: 2001)), "the marked span: " & $sp.partSpan
+      doAssert "two lines mark the first" in explainFftTrace(st.spectra[w])
+      # Over a longer trace's time, a shorter one's own end is the end of what was used.
+      var short = sp
+      short.trace.lastMs = 1500
+      doAssert short.partSpan == some(Span(lo: 999, hi: 1501)), "the marked span: " &
+        $short.partSpan
+      short.trace.firstMs = 1000
+      doAssert short.partSpan.isNone, "a shorter trace used whole is marked: " & $short.partSpan
       # The whole trace again: asked again, over the time it had.
       st.apply Command(kind: ckSpectrumDisplay, spectrum: st.spectra[w].id,
         spectrumShow: SpectrumDisplay(time: stWhole))
       doAssert st.spectra[w].waiting and st.answered(w)
       doAssert st.spectra[w].spectrum.windowLen == SpectrumSamples
+      doAssert sp.partSpan.isNone, "the whole trace is marked: " & $sp.partSpan
+      doAssert "two lines mark the first" notin explainFftTrace(st.spectra[w])
+      # every trace left out: the visible time stays, with no trace to mark it on
+      doAssert Spectrum(dtMs: 2, fromMs: 1000, toMs: 2000).partSpan.isNone,
+        "a span without a trace is marked"
       # dB or linear, the axis, the curves: shown otherwise, nothing asked
       let asks = st.spectra[w].asks
       st.apply Command(kind: ckSpectrumDisplay, spectrum: st.spectra[w].id,
@@ -979,6 +999,22 @@ proc main*() =
         $(three.spectra[w].revision - revision) & " answer taken; request " & $first & ")"
       doAssert uiCalls().len == 0, "the file system was called on the UI thread: " & $uiCalls()
       three.shutdown()
+
+    block spanInks:
+      # The lines at the ends of the FFT's samples show on the plot, and beside the trace,
+      # in every shipped theme.
+      var themes = @[EverforestDark, EverforestLight]
+      let folder = currentSourcePath().parentDir.parentDir / "assets" / "themes"
+      for f in themeFiles([folder]): themes.add f.theme
+      doAssert themes.len > 20, "the shipped themes were not found in " & folder
+      var problems: seq[string]
+      for t in themes:
+        let ink = t.spanInk
+        let seen = contrast(ink, t.roles[rlPlotBackground])
+        let apart = deltaE(ink, t.roles[rlAccent])
+        if seen < InkContrast or apart < MarkApart:
+          problems.add t.name & ": contrast " & $seen & ", from the trace " & $apart
+      doAssert problems.len == 0, "the span's lines are hard to see:\n" & problems.join("\n")
 
     block closedFileImages:
       # A file that closes takes its FFT image requests with it. The reader is held in the

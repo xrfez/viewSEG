@@ -16,7 +16,7 @@ The text names the settings in force: your filters, the reference, the units. Th
 
 ## Spectrum: amplitude
 
-**Shows.** Frequency (Hz) across, from 0 Hz to Nyquist, and amplitude in dB, 0 dB at the larger peak of the raw and processed curves up. Curves: raw is the traces as recorded, with their own filters; processed is the same through the plot's filters. In an FFT window, the band on the recorded trace marks the analysis span. The Spectrogram shows the full first trace used, on the same time axis. Tick Phase to see phase instead of the image.
+**Shows.** Frequency (Hz) across, from 0 Hz to Nyquist, and amplitude in dB, 0 dB at the larger peak of the raw and processed curves up. Curves: raw is the traces as recorded, with their own filters; processed is the same through the plot's filters. In an FFT window over part of the trace, two lines on the recorded trace mark the analysis span, with the time between them shaded. The Spectrogram shows the full first trace used, on the same time axis. Tick Phase to see phase instead of the image.
 
 **Computed from.** One trace, or the power average of several. When the trace limit is reached, the traces are spread evenly over the selection or view. Over the whole trace, demeaned, tapered 10 % at each end and zero padded. Through the filters set in the Seismic window, if any are on. A trace's own filter, a reversed polarity and a time shift are applied as set.
 

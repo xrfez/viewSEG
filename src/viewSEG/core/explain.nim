@@ -253,9 +253,9 @@ func spectrumText(f: ExplainFacts): string =
                  " traces (RMS amplitude)"
                else: "One trace, or the power average of several"
   let strips = if f.fftWindow or not f.live:
-    "In an FFT window, the band on the recorded trace marks the analysis span. The " &
-      "Spectrogram shows the full first trace used, on the same time axis. Tick Phase " &
-      "to see phase instead of the image."
+    "In an FFT window over part of the trace, two lines on the recorded trace mark the " &
+      "analysis span, with the time between them shaded. The Spectrogram shows the full " &
+      "first trace used, on the same time axis. Tick Phase to see phase instead of the image."
   else: ""
   join4(part("Shows", "Frequency (Hz) across, from 0 Hz to Nyquist" &
       (if known(f.nyquistHz): " (" & num(f.nyquistHz) & " Hz)" else: "") & ", and " & scale &
@@ -838,7 +838,10 @@ func explainFftTrace*(w: SpectrumWindow): string =
   let trace = "Trace " & $(w.spectrum.trace.index + 1)
   join4(part("Shows", trace & " as recorded, with time in ms across and amplitude up."),
     part("Computed from", "The first trace used in the spectrum."),
-    part("Reading it", "The shaded band marks the samples used in the spectrum."),
+    part("Reading it", (if w.spectrum.partSpan.isSome:
+    "The two lines mark the first and last samples used in the spectrum, with the time " &
+      "between them shaded."
+  else: "The spectrum uses the whole trace.")),
     part("Careful", "The spectrum can average several traces. The waveform shows one."))
 
 func explainFftImage*(sp: Spectrum; params: AnalysisParams): string =

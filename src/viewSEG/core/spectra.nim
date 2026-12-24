@@ -51,7 +51,7 @@
 ## The work runs on a thread of its own (`core/spectrumreader`); `AppState`
 ## keeps the windows (`SpectrumWindow`).
 
-import std/[algorithm, math, sequtils]
+import std/[algorithm, math, options, sequtils]
 import processSEG/pipeline
 import processSEG/fft/spectrum
 import processSEG/filter/[design, edges]
@@ -413,6 +413,16 @@ func freeSpectrumId*(windows: openArray[SpectrumWindow]): int =
       if w.id == result:
         inc result
         again = true
+
+func partSpan*(sp: Spectrum): Option[Span] =
+  ## The time of the samples of `sp.trace` that entered the spectrum, half a sample wider at
+  ## each end. None when that is the whole trace, or there is no trace.
+  if sp.trace.samples.len > 0:
+    let half = sp.dtMs / 2
+    let lo = max(sp.fromMs, sp.trace.firstMs)
+    let hi = min(sp.toMs, sp.trace.lastMs)
+    if lo - sp.trace.firstMs > half or sp.trace.lastMs - hi > half:
+      result = some(Span(lo: lo - half, hi: hi + half))
 
 func windowColumns*(fromMs, toMs, t0Ms, dtMs: float64; samples: int): Slice[int] =
   ## The samples of a trace (its first at `t0Ms`, `dtMs` apart, `samples`

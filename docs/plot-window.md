@@ -2318,7 +2318,8 @@ window's number is the lowest free one, so a window opened again takes the place
 layout kept for that number; a layout that names FFT windows not open loads without a
 word.
 
-The top strip shows the recorded waveform with the FFT analysis span shaded. The bottom strip
+The top strip shows the recorded waveform. When the FFT uses part of the trace, a line marks each
+end of that analysis span and the time between is lightly shaded. The bottom strip
 shows the Spectrogram of the first trace used in the spectrum and names that trace when several
 are averaged. The waveform and Spectrogram share a time axis for the full trace and pan and zoom
 together. The image uses the Seismic plot's filters and the last-used Spectrogram options, and is
