@@ -3,13 +3,13 @@
     "parseSEG": {
       "dir": "$deps/parseSEG",
       "url": "https://github.com/xrfez/parseSEG",
-      "commit": "ccfea65c06abd678066bdfd6d5c5209c4cf7ac02",
+      "commit": "642773c1d000e4b659c0230d5e874fec8b7a60c9",
       "version": ""
     },
     "processSEG": {
       "dir": "$deps/processSEG",
       "url": "https://github.com/xrfez/processSEG",
-      "commit": "f552a2af5191519a0422e8a8ba7466b6a1e57f2b",
+      "commit": "26394a8efce028c3310450d8166de3ff59cbf822",
       "version": ""
     },
     "Arraymancer": {
@@ -81,7 +81,7 @@
     "nimProjStatic": {
       "dir": "$deps/nimProjStatic",
       "url": "https://github.com/xrfez/nimProjStatic",
-      "commit": "e36d2651aabb0b6e6c9a360153058d4a44cb7a15",
+      "commit": "cb121728630f447117884c6c9f1c27cf15c0e177",
       "version": ""
     },
     "sdl3_nim": {
@@ -111,13 +111,13 @@
     "nimJPEGio": {
       "dir": "$deps/nimjpegio",
       "url": "https://github.com/xrfez/nimJPEGio",
-      "commit": "1c55c16ef3c7672b85cc026e96b2a93d724c1327",
+      "commit": "8cd6e4c1a8af88eacc202ccddc3214d2ad6235e0",
       "version": ""
     },
     "nimDeflate": {
       "dir": "$deps/nimdeflate",
       "url": "https://github.com/xrfez/nimDeflate",
-      "commit": "a30dad8124aeddbb8b964ec095fcc29e2d561b9a",
+      "commit": "daaee6c61af6471bf9729651b1a88544eecaad44",
       "version": ""
     },
     "nimPDFio": {
