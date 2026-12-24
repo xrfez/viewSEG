@@ -19,6 +19,13 @@
 ##   cores. `--jobs:1` takes one file after another (`nim testSerial`).
 ## - `--runs:N`: of those, at most N are test runs (default an eighth of the
 ##   jobs), the others compiles.
+## - **Memory.** A job is started beside one already going only while at least
+##   `NIM_DEV_MIN_GB` GB (6 when not set or no number) are available, by
+##   `MemAvailable` of `/proc/meminfo`, read at most once a second; with none
+##   going one always starts. The one compile of all tests gets as many C
+##   compilers as fit the memory beyond that at 3/4 GB each, at least 2 and at
+##   most one a core. No `/proc/meminfo` (Windows): no such limit. When jobs
+##   waited, a line before the counts says how often.
 ## - `--once`: a failed run is not run again (below).
 ## - `--timeout:S` stops a test whose run takes more than S seconds (default
 ##   300), or whose compile takes more than four times that, and reports it as
@@ -50,7 +57,7 @@
 ##   `bin/alltests`, with one Nim cache; a file compiled alone keeps its own
 ##   executable in `bin/` and its own cache. A compile that shares the machine
 ##   with runs gets a share of the cores (`--parallelBuild`). The one program
-##   is compiled before any run, on every core.
+##   is compiled before any run, on every core that memory allows.
 ## - **The CPU.** The GUI tests step in frames, but Dear ImGui keeps time in
 ##   seconds (key repeat, double clicks), and slow frames change what a test
 ##   sees. So compilers run at the lowest priority, at most an eighth of the
@@ -79,7 +86,7 @@
 ## see, such as a `=copy` that is an error.
 
 import std/[algorithm, monotimes, os, osproc, sequtils, strutils, tables, tempfiles, times]
-import utils/displaytests
+import utils/[displaytests, memorygate]
 
 when defined(posix):
   import std/posix
@@ -370,6 +377,7 @@ type
     slots, runSlots: int
     reported: int
     rerun: bool             ## a failed run runs again alone, once
+    memory: MemoryGate
 
 proc parseOptions(params: seq[string]): Options =
   result = Options(jobs: countProcessors(), timeout: initDuration(seconds = DefaultTimeout))
@@ -455,6 +463,7 @@ proc writeTimes(r: Runner) =
 proc initRunner(opts: Options): Runner =
   let testDir = currentSourcePath().parentDir
   result = Runner(opts: opts, nim: getCurrentCompilerExe(), testDir: testDir, rerun: not opts.once,
+    memory: initMemoryGate(minGb(getEnv(MinGbVar))),
     binDir: testDir.parentDir / "bin", logDir: createTempDir("viewseg-tests-", ""))
   result.files = testFiles(testDir, result.binDir, result.logDir, opts)
   if result.files.len == 0:
@@ -682,9 +691,10 @@ proc compileAggregate(r: var Runner) =
   ensureAggregate(src, names)
   r.aggregate = r.binDir / "alltests".addFileExt(ExeExt)
   let log = r.logDir / "alltests.compile.log"
-  let args = @[r.nim, "c", "--hints:off", "--parallelBuild:" & $countProcessors(),
+  let compilers = r.memory.compileJobs(countProcessors())
+  let args = @[r.nim, "c", "--hints:off", "--parallelBuild:" & $compilers,
     "--out:" & r.aggregate] & r.opts.flags & @[src]
-  echo "Compiling ", names.len, " tests as one binary"
+  echo "Compiling ", names.len, " tests as one binary, ", compilers, " C compilers at a time"
   let started = getMonoTime()
   var pid: Pid
   when not defined(posix):
@@ -718,7 +728,7 @@ proc runAll(r: var Runner) =
       r.later.setLen 0
       (r.slots, r.runSlots) = (1, 1)
     var k = r.next
-    while r.jobs.len < r.slots and k >= 0:
+    while r.jobs.len < r.slots and k >= 0 and r.memory.mayStart(r.jobs.len):
       let (i, step) = r.queue[k]
       r.queue.delete k
       try:
@@ -783,6 +793,8 @@ proc main() =
       (if f.first.len > 0: " (twice: first " & f.first & ")" else: "")
   let flakyText = $flaky.len & " flaky (failed, then passed alone)" &
     (if flaky.len > 0: ": " & flaky.mapIt(it.name).join(", ") else: "")
+  if r.memory.waitNote.len > 0:
+    echo "  ", r.memory.waitNote
   if failed.len > 0:
     quit "FAILURE " & $failed.len & " of " & $r.files.len & " test files failed: " &
       failed.mapIt(it.name).join(", ") & "; " & flakyText

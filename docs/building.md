@@ -35,6 +35,9 @@ nim nimRelease          # build bin/viewSEG for this machine
 nim winRelease          # cross-build bin/viewSEG.exe for Windows (zig)
 ```
 
+The test runner starts a job beside others only while `NIM_DEV_MIN_GB` GB (6 by default) of
+memory are available, where `/proc/meminfo` says how much is (tests/tester.nim).
+
 `nim asan` builds and runs the tests under AddressSanitizer. LeakSanitizer suppresses
 the per-thread UTC and local timezones allocated by `std/times` (`tests/times-lsan.supp`);
 other leaks remain errors.
