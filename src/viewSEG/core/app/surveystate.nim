@@ -87,7 +87,7 @@ type
     survey*: JoinSurvey ## what the survey files gave (the project's, for an automatic match)
     joined*: bool ## the join's job said it was done (`mkJoined`)
     revision: int ## the file's keys' revision after the join (`mkJoined`)
-    movesTouched: bool ## the join's moves changed a receiver field
+    links: uint64 ## `stationLinks` of the file's keys after the join (`mkJoined`)
     movesCount: int ## traces whose receiver fields those moves changed
     held: int = -1 ## the holds on the file its job found: none (-1: it never ran)
     paused*: seq[PanelId] ## the panels whose readers let go of the file for it
@@ -197,11 +197,11 @@ proc finishRecordQc*(survey: var SurveyState; job: JobInfo) =
       if c.job == job.id: survey.leftChecks.add c
   survey.qcHeld.keepItIf(it.job != job.id)
 
-iterator recordQcHolds*(survey: SurveyState): (JobId, ref SurveyGeometry) =
-  ## Yields each map check and the geometry to pin at quit. Abandoned checks already
-  ## moved to `leftChecks` are pinned separately.
-  for c in survey.qcHeld:
-    yield (c.job, c.relations)
+proc keepCheckInputs*(survey: SurveyState) =
+  ## Keeps what the checks still running at quit read alive until the process ends.
+  for c in survey.checking: GC_ref(c.relations)
+  for c in survey.leftChecks: GC_ref(c.relations)
+  for c in survey.qcHeld: GC_ref(c.relations)
 
 proc holdGeometry*(survey: SurveyState; job: JobId; geometry: ref SurveyGeometry) =
   ## Keeps `geometry` alive until `job` has ended, whatever the state does with its own

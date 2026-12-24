@@ -1229,6 +1229,10 @@ proc main*() =
       let k = st.sessions[0].file.index.keys[5]
       doAssert k.rcvX == joined.rcvX and k.srcX == joined.srcX and
         k.rcvX != 0, "the keys are not joined as before: " & $k.rcvX
+      doAssert st.settle(st.jobs.active.len == 0 and st.survey.findTraces(st.sessions[0].id) >= 0)
+      let layer = st.survey.findTraces(st.sessions[0].id)
+      doAssert st.survey.layers[layer].pointOf(prReceiver, 5) == -1,
+        "the reopened file's empty header acquired a Recorded point from the survey"
       doAssert st.settle(st.editsOf(0).has(teKilled, 3)), "the kill is not back"
       doAssert surveyOpens.load == 0, "a survey file was opened: " & $surveyOpens.load
       # each original looked at once, for its first and last 64 KiB (has it changed?)

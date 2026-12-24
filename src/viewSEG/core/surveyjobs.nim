@@ -1,5 +1,5 @@
 ## The jobs that fill the survey (`core/survey`): an open file's positions,
-## read from its keys, and a survey file read on its own. Both run on the
+## those its trace headers give, and a survey file read on its own. Both run on the
 ## interactive lane, report progress, stop at a cancel, and post the layer
 ## they made (`mkSurvey`); what is wrong in a survey file goes to the log, a
 ## line each for the first `MaxProblems` problems, then a count.
@@ -33,7 +33,6 @@
 import std/[cpuinfo, locks, options, os, sequtils, strutils, tables, times]
 from numbertext import toFloatGuarded
 import parseSEG
-from ./unknownstart import readTraceKeys
 import app/surveyrequest
 import surveyread
 import processSEG/qc/record
@@ -53,7 +52,7 @@ const
   JunkChunks* = 4 ## chunks in a row with no SPS record end the read of a file
   MaxP1Bytes* = 64 * 1024 * 1024 ## a SEG P1 file larger than this is not read
   MaxProblems* = 20 ## problems of one file logged one by one; the rest are counted
-  KeysChunk = 65_536 ## traces whose keys are copied at a time
+  KeysChunk = 65_536 ## traces taken between two looks at a cancel
   Card = 80 ## bytes of a fixed card without a line end
 
 type Problems = object
@@ -848,23 +847,36 @@ proc deriveReceiversWork*(relations: ptr SurveyGeometry; to: Poster): JobWork {.
     to.post Msg(job: ctx.id, kind: mkDerived, derived: made)
 
 proc positionsWork*(file: ptr SeismicFile; path: string; kind: FileKind; session: SessionId;
-    base: int; to: Poster): JobWork {.jobMaker.} =
-  ## The work of a job that reads the source and receiver positions of open
-  ## file `session` (`file`, at `path`) from its keys and posts its traces
-  ## layer (`mkSurvey`). Submitted with the file in `reads`, so the file
-  ## stays open while it runs.
+    base: int; to: Poster; taken: ptr RecordedPositions = nil): JobWork {.jobMaker.} =
+  ## The work of a job that makes the traces layer (`mkSurvey`) of open file `session` (`file`,
+  ## at `path`): the positions its trace headers give, and the stations its keys name. Both come
+  ## from the keys in memory. Once a join or a station move has changed those, `taken` gives the
+  ## positions: the file's earlier layer's, held by the caller until the job ends. Only without
+  ## it are the headers of a changed file read again.
+  ## Submitted with the file in `reads`, so the file stays open while it runs.
   result = proc (ctx: JobContext) {.gcsafe.} =
     ctx.setPhase "reading the positions"
     let n = file[].len
-    var b = initTraceLayerBuilder(path, kind, session, base, n, file[].keysRevision)
-    var keys = newSeq[TraceKeys](min(n, KeysChunk))
+    let reread = taken.isNil and file[].index.joined
+    var b = initTraceLayerBuilder(path, kind, session, base, n, file[].keysRevision,
+      stationLinks(file[].index.keys))
+    var own = newSeq[TraceKeys](if reread: min(n, KeysChunk) else: 0)
     var t = 0
     while t < n:
-      let m = min(keys.len, n - t)
-      {.cast(gcsafe).}:
-        file[].readTraceKeys(t ..< t + m, keys.toOpenArray(0, m - 1))
-      b.add(keys.toOpenArray(0, m - 1))
-      t += m
+      let last = min(t + KeysChunk, n) - 1
+      if not taken.isNil: b.addLinks(toOpenArray(file[].index.keys, t, last), taken[])
+      elif reread:
+        {.cast(gcsafe).}:
+          readOwnKeys(file[], path, t..last, own.toOpenArray(0, last - t))
+        for i in 0..last - t:
+          template linked: untyped = file[].index.keys[t + i]
+          (own[i].srcLine, own[i].srcPoint, own[i].srcIndex) =
+            (linked.srcLine, linked.srcPoint, linked.srcIndex)
+          (own[i].rcvLine, own[i].rcvPoint, own[i].rcvIndex) =
+            (linked.rcvLine, linked.rcvPoint, linked.rcvIndex)
+        b.add(own.toOpenArray(0, last - t))
+      else: b.add(toOpenArray(file[].index.keys, t, last))
+      t = last + 1
       if not ctx.progress(t, n): raise newException(JobCancelledError, "cancelled")
     ctx.setPhase "indexing the positions"
     var layer = b.finish()
@@ -1597,15 +1609,18 @@ proc joinApplyWork*(file: ptr SeismicFile; path: string; session: SessionId;
     var stats: JoinStats
     var (changed, revision) = (0, 0)
     var moveChanged = 0
+    var links = 0'u64
     var postedBases: seq[ReceiverBase] = @[]
     {.cast(gcsafe).}:
       (changed, moveChanged) = file.applyJoin(g, relations, replace, moves, bases,
         stats, postedBases)
       revision = file[].keysRevision
+      links = stationLinks(file[].index.keys)
     discard ctx.progress(1, 1)
     clearCycleRoots()
     to.post Msg(job: ctx.id, kind: mkJoined, joinedSession: session, stats: stats,
-      changed: changed, joinedRevision: revision, heldAtJoin: held, joinedBases: postedBases,
+      changed: changed, joinedRevision: revision, joinedLinks: links, heldAtJoin: held,
+      joinedBases: postedBases,
       joinedMoves: moveChanged)
 
 proc movesApplyWork*(file: ptr SeismicFile; path: string; session: SessionId;

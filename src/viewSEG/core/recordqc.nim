@@ -58,6 +58,7 @@ import processSEG/pipeline
 import processSEG/qc/[amplitude, exclusion, record]
 import components, correlateread, edits, filejobs, filesystem, firstbreakjobs, firstbreaks, inbox, jobs,
   geometryqc, itempool, mapkinds, noisearea, processing, relationcheck, session, threads
+from survey import RecordedPositions
 from surveyunit import SurveyUnit
 from qualityreport import TemplateUnknown, tuNoStation, tuNoSources, tuNoRecord, tuByChannel
 
@@ -77,10 +78,12 @@ type
     key*: tuple[file: SessionId; gather, keys: int; relations: pointer; domain: RelationDomain;
         traceMatch: TraceMatch; placed: Placed; samples: bool;
         own: string; noise: NoiseSettings; breaks: BreakKey; share: int;
-        geometry: GeometryAsk; amplitude: AmplitudeParams; minSnrDb: Option[float64]]
+        geometry: GeometryAsk; amplitude: AmplitudeParams; minSnrDb: Option[float64];
+        waitingRecorded: bool]
       ## what the job, or `hits`, were made from (`breaks` and `share` only when noise or low SNR
       ## needs first breaks: `share` 0 finds the first breaks itself, 1 waits for the
-      ## overlay's job to end, 2 takes the overlay's result)
+      ## overlay's job to end, 2 takes the overlay's result). `waitingRecorded` means the
+      ## position check waits for the map layer being made from the file's keys.
     hits*: array[MapFilter, FilterHits] ## of the filters in `TraceFilters`
     record*: int64 = -1
       ## the relation record (X: a shot's; O: the first of a receiver's) the job
@@ -440,8 +443,9 @@ proc recordQcWork*(file: ptr SeismicFile; path: string; session: SessionId; base
     against: string; traceMatch: TraceMatch; placed: Placed;
     samples: bool; own: seq[FilterEntry]; reversed: seq[int]; shifts: seq[ShiftEntry];
     noise: NoiseWork; to: Poster; view: CorrelateView = CorrelateView();
-    geometry = GeometryAsk(); cachedOwn = OwnHeaders();
-    amplitude = AmplitudeParams(); minSnrDb = none(float64)): JobWork {.jobMaker.} =
+    geometry = GeometryAsk();
+    amplitude = AmplitudeParams(); minSnrDb = none(float64);
+    recorded: ptr RecordedPositions = nil): JobWork {.jobMaker.} =
   ## The work of a job that reads gather `gather` (`traces`) of open file
   ## `session` (`file`, at `path`; its trace 0 is survey-wide `base`) and
   ## posts what the filters in `TraceFilters` find in it (`mkRecordQc`):
@@ -464,11 +468,12 @@ proc recordQcWork*(file: ptr SeismicFile; path: string; session: SessionId; base
   ## When `view` is set, the samples are that view's listen time, not the raw
   ## record, and `path` (the virtual path) is not mapped. `geometry` says what the geometry
   ## filters are given (`core/geometryqc`): they are found from the keys and from the file's
-  ## own header positions, only when `geometry.own`: `cachedOwn`, what an earlier job read of
-  ## them, else read from the held headers with the layout used at open. A failed read is
-  ## retried by the next job. Without `geometry.own` the position check does
-  ## not judge. Geometry is posted first (`qcGeometryOnly`), so a record whose samples
-  ## cannot be read, or whose read hangs, still has them.
+  ## own header positions while `geometry.own` is set. `recorded` is what the file's map layer
+  ## holds of them, kept alive by the caller until the job ends. A file without a layer (a
+  ## view in memory, a layer that could not be made) has the record's own headers decoded.
+  ## Without `geometry.own` the position check does not judge.
+  ## Geometry is posted first (`qcGeometryOnly`), so a record whose samples cannot be read,
+  ## or whose read hangs, still has it.
   result = proc (ctx: JobContext) {.gcsafe.} =
     var hits: array[MapFilter, FilterHits]
     for m in TraceFilters: hits[m].state = fsDone
@@ -486,21 +491,17 @@ proc recordQcWork*(file: ptr SeismicFile; path: string; session: SessionId; base
     {.cast(gcsafe).}:
       template f: untyped = file[]
       revision = f.keysRevision
-      # kept headers too only when wanted: without them the check says why it did not judge
-      var ownHeaders = if geometry.own: cachedOwn else: OwnHeaders()
-      var fresh = false
-      if geometry.own and ownHeaders.rows.len != traces.len:
+      var ownHeaders = OwnHeaders()
+      if geometry.own and recorded.isNil:
         ctx.setPhase "reading the record's own header positions"
         ownHeaders.why = ownRowsOf(file, path, traces,
           proc (): bool {.gcsafe, raises: [].} = ctx.cancelled, ownHeaders.rows)
-        fresh = true
-      var geometrySummary = checkGeometryOf(f, traces, base, geometry, ownHeaders, hits)
+      var geometrySummary = checkGeometryOf(f, traces, base, geometry, ownHeaders, hits, recorded)
       var first: array[MapFilter, FilterHits]
       for m in GeometryFilters: first[m] = hits[m]
       to.post Msg(job: ctx.id, kind: mkRecordQc, qcSession: session, qcGather: gather,
         qcKeys: revision, qcHits: move first, qcRecord: -1'i64, qcGeometry: move geometrySummary,
-        qcGeometryOnly: true, qcTraces: traces,
-        qcOwn: (if fresh: move ownHeaders else: OwnHeaders()))
+        qcGeometryOnly: true)
       try:
         let n = traces.len
         var amps = newSeq[TraceAmplitude](if samples: n else: 0)

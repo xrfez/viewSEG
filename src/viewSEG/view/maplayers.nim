@@ -13,8 +13,7 @@
 ## not both show; the highlight on top. Each can be hidden, and so can each
 ## group of them as a whole: the survey files are the **Preplot** (what the
 ## survey planned), the open files' own positions the **Recorded** (what
-## the seismic files say, as their headers give them or as a join made
-## them), so that planned against recorded reads at a glance.
+## the seismic files' trace headers say), so that planned against recorded reads at a glance.
 ##
 ## **Colours** (`mapInk`): the plot's background (paper by default, or the
 ## theme's, as the plot window's colour scheme says), sources and receivers
@@ -116,8 +115,7 @@ func layerShown*(st: AppState; l: SurveyLayer; r: PointRole): bool {.inline.} =
 func mapLayers*(st: AppState; ink: MapInk): seq[MapLayerView] =
   ## The map's layers, in the order they are drawn (`mapLayers` above), the
   ## highlight last. Each is in its group: the survey files' points in the
-  ## Preplot, the open files' own positions (as their headers give them, or
-  ## as a join made them) in the Recorded.
+  ## Preplot and the open files' trace header positions in the Recorded.
   for origin in [loSurveyFile, loTraces, loShotLog]:
     for r in [prReceiver, prSource]:
       for i in 0 ..< st.survey.layers.len:
@@ -125,7 +123,6 @@ func mapLayers*(st: AppState; ink: MapInk): seq[MapLayerView] =
         template l: untyped = st.survey.layers[i]
         if l.origin == origin and l.points[r].len > 0:
           let key = l.keyOf(r)
-          let joined = origin == loTraces and st.joinedOf(l.session) >= 0
           result.add MapLayerView(key: key, layer: l.id, role: r, group: l.groupOf,
             file: l.name, points: l.points[r].len,
             colour: (if origin == loShotLog: ink.shotLog else: ink.roles[r]),
@@ -134,8 +131,8 @@ func mapLayers*(st: AppState; ink: MapInk): seq[MapLayerView] =
             of loTraces: msRing
             of loSurveyFile: msDisc
             of loShotLog: msDiamond),
-            name: layerName(key.kind, r, l.name, joined))
-  result.add MapLayerView(key: HighlightKey, name: layerName(mlHighlight, prSource, "", false),
+            name: layerName(key.kind, r, l.name))
+  result.add MapLayerView(key: HighlightKey, name: layerName(mlHighlight, prSource, ""),
     colour: ink.hover, shape: msDisc,
     shown: st.map.shown(HighlightKey), own: st.map.shown(HighlightKey), scale: 1)
 

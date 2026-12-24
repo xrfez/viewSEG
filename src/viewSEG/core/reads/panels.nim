@@ -502,18 +502,6 @@ func stationsOf*(state: AppState; i: int): ref SurveyGeometry =
   elif joined >= 0 or state.project.dir.len > 0: state.project.geometry
   else: nil
 
-func ownHeadersAt*(state: AppState; session: SessionId; traces: Slice[int]): int =
-  ## Where the own header positions of record `traces` of open file `session` are kept in
-  ## `ownHeaders`; -1 when nowhere.
-  result = -1
-  for k, e in state.ownHeaders:
-    if e.session == session and e.traces == traces:
-      return k
-
-func bytesOf*(own: OwnHeaders): int =
-  ## The bytes `own`'s rows occupy.
-  own.rows.len * sizeof(OwnHeader)
-
 func spreads*(state: AppState): lent Spreads {.inline.} =
   ## The relation records made for the map's planned spreads, and what was
   ## made in words (`core/spread`).

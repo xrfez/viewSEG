@@ -407,10 +407,13 @@ project QC limits. The profile and weights can also be held for the session.
 The flow uses `base` for refusals and `survey` to mark the project document changed.
 It runs the map's record checks using units from `geometry`, holds the survey inputs
 until the worker returns, and handles geometry replies separately from pick results.
+The position check reads the positions of the file's Recorded layer in place, held by
+`holdRef` until its job ends, and waits while that layer is being made. A view in memory, or a
+file whose layer could not be made, has the record's own headers decoded instead.
 It plans the map's spreads and reads the folder's shots too, and `followMapWork` runs the
 follow-ups in order: spreads, shots, record checks, first breaks, break filters, units.
 It ends the map's jobs (record checks, the folder's shots and the planned spreads: `endMapWork`).
-`core/state` passes on `TemplateView`, `templateView`, `filterHits` and `MaxOwnHeaderBytes`.
+`core/state` passes on `TemplateView`, `templateView` and `filterHits`.
 
 `core/app/stationsuggest` owns receiver-position suggestions and their input keys per
 shown panel. `followSuggestion` takes the shown first breaks, gather-order positions
@@ -1799,8 +1802,13 @@ active.
    it is).
 
 A joined file keeps what it was joined with (`AppState.joins`: the files, options, units,
-the plan, the geometry and the relation records when they are apart): its positions are read again from its keys (the map), its records
-are checked against the joined relation records (`checkWork` with the join's
+the plan, the geometry and the relation records when they are apart). The map's Recorded
+positions are taken once, from the keys in memory as the file was opened, and stay with the
+layer. The join's job posts a number made from the stations of the joined keys
+(`stationLinks`): only when it is another than the layer's is the layer made again, with the
+positions it holds and the new stations. The headers are read for it only when the first
+layer's job was cancelled or failed before a join changed the keys.
+Its records are checked against the joined relation records (`checkWork` with the join's
 `TraceMatch`, every relation file of the join merged, as a loaded layer
 cannot), the map and status bar label coordinates with the axis unit of the map's coordinate
 system when known (`surveyUnit`: then the units confirmed on import, then a survey file's

@@ -3,6 +3,7 @@
 ## Omitting memoryOptions from the named-only list fails the overview check with "memoryOptions".
 ## Omitting shortcutsOptions from the named-only list fails the overview check.
 ## Omitting leapOptions from the named-only list fails the overview check with "leapOptions".
+## Adding the joined suffix back to a Recorded layer mislabelled the map's header positions.
 ## Agent control without a window and without a socket:
 ##
 ## Saving fold sizes via settings left both obsolete keys in the file after an edit.
@@ -2269,12 +2270,21 @@ proc main*() =
       # The survey is on the map, as the map part of `state` says: the S file's
       # sources and the R file's receivers beside the file's own points.
       var points: Table[string, int]
-      let layers = st.stateReport(fe, """{"parts":["map"]}""").body["map"]["layers"]
+      doAssert st.settle(busy(st, fe).len == 0)
+      let map = st.stateReport(fe, """{"parts":["map"]}""").body["map"]
+      let layers = map["layers"]
       for l in layers:
         points[l["mapLayer"]["path"].getStr.extractFilename & " " &
           l["mapLayer"]["role"].getStr] = l["points"].getInt
       doAssert points.getOrDefault("survey.s source") == Shots and
         points.getOrDefault("survey.r receiver") == Channels and layers.len == 4, $layers
+      let receiverLabel = "Receivers in " & path.extractFilename
+      var describesHeaders = false
+      for o in map["options"]:
+        if o["label"].getStr.startsWith(receiverLabel):
+          describesHeaders = "trace headers" in o["explain"].getStr and
+            "(joined)" notin o["label"].getStr
+      doAssert describesHeaders, "the agent's Recorded layer must describe the file's trace headers"
       let unmatched = st.run(%*{"kind": "select unmatched"})
       doAssert applied and not unmatched.isError, unmatched
       doAssert st.selection.selected.len == 0 # none is unmatched

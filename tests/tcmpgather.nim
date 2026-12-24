@@ -288,6 +288,8 @@ proc joinedOffsets(jobs: Jobs; base: CmpGatherAsk; dir: string) =
   ask.grid = lineBinning(110, 100, 90, 20, 2)
   ask.files = @[stale, signed, near, feet]
   let fill = jobs.collect(ask).answer
+  doAssert fill.session.file.inMemory and fill.session.derived,
+    "a CMP gather needs a derived session without a disk file for Recorded positions"
   let rows = fill.session.rows
   doAssert rows.filterIt(it.path == "stale.sgy")[0].offset == 20,
     "header 500 hid the survey distance of 20"

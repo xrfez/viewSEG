@@ -17,14 +17,15 @@ from ../filesystem import fs, now
 from ../surveyunit import SurveyUnit, suNotGiven
 import ../qclimits except AmplitudeParams
 from ../reads/files import editsAt, keyOf, shownKilled, templateTraces, traceRules
-from ../reads/panels import amplitudeInEffect, bytesOf, gatherKind, geometryUnitsOf, joinedOf,
-  madeView, noiseInEffect, ownHeadersAt, positionToleranceSetting, sameView, shownBreaks,
+from ../reads/linking import noLayerWords, readingPositions
+from ../reads/panels import amplitudeInEffect, gatherKind, geometryUnitsOf, joinedOf,
+  madeView, noiseInEffect, positionToleranceSetting, sameView, shownBreaks,
   stationsOf, surveyPositionUnit, viewOfPanel, wantsTemplate
 from ../reads/settings import stores
 from ../reads/spectra import ownKeyOf, shiftsOfTraces
 from ../reads/survey import derivedFailed, qcRelations, recordPanel, shownDomain,
   shownPlace, stationMoves, stillHangs, surveyXSource, templateAvailable, wantedSpreads
-from base import ignore, refuseBelowKeep
+from base import holdRef, ignore, refuseBelowKeep
 from geometry as flowGeometry import followUnits, unitSources
 from plots import ownOfTraces, refreshAround, resample, reversedOf
 from survey as flowSurvey import derivedFor, placeOfSurvey, projectChanged
@@ -312,6 +313,11 @@ func templateView*(state: AppState; k: int): TemplateView =
   result.waiting = result.on and not known and
     (state.recordQc.job != NoJob or state.panels[k].templateWait)
 
+func hitsWithoutLayer(state: AppState; s: Session): FilterHits =
+  ## The No position filter for open file `s`, which has no layer on the map.
+  if state.readingPositions(s): FilterHits(state: fsComputing)
+  else: FilterHits(state: fsNotChecked, note: s.noLayerWords)
+
 func filterHits*(state: AppState): array[MapFilter, FilterHits] =
   ## What each filter the settings show marks now (the others `fsOff`): in
   ## the record shown, its job's findings (`TraceFilters`), its traces
@@ -360,7 +366,7 @@ func filterHits*(state: AppState): array[MapFilter, FilterHits] =
       result[mfNoPosition] = FilterHits(state: fsDone, note: "seismic traces whose " & $role &
         " the map cannot place")
       if state.survey.layers.findTraces(s.id) < 0:
-        (result[mfNoPosition].state, result[mfNoPosition].note) = (fsComputing, "")
+        result[mfNoPosition] = state.hitsWithoutLayer(s)
       else:
         for t in traces:
           if s.file.index.isSeismic(t):
@@ -513,9 +519,6 @@ proc storeQcLimits*(state: var AppState; cmd: Command) =
     state.project.doc.qcLimits = next
     state.projectChanged()
 
-const MaxOwnHeaderBytes* = 16 * 1024 * 1024
-  ## Byte budget for cached record header positions. The newest record is kept.
-
 func geometryAskOf(state: AppState; i: int; filters: set[MapFilter];
     stations: ref SurveyGeometry; surveyUnit: SurveyUnit): GeometryAsk =
   ## What the position filter of open file `sessions[i]` is given: its units, the stations it
@@ -535,21 +538,15 @@ func geometryAskOf(state: AppState; i: int; filters: set[MapFilter];
     tolerance: positionTolerance(state.positionToleranceSetting, unit), own: position)
   if position: result.moves = state.stationMoves
 
-proc keepOwnHeaders(state: var AppState; session: SessionId; traces: Slice[int];
-    read: sink OwnHeaders) =
-  ## Keeps the own header positions a record job read of record `traces` of open file
-  ## `session`; the oldest records go once all of them pass `MaxOwnHeaderBytes`. A read that
-  ## failed is tried again by the next job (a drive that failed may answer later).
-  if not state.sessions.anyIt(it.id == session): return # (closed meanwhile)
-  if read.rows.len != traces.len: return
-  let k = state.ownHeadersAt(session, traces)
-  if k >= 0: state.ownHeaders.delete(k)
-  state.ownHeaders.add (session, traces, OwnHeaders(rows: move read.rows))
-  var total = 0
-  for e in state.ownHeaders: total += bytesOf(e.own)
-  while total > MaxOwnHeaderBytes and state.ownHeaders.len > 1:
-    total -= bytesOf(state.ownHeaders[0].own)
-    state.ownHeaders.delete(0)
+func recordedForCheck(state: AppState; s: Session; wantPositions: bool):
+    tuple[positions: ref RecordedPositions; waiting: bool] =
+  ## What the position check of open file `s` compares: the positions its map layer holds.
+  ## `waiting` while that layer is being made from the keys as the file was opened, a moment.
+  ## Not for one a join came before: its headers are read again, the whole file's.
+  if wantPositions:
+    let layer = state.survey.layers.findTraces(s.id)
+    if layer >= 0: result.positions = state.survey.layers.layers[layer].recorded
+    else: result.waiting = s.keysRevision == 0 and state.readingPositions(s)
 
 proc followRecordQc(state: var AppState) =
   # Reads the record shown on a job for the map's filters when one of
@@ -611,10 +608,11 @@ proc followRecordQc(state: var AppState) =
   let units = state.unitSources
   let ask = state.geometryAskOf(i, filters, stations,
     if units.len > 0: units[0].unit else: suNotGiven)
+  let (recorded, waitingRecorded) = state.recordedForCheck(s, ask.own)
   let key = (s.id, g.gather, s.keysRevision, (if rel.isNil: nil else: cast[pointer](rel)),
     domain, state.settings.join.traceMatch, placed, samples,
     ownKeyOf(state.editsAt(s.path), gatherTraces, state.rulesRevision), work.settings, work.key,
-    share, ask, state.amplitudeInEffect, minSnrDb)
+    share, ask, state.amplitudeInEffect, minSnrDb, waitingRecorded)
   if key == q.key: return
   if q.job != NoJob:
     discard state.jobs.cancel(q.job)
@@ -629,24 +627,21 @@ proc followRecordQc(state: var AppState) =
   q.pickKey = work.key
   q.job = NoJob
   inc q.revision
-  if share == 1: return # the overlay's job is finding the first breaks: this one follows it
-  let at = state.ownHeadersAt(s.id, tr)
-  let cached = if at >= 0: state.ownHeaders[at].own else: OwnHeaders()
+  if waitingRecorded or share == 1: return # wait for the layer or the overlay's first breaks
   q.job = state.jobs.submit(JobSpec(title: "Check the record shown for the map's filters",
     lane: jlBackground, auto: true, reads: @[s.path]), recordQcWork(s.filePtr, s.path, s.id, s.base,
-    g.gather, s.gathers[g.gather].traces, domain, (if rel.isNil: nil else: addr rel[]), against,
-    state.settings.join.traceMatch, placed, samples,
-    own, reversed, shifts, work, state.inbox.poster, s.correlatedView, ask, cached,
-    amplitude = state.amplitudeInEffect, minSnrDb = minSnrDb))
+    g.gather, tr, domain, (if rel.isNil: nil else: addr rel[]), against,
+    state.settings.join.traceMatch, placed, samples, own, reversed, shifts, work,
+    state.inbox.poster, s.correlatedView, ask, amplitude = state.amplitudeInEffect,
+    minSnrDb = minSnrDb, recorded = (if recorded.isNil: nil else: addr recorded[])))
   if not rel.isNil: state.survey.holdRecordQc(q.job, rel)
   if not stations.isNil: state.survey.holdRecordQc(q.job, stations)
+  state.holdRef(q.job, recorded)
 
 proc takeRecordQc*(state: var AppState; m: sink Msg) =
   ## What the filters' job found in the record it read, while that record,
   ## as it is now, is the one shown.
   template q: untyped = state.recordQc
-  if m.qcGeometryOnly and m.qcOwn.rows.len > 0:
-    state.keepOwnHeaders(m.qcSession, m.qcTraces, move m.qcOwn)
   if m.job == q.job and m.qcSession == q.key.file and m.qcGather == q.key.gather and
       m.qcKeys == q.key.keys and m.qcGeometryOnly:
     for f in GeometryFilters: q.hits[f] = move m.qcHits[f]

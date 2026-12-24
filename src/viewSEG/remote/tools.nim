@@ -144,8 +144,8 @@ proc toolList*(): string =
        "the picture is complete), the selection, the map (its view, its options: each " &
         "filter and layer explained as its tooltip says, with its value and the command " &
         "that changes it, its layers, each " &
-       "in its group, Preplot (the survey files) or Recorded (the seismic files' own " &
-       "positions), shown or hidden by its own toggle and drawn or not, the groups " &
+       "in its group, Preplot (the survey files) or Recorded (the seismic files' trace " &
+       "header positions), shown or hidden by its own toggle and drawn or not, the groups " &
        "hidden, the template box: the spread planned for the record on show, its X or O " &
        "record and stations, read or generated, the folder's shots: its files read and the " &
        "survey's sources that have one, the filters shown on the record shown with what " &

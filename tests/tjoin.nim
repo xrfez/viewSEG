@@ -69,6 +69,8 @@
 ## Changing the reader's no-line sentence broke the saved-choice refusal for
 ## a remote join, Update and Import again.
 ## Dropping the format check let the same file through without a choice.
+## Joining station coordinates into Recorded placed points for missing headers.
+## Dropping the linked station keys broke the Preplot links after a record match.
 
 import std/[assertions, importutils, json, math, options, os, sequtils, strutils, tables, times]
 import parseSEG
@@ -457,12 +459,21 @@ proc main*() =
           doAssert jgReceiverXy in tile.joinedAt(row)
           inc lit
       doAssert lit == SegdChannels, "the tile's joined keys: " & $lit
-      # The map: the file's positions read again from the joined keys.
+      # Recorded still has no header positions. The traces named their stations before the
+      # join, so its layer is the one made at the open.
       doAssert st.settle(st.survey.findTraces(st.sessions[0].id) >= 0 and
-        st.survey.layers[st.survey.findTraces(st.sessions[0].id)].keysRevision == 1)
+        st.jobs.active.len == 0)
+      doAssert st.survey.layers[st.survey.findTraces(st.sessions[0].id)].keysRevision == 0,
+        "a join that found no new station made the layer again"
       let own = st.survey.layers[st.survey.findTraces(st.sessions[0].id)]
-      doAssert own.points[prReceiver].len == SegdChannels, $own.points[prReceiver].len
-      doAssert own.points[prSource].len == 1
+      doAssert own.points[prReceiver].len == 0 and own.points[prSource].len == 0,
+        "the join put survey positions in Recorded even though the trace headers were empty"
+      doAssert own.pointOf(prReceiver, -1) == -1, "a trace outside the file has no Recorded point"
+      let preplot = st.survey.findFile(survey.r)
+      doAssert preplot >= 0 and st.survey.layers[preplot].pointOf(prReceiver, 0) == -1,
+        "a Preplot layer has no Recorded trace lookup"
+      let (x, y) = own.recorded[].xy(prReceiver, 1)
+      doAssert x.isNaN and y.isNaN, "missing Recorded coordinates must stay missing"
       doAssert st.unitsOf == "m", "the units confirmed: " & st.unitsOf
       # Select unmatched traces: line 101's.
       st.apply Command(kind: ckSelectUnmatched, unmatchedOf: st.sessions[0].id)
@@ -510,9 +521,17 @@ proc main*() =
         doAssert k.srcLine == SrcLine and k.srcPoint == FirstSrcPoint
         doAssert near(k.rcvX, rcvX(t)) and near(k.srcX, srcX(0))
       # The R file's receivers and the traces are linked both ways now.
-      doAssert st.settle(st.survey.layers[st.survey.findTraces(st.sessions[0].id)].keysRevision == 1)
+      doAssert st.settle(st.survey.layers[st.survey.findTraces(st.sessions[0].id)].keysRevision == 1),
+        "the Recorded layer did not rebuild its station links after the join"
+      template layer: untyped = st.survey.layers[st.survey.findTraces(st.sessions[0].id)]
+      let source = layer.stationOf(prSource, 5)
+      doAssert source.line == SrcLine and source.point == FirstSrcPoint, "the source station link is missing"
+      doAssert layer.stationOf(prReceiver, 5).point == FirstRcvPoint + 4,
+        "the receiver station link is missing"
       doAssert st.survey.tracesAt(st.receiver(FirstRcvPoint + 4)) == @[base + 5]
       doAssert st.receiver(FirstRcvPoint + 4) in st.survey.tracePointsOf(base + 5)
+      doAssert st.survey.tracePointsOf(base + 5).len == 2,
+        "a trace without header positions should link only to Preplot"
       # The records are checked against the joined relation records.
       doAssert st.settle(st.sessions[0].records[0].planned == SegdChannels), "records checked"
       doAssert st.sessions[0].records[0].plannedMissing == 0

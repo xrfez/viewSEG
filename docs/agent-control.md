@@ -225,7 +225,7 @@ refused when no table part is named, and a non-zero `offset` when more than one 
 | `files` | no | The open files, each with the survey-wide id of its first trace. |  |
 | `panels` | no | The Seismic and Aux panels: the file and record shown, view, display, filters, edits and first breaks. | `limit` |
 | `selection` | no | The selected and hovered traces. | `limit` |
-| `map` | no | The map's view, layers, options, filters and selected points. | `limit` |
+| `map` | no | The map's view, layers, options, filters and selected points. Recorded layers show the open seismic files' trace header positions. | `limit` |
 | `jobs` | no | The jobs, with their state, progress and error. |  |
 | `messages` | no | The newest messages. | `messages`, `since` |
 | `survey` | no | The survey's layers and missing datum grids. |  |

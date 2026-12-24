@@ -299,8 +299,10 @@ proc traceHeadersWork*(file: ptr SeismicFile; path: string; size: int64; index: 
     to.post Msg(job: ctx.id, kind: mkTraceRead, readKeys: keys[0], headerRows: move rows,
       readVendor: vendor)
 
-proc readOwnKeys(file: SeismicFile; path: string; traces: Slice[int];
+proc readOwnKeys*(file: SeismicFile; path: string; traces: Slice[int];
     keys: var openArray[TraceKeys]) =
+  ## Decodes the held trace headers into a caller-owned buffer of `traces.len` keys.
+  ## Reads on a worker with the file held. The path identifies it at the test seam.
   if not file.inMemory: fs.mappedRead(path, headers = true)
   file.readHeaderKeys(traces, keys)
 

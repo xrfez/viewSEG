@@ -705,7 +705,6 @@ proc closeSession*(state: var AppState; i: int; quiet = false; keepLayers = fals
     state.gatherEdits.drop(s.path)
     state.edits.del state.keyOf(s.path)
   state.dropMoveBases(s.id)
-  state.ownHeaders.keepItIf(it.session != s.id)
   state.moveQueue.keepItIf(it != s.id)
   state.leapQueue.keepItIf(it != s.id)
   for job in state.jobs.list:

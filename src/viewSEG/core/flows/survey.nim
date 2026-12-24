@@ -85,14 +85,24 @@ proc adoptMapFile*(state: var AppState; origin: LayerOrigin; path: string;
       if state.map.scaleOf(key) != e.scaleOf: state.map.setScale(key, e.scaleOf)
 
 proc readPositions*(state: var AppState; s: Session) =
-  ## Reads the source and receiver positions of open file `s` on a job: its
-  ## layer of the survey. A derived view has no layer of its own: the file
-  ## on disk was read when it was opened.
+  ## Makes open file `s`'s layer of the survey on a job: the positions its trace headers give
+  ## and the stations its keys name. A layer it has already gives the positions again: a join
+  ## has changed the keys since. A view held in memory has no layer of its own.
   if s.derived: return
+  let own = state.survey.layers.findTraces(s.id)
+  let taken = if own < 0: nil else: state.survey.layers.layers[own].recorded
   let job = state.jobs.submit(JobSpec(title: "Read the positions in " & s.name,
     lane: jlInteractive, reads: @[s.path]), positionsWork(s.filePtr, s.path,
-    fileKind(s.file.kind), s.id, s.base, state.inbox.poster))
+    fileKind(s.file.kind), s.id, s.base, state.inbox.poster,
+    (if taken.isNil: nil else: addr taken[])))
+  state.holdRef(job, taken)
   state.survey.loading.add Loading(job: job, path: s.path, session: s.id)
+
+proc renewLinks(state: var AppState; s: Session; links: uint64) =
+  ## A join left open file `s`'s traces with the stations of `links` (`stationLinks`): its
+  ## layer is made again unless it has those.
+  let own = state.survey.layers.findTraces(s.id)
+  if own < 0 or state.survey.layers.layers[own].links != links: state.readPositions(s)
 
 proc resetDerived*(state: var AppState) =
   ## The derived O records dropped and their jobs cancelled (the survey went); the count
@@ -1058,9 +1068,9 @@ proc endJoin*(state: var AppState; outcome: JoinOutcome; error = ""; refused = f
   ## The match ends: the panels it paused read their file again, and what it
   ## did, or why it did nothing, is kept for the import's end (once its files
   ## are on the map: `finishImport`). A file joined keeps what it was joined
-  ## with (its records are checked against that survey); its positions are read
-  ## again if the join changed keys or moved stations. A cancelled or failed import takes
-  ## off the map what it put there, and stops the loads it started.
+  ## with (its records are checked against that survey). Its map layer is made again only
+  ## when the join changed which stations its traces name. A cancelled or failed import
+  ## takes off the map what it put there, and stops the loads it started.
   template j: untyped = state.survey.joining
   state.resumeReaders()
   let i = state.findSession(j.session)
@@ -1083,7 +1093,7 @@ proc endJoin*(state: var AppState; outcome: JoinOutcome; error = ""; refused = f
         state.survey.joins.add Joined(session: s.id, files: j.files, options: j.options,
           units: j.units, plan: j.plan, survey: j.survey, words: words, geometry: j.geometry,
           relations: j.relations)
-        if j.plan.changes > 0 or j.movesTouched: state.readPositions(s) # the map's, from the keys
+        if j.joined: state.renewLinks(s, j.links)
         if j.movesCount > 0:
           state.log.add(sevInfo, s.name, "Station moves applied to " & plural(j.movesCount,
               "trace") &
@@ -1217,7 +1227,7 @@ proc takeJoined*(state: var AppState; m: Msg) =
     j.joined = true
     j.held = m.heldAtJoin
     j.revision = m.joinedRevision
-    j.movesTouched = m.joinedMoves > 0
+    j.links = m.joinedLinks
     j.movesCount = m.joinedMoves
     if state.findSession(m.joinedSession) >= 0:
       state.putMoveBases(m.joinedSession, m.joinedBases)

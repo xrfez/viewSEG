@@ -281,7 +281,7 @@ const
     ("core/flows/geometry.nim", "takeUnderlay", 64),
     ("core/flows/base.nim", "newSource", 65),
     ("core/flows/base.nim", "show", 79),
-    ("core/flows/base.nim", "closeSession", 104),
+    ("core/flows/base.nim", "closeSession", 103),
     ("core/flows/survey.nim", "takeSurvey", 146),
     ("core/flows/survey.nim", "finishImport", 75),
     ("core/flows/survey.nim", "startJoin", 100),
@@ -443,7 +443,7 @@ const
       "selection hoverNote linked inspect chosenFrom asked inspectGen answerGen traceReads " &
       "ownPositions ownAsking ownReadCount inspector leftInspectors"),
     ("station moves and leap",
-      "moveBases ownHeaders moveQueue movesJob movesPaused movesSession movesRevision " &
+      "moveBases moveQueue movesJob movesPaused movesSession movesRevision " &
       "movesChanged movesDone leapGen leapQueue leapJob leapPaused leapSession leapName " &
       "leapRevision leapChanged leapDone"),
     ("analysis",

@@ -50,6 +50,7 @@
 ## to the window: their pins are held by the guard below (each `holdRef` removed alone:
 ## "`ui.listNote` is listed on PinnedRefs ...: take it off"; each `{.acyclic.}` removed alone:
 ## "`ListNote`, a pinned sink, is not `{.acyclic.}` on its object type").
+## Without a pin of the Recorded positions, it reported `taken` or `recorded` so.
 ## Without the CMP job's survey pin, the guard reported `started.source` listed on PinnedRefs.
 ## With the shot-trace pins listed under `core/state.nim`, the guard reported both shot log
 ## flow pins as new on PinnedRefs.
@@ -60,6 +61,7 @@
 ## the read, including after abandonment and a file or project close. Quit pins its inputs
 ## beyond the state's lifetime. Seen to fail with the station hold, the abandoned check's
 ## transfer to leftChecks, its job ID comparison or the quit pin removed separately.
+## The same check exercises the hold, abandonment and quit of its Recorded layer.
 ##
 ## The guard, from source text alone (`core/jobs.nim`'s `{.jobMaker.}` refuses a maker's
 ## `ref` parameter at compile time; this keeps every maker under it):
@@ -131,7 +133,8 @@ import viewSEG/core/[command, edits, jobs, namepreviewjobs, outputbatch, outputj
   shotlog, shotlogjobs, sigtypes, state, vendormaps, vibfolderconf, vibfolderjobs, vibfolderqc,
   vibprofile]
 import viewSEG/core/app/[reportruns, shotimport, shottable]
-from viewSEG/core/app/surveystate import recordQcHolds
+from viewSEG/core/app/surveystate import SurveyState
+from viewSEG/core/survey import RecordedPositions, findTraces, recorded
 import viewSEG/core/records/jobqueries
 import viewSEG/core/reads/panels as readPanels
 import utils/[fixtures, waiting]
@@ -308,6 +311,8 @@ proc sharedBoxWork(b: Box[int]): JobWork {.jobMaker: shares(b).} =
     ("core/flows/base.nim", "pin", ""), # the forwarder to the survey's `holdRef`
     ("core/flows/survey.nim", "calls.join", "JoinedSurvey"),
     ("core/flows/geometry.nim", "started.source", "FoldSurvey"),
+    ("core/flows/survey.nim", "taken", "RecordedPositions"),
+    ("core/flows/mapqc.nim", "recorded", "RecordedPositions"),
     ("core/flows/records.nim", "held.pin",
       "ShotTableSink ShotEditSink StoreSink ShotLogSink ShotInput"),
     ("core/flows/shotlog.nim", "index", "ShotIndex"),
@@ -1079,8 +1084,10 @@ proc main*() =
       st.shotTableView.view.rows.len == 6), "the import did not fill the table"
 
   block record_check_holds_stations:
+    privateAccess(SurveyState)
     for ending in CheckEnd:
       var pinned: ref SurveyGeometry = nil
+      var pinnedRecorded: ref RecordedPositions = nil
       withFixtures fx:
         let sps = fx.surveySps()
         var st = initAppState(indexCache = fx.dir / "cache")
@@ -1106,22 +1113,28 @@ proc main*() =
         doAssert stations != nil, "the file has no stations"
         let (relations, _) = st.qcRelations(st.shownDomain)
         doAssert relations != nil, "the file has no relations"
+        let layer = st.survey.layers.findTraces(st.sessions[0].id)
+        doAssert layer >= 0, "the file has no Recorded layer"
+        let recorded = st.survey.layers.layers[layer].recorded
         armHook(hjRecord)
         var s = st.settings
         s.map.filters = {mfPositionOff}
         st.apply Command(kind: ckSettings, settings: s)
         let job = st.recordQc.job
         doAssert job != NoJob and waitUntil(seen.load == 1), "the check did not start"
-        doAssert (job, stations) in toSeq(st.survey.recordQcHolds),
+        doAssert (job, stations) in st.survey.qcHeld,
           "the record check does not hold the stations it reads"
+        doAssert st.survey.batchSurvey.pins.anyIt(it.job == job and it.pin == RootRef(recorded)),
+          "the record check does not hold the Recorded positions it reads"
         s.map.filters.incl mfUndecodable
         st.apply Command(kind: ckSettings, settings: s)
         let next = st.recordQc.job
         doAssert next != NoJob and next != job and job in st.recordQc.replaced
-        doAssert (job, relations) in toSeq(st.survey.recordQcHolds)
-        doAssert (next, stations) in toSeq(st.survey.recordQcHolds)
+        doAssert (job, relations) in st.survey.qcHeld
+        doAssert (next, stations) in st.survey.qcHeld
         if ending == ceQuit:
           pinned = stations
+          pinnedRecorded = recorded
           doAssert not st.shutdown(wait = initDuration(milliseconds = 50))
           doAssert st.jobs.workingOn(job)
           gate.open()
@@ -1132,8 +1145,8 @@ proc main*() =
           doAssert waitUntil(seen.load == 1)
           discard st.drainInbox()
           doAssert st.jobs.workingOn(job) and job notin st.recordQc.replaced
-          doAssert (job, stations) notin toSeq(st.survey.recordQcHolds)
-          doAssert (next, stations) in toSeq(st.survey.recordQcHolds)
+          doAssert (job, stations) notin st.survey.qcHeld
+          doAssert (next, stations) in st.survey.qcHeld
           doAssert not st.survey.leftChecks.anyIt(it.job == next), "the new check was abandoned"
           if ending == ceLeave:
             st.apply Command(kind: ckCloseProject)
@@ -1145,12 +1158,17 @@ proc main*() =
           for geometry in [stations, relations]:
             doAssert st.survey.leftChecks.anyIt(it.job == job and it.relations == geometry),
               "the abandoned check lost its survey input"
+          doAssert st.survey.batchSurvey.pinsLeft.anyIt(it.job == job and it.pin == RootRef(
+              recorded)),
+            "the abandoned check lost its Recorded positions"
           gate.open()
           doAssert st.settle(not st.jobs.workingOn(job) and not st.jobs.workingOn(next))
           doAssert not st.survey.leftChecks.anyIt(it.job == job)
-          doAssert toSeq(st.survey.recordQcHolds).len == 0
+          doAssert st.survey.qcHeld.len == 0
+          doAssert not st.survey.batchSurvey.pinsLeft.anyIt(it.job == job), "the positions stay held"
       if ending == ceQuit:
         doAssert not isUniqueRef(pinned), "quit released the running check's stations"
+        doAssert not isUniqueRef(pinnedRecorded), "quit released the running check's Recorded positions"
 
 when isMainModule:
   main()

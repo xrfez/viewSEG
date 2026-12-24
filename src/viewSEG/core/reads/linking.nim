@@ -39,6 +39,18 @@ func stationWords(line, point: float64): string =
     if x == round(x) and abs(x) < 1e15: $int64(x) else: formatFloat(x, ffDecimal, 2)
   "line " & num(line) & ", point " & num(point)
 
+func readingPositions*(state: AppState; s: Session): bool =
+  ## Whether a job is making open file `s`'s layer of the map.
+  for x in state.survey.loading:
+    if x.session == s.id: return true
+
+func noLayerWords*(s: Session): string =
+  ## Why open file `s` has no layer on the map, once no job is making one.
+  if s.gathered: "a gather held in memory has no recorded positions"
+  elif s.derived: "a view held in memory has no recorded positions"
+  elif s.isSignature: "a signature file has no recorded positions"
+  else: "the trace headers of " & s.name & " could not be read for their positions"
+
 func noPointNote*(state: AppState): string =
   ## Why the source or receiver of the trace under the plot's pointer is not
   ## lit up on the map; "" when both are, or no trace is hovered.
@@ -56,7 +68,9 @@ func noPointNote*(state: AppState): string =
   if not seismic: return name & " is an auxiliary trace: it has no place on the map."
   let own = state.survey.layers.findTraces(s.id)
   if own < 0:
-    return name & " is not on the map yet: the positions of " & s.name & " are being read."
+    return if state.readingPositions(s):
+             name & " is not on the map yet: the positions of " & s.name & " are being read."
+           else: name & " is not on the map: " & s.noLayerWords & "."
   var surveyFiles, relations = false
   for j in 0 ..< state.survey.layers.layers.len: # by index: `for l in` copies every layer
     template l: untyped = state.survey.layers.layers[j]

@@ -6,8 +6,7 @@
 ##
 ## **Groups.** The survey files (SPS, SEG P1) are the **Preplot**: the
 ## sources and receivers the survey planned. What the seismic files say of
-## themselves (their traces' own positions, as their headers give them or
-## as a join with the survey files made them) is **Recorded**. Planned
+## themselves (the positions in their trace headers) is **Recorded**. Planned
 ## against recorded reads at a glance; each group is shown or hidden as
 ## one, and each of its layers on its own.
 ##

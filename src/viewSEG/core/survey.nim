@@ -3,8 +3,8 @@
 ## positions, each a `SurveyLayer`:
 ##
 ## - **an open file's traces** (`loTraces`): each trace's source and
-##   receiver coordinates from its keys (parseSEG applies the SEG-Y
-##   scalar), read on a job once the file is open (`core/surveyjobs`);
+##   receiver coordinates from the held file's headers, read on a job
+##   (`core/surveyjobs`). Station links follow the session keys;
 ## - **a survey file** (`loSurveyFile`) loaded on its own, with or without a
 ##   seismic file: SPS source (S) and receiver (R) points, SPS relations (X,
 ##   O) and SEG P1 shotpoints.
@@ -37,7 +37,8 @@
 ## `SurveyGeometry` with `addSps` / `addP1` (`core/surveyjobs`).
 ##
 ## Layers are made off the UI thread (the builders below) and do not change
-## once made: a changed file, or keys changed by a join, make a new layer.
+## once made. A join can change the stations that link traces to the survey.
+## The Recorded coordinates always come from the trace headers.
 ## The map's levels of detail (`core/maplod`) are made with the layer, on the
 ## same worker (`withLevels`).
 
@@ -116,24 +117,38 @@ type
     receiverCode: seq[uint16]
     codedRows: seq[CodedRow]
 
+  RecordedPositions* = object of RootObj
+    ## What the trace headers of an open file say of its positions, taken before a join or a
+    ## station move changed the keys. Never changed once its layer is made, so a job given its
+    ## address reads it in place (`holdRef`).
+    points: array[PointRole, PointSet]
+    pointOf: array[PointRole, seq[int32]]
+      ## per trace, its point; `Missing` or `Zero` for none
+    otherZ: array[PointRole, seq[tuple[trace: int32; z: float64]]]
+      ## the traces, ascending, whose header gives another elevation than their point's: they
+      ## part when a join finds them other stations (a trace that gives none takes its point's)
+    auxLocated: int
+
   SurveyLayer* = object
     ## Where the sources and receivers of one file are.
     id*: SurveyLayerId
     origin*: LayerOrigin
-    kind*: FileKind       ## the file's kind (a survey kind, or a seismic one)
+    kind*: FileKind                         ## the file's kind (a survey kind, or a seismic one)
     path*, name*: string
-    size*: int64          ## survey files: the file's size and time as it was read
+    size*: int64                            ## survey files: the file's size and time as it was read
     modified*: Time
-    session*: SessionId   ## traces: the open file; `NoSession` for a survey file
-    shotLog*: int         ## shot logs: the loaded log's id; 0 for the others
-    order*: int           ## survey files: when its load was asked, against another's (larger: later)
-    base*: int            ## traces: the survey-wide id of the file's trace 0
-    keysRevision*: int    ## traces: the keys it was made from (parseSEG's `keysRevision`)
-    traces*: int          ## traces: the file's traces
-    auxiliary*: int       ## traces: of those, not seismic (no position taken)
-    auxLocated*: int      ## traces: of those, with a source or receiver coordinate in the headers
-    projectHeld: bool     ## rebuilt from the project's held records
+    session*: SessionId                     ## traces: the open file; `NoSession` for a survey file
+    shotLog*: int                           ## shot logs: the loaded log's id; 0 for the others
+    order*: int ## survey files: when its load was asked, against another's (larger: later)
+    base*: int                              ## traces: the survey-wide id of the file's trace 0
+    keysRevision*: int                      ## traces: the revision of the keys that gave its stations
+    traces*: int                            ## traces: the file's traces
+    links*: uint64                          ## traces: `stationLinks` of those keys
+    auxiliary*: int                         ## traces: of those, not seismic (no position taken)
+    projectHeld: bool                       ## rebuilt from the project's held records
     positions: SurveyPoints = SurveyPoints()
+    recorded: ref RecordedPositions
+      ## traces: what the file's headers say; nil for the others
     counts*: array[PointRole, Positions]
     relations*: ref SurveyGeometry
       ## survey files: the SPS relation records (X, O) as parseSEG's join reads
@@ -162,8 +177,8 @@ type
     bounds*: Bounds ## of every point
     levels*: array[PointRole, PointLevels]
       ## each role's points for the map, coarser and coarser (`withLevels`)
-    pointOf, stationOf: array[PointRole, seq[int32]]
-      ## traces: per trace, its point and its station (-1 for none)
+    shotPointOf: seq[int32] ## shot log: per row, its point (-1 for none)
+    stationOf: array[PointRole, seq[int32]] ## traces: per trace, its station (-1 for none)
     stations: array[PointRole, StationSet]
     spsChoices*: SpsChoices
       ## The choices used to read this SPS layer, also used by the spreads job.
@@ -191,10 +206,6 @@ const NoSurveyLayer* = SurveyLayerId(0)
 
 func `==`*(a, b: SurveyLayerId): bool {.borrow.}
 
-func points*(l: SurveyLayer): lent array[PointRole, PointSet] {.inline.} =
-  ## Indexed points, by role, kept by the layer.
-  l.positions.points
-
 func pointCodes*(l: SurveyLayer): lent seq[string] {.inline.} =
   ## The receiver codes, where code id k names entry k - 1, and 0 names no code.
   l.positions.pointCodes
@@ -212,8 +223,31 @@ func key*(p: PointRef): int {.inline.} =
   (int(p.layer) shl 33) or (ord(p.role) shl 32) or p.point
 func `$`*(id: SurveyLayerId): string = "survey layer " & $int(id)
 
-func len*(p: PointSet): int {.inline.} = p.index.len
+func len*(p: PointSet): int {.inline.} =
   ## The number of points.
+  p.index.len
+
+func points*(l: SurveyLayer): lent array[PointRole, PointSet] {.inline.} =
+  ## The indexed source and receiver points that the layer draws.
+  if l.recorded.isNil: result = l.positions.points
+  else: result = l.recorded.points
+
+func recorded*(l: SurveyLayer): ref RecordedPositions {.inline.} =
+  ## A handle to this traces layer's header positions. Nil for other layers.
+  l.recorded
+
+func auxLocated*(l: SurveyLayer): int {.inline.} =
+  ## Auxiliary traces whose headers give a source or a receiver position. 0 for a layer that is
+  ## not an open file's traces.
+  if l.recorded.isNil: 0 else: l.recorded.auxLocated
+
+func xy*(p: RecordedPositions; role: PointRole; trace: int): (float64, float64) {.inline.} =
+  ## The header position of a valid trace index of this file. Missing pairs are NaN.
+  let at = p.pointOf[role][trace]
+  result = (NaN, NaN)
+  if at >= 0:
+    template index: untyped = p.points[role].index
+    result = (index.x(at), index.y(at))
 
 func noStation(): Station {.inline.} = Station(line: NaN, point: NaN)
 
@@ -341,25 +375,38 @@ type
     hasLast: bool
 
   TraceLayerBuilder* = object
-    ## Makes a traces layer from a file's keys, a chunk at a time (`add`),
-    ## then `finish`.
+    ## Makes a traces layer from header positions and their station links,
+    ## a chunk at a time (`add`), then `finish`.
     layer: SurveyLayer
     pending: array[PointRole, TracePending]
     next: int ## the trace `add` takes next
+    zAt: array[PointRole, int] ## `addLinks`: the next of the taken `otherZ`
 
 const
   Missing = -1'i32 ## a position without coordinates
   Zero = -2'i32    ## a position at (0, 0)
 
+func stationLinks*(keys: openArray[TraceKeys]): uint64 =
+  ## A number made from the source and receiver stations of `keys`, in their order: another
+  ## one when a join changed a station of a trace.
+  result = 0
+  for k in keys:
+    result = mix(result xor bits(k.srcLine))
+    result = mix(result xor bits(k.srcPoint))
+    result = mix(result xor bits(k.rcvLine))
+    result = mix(result xor bits(k.rcvPoint))
+    result = mix(result xor (uint64(cast[uint16](k.srcIndex)) shl 16) xor
+      uint64(cast[uint16](k.rcvIndex)))
+
 proc initTraceLayerBuilder*(path: string; kind: FileKind; session: SessionId;
-    base, traces, keysRevision: int): TraceLayerBuilder =
-  ## A builder for the `traces` traces of open file `session` (at `path`),
-  ## whose trace 0 is survey-wide trace `base`.
+    base, traces, keysRevision: int; links: uint64): TraceLayerBuilder =
+  ## A builder for the `traces` traces of open file `session` (at `path`), whose trace 0 is
+  ## survey-wide trace `base`. `links` is `stationLinks` of all its keys.
   result = TraceLayerBuilder(layer: SurveyLayer(origin: loTraces, kind: kind, path: path,
     name: path.extractFilename, session: session, base: base, traces: traces,
-    keysRevision: keysRevision))
+    keysRevision: keysRevision, links: links, recorded: new RecordedPositions))
   for r in PointRole:
-    result.layer.pointOf[r] = newSeq[int32](traces)
+    result.layer.recorded.pointOf[r] = newSeq[int32](traces)
     result.layer.stationOf[r] = newSeq[int32](traces)
 
 proc place(b: var TraceLayerBuilder; r: PointRole; t: int; x, y, z, line, point: float64;
@@ -395,8 +442,9 @@ proc place(b: var TraceLayerBuilder; r: PointRole; t: int; x, y, z, line, point:
   of Zero: inc c.zero
   else:
     inc c.placed
+    if z != b.pending[r].zs[at] and not z.isNaN: b.layer.recorded.otherZ[r].add (int32(t), z)
   b.layer.stationOf[r][t] = station
-  b.layer.pointOf[r][t] = max(at, -1)
+  b.layer.recorded.pointOf[r][t] = at
 
 func hasCoordinates(k: TraceKeys): bool =
   ## Whether the headers give the trace a source or a receiver position (a pair
@@ -404,31 +452,67 @@ func hasCoordinates(k: TraceKeys): bool =
   for (x, y) in [(k.srcX, k.srcY), (k.rcvX, k.rcvY)]:
     if finite(x) and finite(y) and not (x == 0 and y == 0): return true
 
-proc add*(b: var TraceLayerBuilder; keys: openArray[TraceKeys]) =
-  ## Takes the keys of the next `keys.len` traces. Raises `ValueError` past
-  ## the file's last trace.
-  if b.next + keys.len > b.layer.traces:
+proc skip(b: var TraceLayerBuilder; t: int) =
+  ## Trace `t` has neither a position nor a station.
+  for r in PointRole:
+    b.layer.recorded.pointOf[r][t] = Missing
+    b.layer.stationOf[r][t] = -1
+
+proc checkRoom(b: TraceLayerBuilder; count: int) =
+  if b.next + count > b.layer.traces:
     raise newException(ValueError, "more keys than the file has traces")
+
+proc add*(b: var TraceLayerBuilder; keys: openArray[TraceKeys]) =
+  ## Takes the next `keys.len` traces: their positions, which must be the headers' own, and
+  ## their stations. Raises `ValueError` past the file's last trace.
+  b.checkRoom(keys.len)
   for k in keys:
     let t = b.next
     inc b.next
-    if not k.isSeismic:
-      inc b.layer.auxiliary
-      if hasCoordinates(k): inc b.layer.auxLocated
-      for r in PointRole:
-        b.layer.pointOf[r][t] = -1
-        b.layer.stationOf[r][t] = -1
-    else:
+    if k.isSeismic:
       b.place(prSource, t, k.srcX, k.srcY, k.srcZ, k.srcLine, k.srcPoint, k.srcIndex)
       b.place(prReceiver, t, k.rcvX, k.rcvY, k.rcvZ, k.rcvLine, k.rcvPoint, k.rcvIndex)
+    else:
+      inc b.layer.auxiliary
+      if hasCoordinates(k): inc b.layer.recorded.auxLocated
+      b.skip(t)
+
+func taken(b: var TraceLayerBuilder; p: RecordedPositions; r: PointRole; t: int):
+    tuple[x, y, z: float64] =
+  ## The position `p` holds for trace `t`, asked in trace order.
+  let at = p.pointOf[r][t]
+  if at >= 0:
+    result = (p.points[r].index.x(at), p.points[r].index.y(at), p.points[r].z[at])
+    if b.zAt[r] < p.otherZ[r].len:
+      let other = p.otherZ[r][b.zAt[r]]
+      if other.trace == t:
+        result.z = other.z
+        inc b.zAt[r]
+  elif at == Zero: result = (0.0, 0.0, NaN)
+  else: result = (NaN, NaN, NaN)
+
+proc addLinks*(b: var TraceLayerBuilder; keys: openArray[TraceKeys]; p: RecordedPositions) =
+  ## Takes the next `keys.len` traces: their stations from `keys` and their positions from `p`,
+  ## those of the same file's earlier layer. Raises `ValueError` past the file's last trace.
+  b.checkRoom(keys.len)
+  b.layer.recorded.auxLocated = p.auxLocated
+  for k in keys:
+    let t = b.next
+    inc b.next
+    if k.isSeismic:
+      let source = b.taken(p, prSource, t)
+      b.place(prSource, t, source.x, source.y, source.z, k.srcLine, k.srcPoint, k.srcIndex)
+      let receiver = b.taken(p, prReceiver, t)
+      b.place(prReceiver, t, receiver.x, receiver.y, receiver.z, k.rcvLine, k.rcvPoint,
+        k.rcvIndex)
+    else:
+      inc b.layer.auxiliary
+      b.skip(t)
 
 proc finish*(b: var TraceLayerBuilder): SurveyLayer =
   ## The layer: its points indexed, each point's and station's traces.
   ## Traces never given (`add`) have no position.
-  for t in b.next ..< b.layer.traces:
-    for r in PointRole:
-      b.layer.pointOf[r][t] = -1
-      b.layer.stationOf[r][t] = -1
+  for t in b.next ..< b.layer.traces: b.skip(t)
   result = move b.layer
   for r in PointRole:
     template p: untyped = b.pending[r]
@@ -436,12 +520,13 @@ proc finish*(b: var TraceLayerBuilder): SurveyLayer =
     for i, s in p.pointStation:
       stations[i] = if s >= 0: asStation(p.stations[s]) else: noStation()
     var (points, rank) = indexed(p.xs, p.ys, p.zs, stations)
-    for at in result.pointOf[r].mitems:
+    template rows: untyped = result.recorded.pointOf[r]
+    for at in rows.mitems:
       if at >= 0: at = rank[at]
-    groups(result.pointOf[r], points.len, points.traceStart, points.traceList)
+    groups(rows, points.len, points.traceStart, points.traceList)
     result.counts[r].merged = result.counts[r].placed - points.len
     result.bounds.incl points.index.bounds
-    result.positions.points[r] = move points
+    result.recorded.points[r] = move points
     var ss = StationSet(keys: move p.stations, ids: move p.stationIds)
     groups(result.stationOf[r], ss.keys.len, ss.traceStart, ss.traceList)
     result.stations[r] = move ss
@@ -653,10 +738,10 @@ proc finish*(b: var ShotLayerBuilder): SurveyLayer =
   ## The layer: its points indexed, each point's row.
   result = move b.layer
   var (points, rank) = indexed(b.xs, b.ys, b.zs, b.stations)
-  result.pointOf[prSource] = newSeq[int32](result.traces)
-  for row in result.pointOf[prSource].mitems: row = -1
-  for i, row in b.rowOf: result.pointOf[prSource][row] = rank[i]
-  groups(result.pointOf[prSource], points.len, points.traceStart, points.traceList)
+  result.shotPointOf = newSeq[int32](result.traces)
+  for row in result.shotPointOf.mitems: row = -1
+  for i, row in b.rowOf: result.shotPointOf[row] = rank[i]
+  groups(result.shotPointOf, points.len, points.traceStart, points.traceList)
   result.bounds.incl points.index.bounds
   result.positions.points[prSource] = move points
 
@@ -669,7 +754,7 @@ iterator shotRows*(l: SurveyLayer; point: int): int =
 func shotPoint*(l: SurveyLayer; row: int): int =
   ## Shot log layer `l`: the source point of its log's row `row`; -1 for a row
   ## without a position, one out of range, and another kind of layer.
-  if l.origin == loShotLog and row in 0 ..< l.pointOf[prSource].len: int(l.pointOf[prSource][row])
+  if l.origin == loShotLog and row in 0 ..< l.shotPointOf.len: int(l.shotPointOf[row])
   else: -1
 
 proc withLevels*(l: var SurveyLayer) =
@@ -695,7 +780,10 @@ func pointOf*(l: SurveyLayer; r: PointRole; trace: int): int =
   ## Traces layer `l`: the point of its file's trace `trace` (an index in
   ## the file) in role `r`; -1 for none (no coordinates, auxiliary, out of
   ## range, or a survey file's layer).
-  if l.origin == loTraces and trace in 0 ..< l.pointOf[r].len: int(l.pointOf[r][trace]) else: -1
+  result = -1
+  if not l.recorded.isNil:
+    if trace in 0 ..< l.recorded.pointOf[r].len:
+      result = max(int(l.recorded.pointOf[r][trace]), -1)
 
 func stationOf*(l: SurveyLayer; r: PointRole; trace: int): Station =
   ## Traces layer `l`: the station of its file's trace `trace` in role `r`;
@@ -976,7 +1064,7 @@ proc recordPoints*(s: Survey; base: int; traces: Slice[int];
     template l: untyped = s.layers[own]
     for t in max(traces.a, 0) .. min(traces.b, l.traces - 1):
       for r in PointRole:
-        let at = l.pointOf[r][t]
+        let at = l.recorded.pointOf[r][t]
         if at >= 0: keep(PointRef(layer: l.id, role: r, point: int(at)))
         let st = l.stationOf[r][t]
         if st >= 0 and st notin named[r]:

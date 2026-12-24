@@ -134,7 +134,7 @@ const
     [
       moLayers: row("layers", "Layers", "Show or hide each group of layers and each layer: " &
         "the Preplot (the survey files' sources and receivers), the Recorded (the seismic " &
-        "files' own positions), the highlight"),
+        "files' trace header positions), the highlight"),
       moZoomOut: row("zoom.out", "Zoom out", "Zoom out (-, or the wheel)"),
       moZoomIn: row("zoom.in", "Zoom in", "Zoom in (+, or the wheel)"),
       moFit: row("fit", "Fit all", "Fit all: the whole survey, or the underlays when " &
@@ -177,8 +177,7 @@ const
       moSectors: row("fold.sectors", "Azimuth sectors:", SplitTip),
       moSectorPick: row("fold.sectors.pick", "Draw:", SplitTip),
       moGroupRecorded: row("group.recorded", $mgRecorded & GroupLabels[mgRecorded],
-        "What the seismic files say: their traces' own positions, as their headers give " &
-        "them or as a join with the survey files made them"),
+        "The source and receiver positions in the open seismic files' trace headers"),
       moShots: row("shots", "Shots in the folder", "The survey's sources whose record is " &
         "in a file of the folder listed are ringed, and a click on one shows that file at " &
         "its record. The files are read in the background (their shots are kept beside " &

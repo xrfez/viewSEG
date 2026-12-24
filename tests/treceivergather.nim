@@ -33,6 +33,8 @@
 ##   back, also for a gather made with the move in effect; a move made while a gather is read
 ##   reaches it; an offset worked out anew stays in the gather's unit. A header offset the
 ##   gather already converted, with no source coordinates, is not scaled again.
+## The in-memory gather has no Recorded layer after a station move, and the No position filter
+## and the hover note say so (they said that its positions were being read).
 ## - Where the survey set both ends in a length unit, the offset is their distance, not the
 ##   header's (another unit, a stale or a signed number), nor a distance of angles; the same
 ##   under both joins, and after a move and its removal as in a gather made anew. A file with
@@ -124,7 +126,7 @@ import parseSEG
 import processSEG/synth
 import viewSEG/core/[components, crsdef, cutfile, edits, filesystem, firstbreaks, jobs, join,
   readout, receivergather, session, state, stationmoves, tracerules]
-from viewSEG/core/mapkinds import mfNoisy
+from viewSEG/core/mapkinds import mfNoPosition, mfNoisy
 from viewSEG/core/reads/panels import surveyLengthUnit, surveyPositionUnit
 import viewSEG/core/records/schema
 import viewSEG/core/store/db
@@ -1180,6 +1182,7 @@ proc main*() =
       doAssert mv.settle(mv.jobs.active.len == 0 and s.receivers == at(1.0, 2.0)),
         "the gather did not take the move: " & $s.receivers
       doAssert mv.sessions[0] == s and mv.sayings("Gathered ") == gathers, "it was gathered again"
+      doAssert mv.survey.findTraces(s.id) < 0, "a move gave the in-memory gather a Recorded layer"
       mv.moveStation(1.0, 2.0, forget = true)
       doAssert mv.settle(mv.jobs.active.len == 0 and s.receivers == was),
         "the move was not taken back: " & $s.receivers
@@ -1256,6 +1259,16 @@ proc main*() =
         mv.moveStation(7.0, 8.0, forget = true)
         doAssert mv.settle(mv.jobs.active.len == 0 and
           mv.sessions[mv.gatherAt].receivers == was), "the move was not taken back"
+      # what the No position filter and a trace that lacks a point say of it
+      var options = mv.settings
+      options.map.filters = {mfNoPosition}
+      mv.apply Command(kind: ckSettings, settings: options)
+      let none = mv.filterHits[mfNoPosition]
+      doAssert none.state == fsNotChecked and
+        none.note == "a gather held in memory has no recorded positions", $none
+      mv.apply Command(kind: ckClearSurvey)
+      mv.apply Command(kind: ckHover, trace: mv.sessions[mv.gatherAt].base)
+      doAssert "has no recorded positions" in mv.hoverNote, mv.hoverNote
       mv.shutdown()
 
     block movedOffsetUnit:

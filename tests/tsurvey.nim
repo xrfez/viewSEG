@@ -17,11 +17,15 @@
 ## given twice, `plantedSpsFile` found receiver 110 at its first place; with
 ## `tracePoints` not filling stations from the relations, `linksBothWays`
 ## found no survey point for the traces without stations.
+## With `addLinks` not taking a trace's own elevation, or taking the next one's, a point had
+## another trace's. Without the count of auxiliary positions, or (0, 0) told from no position,
+## the renewed layer's counts differed. A trace at (0, 0) had point -2, traces without an
+## elevation took memory, and too many keys were an `IndexDefect`, with each check removed.
 ##
 ## Runs alone: it bounds the time a million traces take into a layer (2 s,
 ##   by `ownTime`: the thread's own time, not the time it waited for a core).
 
-import std/[math, monotimes, os, random, strutils, times]
+import std/[importutils, math, monotimes, os, random, strutils, times]
 import parseSEG
 import viewSEG/core/[filekinds, session, spatial, survey]
 import utils/[fixtures, owntime]
@@ -48,7 +52,8 @@ proc landKeys(shot, channel: int): TraceKeys =
   (result.rcvX, result.rcvY, result.rcvZ) = (rcvX(channel), OriginY, Elevation)
 
 proc tracesLayer(keys: openArray[TraceKeys]; base = 0; session = SessionId(1)): SurveyLayer =
-  var b = initTraceLayerBuilder("/data/test.sgd", fkSegd, session, base, keys.len, 0)
+  var b = initTraceLayerBuilder("/data/test.sgd", fkSegd, session, base, keys.len, 0,
+    stationLinks(keys))
   b.add(keys)
   b.finish()
 
@@ -75,13 +80,87 @@ proc measured(keys: openArray[TraceKeys]): (SurveyLayer, float64) =
   ## The layer of `keys`, and the seconds it took this thread (`ownTime`:
   ## not the time it waited for a core on a loaded machine).
   let start = ownTime()
-  var b = initTraceLayerBuilder("/data/big.sgy", fkSegy, SessionId(1), 0, keys.len, 0)
+  var b = initTraceLayerBuilder("/data/big.sgy", fkSegy, SessionId(1), 0, keys.len, 0,
+    stationLinks(keys))
   for i in countup(0, keys.high, 65_536):
     b.add(keys.toOpenArray(i, min(i + 65_535, keys.high)))
   let layer = b.finish()
   (layer, (ownTime() - start).inMicroseconds.float64 / 1e6)
 
 proc main*() =
+
+  block linksRenewed:
+    # new stations over the positions a layer holds give the layer the headers would: places
+    # shared by several elevations, (0, 0), none, and auxiliary traces with a position
+    var r = initRand(11)
+    for trial in 0 ..< 60:
+      var opened: seq[TraceKeys] = @[]
+      for i in 0 ..< r.rand(0..200):
+        var k = initTraceKeys()
+        k.status = if r.rand(9) == 0: tsAuxiliary else: tsLive
+        case r.rand(6)
+        of 0: discard # no position
+        of 1: (k.srcX, k.srcY, k.rcvX, k.rcvY) = (0.0, 0.0, 0.0, 0.0)
+        else:
+          (k.srcX, k.srcY) = (float64(100 + r.rand(1)), 200.0)
+          (k.rcvX, k.rcvY) = (float64(300 + r.rand(2)), 400.0)
+          (k.srcZ, k.rcvZ) = (float64(r.rand(1)), float64(r.rand(3)))
+        if trial mod 2 == 0: (k.rcvLine, k.rcvPoint, k.rcvIndex) = (1.0, float64(r.rand(2)), 1'i16)
+        opened.add k
+      var joined = opened # as a join leaves the keys: other stations and other positions
+      var want = opened # the stations of the join at the headers' positions
+      for i in 0 ..< joined.len:
+        let (line, point) = (float64(r.rand(1)), float64(r.rand(5)))
+        (joined[i].rcvLine, joined[i].rcvPoint, joined[i].rcvIndex) = (line, point, 1'i16)
+        (want[i].rcvLine, want[i].rcvPoint, want[i].rcvIndex) = (line, point, 1'i16)
+        (joined[i].rcvX, joined[i].rcvY, joined[i].rcvZ) = (9.0, 9.0, 9.0)
+        (joined[i].srcX, joined[i].srcY, joined[i].srcZ) = (8.0, 8.0, 8.0)
+      let first = tracesLayer(opened)
+      var b = initTraceLayerBuilder("/data/test.sgd", fkSegd, SessionId(1), 0, joined.len, 1,
+        stationLinks(joined))
+      let half = joined.len div 2
+      b.addLinks(joined.toOpenArray(0, half - 1), first.recorded[])
+      b.addLinks(joined.toOpenArray(half, joined.high), first.recorded[])
+      let (got, right) = (b.finish(), tracesLayer(want))
+      doAssert got.links == right.links and got.counts == right.counts and
+        got.auxiliary == right.auxiliary and got.auxLocated == right.auxLocated, $trial
+      for role in PointRole:
+        doAssert got.points[role].len == right.points[role].len, $trial
+        for i in 0 ..< got.points[role].len:
+          doAssert got.points[role].index.x(i) == right.points[role].index.x(i) and
+            got.points[role].index.y(i) == right.points[role].index.y(i)
+          let (z, elevation) = (got.points[role].z[i], right.points[role].z[i])
+          doAssert z == elevation, "an elevation of another trace: " & $(trial, z, elevation)
+        for t in 0 ..< joined.len:
+          doAssert got.pointOf(role, t) == right.pointOf(role, t), $trial
+          doAssert $got.stationOf(role, t) == $right.stationOf(role, t), $trial
+
+  block positionsHeld:
+    privateAccess(RecordedPositions)
+    var keys = @[landKeys(0, 1), landKeys(0, 2)]
+    (keys[0].srcX, keys[0].srcY) = (0.0, 0.0)
+    for k in keys.mitems: (k.srcZ, k.rcvZ) = (NaN, NaN)
+    let l = tracesLayer(keys)
+    doAssert l.pointOf(prSource, 0) == -1 and l.counts[prSource].zero == 1, "(0, 0) is no point"
+    doAssert l.recorded.otherZ[prReceiver].len == 0, "an elevation not given takes memory"
+    var b = initTraceLayerBuilder("/data/test.sgd", fkSegd, SessionId(1), 0, 1, 1, 0)
+    doAssertRaises(ValueError): b.addLinks(keys, l.recorded[])
+
+  block linksToldApart:
+    var keys = @[landKeys(0, 1), landKeys(0, 2)]
+    let was = stationLinks(keys)
+    (keys[0].rcvX, keys[1].srcY, keys[1].rcvZ) = (1.0, 2.0, 3.0)
+    doAssert stationLinks(keys) == was, "a position is no link"
+    for change in 0 ..< 6:
+      var other = keys
+      case change
+      of 0: other[1].srcLine += 1
+      of 1: other[1].srcPoint += 1
+      of 2: other[1].srcIndex += 1
+      of 3: other[1].rcvLine += 1
+      of 4: other[1].rcvPoint += 1
+      else: other[1].rcvIndex += 1
+      doAssert stationLinks(other) != was, "field " & $change & " is not told apart"
 
   block indexAgreesWithBruteForce:
     var r = initRand(7)

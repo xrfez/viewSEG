@@ -43,8 +43,7 @@ from base import enqueueMoves, followMap, holdGeometry, holdRef, ignore, newSour
   release, show, watchOpen
 from files import gatherWords, indexCache, mirrorGather, noteSessionFiles, refuseSurveyWork,
   sayUnknownStarts, showListedShot, showReplacing
-from survey import dropChosenOnSurvey, keepChosenOnSurvey, loadSurvey, projectChanged,
-  readPositions
+from survey import dropChosenOnSurvey, keepChosenOnSurvey, loadSurvey, projectChanged
 
 privateAccess(AppState)
 privateAccess(ProjectState)
@@ -96,7 +95,7 @@ proc resumeMoveReaders(state: var AppState) =
   state.movesPaused.setLen 0
 
 proc takeMoves*(state: var AppState; m: Msg) =
-  ## A station-move job did it (its end, `finishMoves`, refreshes the map).
+  ## Keeps a station-move job's new key revision and the fields it replaced.
   if m.job != state.movesJob or m.movedSession != state.movesSession: return
   state.movesDone = true
   state.movesChanged = m.movedCount
@@ -152,8 +151,7 @@ proc followMoves*(state: var AppState) =
     return
 
 proc finishMoves*(state: var AppState; job: JobInfo) =
-  ## The station-move job ended: the panels it paused read their file again,
-  ## and a file whose keys changed has its positions read again.
+  ## Resumes the panels paused by the move and updates the session's key revision.
   state.resumeMoveReaders()
   let session = state.movesSession
   let changed = state.movesChanged
@@ -167,7 +165,6 @@ proc finishMoves*(state: var AppState; job: JobInfo) =
     if i >= 0 and changed > 0:
       let s = state.sessions[i]
       s.setKeysRevision(revision)
-      state.readPositions(s)
       state.log.add(sevInfo, s.name, "Station moves applied to " & plural(changed, "trace") &
         " of " & s.name & ".")
   elif job.state == jsFailed:

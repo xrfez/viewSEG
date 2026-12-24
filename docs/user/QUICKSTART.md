@@ -1691,8 +1691,10 @@ in another unit instead, converted exactly (1 ft = 0.3048 m, 1 ftUS = 1200/3937 
 
 - **Preplot**: the survey files (SPS, SEG P1), what the survey planned: each file's
   sources and receivers (dots);
-- **Recorded**: what the seismic files say of themselves: each open file's own sources and
-  receivers, as its trace headers give them, or as a join made them ("(joined)"), as rings.
+- **Recorded** shows rings at the source and receiver positions in each open seismic
+  file's trace headers. A join or station move leaves them in place. Missing header
+  positions and in-memory gathers add no rings. For such a gather, or for a file whose headers
+  could not be read for it, the filter **without a position** says "not checked" and why.
 
 Each layer's row has a size control at its right end (**x1** is the automatic size, which
 follows the spacing of the points and the zoom): drag it, or double-click it to type a number
@@ -1887,11 +1889,11 @@ with no station or header position to compare, when the open file's headers cann
 or where the header positions are the survey's times 3.2808 or
 0.3048 (feet against metres: most stations so, or every station of a small record). A file
 not joined to the project's survey is compared with it by the stations its headers name, and
-the list says so. Receiver and source positions come from the held headers, including those
-in a multiplexed SEG-D file's held copy. The check can use them without an index cache and
-after the original path is renamed, replaced or removed. A successful read is kept while the
-file is open. The positions use the vendor map layout selected when the file was opened.
-Reopen the file to use a new layout. If a read fails, the next check tries again. A trace
+the list says so. The positions compared are those of the map's **Recorded** layer, taken when
+the file was opened and kept while it is open. The check can use them without an index cache and
+after the original path is renamed, replaced or removed. They use the vendor map layout selected
+when the file was opened. Reopen the file to use a new layout. Where that layer could not be made,
+the check reads the record's own headers, and if that fails the next check tries again. A trace
 whose station the survey does not have is not judged. The list says how many ("12 traces'
 stations are not in the survey: not judged") and leaves them unmarked.
 

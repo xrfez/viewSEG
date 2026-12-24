@@ -21,8 +21,8 @@
 ## - Import matches them to the file's traces: the window says what it did
 ##   in plain words, the file's keys hold the survey's coordinates, the plot
 ##   shows the record again and the status bar draws a value from the survey
-##   (the offset) in the accent colour; the map shows the file's own
-##   receivers at the survey's places; what the user reads of it (the
+##   (the offset) in the accent colour; the map shows the survey's receivers
+##   in Preplot and no receiver positions in Recorded; what the user reads of it (the
 ##   window's title, the job's title, the messages, the words) says import
 ##   and matched, never join;
 ## - the survey files, loaded before, are on the map once, not twice;
@@ -387,10 +387,13 @@ proc joinWindow() =
       if result:
         doAssert f.accentPixels("status." & $rfChannel) == 0, "the channel is not joined"
         f.shot("join-hover.png"))
-    step("the map shows the file's receivers", noop, proc (f: FrameInfo): bool =
+    step("the map shows the survey receivers", noop, proc (f: FrameInfo): bool =
       let own = f.core.survey.findTraces(f.core.sessions[0].id)
-      own >= 0 and f.core.survey.layers[own].keysRevision == 1 and
-        f.core.survey.layers[own].points[prReceiver].len == SegdChannels)
+      let preplot = f.core.survey.findFile(sps.r)
+      result = own >= 0 and preplot >= 0
+      if result:
+        doAssert f.core.survey.layers[own].points[prReceiver].len == 0
+        doAssert f.core.survey.layers[preplot].points[prReceiver].len == Channels)
     drive(steps, @[path, sps.s, sps.r, sps.x], fx.dir)
     echo "tguijoin: the window, ", steps.len, " steps; Tab went through ", seen.join(", ")
 

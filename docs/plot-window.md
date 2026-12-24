@@ -1680,10 +1680,12 @@ under the pointer then, as desktop programs do.
   larger and outlined. Each layer can be hidden (**Layers** in the strip, or the right-click menu of
   one of its points). **The Layers list is in groups** (the user: "When a survey can be
   loaded it should display as a preplot layer"): the **Preplot**, the survey files' sources
-  and receivers, what the survey planned; the **Recorded**, what the seismic files say of
-  themselves, their own positions as the headers give them or as a join made them (named
-  "(joined)"); then **Shot log**, the shots of the shot table that have an X and a Y
-  (below), and the highlight. Each group has its tick, which hides all of it (its
+  and receivers, what the survey planned. **Recorded** shows the source and receiver
+  positions in the open seismic files' trace headers. Joins and station moves leave these
+  rings where the headers put them. A trace with a missing header position has no ring for
+  that position. An in-memory gather adds no rings of its own. **Shot log** shows the shots
+  of the shot table that have an X and a Y (below). The highlight is listed last.
+  Each group has its tick, which hides all of it (its
   layers keep their own ticks, greyed out meanwhile), and each layer its own; a hidden
   layer is neither drawn, nor found under the pointer or in a box, nor highlighted. The
   groups hidden are kept in the settings (`map.hiddenGroups`); a layer hidden on its own is

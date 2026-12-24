@@ -591,16 +591,14 @@ func roleName*(r: PointRole; many: bool): string =
   of prSource: (if many: "Sources" else: "Source")
   of prReceiver: (if many: "Receivers" else: "Receiver")
 
-func layerName*(kind: MapLayerKind; role: PointRole; file: string; joined: bool): string =
-  ## A layer's name in the Layers list: "Receivers of line3.rps",
-  ## "Sources in a.sgy (joined)".
+func layerName*(kind: MapLayerKind; role: PointRole; file: string): string =
+  ## The layer's name in the Layers list, such as "Sources in a.sgy".
   case kind
   of mlHighlight: "Highlight: the trace under the pointer, the selection"
   of mlShotLog: "Shots of " & file
   of mlMarks: "Mark size"
   of mlSurveyFile, mlTraces:
-    roleName(role, true) & (if kind == mlTraces: " in " else: " of ") & file &
-      (if joined: " (joined)" else: "")
+    roleName(role, true) & (if kind == mlTraces: " in " else: " of ") & file
 
 func layerLabel*(name: string; points: int): string =
   ## A layer's line in the Layers list: its name and its number of points.
@@ -614,7 +612,7 @@ func layerTip*(kind: MapLayerKind; role: PointRole): string =
       " SEG P1) planned, as filled discs. Tick to show or hide them"
   of mlTraces:
     "The " & (if role == prSource: "source" else: "receiver") & " positions the open file's" &
-      " trace headers give (or a join made), as rings round the survey's discs: where they" &
+      " trace headers give, as rings round the survey's discs: where they" &
       " agree each disc sits in its ring. Tick to show or hide them"
   of mlShotLog:
     "The shot table's shots, as diamonds. Tick to show or hide them"
@@ -634,11 +632,9 @@ func layerDocs*(st: AppState): seq[OptionDoc] =
         template l: untyped = st.survey.layers[i]
         if l.origin == kind and l.points[r].len > 0:
           let key = l.keyOf(r)
-          let joined = kind == loTraces and st.joinedOf(l.session) >= 0
           let own = st.map.shown(key)
           result.add OptionDoc(id: "map.layer." & slug($key.kind) & "." & $r & "." &
-              slug(l.name) & "." & $int(l.id), label: layerLabel(layerName(key.kind, r, l.name,
-                  joined),
+              slug(l.name) & "." & $int(l.id), label: layerLabel(layerName(key.kind, r, l.name),
               l.points[r].len), explain: layerTip(key.kind, r),
             value: (if not own: "off" elif st.map.drawn(st.settings.map.hiddenGroups, l, r): "on"
             else: "on, hidden with its group") & (if st.map.scaleOf(key) != 1: ", size x" &
@@ -646,9 +642,9 @@ func layerDocs*(st: AppState): seq[OptionDoc] =
             available: true, change: LayerChange)
   let on = st.map.shown(HighlightKey)
   result.add OptionDoc(id: "map.layer.highlight",
-    label: layerName(mlHighlight, prSource, "", false),
+    label: layerName(mlHighlight, prSource, ""),
     explain: layerTip(mlHighlight, prSource), value: (if on: "on" else: "off"),
     available: true, change: LayerChange)
-  result.add OptionDoc(id: "map.layer.marks", label: layerName(mlMarks, prSource, "", false),
+  result.add OptionDoc(id: "map.layer.marks", label: layerName(mlMarks, prSource, ""),
     explain: layerTip(mlMarks, prSource), value: "size x" & $st.map.scaleOf(MarksKey),
     available: true, change: LayerChange)

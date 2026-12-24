@@ -422,10 +422,6 @@ type
     map: MapState ## the map's view and hidden layers
     moveBases: seq[tuple[session: SessionId; bases: seq[ReceiverBase]]]
       ## per open file, the receiver fields a station move replaced
-    ownHeaders: seq[tuple[session: SessionId; traces: Slice[int]; own: OwnHeaders]]
-      ## per record of an open file, its own header positions (`core/geometryqc`), read once
-      ## while the file is open and the vendor maps unchanged; the newest last, at most
-      ## `MaxOwnHeaderBytes` together
     moveQueue: seq[SessionId]
       ## open files waiting for a station-move job
     movesJob: JobId = NoJob

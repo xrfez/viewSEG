@@ -269,6 +269,8 @@ type
         ## traces whose keys changed
       joinedRevision*: int
         ## the file's `keysRevision` after the join
+      joinedLinks*: uint64
+        ## `stationLinks` of the file's keys after the join
       heldAtJoin*: int
         ## holds on the file when the join ran: none, as no reader may run
       joinedBases*: seq[ReceiverBase]
@@ -341,11 +343,6 @@ type
         ## what the geometry check found (`qcGeometryOnly`)
       qcGeometryOnly*: bool
         ## the geometry filters alone, posted first: `qcHits`' others are not found yet
-      qcTraces*: Slice[int]
-        ## the record's traces (`qcGeometryOnly`)
-      qcOwn*: OwnHeaders
-        ## what the job read of the record's own headers (`qcGeometryOnly`); empty when it
-        ## read nothing new
       qcBreaks*: FirstBreaks
         ## the record's first breaks, when the job found them itself (`qcPicked`)
       qcPicked*: bool

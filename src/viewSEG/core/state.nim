@@ -86,8 +86,8 @@
 ## traces out.
 ##
 ## **The survey** (`core/survey`): where sources and receivers are, for the
-## map. Each open file's positions are read from its keys by a job once it
-## is open (`surveyjobs.positionsWork`), and leave with the file. Survey files (SPS,
+## map. A job takes each open file's trace header positions from its keys once it is open
+## (`surveyjobs.positionsWork`). These positions leave the map with the file. Survey files (SPS,
 ## SEG P1) named in a single File > Open go to Import survey. A direct load puts
 ## the file on the map. The file list or the open job tells the file's kind.
 ##
@@ -419,7 +419,7 @@ export flowRecords.traceRuleWords, flowRecords.keysHeld, flowRecords.undoKeptEdi
 from flows/mapqc import applyFoldBins, endBreaksWork, endMapWork, followMapWork, storeQcLimits,
   storeVibProfile, storeVibWeights, takeFirstBreaks, takeRecordQc, takeShots, takeSpreads,
   withoutSignatureFilters
-export mapqc.TemplateView, mapqc.templateView, mapqc.filterHits, mapqc.MaxOwnHeaderBytes
+export mapqc.TemplateView, mapqc.templateView, mapqc.filterHits
 
 from flows/transfer import backupDatabase, cutGatherCmd, exportShotSpsCmd, finishCut,
   finishSps, importDatabase
@@ -800,9 +800,7 @@ proc keepForStragglers(state: var AppState) =
   ## the end of the process, instead of being released under it.
   for s in state.sessions: GC_ref(s)
   for p in state.closing: GC_ref(p.session)
-  for c in state.survey.checking: GC_ref(c.relations)
-  for c in state.survey.leftChecks: GC_ref(c.relations)
-  for _, geometry in state.survey.recordQcHolds: GC_ref(geometry)
+  state.survey.keepCheckInputs()
   for c in state.survey.batchSurvey.held: GC_ref(c.geometry) # a batch write or a scan reads it
   for c in state.survey.batchSurvey.left: GC_ref(c.geometry)
   for c in state.survey.batchSurvey.pins: GC_ref(c.pin) # a scan fills its sink through its address

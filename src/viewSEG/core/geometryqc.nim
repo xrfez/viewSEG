@@ -1,6 +1,6 @@
 ## The geometry check of the record shown, for the map's filter "header position disagrees
 ## with the survey" (`mfPositionOff`): the file's own header receiver and source positions
-## (read from the held file's own headers) against the positions in force: the survey's
+## (from the map's indexed header positions or read from the held file) against the survey's
 ## station the keys name, or the station
 ## move that applies to that receiver. Every format. And whether a file's offsets and coordinates
 ## are lengths of one unit, for the trace table's computed columns (`geometryUnits`).
@@ -38,7 +38,7 @@ type
     projectSurvey*: bool
       ## `survey` is the project's, and this file is not joined to it
     own*: bool
-      ## the file's own header positions are wanted: the job reads them, or takes those kept
+      ## the file's own header positions are wanted for the check
     unit*: SurveyUnit ## the survey's unit: the header positions' and the tolerance's
     tolerance*: float64
       ## how far a header position may be from its position in force, in `unit`
@@ -227,7 +227,8 @@ func commonShift(facts: openArray[StationFact]; tolerance: float64):
     if alike.float64 > PatternShare * facts.len.float64: result = (alike, mx, my)
 
 proc checkPositions(f: SeismicFile; traces: Slice[int]; base: int; ask: GeometryAsk;
-    own: OwnHeaders; hits: var array[MapFilter, FilterHits]; s: var GeometrySummary) =
+    own: OwnHeaders; recorded: ptr RecordedPositions; hits: var array[MapFilter, FilterHits];
+    s: var GeometrySummary) =
   ## The file's own header positions of `traces` against their positions in force.
   s.positionDistance = newSeq[float64](traces.len)
   for d in s.positionDistance.mitems: d = NaN
@@ -235,7 +236,7 @@ proc checkPositions(f: SeismicFile; traces: Slice[int]; base: int; ask: Geometry
   s.projectSurvey = ask.projectSurvey
   if ask.units.angles: s.positionWhy = ask.units.why
   elif ask.survey.isNil: s.positionWhy = NoSurveyWhy
-  elif own.rows.len != traces.len:
+  elif recorded.isNil and own.rows.len != traces.len:
     s.positionWhy = if own.why.len > 0: "the file's own headers could not be read (" &
         own.why & ")"
       else: "the position check runs while the map shows its filter \"" &
@@ -252,9 +253,11 @@ proc checkPositions(f: SeismicFile; traces: Slice[int]; base: int; ask: Geometry
     if k.live:
       inc s.traces
       var any, missing = false
-      for (role, line, point, index, x, y) in [(prReceiver, k.rcvLine, k.rcvPoint, k.rcvIndex,
-          own.rows[i].rcvX, own.rows[i].rcvY), (prSource, k.srcLine, k.srcPoint, k.srcIndex,
-          own.rows[i].srcX, own.rows[i].srcY)]:
+      for (role, line, point, index) in [(prReceiver, k.rcvLine, k.rcvPoint, k.rcvIndex),
+          (prSource, k.srcLine, k.srcPoint, k.srcIndex)]:
+        let (x, y) = if not recorded.isNil: recorded[].xy(role, traces.a + i)
+                     elif role == prReceiver: (own.rows[i].rcvX, own.rows[i].rcvY)
+                     else: (own.rows[i].srcX, own.rows[i].srcY)
         var c: Coordinates
         let table = if role == prSource: addr ask.survey[].table.sources
                     else: addr ask.survey[].table.receivers
@@ -322,13 +325,13 @@ proc checkPositions(f: SeismicFile; traces: Slice[int]; base: int; ask: Geometry
   s.positionOff = hits[mfPositionOff].traces.len
 
 proc checkGeometryOf*(f: SeismicFile; traces: Slice[int]; base: int; ask: GeometryAsk;
-    own: OwnHeaders; hits: var array[MapFilter, FilterHits]): GeometrySummary =
-  ## Fills the position filter of `hits` from the keys of `traces` of `f` (its trace 0 is
-  ## survey-wide `base`) and `own`, what the file's own headers give the traces as far as they
-  ## were read, and says what was found. A filter that cannot be judged is `fsNotChecked`,
-  ## with the reason.
+    own: OwnHeaders; hits: var array[MapFilter, FilterHits];
+    recorded: ptr RecordedPositions = nil): GeometrySummary =
+  ## Compares the positions in force for `traces` of `f` (at survey-wide `base`) with
+  ## `recorded` from that file's map layer, or with the header positions in `own`.
+  ## Fills the position filter of `hits`, including the reason when it cannot be judged.
   result = GeometrySummary(ready: true, span: traces)
-  checkPositions(f, traces, base, ask, own, hits, result)
+  checkPositions(f, traces, base, ask, own, recorded, hits, result)
   if result.positionWhy.len > 0:
     (hits[mfPositionOff].state, hits[mfPositionOff].note) = (fsNotChecked, result.positionWhy)
     hits[mfPositionOff].traces.setLen 0
