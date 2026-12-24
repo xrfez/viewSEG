@@ -68,7 +68,9 @@
 ## died of a segmentation fault; with the window's hint not asking what SDL's
 ## reason names, the missing-library child got "The display did not accept a new
 ## window."; with the map started after the plot had failed, the reason named the
-## map's shader.
+## map's shader. With the cache variables left out and Mesa's cache filled by an earlier
+## start, the reason was "the density shader: error: vertex shader lacks `main'" (the link),
+## not the vertex shader's compile.
 ##
 ## Needs a display for the steps after SDL video: run under
 ## `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
@@ -192,15 +194,18 @@ when defined(linux):
     echo "tstartup: ", name, ": told that OpenGL is wanting"
 
   proc withoutOpenGl() =
-    # "the density " and no more: with the shader in Mesa's cache from an earlier
-    # start, the driver rejects it at the link, not at the compile.
-    let noShaders = {"MESA_GL_VERSION_OVERRIDE": "3.3FC", "MESA_GLSL_VERSION_OVERRIDE": "140"}
+    # "the density vertex shader" and no more: Mesa's cache is off for the child, so the
+    # driver compiles the density vertex shader and rejects it there. With the shader
+    # in a cache from an earlier start, the compile passes and the link is refused instead,
+    # and newer Mesa crashes in that link.
+    let noShaders = {"MESA_GL_VERSION_OVERRIDE": "3.3FC", "MESA_GLSL_VERSION_OVERRIDE": "140",
+      "MESA_SHADER_CACHE_DISABLE": "true", "MESA_GLSL_CACHE_DISABLE": "true"}
     for (name, opts) in {"shaders": RunOptions(),
         "shaders, a file": RunOptions(openPaths: @[record]),
         "shaders, agent control": RunOptions(agent: true),
         "shaders, kept settings": RunOptions(persist: true, openPaths: @[record],
           configDir: some(tmp / "gl-config"), indexCacheDir: some(tmp / "gl-index"))}:
-      startWithout(name, noShaders, opts, ssDrawing, "the density ")
+      startWithout(name, noShaders, opts, ssDrawing, "the density vertex shader")
     startWithout("no OpenGL library", {"SDL_OPENGL_LIBRARY": "/nonexistent"}, RunOptions(),
       ssWindow, "/nonexistent")
     startWithout("no EGL library",
