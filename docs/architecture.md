@@ -1437,6 +1437,11 @@ The SEG-Y binary header set editor (the row that picks a set, the editor window 
 reads the shown file's values) lives in `ui/imgui/outbinary`; its `BinaryEditorUi` keeps every
 field private and `OutputUi` holds one as its `bin` field.
 
+The part file a write claims, and drops on a stop or a failure, is `core/partfile`:
+`claimPart` creates an empty `<dest>.part-<random>` exclusively beside the destination,
+and `dropOurs` removes that part and the writer's temporary file. The destination name
+is never created or removed there.
+
 `core/measuregrid` provides the local transverse Mercator for geographic survey positions.
 It precomputes sixth-order Krüger coefficients from a geographic origin and an ellipsoid,
 then converts between longitude and latitude in degrees and `MapPoint` in metres. Single

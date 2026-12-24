@@ -71,10 +71,11 @@
 ## cannot be read (a file cut short while it is open, a drive that fails)
 ## fails the write in that job's words, and the part file is removed.
 
-import std/[algorithm, math, options, os, random, sets, strutils, tables, times]
+import std/[algorithm, math, options, os, sets, strutils, tables, times]
 import parseSEG
 import parseSEG/model/traceindex
 import processSEG
+from ./partfile import claimPart, dropOurs
 from ./unknownstart import readHeaderKeys, prepareKeys
 import correlatejobs, cutfile, edits, filekinds, filesystem, jobs, outputnames, outputnamevalues,
     outputrevision,
@@ -575,36 +576,6 @@ proc writePart(path: string; bytes: openArray[byte]) =
       raise newException(IOError, extractFilename(path) & " was not written whole.")
   finally:
     close(f)
-
-proc claimPart(dest: string): string =
-  ## An empty file next to `dest`, `<dest>.part-<random>`, created exclusively
-  ## so it is ours. "" when every name tried already exists.
-  const hex = "0123456789abcdef"
-  var rng = initRand(getTime().toUnix * 1_000_000_007 + getTime().nanosecond +
-    int64(getCurrentProcessId()) * 7919)
-  for attempt in 0 ..< 16:
-    var name = dest & ".part-"
-    for k in 0 ..< 12: name.add hex[rng.rand(15)]
-    if fs.createExclusive(name): return name
-  ""
-
-proc dropOurs(part: string): bool =
-  ## Removes `part` and the writer's temporary file next to it
-  ## (`<part>.<random>.tmp`). Never a destination name: `part` is a file this
-  ## job created. True when `part` is gone.
-  if part.len == 0: return false
-  result = fs.tryRemoveFile(part)
-  let folder = part.parentDir
-  let dir = if folder.len == 0: "." else: folder
-  let prefix = extractFilename(part) & "."
-  try:
-    for kind, path in fs.walkDir(dir):
-      if kind notin {pcFile, pcLinkToFile}: continue
-      let name = extractFilename(path)
-      if name.startsWith(prefix) and name.endsWith(".tmp"):
-        discard fs.tryRemoveFile(path)
-  except OSError:
-    discard
 
 proc abort(sink: ptr OutputSinkObj; dest, part: string; claimed: bool; why: string; cancel: bool) =
   ## Ends the job. When `claimed`, removes only `part` (ours); `dest` is never
