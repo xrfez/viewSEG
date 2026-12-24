@@ -1425,6 +1425,13 @@ The SEG-Y binary header set editor (the row that picks a set, the editor window 
 reads the shown file's values) lives in `ui/imgui/outbinary`; its `BinaryEditorUi` keeps every
 field private and `OutputUi` holds one as its `bin` field.
 
+`core/measuregrid` provides the local transverse Mercator for geographic survey positions.
+It precomputes sixth-order Krüger coefficients from a geographic origin and an ellipsoid,
+then converts between longitude and latitude in degrees and `MapPoint` in metres. Single
+and array placement use the same calculation, and meridian convergence uses the same grid.
+The projection runs in plain Nim. Its tests use PROJ to check agreement within
+0.1 mm over a lattice extending 300 km along each axis from the surveyed origins.
+
 **The map** (`core/mapview`, `core/maplod`, `core/mapthin`, `core/mapstate`, `view/maplayers`,
 `gpu/mappoints`, `ui/imgui/mapwindow`; docs/plot-window.md, "The map window"). The map's
 commands, dialog requests, and shared widgets live in `ui/imgui/mapoutput`. The fold layer
