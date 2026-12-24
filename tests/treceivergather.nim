@@ -105,6 +105,8 @@
 ## refused" (a second gather job started).
 ## With only length units passed through, a survey placed in degrees still said metres.
 ## Ignoring placement lost the unit on the join and on its layer after closing the file.
+## Without the coordinate-library check, a build without PROJ timed out waiting for EPSG:4326.
+## Without waiting for the reopened source check, its edits were refused in the Windows build.
 ## Omitting either length filter admitted degrees as a length.
 ## Without the length checks, Fill used 0.000488 degrees for 100 ft in both the gather
 ## and the record. Without the angle exclusions, Replace picked all three traces.
@@ -121,6 +123,7 @@ from viewSEG/core/mapkinds import mfNoisy
 from viewSEG/core/reads/panels import surveyLengthUnit, surveyPositionUnit
 import viewSEG/core/records/schema
 import viewSEG/core/store/db
+from viewSEG/core/coords import HaveCoords
 import utils/[fixtures, steps, waiting]
 
 const
@@ -462,9 +465,10 @@ proc main*() =
       let header = TraceKeys(srcX: 1, srcY: 1, rcvX: 4, rcvY: 5, offset: 5)
       doAssert not header.angularOffset({}, suDegrees), "rejected an unjoined header"
       doAssert not header.angularOffset({jgDerived}, suFeet), "rejected a length"
-      for target in [true, false]:
-        for join in [hcFill, hcReplace]:
-          angularOffsets(fx, target, join)
+      when HaveCoords:
+        for target in [true, false]:
+          for join in [hcFill, hcReplace]:
+            angularOffsets(fx, target, join)
     let (sps, _) = (fx.mapSps, 0)
     let xps = fx.mapXps
     let dir = fx.dir / "shots"
@@ -991,7 +995,7 @@ proc main*() =
         plotFrozen: true)
       st.apply Command(kind: ckShowFile, panel: MainPanel, path: paths[0])
       doAssert st.settle(st.sessions.len == 2 and not st.sessions[^1].gathered and
-        st.panel(MainPanel).laidOut), $st.sessions.len
+        st.panel(MainPanel).laidOut and not st.editsChecking(paths[0])), $st.sessions.len
       let a = st.sessions[^1]
       st.apply Command(kind: ckEdit, panel: MainPanel, edit: teKilled, edited: @[a.base + 4],
         on: false)
