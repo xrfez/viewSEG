@@ -40,9 +40,6 @@ type
 
 const RowMargin = 200 ## rows read on each side of those on screen
 
-func cellText(x: float64): string =
-  if x.isNaN: "" else: exactText(x)
-
 proc tip(text: string) =
   if igIsItemHovered(ImGui_HoveredFlags_ForTooltip.cint) and igBeginItemTooltip():
     igPushTextWrapPos(igGetCursorPosX() + igGetFontSize() * TipWidth)
@@ -389,9 +386,12 @@ proc drawTraceTable*(ui: var TableUi; st: AppState; fonts: Fonts; t: Theme; mark
       fonts.withFont(frMono, 0):
         for c in 0 ..< ui.view.fields.len:
           if igTableNextColumn() and read and c < answer.values[r].len:
-            let v = cellText(answer.values[r][c])
+            let v = traceCellText(answer, r, c)
+            let clipped = igCalcTextSize(v.cstring, nil, false, -1).x > igGetContentRegionAvail().x
             rightAlign(v)
             igTextUnformatted(v.cstring, nil)
+            if clipped:
+              tip(v)
             if row < 400 and c < 8: marks.mark("table.cell " & $row & " " & $c)
       igPopID()
   ImGuiListClipper_End(clipper)

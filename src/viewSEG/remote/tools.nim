@@ -28,7 +28,8 @@
 
 import std/[algorithm, base64, json, math, monotimes, options, os, sets, strutils, tables, times]
 import parseSEG
-from ../core/headers import UnknownStartText
+from ../core/headercodes import headerCodeName
+from ../core/headers import UnknownStartText, traceHeaderRevision
 import ../core/[agentask, agentlevel, geometry, join, log, reportdocs, shotlogsps, state,
   tracerules]
 from ../core/app/agentoptions import componentColourOptionsOf, headersOptionsOf, noiseOptionsOf
@@ -635,6 +636,7 @@ type
     answer*: string ## the tool's answer; "" while the trace is read
     job*: JobId = NoJob ## the job that reads it
     head: JsonNode ## what the answer says besides what the job reads
+    revision: StandardRevision
     what: string ## "trace 6 of shot.sgy", for an answer that it could not be read
 
 proc askTraceHeaders*(state: var AppState; arguments: string): HeaderCall =
@@ -694,6 +696,7 @@ proc askTraceHeaders*(state: var AppState; arguments: string): HeaderCall =
     if index in gather.traces: r["gather"] = %g
   result.head = r
   result.what = "trace " & $(index + 1) & " of " & s.name
+  result.revision = traceHeaderRevision(s.file, index)
   result.job = state.readTraceHeaders(session, index)
 
 proc headersAnswer*(state: var AppState; c: var HeaderCall): bool =
@@ -710,8 +713,13 @@ proc headersAnswer*(state: var AppState; c: var HeaderCall): bool =
     r["keys"] = toJson(keys)
     var list = newJArray()
     for h in rows:
-      list.add %*{"block": h.blockName, "field": h.field, "value": $h.value,
+      let row = %*{"block": h.blockName, "field": h.field, "value": $h.value,
         "offset": h.offset, "size": h.size}
+      if h.value.kind == fvInt:
+        let meaning = headerCodeName(h.kind, h.field, h.value.intVal, c.revision)
+        if meaning.len > 0:
+          row["meaning"] = %meaning
+      list.add row
     r["headers"] = list
     r["vendor"] = vendorJson(vendor)
     c.answer = textResult($r)

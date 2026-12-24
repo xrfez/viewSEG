@@ -5,10 +5,8 @@
 ## tab, on a synthetic file with the vibrator codes and one with codes outside the
 ## standard.
 ##
-## Seen to fail: with the Trace tab's description left as the field's name (`fieldRow`
-## not adding the code's words), `traceTab` read "Trace identification code".
+## The Trace tab puts the number first in its value column.
 
-import std/[strutils]
 import parseSEG
 import viewSEG/core/[headers, pick, readout, traceids, zoom]
 import utils/[fixtures, vibfiles]
@@ -61,10 +59,10 @@ proc main*() =
       try:
         proc code(trace: int): string =
           for r in traceRows(f, trace):
-            if r.field == "traceIdCode": return r.description
-        doAssert code(1).endsWith(": vibrator baseplate (19)"), code(1)
-        doAssert code(4).endsWith(": code 29 (not in the standard)"), code(4)
-        doAssert code(11).endsWith(": seismic data (1)"), code(11)
+            if r.field == "traceIdCode": return r.value
+        doAssert code(1) == "19 (vibrator baseplate)", code(1)
+        doAssert code(4) == "29 (not in the standard)", code(4)
+        doAssert code(11) == "1 (seismic data)", code(11)
       finally:
         f.close()
   echo "ttraceids: ok"

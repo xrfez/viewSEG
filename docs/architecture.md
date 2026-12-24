@@ -1898,7 +1898,7 @@ stands for its headers' in `unitSources`, and a seismic file's bare "feet" besid
 in US survey feet is no disagreement (`unitsDisagree`). The same units are said to
 disagree once a session, whichever file brings them.
 
-**The Headers window** (`core/headers`, `core/fielddocs`, `core/inspector`,
+**The Headers window** (`core/headers`, `core/fielddocs`, `core/headercodes`, `core/inspector`,
 `view/headerviews`, `ui/imgui/headerswindow`). What a file is and its file-level headers
 are read by the open job with the session (`Session.facts`, `fileFacts`: parseSEG's
 `summary`, `channelSets`, `crsText`, `fileHeaders`, `textHeader`, `extendedTextHeaders`, and
@@ -1946,7 +1946,9 @@ plot (a new request each frame) never starts it again; the order (`orderOf`) is 
 The answer carries the rows read, the count, the graph as at most 2048 buckets of least and
 most (never
 a whole column), and the fields of the scope's first trace for the column chooser. The
-window keeps no copy of any of it.
+window keeps no copy of any of it. For code columns, the reader supplies the meaning for
+each returned row using the trace header's revision. Find, sort and graph use the numeric
+columns.
 
 **Header bytes.** The blocks with named fields are read with their fields (`namedBlocks`:
 the file's on the open job, a SEG-D record's and a trace's by the Headers reader), so the

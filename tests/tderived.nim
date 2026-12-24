@@ -230,7 +230,7 @@ proc viewLabels() =
   doAssert not hasSummary(plain, "Samples per trace (correlated)")
   doAssert hasSummary(plain, "Trace length")
   doAssert not hasSummary(plain, "Trace length (correlated)")
-  doAssert summaryValue(plain, "Sample format") == "5: IEEE float, 4 bytes"
+  doAssert summaryValue(plain, "Sample format") == "5 (4-byte IEEE float)"
   doAssert not hasSummary(plain, "Sample format (stored)")
   doAssert plainBinary(segy.raw.facts.rows)
   let lines = summaryLines(segy.view, -1)
@@ -239,7 +239,7 @@ proc viewLabels() =
   doAssert "1600 ms" in summaryValue(lines, "Trace length (correlated)")
   doAssert not hasSummary(lines, "Trace length")
   doAssert summaryValue(lines, "Sample format") == "IEEE float32 (correlated)"
-  doAssert summaryValue(lines, "Sample format (stored)") == "5: IEEE float, 4 bytes"
+  doAssert summaryValue(lines, "Sample format (stored)") == "5 (4-byte IEEE float)"
   doAssert not hasSummary(lines, "Record length (header)")
   doAssert storedBinary(segy.view.facts.rows)
   doAssert plainBinary(segy.raw.facts.rows)
@@ -259,9 +259,9 @@ proc viewLabels() =
   let narrow = openView(intPath, sweep)
   let narrowLines = summaryLines(narrow.view, -1)
   doAssert summaryValue(narrowLines, "Sample format") == "IEEE float32 (correlated)"
-  doAssert summaryValue(narrowLines, "Sample format (stored)") == "3: integer, 2 bytes"
+  doAssert summaryValue(narrowLines, "Sample format (stored)") == "3 (2-byte signed integer)"
   let narrowPlain = summaryLines(narrow.raw, -1)
-  doAssert summaryValue(narrowPlain, "Sample format") == "3: integer, 2 bytes"
+  doAssert summaryValue(narrowPlain, "Sample format") == "3 (2-byte signed integer)"
   doAssert not hasSummary(narrowPlain, "Sample format (stored)")
   doAssert close(narrow.view)
   doAssert close(narrow.raw)

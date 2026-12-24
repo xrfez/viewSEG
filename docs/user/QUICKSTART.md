@@ -1322,8 +1322,8 @@ marks dead is never drawn, whatever the gain: it is a flat line of zeros in the 
 not count in the brightness, and the status bar says "dead" over it. A trace that is not
 seismic data says what it is there too, by its SEG-Y trace identification code in words
 ("vibrator baseplate (19)"); a code the standard does not list is shown as it is ("code 29
-(not in the standard)"), never guessed at. The same words follow the code in the Headers
-window's Trace tab, and **trace ID code** (and, for SEG-D, **channel set**) is a field you can add to the status bar
+(not in the standard)"), never guessed at. The Headers window's Trace tab shows the number first
+("19 (vibrator baseplate)"), and **trace ID code** (and, for SEG-D, **channel set**) is a field you can add to the status bar
 (right-click it).
 
 The view never goes past the data: panning and zooming stop at the first and last trace
@@ -2985,6 +2985,12 @@ holds, read-only, in four tabs:
   found it: only for the record it checked, while that filter is on; empty elsewhere). Right-click a row to copy it or every row read. Only the rows on screen are
   read; a column you sort, find or graph by is read whole once, in the background (a
   million traces scroll at frame rate).
+
+Standard header codes show their stored number with its meaning for the file or record's
+revision, for example `5 (4-byte IEEE float)`. Unlisted codes show `not in the standard`.
+A zero defined as unknown shows `0 (unknown)`. Point at a value that is clipped to read it
+in full. Copy includes the full value. Find, sort and graph in the Trace table work on the
+stored number.
 
 When a trace's start time is unknown, **Trace > Header** and **Trace > Data** label
 its column **unknown (drawn from 0)**. The label stays with copied columns and tables,

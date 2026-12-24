@@ -14,6 +14,7 @@
 
 import std/[math, os, strutils, times]
 import parseSEG
+from headercodes import codeText
 import sigtypes, state
 
 type
@@ -105,8 +106,9 @@ func storedFormat(sm: FileSummary): string =
   ## The sample format the file stored, in the summary's words; "" when it
   ## has none to name.
   if sm.formatCode >= 0:
-    let name = formatName(sm.standard, sm.formatCode)
-    result = $sm.formatCode & (if name.len > 0: ": " & name else: "")
+    let name = formatName(sm.standard, sm.formatCode, sm.revision)
+    result = if sm.standard == skSeg2 and name.len > 0: $sm.formatCode & ": " & name
+             else: codeText($sm.formatCode, name)
   elif sm.standard == skSegd:
     result = "differs between records"
 
@@ -431,12 +433,13 @@ proc summaryLines*(s: Session; gather: int; joins: openArray[Joined] = [];
         if c.record == rec: inc sets
       if sets > 0:
         result.heading "Channel sets of the record shown (SEG-D record " & $(rec + 1) & ")"
-        let rev3 = sm.revision.major >= 3
+        let rev3 = s.file.index.segdRecords[rec].isRev3
         for c in facts.channelSets:
           if c.record == rec:
+            let channelType = codeText($c.channelType, channelTypeName(rev3, c.channelType))
             result.add "Set " & $c.number & (if c.scanType > 0: " (scan type " &
               $(c.scanType + 1) & ")" else: ""),
-              channelTypeName(rev3, c.channelType) & ", " & $c.traceCount &
+              channelType & ", " & $c.traceCount &
               (if c.traceCount == 1: " trace, " else: " traces, ") & $c.samplesPerTrace &
               (if correlated: " (correlated)" else: "") &
               " samples at " & msText(c.sampleIntervalUs / 1000) & ", " &

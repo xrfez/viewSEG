@@ -33,10 +33,10 @@ const
     ("sweepTaperStart", "Sweep taper length at start (ms)"),
     ("sweepTaperEnd", "Sweep taper length at end (ms)"),
     ("taperType", "Taper type code"),
-    ("correlated", "Correlated data traces (1 no, 2 yes)"),
-    ("binaryGainRecovered", "Binary gain recovered (1 yes, 2 no)"),
+    ("correlated", "Correlated data traces"),
+    ("binaryGainRecovered", "Binary gain recovered"),
     ("amplitudeRecovery", "Amplitude recovery method code"),
-    ("measurementSystem", "Measurement system (1 metres, 2 feet)"),
+    ("measurementSystem", "Measurement system"),
     ("impulsePolarity", "Impulse signal polarity code"),
     ("vibratoryPolarity", "Vibratory polarity code"),
     ("extDataTracesPerEnsemble", "Data traces per ensemble (32-bit, when non-zero)"),
@@ -49,9 +49,9 @@ const
     ("byteOrderMarker", "Byte order marker (0x01020304)"),
     ("segyMajor", "SEG-Y major revision number"),
     ("segyMinor", "SEG-Y minor revision number"),
-    ("fixedLengthTraces", "Fixed length trace flag (1 every trace the same)"),
+    ("fixedLengthTraces", "Fixed length trace flag"),
     ("numExtTextHeaders", "Number of extended textual headers (-1 variable)"),
-    ("timeBasisCode", "Time basis code (1 local, 2 GMT, 4 UTC, 5 GPS)"),
+    ("timeBasisCode", "Time basis code"),
     ("numTraces", "Number of traces in the file (0 unknown)"),
     ("firstTraceOffset", "Byte offset of the first trace (0 unknown)"),
     ("numTrailerRecords", "Number of trailer stanza records (-1 unknown)")]
@@ -67,7 +67,7 @@ const
     ("traceIdCode", "Trace identification code"),
     ("numVertSummed", "Number of vertically summed traces"),
     ("numHorzStacked", "Number of horizontally stacked traces"),
-    ("dataUse", "Data use (1 production, 2 test)"),
+    ("dataUse", "Data use"),
     ("offset", "Distance from source point to receiver group"),
     ("receiverElevation", "Receiver group elevation (× elevation scalar)"),
     ("sourceSurfaceElevation", "Surface elevation at source (× elevation scalar)"),
@@ -82,7 +82,7 @@ const
     ("sourceY", "Source Y coordinate (× coordinate scalar)"),
     ("groupX", "Receiver group X coordinate (× coordinate scalar)"),
     ("groupY", "Receiver group Y coordinate (× coordinate scalar)"),
-    ("coordinateUnits", "Coordinate units (1 length, 2 arc sec, 3 deg, 4 DMS)"),
+    ("coordinateUnits", "Coordinate units"),
     ("weatheringVelocity", "Weathering velocity"),
     ("subweatheringVelocity", "Subweathering velocity"),
     ("upholeTimeSource", "Uphole time at source (ms × time scalar)"),
@@ -100,7 +100,7 @@ const
     ("gainType", "Gain type of field instruments"),
     ("instrumentGainConstant", "Instrument gain constant (dB)"),
     ("instrumentInitialGain", "Instrument early or initial gain (dB)"),
-    ("correlated", "Correlated (1 no, 2 yes)"),
+    ("correlated", "Correlated"),
     ("sweepFreqStart", "Sweep frequency at start (Hz)"),
     ("sweepFreqEnd", "Sweep frequency at end (Hz)"),
     ("sweepLength", "Sweep length (ms)"),
@@ -121,13 +121,13 @@ const
     ("hour", "Hour of day (24 hour clock)"),
     ("minute", "Minute of hour"),
     ("second", "Second of minute"),
-    ("timeBasisCode", "Time basis code (1 local, 2 GMT, 4 UTC, 5 GPS)"),
+    ("timeBasisCode", "Time basis code"),
     ("traceWeightingFactor", "Trace weighting factor (LSB = 2^-N volts)"),
     ("rollSwitchGroup", "Geophone group number of roll switch position one"),
     ("firstTraceGroup", "Geophone group number of trace number one"),
     ("lastTraceGroup", "Geophone group number of last trace"),
     ("gapSize", "Gap size (total number of groups dropped)"),
-    ("overTravel", "Over travel of taper (1 down or behind, 2 up or ahead)"),
+    ("overTravel", "Over travel of taper"),
     ("cdpX", "CDP X coordinate (× coordinate scalar)"),
     ("cdpY", "CDP Y coordinate (× coordinate scalar)"),
     ("inlineNumber", "Inline number (3D poststack data)"),
@@ -197,7 +197,7 @@ const
     ("samplesPerTrace", "Number of samples per trace"),
     ("extReceiverLineNumber", "Extended receiver line number (fixed point)"),
     ("extReceiverPointNumber", "Extended receiver point number (fixed point)"),
-    ("sensorType", "Sensor type (1 hydrophone, 2-5 geophone, 6-9 accel.)")]
+    ("sensorType", "Sensor type")]
 
   SegdExt1Rev3Docs = [
     ("receiverLineNumber", "Receiver line number"),
@@ -214,7 +214,7 @@ const
     ("sensorMoving", "Sensor moving flag"),
     ("undef30", "Undefined"),
     ("physicalUnit", "Physical unit of the trace data"),
-    ("blockType", "Block type (0x40)")]
+    ("blockType", "Block type")]
 
   SegdGh1Docs = [
     ("fileNumber", "File number (BCD)"),
@@ -231,7 +231,7 @@ const
     ("polarity", "Polarity code"),
     ("unused24L", "Unused (scans per block exponent in Rev 0)"),
     ("unused25", "Unused (scans per block in Rev 0)"),
-    ("recordType", "Record type (8 normal record)"),
+    ("recordType", "Record type"),
     ("recordLength", "Record length (× 1.024 s)"),
     ("scanTypesPerRecord", "Scan types per record"),
     ("channelSetsPerScanType", "Channel sets per scan type"),
@@ -279,7 +279,7 @@ const
     ("dominantSamplingInterval", "Dominant sampling interval (µs)"),
     ("extExternalHeaderBlocks", "External header blocks (extended count)"),
     ("undef31", "Undefined"),
-    ("blockType", "Block type (0x02)")]
+    ("blockType", "Block type")]
 
   SegdGh3Rev3Docs = [
     ("timeZero", "Time zero of the record (µs since the GPS epoch)"),
@@ -289,7 +289,7 @@ const
     ("extendedRecordingMode", "Extended recording mode"),
     ("relativeTimeMode", "Relative time mode"),
     ("undef31", "Undefined"),
-    ("blockType", "Block type (0x03)")]
+    ("blockType", "Block type")]
 
   SegdChannelSetDocs = [
     ("scanTypeNumber", "Scan type number"),
@@ -297,7 +297,7 @@ const
     ("startTime", "Channel set start time (× 2 ms)"),
     ("endTime", "Channel set end time (× 2 ms)"),
     ("channelCount", "Number of channels in the set (0 unused)"),
-    ("channelType", "Channel type (1 seismic, 9 signature filtered, ...)"),
+    ("channelType", "Channel type"),
     ("zero11L", "Unused (zero)"),
     ("subscanExponent", "Sample interval exponent (base interval / 2^n)"),
     ("gainControl", "Channel gain control method"),
@@ -333,7 +333,7 @@ const
     ("channelGainControl", "Channel gain control method"),
     ("verticalStack", "Vertical stack (number of records summed)"),
     ("streamerNumber", "Streamer cable number"),
-    ("blockType1", "Block type (0x30)"),
+    ("blockType1", "Block type"),
     ("aliasFilterFreq", "Alias filter frequency (Hz)"),
     ("lowCutFilterFreq", "Low-cut filter frequency (Hz)"),
     ("aliasFilterSlope", "Alias filter slope (dB/octave)"),
@@ -344,10 +344,10 @@ const
     ("filterPhase", "Filter phase code"),
     ("physicalUnit", "Physical unit of the trace data"),
     ("undef63", "Undefined"),
-    ("blockType2", "Block type (0x31)"),
+    ("blockType2", "Block type"),
     ("filterDelay", "Filter delay"),
     ("description", "Channel set description text"),
-    ("blockType3", "Block type (0x32)")]
+    ("blockType3", "Block type")]
 
   SegdPositionDocs = [
     ("timeOfPosition", "Time of the position (µs since the GPS epoch)"),
@@ -357,23 +357,27 @@ const
     ("horizErrorSemiMinor", "Horizontal error ellipse, semi-minor axis"),
     ("horizErrorOrientation", "Horizontal error ellipse orientation"),
     ("positionType", "Position type code"),
-    ("blockType1", "Block type (0x50)"),
+    ("blockType1", "Block type"),
     ("tuple1Coord1", "First position, coordinate 1"),
     ("tuple1Coord2", "First position, coordinate 2"),
     ("tuple1Coord3", "First position, coordinate 3"),
     ("stanzaId1", "First position, coordinate system (CRS) identifier"),
     ("position1Valid", "First position valid flag"),
     ("position1Quality", "First position quality code"),
-    ("blockType2", "Block type (0x51)"),
+    ("blockType2", "Block type"),
     ("tuple2Coord1", "Second position, coordinate 1"),
     ("tuple2Coord2", "Second position, coordinate 2"),
     ("tuple2Coord3", "Second position, coordinate 3"),
     ("stanzaId2", "Second position, coordinate system (CRS) identifier"),
     ("position2Valid", "Second position valid flag"),
     ("position2Quality", "Second position quality code"),
-    ("blockType3", "Block type (0x52)")]
+    ("blockType3", "Block type")]
 
   SegdSourceDescriptionDocs = [
+    ("phaseControl", "Phase control code"),
+    ("vibratorType", "Vibrator type code"),
+    ("soilType", "Soil type"),
+    ("emSourceType", "Electromagnetic source type"),
     ("extFileNumber", "Extended file number"),
     ("sourceLineNumber", "Source line number"),
     ("sourcePointNumber", "Source point number"),
@@ -394,18 +398,18 @@ const
     ("sourceId", "Source identifier"),
     ("sourceMoving", "Source moving flag"),
     ("errorDescription", "Source error description text"),
-    ("blockType", "Block type (0x20)")]
+    ("blockType", "Block type")]
 
   SegdSensorInfoDocs = [
     ("instrumentTestTime", "Instrument test time (µs since the GPS epoch)"),
     ("sensorSensitivity", "Sensor sensitivity"),
     ("instrumentTestResult", "Instrument test result code"),
     ("serialNumber", "Sensor serial number"),
-    ("blockType", "Block type (0x41)")]
+    ("blockType", "Block type")]
 
   SegdTimestampDocs = [
     ("timeZeroOfData", "Time of the first sample (µs since the GPS epoch)"),
-    ("blockType", "Block type (0x42)")]
+    ("blockType", "Block type")]
 
   SegdSensorCalibrationDocs = [
     ("frequency1", "First calibration frequency (Hz)"),
@@ -415,7 +419,7 @@ const
     ("amplitude2", "Second calibration amplitude"),
     ("phase2", "Second calibration phase"),
     ("calibrationApplied", "Calibration applied flag"),
-    ("blockType", "Block type (0x43)")]
+    ("blockType", "Block type")]
 
   SegdTimeDriftDocs = [
     ("timeOfDeployment", "Time of deployment (µs since the GPS epoch)"),
@@ -424,7 +428,7 @@ const
     ("timeOffsetRetrieval", "Clock offset at retrieval (µs)"),
     ("timeDriftCorrected", "Time drift corrected flag"),
     ("correctionMethod", "Time drift correction method code"),
-    ("blockType", "Block type (0x44)")]
+    ("blockType", "Block type")]
 
   SegdOrientationDocs = [
     ("rotationX", "Rotation about the X axis (radians)"),
@@ -436,15 +440,15 @@ const
     ("refOrientationValid", "Reference orientation valid flag"),
     ("rotationApplied", "Rotation applied flag"),
     ("rotationNorthApplied", "Rotation to north applied flag"),
-    ("blockType", "Block type (0x60)")]
+    ("blockType", "Block type")]
 
   SegdTrailerDescriptionDocs = [
     ("trailerBlockType", "Block type of the trailer blocks that follow"),
-    ("asciiOrBinary", "Trailer data format (1 binary, 2 ASCII)"),
+    ("asciiOrBinary", "Trailer data format"),
     ("zero3", "Unused (zero)"),
     ("blockSize", "Number of 32-byte trailer data blocks that follow"),
     ("description", "Trailer description text"),
-    ("blockType", "Block type (0x70)")]
+    ("blockType", "Block type")]
 
   Seg2FileDocs = [
     ("blockId", "File descriptor block ID (0x3A55)"),

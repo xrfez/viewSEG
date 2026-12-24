@@ -2405,7 +2405,14 @@ proc main*() =
         $h["keys"]
       doAssert h["gather"].getInt == 0 and h["headers"].len > 50
       var fields: seq[string]
-      for row in h["headers"]: fields.add row["field"].getStr
+      for row in h["headers"]:
+        let name = row["field"].getStr
+        fields.add name
+        if name == "traceIdCode":
+          doAssert row["value"].getStr == "1" and row{"meaning"}.getStr == "seismic data", $row
+        elif name == "traceNumberInField":
+          doAssert not row.hasKey("meaning"), $row
+      doAssert "traceIdCode" in fields
       doAssert "fieldRecord" in fields or "FFID" in fields or fields.len > 50, $fields
       let byId = st.headers("""{"trace":5}""").body
       doAssert byId["index"].getInt == 5 and byId["keys"]["channel"].getFloat == 6

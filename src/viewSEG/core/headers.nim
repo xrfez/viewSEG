@@ -25,7 +25,7 @@ import std/[math, strutils]
 import parseSEG
 import parseSEG/common/fieldlayout
 import parseSEG/private/fieldaccess
-import fielddocs, openchoice, tracetable, traceids, vendormaps
+import fielddocs, headercodes, openchoice, tracetable, vendormaps
 
 export FileSummary, ChannelSetSummary, JoinGroup, openchoice, vendormaps
 
@@ -45,7 +45,7 @@ type
     kind*: HeaderBlock   ## the block's type; `hbRaw` for a block without named fields
     field*: string       ## parseSEG's name of the field; "" for a block without named fields
     description*: string ## in plain words
-    value*: string       ## as text (a block without named fields: what it is)
+    value*: string       ## as text, including the meaning of a standard code
     number*: float64     ## the value as a number; NaN for text
     first*, last*: int   ## the bytes it takes in its block, from 1
     offset*: int64       ## the file offset of its first byte
@@ -202,8 +202,7 @@ proc nibbleSpan(kind: HeaderBlock; field: string): (int, int) =
     for s in table:
       if s.name == field: return (s.firstNibble - 2 * (firstByte - 1), s.nibbles)
 
-proc fieldRow*(r: HeaderRow; rev2 = false): FieldRow =
-  ## One row of a parseSEG header listing as the tables show it.
+proc fieldRow(r: HeaderRow; revision: StandardRevision): FieldRow =
   let first = int(r.offset - r.blockOffset) + 1
   result = FieldRow(blockName: r.blockName, kind: r.kind, field: r.field, value: valueText(r.value),
     number: valueNumber(r.value), first: first, last: first + max(r.size, 1) - 1,
@@ -211,14 +210,23 @@ proc fieldRow*(r: HeaderRow; rev2 = false): FieldRow =
   (result.firstNibble, result.nibbles) = nibbleSpan(r.kind, r.field)
   result.description = if r.field.len > 0: fieldDescription(r.kind, r.field)
                        else: wordsOf(result.value)
-  if r.kind == hbSegyTrace and r.field == "traceIdCode":
-    let said = traceIdText(int(result.number), rev2)
-    if said.len > 0: result.description.add ": " & said
+  if r.value.kind == fvInt:
+    result.value = codeText(result.value, headerCodeName(r.kind, r.field, r.value.intVal, revision))
 
-func fieldRows*(rows: openArray[HeaderRow]; rev2 = false): seq[FieldRow] =
-  ## A parseSEG header listing as the tables show it.
+func fieldRows(rows: openArray[HeaderRow]; revision: StandardRevision): seq[FieldRow] =
   result = newSeqOfCap[FieldRow](rows.len)
-  for r in rows: result.add fieldRow(r, rev2)
+  for r in rows: result.add fieldRow(r, revision)
+
+func traceHeaderRevision*(f: SeismicFile; trace: int): StandardRevision =
+  ## The revision governing a valid trace's headers, from the in-memory index.
+  case f.kind
+  of skSegy:
+    let rev = f.index.segy.revision
+    result = StandardRevision(major: int(rev.major), minor: int(rev.minor))
+  of skSegd:
+    let rev = f.index.segdRecords[f.index.entries[trace].record].revision
+    result = StandardRevision(major: int(rev.major), minor: int(rev.minor))
+  else: discard
 
 const MaxStanzaBytes* = 256 * 1024
   ## the bytes of a stanza or an attachment kept to show, at most
@@ -317,11 +325,31 @@ proc fileFacts*(f: SeismicFile; headers = true): FileFacts =
       result.problems.add "the textual headers cannot be read: " & e.msg
   if f.kind != skUnknown:
     try:
-      result.rows = fieldRows(f.fileHeaders)
+      result.rows = fieldRows(f.fileHeaders, result.summary.revision)
       result.raw = rawBlocks(f, result.rows, result.problems)
       result.blocks = namedBlocks(f, result.rows)
     except ValueError as e:
       result.problems.add "the file headers cannot be read: " & e.msg
+
+proc withSourceCodes(f: SeismicFile; rows: seq[HeaderRow]): seq[HeaderRow] =
+  for r in rows:
+    if r.kind == hbSegdSourceDescription and r.field == "blockType":
+      let sourceType = r.value.intVal
+      if sourceType in [0x15'i64, 0x16'i64, 0x19'i64]:
+        let bytes = f.copyBytes(r.blockOffset + 14, 4)
+        template addCode(name: string; byteInPayload: int; code: byte) =
+          result.add HeaderRow(blockName: r.blockName, kind: r.kind, field: name,
+            value: toFieldValue(int64(code)), offset: r.blockOffset + 14 + byteInPayload,
+            size: 1, blockOffset: r.blockOffset, blockSize: r.blockSize)
+        case sourceType
+        of 0x15:
+          let source = SegdSourceDescription(typeSpecific15: [bytes[0], bytes[1], bytes[2], bytes[3]])
+          addCode("phaseControl", 0, source.phaseControl)
+          addCode("vibratorType", 1, source.vibratorType)
+        of 0x16: addCode("soilType", 3, bytes[3])
+        of 0x19: addCode("emSourceType", 0, bytes[0])
+        else: discard
+    result.add r
 
 proc readRecordHeaders*(f: SeismicFile; record: int): RecordHeaders =
   ## The headers of SEG-D record `record` of `f`, with the bytes of its
@@ -330,7 +358,9 @@ proc readRecordHeaders*(f: SeismicFile; record: int): RecordHeaders =
   result = RecordHeaders(record: record)
   if f.kind != skSegd: return
   try:
-    result.rows = fieldRows(f.recordHeaders(record))
+    let rows = withSourceCodes(f, f.recordHeaders(record))
+    let rev = f.index.segdRecords[record].revision
+    result.rows = fieldRows(rows, StandardRevision(major: int(rev.major), minor: int(rev.minor)))
     var problems: seq[string]
     result.raw = rawBlocks(f, result.rows, problems)
     result.blocks = namedBlocks(f, result.rows)
@@ -341,7 +371,8 @@ proc readRecordHeaders*(f: SeismicFile; record: int): RecordHeaders =
 proc traceRows*(f: SeismicFile; trace: int): seq[FieldRow] =
   ## Every header field of trace `trace` of `f`, its extensions included.
   ## Raises `ValueError` for a trace out of range or a closed file.
-  fieldRows(f.traceHeaders(trace), f.kind == skSegy and f.index.segy.revision.major >= 2)
+  let rows = f.traceHeaders(trace)
+  result = fieldRows(rows, traceHeaderRevision(f, trace))
 
 func segdRecordOf*(f: SeismicFile; trace: int): int =
   ## The index of the SEG-D record trace `trace` is in (the index in memory);
@@ -379,49 +410,11 @@ func blockTitle*(name: string; standard: SeismicKind): string =
       of "trailer": (if standard == skSegy: "Data trailer" else: "General trailer")
       else: wordsOf(name)
 
-func formatName*(standard: SeismicKind; code: int): string =
-  ## The sample format of code `code` in words ("IEEE float, 4 bytes"); ""
-  ## for a code the standard does not define.
+func formatName*(standard: SeismicKind; code: int; revision: StandardRevision): string =
+  ## The sample format's name in the file's revision, if the file names a format.
   case standard
-  of skSegy:
-    result = case code
-      of 1: "IBM float, 4 bytes"
-      of 2: "integer, 4 bytes"
-      of 3: "integer, 2 bytes"
-      of 4: "fixed point with gain, 4 bytes"
-      of 5: "IEEE float, 4 bytes"
-      of 6: "IEEE float, 8 bytes"
-      of 7: "integer, 3 bytes"
-      of 8: "integer, 1 byte"
-      of 9: "integer, 8 bytes"
-      of 10: "unsigned integer, 4 bytes"
-      of 11: "unsigned integer, 2 bytes"
-      of 12: "unsigned integer, 8 bytes"
-      of 15: "unsigned integer, 3 bytes"
-      of 16: "unsigned integer, 1 byte"
-      else: ""
-  of skSegd:
-    result = case code
-      of 8015: "20-bit binary, demultiplexed"
-      of 8022: "8-bit quaternary, demultiplexed"
-      of 8024: "16-bit quaternary, demultiplexed"
-      of 8036: "24-bit integer, demultiplexed"
-      of 8038: "32-bit integer, demultiplexed"
-      of 8042: "8-bit hexadecimal, demultiplexed"
-      of 8044: "16-bit hexadecimal, demultiplexed"
-      of 8048: "32-bit hexadecimal, demultiplexed"
-      of 8058: "IEEE float, 4 bytes, demultiplexed"
-      of 8080: "IEEE float, 8 bytes, demultiplexed"
-      of 15: "20-bit binary, multiplexed"
-      of 22: "8-bit quaternary, multiplexed"
-      of 24: "16-bit quaternary, multiplexed"
-      of 36: "24-bit integer, multiplexed"
-      of 38: "32-bit integer, multiplexed"
-      of 42: "8-bit hexadecimal, multiplexed"
-      of 44: "16-bit hexadecimal, multiplexed"
-      of 48: "32-bit hexadecimal, multiplexed"
-      of 58: "IEEE float, 4 bytes, multiplexed"
-      else: ""
+  of skSegy: result = headerCodeName(hbSegyBinary, "formatCode", code, revision)
+  of skSegd: result = headerCodeName(hbSegdGh1, "formatCode", code, revision)
   of skSeg2:
     result = case code
       of 1: "integer, 2 bytes"
@@ -430,40 +423,8 @@ func formatName*(standard: SeismicKind; code: int): string =
       of 4: "IEEE float, 4 bytes"
       of 5: "IEEE float, 8 bytes"
       else: ""
-  of skUnknown: result = ""
+  of skUnknown: discard
 
 func channelTypeName*(revision3: bool; code: int): string =
   ## A SEG-D channel set's type in words ("seismic", "time break").
-  if revision3:
-    result = case code
-      of 0x10: "seismic"
-      of 0x11: "electromagnetic"
-      of 0x20: "time break"
-      of 0x21: "clock timebreak"
-      of 0x22: "field timebreak"
-      of 0x30: "up hole"
-      of 0x40: "water break"
-      of 0x50: "time counter"
-      of 0x60: "external data"
-      of 0x61: "acoustic range measurement"
-      of 0x62: "acoustic reference (measured)"
-      of 0x63: "acoustic reference (nominal)"
-      of 0x70: "other"
-      of 0x80: "signature, unfiltered"
-      of 0x90: "signature, filtered"
-      of 0x91: "source signature / guidance"
-      of 0x98: "auxiliary data trailer (pilot)"
-      else: "type 0x" & toHex(code, 2)
-  else:
-    result = case code
-      of 1: "seismic"
-      of 2: "time break"
-      of 3: "up hole"
-      of 4: "water break"
-      of 5: "time counter"
-      of 6: "external data"
-      of 7: "other"
-      of 8: "signature, unfiltered"
-      of 9: "signature, filtered"
-      of 12: "auxiliary data trailer"
-      else: "type " & $code
+  segdChannelName(code, revision3)

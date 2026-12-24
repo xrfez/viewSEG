@@ -31,7 +31,10 @@
 ## marked". With `dataText` taking every row (`copiedRows` not asked),
 ## `copiesAreBounded` found "50001 lines". With the pipeline compared by its
 ## length (`followInspect`'s `flow`, as it was), "not asked again for another
-## AGC window".
+## AGC window". With code meanings absent from field rows, the sample format
+## was bare 5 instead of "5 (4-byte IEEE float)".
+## Without the unlisted fallback, sweep code 7 had an empty meaning.
+## With the Rev 2 names enabled for Rev 1, code 29 became "electric field, in-line".
 
 import std/[intsets, monotimes, os, strutils, times]
 import parseSEG
@@ -68,6 +71,32 @@ func rowOf(rows: openArray[FieldRow]; blockName, field: string): FieldRow =
 
 proc main*() =
 
+  block revisionCodeWords:
+    withFixtures fx:
+      for (major, minor) in [(0'u8, 0'u8), (1'u8, 0'u8), (2'u8, 0'u8), (2'u8, 1'u8)]:
+        var f = openSeismic(fx.codedSegy(major, minor))
+        let facts = f.fileFacts
+        let format = rowOf(facts.rows, "binary", "formatCode")
+        let expectedFormat = if major == 0: "1 (4-byte IBM float)" else: "5 (4-byte IEEE float)"
+        doAssert format.value == expectedFormat, "binary sample format: " & format.value
+        doAssert rowOf(facts.rows, "binary", "measurementSystem").value == "2 (feet)"
+        let sweep = rowOf(facts.rows, "binary", "sweepType")
+        doAssert sweep.value == "7 (not in the standard)", "undefined sweep: " & sweep.value
+        let first = rowOf(f.traceRows(0), "trace", "traceIdCode")
+        let expectedId = if major >= 2: "29 (electric field, in-line)"
+                         else: "29 (not in the standard)"
+        doAssert first.value == expectedId, "trace code by revision: " & first.value
+        doAssert first.number == 29 and first.description == "Trace identification code"
+        let second = f.traceRows(1)
+        doAssert rowOf(second, "trace", "dataUse").value == "1 (production)"
+        doAssert rowOf(second, "trace", "sweepType").value == "1 (linear)"
+        let zero = rowOf(f.traceRows(2), "trace", "traceIdCode")
+        let expectedZero = if major == 0: "0 (not in the standard)" else: "0 (unknown)"
+        doAssert zero.value == expectedZero, "zero trace code by revision: " & zero.value
+        let table = fieldTable([facts.rows], ["Value"], skSegy)
+        doAssert "Data sample format code\t" & expectedFormat & "\n" in tableText(table)
+        f.close()
+
   block summaryOfASegyFile:
     withFixtures fx:
       var st = initAppState()
@@ -82,7 +111,7 @@ proc main*() =
       let lines = summaryLines(s, 1)
       doAssert lines.valueOf("Name") == "survey-clean.sgy"
       doAssert lines.valueOf("Standard") == "SEG-Y revision 2.1", lines.valueOf("Standard")
-      doAssert lines.valueOf("Sample format") == "5: IEEE float, 4 bytes"
+      doAssert lines.valueOf("Sample format") == "5 (4-byte IEEE float)"
       doAssert lines.valueOf("Samples decodable") == "yes"
       doAssert lines.valueOf("Traces") == $SurveyTraces
       doAssert lines.valueOf("Records") == $Shots
@@ -167,13 +196,13 @@ proc main*() =
       doAssert s.facts.text.len == 0 and s.facts.textEncoding == ""
       let lines = summaryLines(s, 0)
       doAssert lines.valueOf("Standard") == "SEG-D revision 3.0", lines.valueOf("Standard")
-      doAssert lines.valueOf("Sample format") == "8058: IEEE float, 4 bytes, demultiplexed"
+      doAssert lines.valueOf("Sample format") == "8058 (32-bit IEEE float, demultiplexed)"
       doAssert lines.valueOf("Byte order") == "" # always big-endian: not said
       doAssert lines.valueOf("File numbers") == $SegdRecordNo
       doAssert lines.hasHeading("Channel sets of the record shown (SEG-D record 1)")
-      doAssert lines.valueOf("Set 1").startsWith("time break, 1 trace, " & $SegdSamples &
+      doAssert lines.valueOf("Set 1").startsWith("32 (time break), 1 trace, " & $SegdSamples &
         " samples at 2 ms"), lines.valueOf("Set 1")
-      doAssert lines.valueOf("Set 3") == "seismic, " & $SegdChannels & " traces, " &
+      doAssert lines.valueOf("Set 3") == "16 (seismic), " & $SegdChannels & " traces, " &
         $SegdSamples & " samples at 2 ms, 0 to " & $(float64(SegdSamples - 1) * DtMs).int &
         " ms (header; " & $SegdSamples & " samples at 2 ms end at " &
         $(float64(SegdSamples) * DtMs).int & " ms)", lines.valueOf("Set 3")
@@ -203,12 +232,14 @@ proc main*() =
         of skSegy:
           doAssert s.facts.extendedText.len > 0, name
           doAssert lines.valueOf("Extended textual headers") == $s.facts.extendedText.len
-          doAssert lines.valueOf("Sample format") == "1: IBM float, 4 bytes", name
+          doAssert lines.valueOf("Sample format") == "1 (4-byte IBM float)", name
         of skSegd:
           doAssert lines.hasHeading("Channel sets of the record shown"), name
         of skSeg2:
           doAssert lines.valueOf("Standard").startsWith("SEG-2 revision"), name
           doAssert lines.valueOf("Byte order") == "little-endian", name
+          doAssert rowOf(s.facts.rows, "file", "UNITS").value == "METERS"
+          doAssert rowOf(s.file.traceRows(0), "trace", "RECEIVER").value == "VERTICAL_GEOPHONE"
         of skUnknown: doAssert false, name
         st.shutdown()
 
@@ -274,7 +305,7 @@ proc main*() =
       var st = initAppState()
       let s = st.shown(fx.surveySegy())
       let format = s.facts.rows.rowOf("binary", "formatCode")
-      doAssert format.value == "5" and format.number == 5, $format
+      doAssert format.value == "5 (4-byte IEEE float)" and format.number == 5, $format
       doAssert (format.first, format.last) == (25, 26), $format # bytes 3225-3226
       doAssert format.offset == 3224 and format.blockOffset == 3200 and format.blockSize == 400
       doAssert format.description == "Data sample format code"
@@ -284,11 +315,38 @@ proc main*() =
       var found = false
       for row in table.rows:
         if row.name == "binary.formatCode":
-          doAssert row.bytes == "25-26" and row.values == @["5"] and not row.differs, $row
+          doAssert row.bytes == "25-26" and row.values == @["5 (4-byte IEEE float)"] and
+              not row.differs, $row
           found = true
       doAssert found
-      doAssert "Data sample format code\t5\n" in tableText(table)
+      doAssert "Data sample format code\t5 (4-byte IEEE float)\n" in tableText(table)
       st.shutdown()
+
+  block vibratorCodesOfBothSegdLayouts:
+    withFixtures fx:
+      for major in [2, 3]:
+        let path = if major == 2: fx.demoFile("record.sgd") else: fx.areasSegd()
+        var bytes = readFile(path)
+        let source = if major == 2: 2 * SegdBlockSize else: 4 * SegdBlockSize
+        if major == 2:
+          bytes[SegdBlockSize + 11] = char(1) # Rev 2.1.
+        else:
+          bytes[source + 31] = char(0x15) # Rev 3 vibrator source description.
+        bytes[source + 14] = char(1) # baseplate accelerometer
+        bytes[source + 15] = char(3) # marine vibrator
+        writeFile(path, bytes)
+        var f = openSeismic(path)
+        let record = readRecordHeaders(f, 0)
+        let blockName = if major == 2: "gh3" else: "gh5"
+        let phase = rowOf(record.rows, blockName, "phaseControl")
+        doAssert phase.value == "1 (baseplate accelerometer)" and phase.first == 15, $phase
+        let vibrator = rowOf(record.rows, blockName, "vibratorType")
+        doAssert vibrator.value == "3 (marine)" and vibrator.first == 16, $vibrator
+        let cs = rowOf(record.rows, "st1cs1", "channelType")
+        let expected = if major == 2: "1 (seismic)" else: "32 (time break)"
+        doAssert cs.value == expected, $cs
+        doAssert rowOf(f.traceRows(0), "trace", "traceEdit").value == "0 (no edit)"
+        f.close()
 
   block recordHeadersOfASegdRecord:
     # A SEG-D record's general headers, channel sets, extended and external
@@ -298,8 +356,10 @@ proc main*() =
       doAssert not f.log.hasErrors, $f.log.len
       let r = readRecordHeaders(f, 0)
       doAssert r.problem.len == 0, r.problem
-      doAssert r.rows.rowOf("gh1", "formatCode").value == "8058"
+      doAssert r.rows.rowOf("gh1", "formatCode").value == "8058 (32-bit IEEE float, demultiplexed)"
       doAssert r.rows.rowOf("gh1", "formatCode").description == "Data sample format code"
+      let soil = r.rows.rowOf("gh5", "soilType")
+      doAssert soil.value == "0 (water)" and soil.first == 18 and soil.last == 18, $soil
       var sets: seq[seq[FieldRow]]
       for x in r.rows:
         if x.blockName.startsWith("st") and "cs" in x.blockName:
@@ -309,7 +369,8 @@ proc main*() =
       let table = fieldTable(sets, ["1", "2", "3", "4"], skSegd, byBlock = false)
       for row in table.rows:
         if row.name.endsWith(".channelType"):
-          doAssert row.values == @["32", "152", "16", "16"] and row.differs, $row
+          doAssert row.values == @["32 (time break)", "152 (source reference pilot)",
+              "16 (seismic)", "16 (seismic)"] and row.differs, $row
         if row.name.endsWith(".scanTypeNumber"):
           doAssert row.values == @["1", "1", "1", "1"] and not row.differs, $row
       var areas: seq[RawBlock] # (the record's untyped general header block is raw too)

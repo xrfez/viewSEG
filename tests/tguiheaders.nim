@@ -5,7 +5,9 @@
 ## shown; a click on the File headers tab shows it, and the settings
 ## remember it; its Text tab holds the textual header, its Binary tab the
 ## binary header's fields, without the Name column until the settings ask
-## for it. A SEG-D record shown: its General tab lists the general headers
+## for it. A clipped Binary value has a tooltip and copies the full label.
+## Copying only the stored number made the clipboard assertion read "5".
+## A SEG-D record shown: its General tab lists the general headers
 ## (read off the UI thread), Channel sets puts the channel sets side by side
 ## with the fields that differ marked, and External shows the external
 ## header's bytes. A record of 600 channel sets shows them 64 side by side,
@@ -77,6 +79,7 @@
 ## show the agent's tab".
 import std/[math, monotimes, options, os, strutils, times]
 import parseSEG
+from imguin/cimgui import igGetClipboardText
 import viewSEG/core/[geometry, state, vendormaps]
 import viewSEG/view/theme
 import viewSEG/ui/imgui/[agentshot, app, headerswindow]
@@ -223,6 +226,25 @@ proc tabShot(name, mark, file: string): (string, Step) =
     result = wait > 20 and not f.core.inspection.waiting
     if result: f.shootWindow(file)))
 
+proc codeShot(table, file: string): (string, Step) =
+  ## Fit the Value column before capturing the filtered row.
+  var originalX: float32
+  ("fit the value for the screenshot", Step(proc (f: FrameInfo; wait: int): bool =
+    if shots.len == 0: return true
+    if wait == 1:
+      let grip = f.markOf(table & " resize first value")
+      doAssert grip.size.x > 0
+      at = grip.centre
+      originalX = at.x
+    if wait <= 16:
+      f.drag(wait, at, vec2(175, 0))
+    else:
+      if wait == 17:
+        f.shootWindow(file)
+        at = f.markOf(table & " resize first value").centre
+      f.drag(wait - 16, at, vec2(originalX - at.x, 0))
+    wait > 32))
+
 proc inked(f: FrameInfo; mark: string; ink: Rgba): int =
   ## The pixels of `mark` near `ink` (a glyph's stems, antialiased: within
   ## 48 levels; the warning and text colours are over 100 away).
@@ -261,6 +283,33 @@ proc main*() =
         if result:
           doAssert not f.shown("headers.binary name binary.jobId"), "the Name column is shown"
           f.shoot("headers-binary-segy.png"))),
+      ("find the format code", Step(proc (f: FrameInfo; wait: int): bool =
+        f.click(wait, "headers.binary find")
+        if wait == 7: f.typeText("format code")
+        wait > 9 and f.shown("headers.binary binary.formatCode 0"))),
+      ("read the clipped value", Step(proc (f: FrameInfo; wait: int): bool =
+        if wait == 1:
+          let cell = f.markOf("headers.binary binary.formatCode 0")
+          f.moveMouse(vec2(cell.pos.x + 5, cell.centre.y))
+        wait > 5 and f.shown("headers.binary value tip binary.formatCode"))),
+      ("copy menu", Step(proc (f: FrameInfo; wait: int): bool =
+        let cell = f.markOf("headers.binary binary.formatCode 0")
+        if wait == 1:
+          doAssert cell.size.x > 0
+          at = vec2(cell.pos.x + 5, cell.centre.y)
+          f.moveMouse(at)
+        if wait == 3: f.pressMouse(at, true, button = 3)
+        if wait == 5: f.pressMouse(at, false, button = 3)
+        wait > 6 and f.shown("headers.copy value"))),
+      ("copy full binary code", Step(proc (f: FrameInfo; wait: int): bool =
+        f.click(wait, "headers.copy value")
+        result = wait > 8
+        if result:
+          doAssert $igGetClipboardText() == "5 (4-byte IEEE float)", $igGetClipboardText())),
+      codeShot("headers.binary", "codewords-binary.png"),
+      ("clear the find", Step(proc (f: FrameInfo; wait: int): bool =
+        f.click(wait, "headers.binary find clear")
+        wait > 8 and f.shown("headers.binary binary.jobId 0"))),
       ("name column", Step(proc (f: FrameInfo; wait: int): bool =
         if wait == 1:
           var s = f.core.settings
@@ -456,6 +505,14 @@ proc main*() =
             if r.field == "traceNumberInField": doAssert r.value == "6", r.value
           doAssert f.shown("headers.trace trace.traceNumberInField 0")
           f.shoot("headers-trace-header-segy.png"))),
+      ("find the trace ID", Step(proc (f: FrameInfo; wait: int): bool =
+        f.click(wait, "headers.trace find")
+        if wait == 7: f.typeText("trace identification")
+        wait > 9 and f.shown("headers.trace trace.traceIdCode 0"))),
+      codeShot("headers.trace", "codewords-trace.png"),
+      ("clear the trace find", Step(proc (f: FrameInfo; wait: int): bool =
+        f.click(wait, "headers.trace find clear")
+        wait > 8 and f.shown("headers.trace trace.fieldRecord 0"))),
       ("its samples", Step(proc (f: FrameInfo; wait: int): bool =
         f.click(wait, "headers.trace tab data")
         result = wait > 8 and f.shown("headers.data 0 0") and

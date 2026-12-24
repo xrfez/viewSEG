@@ -287,6 +287,7 @@ proc valueMenu(table: FieldTable; column: int; value: string; marks: var Marks) 
     marks.markWindow("headers.value menu")
     if igMenuItem_Bool(hoCopyValue.headersLabel.cstring, "Ctrl+C", false, true):
       igSetClipboardText(value.cstring)
+    marks.mark("headers.copy value")
     if table.columns.len > 1 and igMenuItem_Bool((hoCopyColumn.headersLabel & " " &
         table.columns[column]).cstring, nil, false, true):
       igSetClipboardText(tableText(table, column).cstring)
@@ -393,6 +394,11 @@ proc drawFieldTable(ui: var HeadersUi; id: string; whole: FieldTable; st: AppSta
       else:
         fonts.withFont(frHeading, 0):
           igTableHeader(igTableGetColumnName_Int(cint(c)))
+        if c == 1:
+          let edge = placed[c].MaxX
+          marks.markRect(id & " resize first value",
+            ImVec2_c(x: edge - 2, y: igGetItemRectMin().y),
+            ImVec2_c(x: edge + 2, y: igGetItemRectMax().y))
   ui.syncColumns(id & "." & $n, values, st, output)
   let warning = vec4(t.roles[rlWarning])
   # The cells are no stops of Tab (it moves between the window's controls,
@@ -455,6 +461,8 @@ proc drawFieldTable(ui: var HeadersUi; id: string; whole: FieldTable; st: AppSta
               igPushID_Int(cint(c))
               let joined = c < row.joined.len and row.joined[c] # (the join's accent colour)
               if joined: igPushStyleColor_Vec4(ImGui_Col_Text.cint, vec4(t.roles[rlAccent]))
+              let clipped =
+                igCalcTextSize(v.cstring, nil, false, -1).x > igGetContentRegionAvail().x
               rightAlign(v)
               # (drawn as chosen while its menu is open, as it was under the pointer)
               let picked = ui.hex.id == id and ui.hex.name == row.name and ui.hex.column == c
@@ -468,9 +476,13 @@ proc drawFieldTable(ui: var HeadersUi; id: string; whole: FieldTable; st: AppSta
                   tableKey: ui.tables[id].key)
               if joined:
                 igPopStyleColor(1)
-                if igIsItemHovered(ImGui_HoveredFlags_ForTooltip.cint):
-                  setWrappedTooltip(JoinedTip.cstring)
                 if i < 400: marks.mark(id & " joined " & row.name & " " & $c)
+              if (joined or clipped) and igIsItemHovered(ImGui_HoveredFlags_ForTooltip.cint):
+                let tip = if joined and clipped: v & "\n" & JoinedTip
+                          elif joined: JoinedTip
+                          else: v
+                setWrappedTooltip(tip.cstring)
+                if clipped: marks.mark(id & " value tip " & row.name)
               valueMenu(table, c, v, marks)
               if i < 400: marks.mark(id & " " & row.name & " " & $c)
               igPopID()

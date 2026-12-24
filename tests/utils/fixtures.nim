@@ -1557,3 +1557,27 @@ proc tracesSegy*(fx: Fixtures; name: string; traces: openArray[seq[float32]];
     if i < offsets.len: k.offset = offsets[i]
     w.writeTrace(k, buf)
   w.checkClose()
+
+proc codedSegy*(fx: Fixtures; major, minor: uint8): string =
+  ## Three traces with IDs 29, 8 and 0, and an undefined sweep code in the binary header.
+  result = fx.dir / ("codes-" & $major & "-" & $minor & ".sgy")
+  var w = openSeismicWriter(result, SegyOutputOptions(
+    revision: SegyRevision(major: major, minor: minor),
+    format: (if major == 0: st1 else: st5), measurementSystem: 2,
+    text: @["C01 viewSEG test fixture: header codes"]))
+  for i in 1..3:
+    var k = initTraceKeys()
+    (k.record, k.channel, k.t0Ms, k.intervalUs, k.status) =
+      (1.0, float64(i), 0.0, 2000.0, tsLive)
+    w.writeTrace(k, @[1'f32, 0'f32])
+  w.checkClose()
+  var f = openSeismic(result)
+  var bytes = readFile(result)
+  bytes[3239] = char(7) # binary.sweepType, big-endian
+  for i, code in [29, 8, 0]:
+    let offset = int(f.index.entries[i].offset)
+    bytes[offset + 29] = char(code)
+    bytes[offset + 35] = char(1) # trace.dataUse
+    bytes[offset + 133] = char(1) # trace.sweepType
+  f.close()
+  writeFile(result, bytes)

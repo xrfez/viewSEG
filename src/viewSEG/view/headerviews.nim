@@ -8,6 +8,7 @@
 
 import std/[math, strutils, tables]
 import parseSEG
+from ../core/headercodes import codeText
 import ../core/[components, headers, properties, state]
 
 export MaxSideBySide, properties
@@ -342,6 +343,15 @@ func dataText*(traces: openArray[TraceDetail]; column = -1): string =
         if i < d.samples.len: result.add sampleText(d.samples[i])
     result.add '\n'
 
+func traceCellText*(t: TableAnswer; row, column: int): string =
+  ## The visible text of one table cell, with the meaning of a standard code.
+  let number = t.values[row][column]
+  if not number.isNaN:
+    result = exactText(number)
+    if column < t.meanings.len:
+      if row < t.meanings[column].len:
+        result = codeText(result, t.meanings[column][row])
+
 func traceTableText*(labels: openArray[string]; t: TableAnswer; rows = 0 .. int.high): string =
   ## The trace table's rows read (those of `rows`, indices into them), as
   ## Copy puts them on the clipboard: a line of the columns' labels, then a
@@ -351,9 +361,9 @@ func traceTableText*(labels: openArray[string]; t: TableAnswer; rows = 0 .. int.
   result.add '\n'
   for r in max(rows.a, 0) .. min(rows.b, t.rowTraces.high):
     result.add $(t.rowTraces[r] + 1)
-    for x in t.values[r]:
+    for c in 0..<t.values[r].len:
       result.add '\t'
-      if not x.isNaN: result.add exactText(x)
+      result.add traceCellText(t, r, c)
     result.add '\n'
 
 func filtered*(t: FieldTable; query: string): FieldTable =

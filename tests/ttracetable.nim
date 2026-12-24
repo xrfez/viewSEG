@@ -27,6 +27,8 @@
 ## "a closed session's columns stayed cached"; with a request queued at the
 ## close served after the drop (`applyDrops` not run again after that serve),
 ## "a closed open's columns came back".
+## Comparing the codes as strings instead of numbers sorted 29 before 8,
+## and applying the range to strings excluded 29 from 8..29.
 ##
 ## Runs alone: it bounds the time a million rows take to sort (5 s).
 
@@ -202,6 +204,27 @@ proc main*() =
       doAssert a.values.len == 4 and a.values[0][0].isNaN
       st.shutdown()
       doAssert (readFile(path), getLastModificationTime(path)) == before, "the file changed"
+
+  block codedColumn:
+    withFixtures fx:
+      let path = fx.codedSegy(2, 1)
+      var st = initAppState()
+      st.apply Command(kind: ckShowFile, panel: MainPanel, path: path)
+      doAssert st.settle(st.sessions.len == 1 and st.panel(MainPanel).laidOut)
+      const field = "trace.traceIdCode"
+      var view = TableView(fields: @[field, "keys.traceCode"], scope: tsFile, rows: 0..2,
+        sortBy: field, graph: field)
+      let sorted = st.table(view)
+      doAssert sorted.rowTraces == @[2, 1, 0], "trace codes did not sort by number"
+      doAssert sorted.graphMin == @[0.0, 8.0, 29.0], "trace codes did not graph by number"
+      view.findField = field
+      view.findValue = "8..29"
+      let found = st.table(view)
+      doAssert found.rowTraces == @[1, 0], "Find did not match numeric trace codes"
+      doAssert found.values == @[@[8.0, 8.0], @[29.0, 29.0]]
+      let copied = traceTableText(["Trace ID", "Key"], found)
+      doAssert "1\t29 (electric field, in-line)\t29 (electric field, in-line)\n" in copied, copied
+      st.shutdown()
 
   block columnsOfTheSameRequest:
     # Seen to fail with the cache full (eight columns) and a sort by one new
