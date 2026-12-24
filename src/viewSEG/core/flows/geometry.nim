@@ -47,12 +47,13 @@ privateAccess(AppState)
 privateAccess(ProjectState)
 
 const
-  GatherRunning* = "a receiver gather is already being collected" ## A gather job is running.
+  GatherRunning* = "a gather is already being collected"
+    ## A gather of either kind runs.
   GatherNoSensor* = "a component number names no sensor without the trace it is from: name " &
     "the sensor in gatherKind (hydrophone, vertical, inline or crossline), or ask for any " &
     "component (-1)" ## A numbered component requires a sensor family or kind.
   GatherNoFiles* = "no seismic file is listed in the Files window, so there is nothing to " &
-    "gather from" ## The Files window lists no seismic file to gather from.
+    "gather from"    ## The Files window lists no seismic file to gather from.
 
 proc pauseMoveReaders(state: var AppState; path: string) =
   ## Has the readers of the panels that show `path` let go of it, for the
@@ -697,12 +698,17 @@ func surveyWait(state: AppState; gather: string): string =
       state.survey.loading.anyIt(it.session == NoSession):
     result = "the survey is still loading: ask for the " & gather & " again when it is on the map"
 
+func gatherRuns(state: AppState): bool =
+  ## Whether a receiver or a CMP gather is being collected: one gather job runs at a time.
+  state.gatherJob != NoJob or state.cmpGathers.pending
+
 proc startReceiverGather*(state: var AppState; cmd: Command) =
   ## Starts a job for `ckReceiverGather` to collect traces at one receiver station into
   ## an in-memory session. The job reads the listed seismic files and skips signature files.
-  ## Refused while a gather runs, for a component with no sensor named, while the survey loads
-  ## or updates, and when no seismic file is listed (and for a component out of range).
-  if state.gatherJob != NoJob:
+  ## Refused while a gather of either kind runs, for a component with no sensor named, while
+  ## the survey loads or updates, and when no seismic file is listed (and for a component out
+  ## of range).
+  if state.gatherRuns:
     state.ignore(cmd, GatherRunning)
     return
   if cmd.gatherComponent notin AnyComponent .. 255:
@@ -756,10 +762,10 @@ proc cmpUnit(state: AppState): SurveyUnit =
 
 proc startCmpGather*(state: var AppState; cmd: Command) =
   ## Starts a job for `ckCmpGather` to collect the labelled bin from the current Files list.
-  ## Refused while a gather runs, while the survey loads or updates, or for the reasons
-  ## given by `prepare`. The job checks the bin even when it reuses a grid.
+  ## Refused while a gather of either kind runs, while the survey loads or updates, or for
+  ## the reasons given by `prepare`. The job checks the bin even when it reuses a grid.
   var ask = CmpGatherAsk()
-  var why = if state.gatherJob != NoJob: GatherRunning else: state.surveyWait("CMP gather")
+  var why = if state.gatherRuns: GatherRunning else: state.surveyWait("CMP gather")
   if why.len == 0:
     why = state.cmpGathers.prepare(cmd, state.inProject, state.survey.layers, state.cmpUnit, ask)
   if why.len > 0:

@@ -923,14 +923,15 @@ is still loading: ask for the CMP gather again when it is on the map”. While a
 loaded is updated or imported again, the refusal is “the survey is being imported into the
 project: ask for the CMP gather again when it is done”. Send the ask again after that.
 
-While a CMP gather is running, another request is refused with “a CMP gather is already being
-collected”. A running receiver gather also blocks a CMP request. The first job continues.
-Wait for it to finish before asking again.
+One gather is collected at a time. While a receiver gather or a CMP gather is running, a request
+for either kind is refused with “a gather is already being collected”. The first job continues.
+Wait for it to finish before asking again. Closing or switching the project cancels it, and it
+does not block a request in the next project.
 
 The job checks the bin, even when it can reuse the grid from a previous request. If the bin
 is outside the grid, the command is accepted and Messages gives the inline and crossline
 ranges once. If the survey or its bin sizes have changed by the time the answer arrives,
-Messages explains why the gather did not open. Leaving the project cancels the pending job.
+Messages explains why the gather did not open.
 
 The gather uses station moves and trace rules in effect when requested. Killed traces stay in
 the gather and carry the K mark. Source edits and [pick verdicts](#verdicts-on-a-gather) work as

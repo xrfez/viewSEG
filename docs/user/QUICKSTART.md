@@ -2538,11 +2538,12 @@ SEG-D the number is a group index in Rev 3 and a sensor type before, so it is ma
 when neither trace names its sensor, and Messages says how many traces were taken by number.
 A file left out for this is named with the components it does have.
 
-The gather is made in memory by a job in the Jobs window (Cancel stops it) and is temporary:
-no seismic file is written. The Seismic window's title says "edits go to its files", the
-Headers window's Trace table gains a **Source file** column (the full path in its tooltip), and
-the status bar names the file of the trace under the pointer. Traces come in order of the
-shots' times.
+The gather is made in memory by a job in the Jobs window (Cancel stops it, and so does closing
+or switching the project) and is temporary: no seismic file is written. One gather, a receiver's
+or a CMP's, is collected at a time: another asked meanwhile is refused in Messages. The Seismic
+window's title says "edits go to its files", the Headers window's Trace table gains a **Source
+file** column (the full path in its tooltip), and the status bar names the file of the trace
+under the pointer. Traces come in order of the shots' times.
 
 **What a gather shows of the files' edits.** Each trace is shown with its file's edits: a
 trace killed in its file, or by a project rule, stays in the gather, marked **K** and not

@@ -423,6 +423,8 @@ proc cancelShotStores(state: var AppState) =
 
 proc cancelSessionWork(state: var AppState) =
   state.cmpGathers.cancel(state.jobs)
+  if state.gatherJob != NoJob: discard state.jobs.cancel(state.gatherJob)
+  state.gatherJob = NoJob # (its late answer opens nothing: `takeGathered`)
   if state.survey.joining.job != NoJob:
     discard state.jobs.cancel(state.survey.joining.job, force = true)
   if state.movesJob != NoJob: discard state.jobs.cancel(state.movesJob)

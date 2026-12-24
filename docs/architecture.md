@@ -1098,7 +1098,9 @@ so the wait the user notices is never behind a long job.
   posts it (`mkCmpGrid`) and checks the labelled bin. Each subsequent job checks its own bin.
   The survey signature and both bin sizes must match to reuse the grid at submission and to
   open an answer in the panel. A stale answer is released with one explanation in Messages.
-  A CMP request is refused while either kind of gather runs. Leaving cancels the job.
+  One gather job runs at a time: `gatherRuns` in `core/flows/geometry` answers for both kinds,
+  and a receiver or CMP request is refused while it holds. Closing or switching the project
+  cancels and forgets the job of either kind, and its late answer opens nothing.
   Both gathers use `surveyWait` in `core/flows/geometry` to wait for the survey from the first
   check of the project's stored files through loading, import or update. Their flows
   register the in-memory records and bind source keys to edits and picks through the same code.

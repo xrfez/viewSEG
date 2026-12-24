@@ -3,7 +3,11 @@
 ## Seen to fail with the checks removed or the older behaviour restored:
 ## - Counting unrelated project jobs as gathers failed on the first drain after an open.
 ## - Without projectSurveyLoading both gathers missed the first drain after an open.
-## - A second ask replaced the running job or ran alongside a receiver gather.
+## - A second ask replaced the running job or ran alongside a receiver gather. Without
+##   gatherRuns in either start, or without its CMP half, a refused ask started a job.
+##   Without the assertion in start, a pending CMP job was replaced.
+## - Without the cancel at a project's end the old receiver job ran to its end. Without
+##   forgetting it, the next project's asks were refused and a late answer opened.
 ## - A kept grid refused an outside bin at the ask.
 ## - Passing a grid of other bin sizes gave the wrong range. Without comparing the survey
 ##   at publication, the panel opened a stale answer.
@@ -40,6 +44,7 @@ const
   JoinPhase = "gathering the survey"
   GridPhase = "laying out the CMP bins"
   PublishPhase = "publishing the CMP gather"
+  StationPhase = "gathering the stations" ## Of a receiver gather's job.
 
 proc agent(st: var AppState; request: string): string =
   var applied = false
@@ -55,7 +60,8 @@ proc refused(st: var AppState; request, words: string) =
   let before = st.gatherJobs
   let reply = st.agent(request)
   doAssert words in reply, "expected " & words & " in " & reply
-  doAssert st.gatherJobs == before, "a refused gather request started a job"
+  # (an ended job may leave the history meanwhile: only a new one counts)
+  doAssert st.gatherJobs.allIt(it in before), "a refused gather request started a job"
 
 proc said(st: AppState; text: string): int =
   ## How many messages hold `text`.
@@ -82,7 +88,10 @@ proc shown(st: AppState): Session =
   if i >= 0: result = st.sessions[i]
 
 proc main*() =
-  const basic = """{"kind":"cmp gather","cmpInline":1,"cmpCrossline":1}"""
+  const
+    basic = """{"kind":"cmp gather","cmpInline":1,"cmpCrossline":1}"""
+    receiverRequest = """{"kind":"receiver gather","gatherLine":100,"gatherPoint":101,""" &
+      """"gatherComponent":-1}"""
   var empty = initAppState()
   defer: empty.shutdown()
   empty.useLiveAgentLevel(alChange)
@@ -185,7 +194,12 @@ proc main*() =
       let box = initInbox()
       let work = cmp.start(st.jobs, box, cmd, st.survey, along, across, CmpGatherAsk())
       doAssert waitUntil(work.job in inStep(JoinPhase)), "the CMP job did not start"
+      doAssert cmp.pending
+      when compileOption("assertions"):
+        doAssertRaises AssertionDefect:
+          discard cmp.start(st.jobs, box, cmd, st.survey, along, across, CmpGatherAsk())
       cmp.cancel(st.jobs)
+      doAssert not cmp.pending, "a cancelled project's gather is still pending"
       releaseStep(JoinPhase)
       doAssert waitUntil(cameBack(work.job) or work.job in inStep(GridPhase))
       doAssert work.job notin inStep(GridPhase), "a cancelled CMP job went on to lay the grid"
@@ -435,19 +449,35 @@ proc main*() =
       doAssert st.settle(st.jobs.active.len == 0 or inStep(GridPhase).len > 0)
       doAssert inStep(GridPhase).len == 0, "the kept grid was laid again"
 
+    let receiver = Command(kind: ckReceiverGather, gatherLine: 100, gatherPoint: 101,
+      gatherComponent: -1)
     block receiverRunning:
-      const phase = "gathering the stations"
       installSteps()
       defer: setJobHook(nil)
-      holdStep(phase)
-      defer: releaseStep(phase)
-      st.apply Command(kind: ckReceiverGather, gatherLine: 100, gatherPoint: 101,
-        gatherComponent: -1)
-      doAssert waitUntil(inStep(phase).len == 1), "the receiver job did not start"
-      let job = inStep(phase)[0]
+      holdStep(StationPhase)
+      defer: releaseStep(StationPhase)
+      st.apply receiver
+      doAssert waitUntil(inStep(StationPhase).len == 1), "the receiver job did not start"
+      let job = inStep(StationPhase)[0]
       st.refused(request, GatherRunning)
-      releaseStep(phase)
+      releaseStep(StationPhase)
       doAssert st.idle() and st.jobs.info(job).get.state == jsDone
+
+    block afterCancel:
+      # a cancelled gather of one kind leaves the way free for the other
+      installSteps()
+      defer: setJobHook(nil)
+      holdStep(PublishPhase)
+      defer: releaseStep(PublishPhase)
+      st.apply cmd
+      doAssert waitUntil(inStep(PublishPhase).len == 1), "no CMP job reached publication"
+      let (job, showing) = (inStep(PublishPhase)[0], st.shown.id)
+      st.apply Command(kind: ckCancelJob, job: job)
+      releaseStep(PublishPhase)
+      doAssert st.idle() and st.jobs.info(job).get.state == jsCancelled and
+        st.shown.id == showing, "the cancelled CMP gather opened"
+      st.apply receiver
+      doAssert st.idle() and st.shown.id != showing, "no receiver gather after a cancelled CMP one"
 
     block alreadyRunning:
       installSteps()
@@ -458,10 +488,15 @@ proc main*() =
       st.apply cmd
       doAssert waitUntil(inStep(PublishPhase).len == 1), "no CMP job reached publication"
       let job = inStep(PublishPhase)[0]
-      st.refused(farBin, "a CMP gather is already being collected.")
+      st.refused(receiverRequest, GatherRunning)
+      let told = st.said(GatherRunning)
+      st.apply receiver
+      doAssert st.said(GatherRunning) == told + 1, "a receiver ask ran beside the CMP gather"
+      st.refused(farBin, GatherRunning)
       releaseStep(PublishPhase)
       doAssert st.idle() and st.jobs.info(job).get.state == jsDone
-      doAssert st.shown.id != showing and st.shown.len == 2, "the first gather did not open"
+      doAssert st.shown.id != showing and st.shown.len == 2 and
+        st.shown.name.startsWith("CMP gather"), "the first gather did not open"
 
     block closedSaid:
       # replaced in the panel: closed, said under the gather's own source
@@ -490,14 +525,57 @@ proc main*() =
         st.gathersBound == 0, "switching projects left work or a CMP gather behind"
       doAssert st.said(Changed) == told, "another project was said to be a changed survey"
 
-    block closedProject:
+    proc surveyed(st: var AppState) =
+      ## Loads the survey and lists the shots in the project just made.
       st.apply Command(kind: ckLoadSurvey, paths: @[sps.s, sps.r, xps])
       doAssert st.settle(st.survey.layers.countIt(it.origin == loSurveyFile) == 3 and
         st.jobs.active.len == 0)
-      st.apply Command(kind: ckMapOptions,
-        mapOptions: MapOptionEdit(fold: FoldEdit(along: some(along), across: some(across))))
+      st.resize(along, across)
       st.apply Command(kind: ckBrowse, paths: @[dir])
       doAssert st.settle(st.fileList.folder == dir and st.jobs.active.len == 0)
+
+    block receiverSwitched:
+      # the old project's receiver job is cancelled and holds up nothing in the next one
+      st.surveyed()
+      installSteps()
+      defer: setJobHook(nil)
+      holdStep(StationPhase)
+      defer: releaseStep(StationPhase)
+      st.apply receiver
+      doAssert waitUntil(inStep(StationPhase).len == 1), "the receiver job did not start"
+      let pending = inStep(StationPhase)[0]
+      let next = fx.dir / "After receiver"
+      st.apply Command(kind: ckNewProject, projectPath: next, dataFolders: @[dir])
+      doAssert st.settle(st.project.dir == next and st.projectOpening.len == 0)
+      st.refused(request, NoSurvey)
+      let reply = st.agent("""{"kind":"receiver gather","gatherLine":999,"gatherPoint":999,""" &
+        """"gatherComponent":-1}""")
+      doAssert GatherRunning notin reply, "the old project's gather refused a new one: " & reply
+      releaseStep(StationPhase)
+      doAssert waitUntil(cameBack(pending)) and st.idle()
+      doAssert st.jobs.info(pending).get.state == jsCancelled,
+        "the old project's receiver gather ran to its end"
+      doAssert st.sessions.len == 0 and st.gathersBound == 0,
+        "the old project's receiver gather opened"
+
+    block receiverAnswerLate:
+      # an answer posted before the project closed and read after it
+      st.surveyed()
+      let before = st.jobs.list.mapIt(it.id)
+      st.apply receiver
+      let started = st.jobs.list.filterIt(it.id notin before)
+      doAssert started.len == 1, "the receiver ask started no job"
+      doAssert waitUntil(st.jobs.info(started[0].id).get.state == jsDone)
+      st.apply Command(kind: ckCloseProject)
+      doAssert not st.inProject and st.idle()
+      doAssert st.sessions.len == 0 and st.gathersBound == 0,
+        "the closed project's receiver gather opened"
+      let next = fx.dir / "After answer"
+      st.apply Command(kind: ckNewProject, projectPath: next, dataFolders: @[dir])
+      doAssert st.settle(st.project.dir == next and st.projectOpening.len == 0)
+
+    block closedProject:
+      st.surveyed()
       installSteps()
       defer: setJobHook(nil)
       holdStep(PublishPhase)
@@ -564,8 +642,7 @@ proc main*() =
         doAssert st.projectSurveyLoading and st.project.survey != srLoading,
           "missed the first drain before the restore"
         st.refused(basic, Loading)
-        st.refused("""{"kind":"receiver gather","gatherLine":100,"gatherPoint":101,
-          "gatherComponent":-1}""", "the survey is still loading: ask for the receiver gather " &
+        st.refused(receiverRequest, "the survey is still loading: ask for the receiver gather " &
           "again when it is on the map.")
         doAssert st.settle(inStep(phase).len == 1), "the survey was not restored"
         st.refused(basic, Loading)

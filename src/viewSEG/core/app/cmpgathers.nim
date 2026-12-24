@@ -30,6 +30,10 @@ type
     grid: Option[Binning] ## None until a job has laid it.
     job: JobId = NoJob    ## The gather being collected.
 
+func pending*(c: CmpGathers): bool {.inline.} =
+  ## Whether a CMP gather is being collected. One the user cancelled counts until it has ended.
+  c.job != NoJob
+
 func basisOf(survey: Survey; along, across: float64): Basis {.inline.} =
   Basis(signature: surveySignature(survey), along: along, across: across)
 
@@ -86,18 +90,17 @@ proc gatherWork(ask: sink CmpGatherAsk; bin: Bin; basis: Basis; grid: Option[Bin
 
 proc cancel*(c: var CmpGathers; jobs: Jobs) =
   ## Cancels the gather being collected and forgets the grid.
-  if c.job != NoJob: discard jobs.cancel(c.job)
+  if c.pending: discard jobs.cancel(c.job)
   c = CmpGathers()
 
 proc prepare*(c: CmpGathers; cmd: Command; inProject: bool; survey: Survey; unit: SurveyUnit;
     ask: var CmpGatherAsk): string =
   ## Sets the sensor, title and unit, returning an empty string on success or the reason
-  ## for refusing the request. Only the job checks the bin against the grid.
+  ## for refusing the request. The caller checks `pending`, and only the job checks the bin
+  ## against the grid.
   result = ""
   let missing = foldReason(survey)
-  if c.job != NoJob:
-    result = "a CMP gather is already being collected"
-  elif not inProject or surveySignature(survey).len == 0:
+  if not inProject or surveySignature(survey).len == 0:
     result = "Open a project with a survey to gather a CMP bin."
   elif unit in {suDegrees, suArcSeconds, suDms}:
     result = "CMP gathers need a project coordinate system in length units."
@@ -123,7 +126,8 @@ proc start*(c: var CmpGathers; jobs: Jobs; inbox: Inbox; cmd: Command;
     survey: Survey; along, across: float64; ask: sink CmpGatherAsk):
     tuple[job: JobId; source: FoldSurvey] =
   ## Submits a prepared request, reusing only a grid laid on this survey with these bin
-  ## sizes. Pin the returned source until the job's work is back.
+  ## sizes. None may be `pending`. Pin the returned source until the job's work is back.
+  assert not c.pending, "a CMP gather is already pending"
   let basis = basisOf(survey, along, across)
   if basis != c.basis:
     c.grid = none(Binning)
