@@ -410,6 +410,28 @@ It plans the map's spreads and reads the folder's shots too, and `followMapWork`
 follow-ups in order: spreads, shots, record checks, first breaks, break filters, units.
 It ends the map's jobs (record checks, the folder's shots and the planned spreads: `endMapWork`).
 `core/state` passes on `TemplateView`, `templateView`, `filterHits` and `MaxOwnHeaderBytes`.
+
+`core/app/stationsuggest` owns receiver-position suggestions and their input keys per
+shown panel. `followSuggestion` takes the shown first breaks, gather-order positions
+and stored pick marks, the station moves in effect and the project and offset units.
+Call it after any of those inputs changes, with updated mark and move revisions.
+It queues a background fit on a snapshot and returns the result slot to pin with
+`holdRef`. Pass job ends to `finishSuggestion` while the slot is pinned. The current
+job alone can publish a result. Read it with `suggestion` and clear the panel's entry
+with `clearSuggestion` when the panel closes or stops showing first breaks.
+
+The worker uses first breaks from the position in force, excluding unconfident picks,
+replaced times and traces marked bad or cannot judge. It adapts projected coordinates
+to metres for processSEG's `fitStation` and selects offsets greater than the shown
+model's crossover plus a 50 m margin. A move larger than the margin triggers a fit
+with the offsets measured again from the first suggestion. `suggestWords` gives the
+evidence, including the picks' scatter and the estimated shot-delay slope that would
+explain the lean. `suggestedPosition` supplies the proposed coordinates in the project's
+unit for a separate station-move decision.
+
+When a move is in force its coordinates are the starting point. Traces still carrying
+the previous position are excluded until the gather's coordinates refresh.
+
 `core/flows/records.nim` holds the project's two lists, the station moves and the trace rules:
 what follows a change of either: a station edit (`followMoves`, with `docChanged`) queues the
 moves of the open files and, for a stored change, marks the project changed and writes the lists
