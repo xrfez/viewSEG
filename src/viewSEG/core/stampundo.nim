@@ -9,14 +9,15 @@ import ./[filesystem, identity, nif]
 
 type
   StampRecord* = object
-    ## The file's path at the stamp, its size and tape label length in bytes, its
-    ## `fileMark`, and the two raw text headers.
-    path*: string
-    size*, offset*: int64
-    mark*: uint64
-    encoding*: TextEncoding
-    original*, updated*: string
-    finished*: bool ## True after a synced stamp until undo starts restoring the header.
+    ## One stamp and the two raw text headers used to undo it.
+    path*: string           ## Where to look first for the stamped file.
+    size*: int64            ## File size in bytes, including the tape label if present.
+    offset*: int64          ## Bytes before the text header, zero or one tape label.
+    mark*: uint64           ## Hash of the file ends excluding the text header (see `fileMark`).
+    encoding*: TextEncoding ## Character encoding of both headers.
+    original*: string       ## All 3,200 bytes before stamping, including cards 39 and 40.
+    updated*: string        ## All 3,200 bytes the stamp intends to write.
+    finished*: bool         ## True after a synced stamp until undo starts restoring the header.
 
 const MaxRecord = 512 * 1024 # two hex headers and room for an escaped long path
 
@@ -89,17 +90,20 @@ proc setFinished*(r: StampRecord; recordPath: string; finished: bool) =
 
 proc loadRecord*(recordPath: string): StampRecord =
   ## Checks the version 2 record's checksum and requires identical cards 39 and 40
-  ## in both headers. Raises `IOError` when the record cannot be read and
-  ## `ValueError` when it is damaged. Whether a file is the record's own is for the caller
-  ## to check, by `size` and `mark`.
+  ## in both headers, a nonempty path and room for the header at its recorded offset.
+  ## Raises `IOError` naming the record on read failure and `ValueError` for invalid data.
+  ## The caller checks the target against `size` and `mark`.
   var f: File
   if not fs.open(f, recordPath):
     raise newException(IOError, "cannot read undo record " & recordPath)
   var text = newString(MaxRecord + 1)
   try:
-    text.setLen(fs.readBuffer(f, recordPath, addr text[0], text.len))
-  finally:
-    fs.closeChecked(f, recordPath)
+    try:
+      text.setLen(fs.readBuffer(f, recordPath, addr text[0], text.len))
+    finally:
+      fs.closeChecked(f, recordPath)
+  except IOError as e:
+    raise newException(IOError, "cannot read undo record " & recordPath & ": " & e.msg, e)
   let invalid = "Invalid undo record " & recordPath
   # The last line covers every preceding byte, including the directives and final newline.
   let start = text.rfind("\n(checksum ") + 1
@@ -115,8 +119,9 @@ proc loadRecord*(recordPath: string): StampRecord =
     raise newException(ValueError, invalid)
   let fields = doc[2].kids
   if fields[0].kind != nkInt or fields[0].intVal != 2 or
-      fields[1].kind != nkString or fields[2].kind != nkInt or
+      fields[1].kind != nkString or fields[1].text.len == 0 or fields[2].kind != nkInt or
       fields[3].kind != nkInt or fields[3].intVal notin [0'i64, TapeLabelSize.int64] or
+      fields[2].intVal < fields[3].intVal + TextHeaderSize or
       fields[4].kind != nkString or fields[4].text.len != 16 or
       fields[5].kind != nkIdent or fields[5].text notin [$teAscii, $teEbcdic] or
       fields[6].kind != nkString or fields[7].kind != nkString or

@@ -14,10 +14,13 @@
 ## Without a checksum a valid hex edit changed the restored header. Without comparing
 ## retained cards even a checksummed record could overwrite cards 39 and 40.
 ## Excluding the checksum line from the size limit admitted a record one byte too long.
+## Accepting an empty path or a size shorter than the header blamed the target.
+## Dropping the record path left read failures and header conflicts ambiguous.
 import std/[assertions, options, os, sequtils, strutils, tempfiles]
 from std/times import fromUnix, `==`
 import parseSEG
 import viewSEG/core/[edits, identity, jobs, outputjobs, outputtext, stampjobs, stampundo]
+from viewSEG/core/nif import nifString
 from viewSEG/core/vendormaps import currentVendors, publishVendors
 import utils/faultyfs
 from utils/waiting import waitUntil
@@ -362,6 +365,7 @@ proc recovery(jobs: Jobs; dir: string) =
     let info = jobs.restore(path, one)
     doAssert info.state == jsFailed and path in info.error and expected in info.error and
       readFile(path) == before, expected & " " & info.error
+    doAssert one in info.error, "missing record on refusal"
 
   block history:
     t.lines[1] = "C 2 CREW 9"
@@ -391,6 +395,11 @@ proc recovery(jobs: Jobs; dir: string) =
       doAssert info.state == jsFailed and info.error == "Invalid undo record " & one & "." and
         readFile(path) == stamped and readFile(one) == bad, reason & ": " & info.error
 
+    let stored = " " & $r.size & " 0 " & mark
+    jobs.invalid(checksummed(body.replace(nifString(path), nifString(""))), "empty path")
+    for (size, offset) in [(-1, 0), (3199, 0), (3200 + TapeLabelSize - 1, TapeLabelSize)]:
+      let short = body.replace(stored, " " & $size & " " & $offset & " " & mark)
+      jobs.invalid(checksummed(short), "short recorded size")
     var changed = header
     changed[0] = '0'
     jobs.invalid(record.replace(header, changed), "damaged original")
@@ -613,14 +622,9 @@ proc cutShort(jobs: Jobs; dir: string) =
       readFile(path).len == left, "expected " & reason & ", got " & info.error
     writeFile(path, stamped)
   block noRoomForAHeader:
-    let r = loadRecord(undo)
-    let text = readFile(undo)
-    let body = text.substr(0, text.rfind("(checksum ") - 1)
-    writeFile(undo, checksummed(body.replace(" " & $r.size & " ", " 100 ")))
-    doAssert loadRecord(undo).size == 100
     writeFile(path, stamped.substr(0, 99))
-    let info = jobs.restore(path, undo)
-    doAssert info.state == jsFailed and "whole text header" in info.error, info.error
+    doAssertRaises IOError:
+      discard markOf(path)
 
 proc faults(jobs: Jobs; dir: string) =
   let path = dir / "fault.sgy"
@@ -650,6 +654,13 @@ proc faults(jobs: Jobs; dir: string) =
     doAssert jobs.run(path, record, t).state == jsDone
     let stamped = readFile(path)
     let saved = readFile(record)
+    for op in [foRead, foClose]:
+      fault(record, fkFail, {op})
+      let failed = jobs.restore(path, record)
+      releaseAll()
+      doAssert failed.state == jsFailed and record in failed.error and
+        "cannot read undo record" in failed.error and readFile(path) == stamped and
+        readFile(record) == saved, "unnamed record " & $op & " " & failed.error
     fault(record & ".", fkFail, {foWrite})
     let info = jobs.restore(path, record)
     releaseAll()

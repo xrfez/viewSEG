@@ -1476,8 +1476,10 @@ write. The `stamp` node holds version 2, the path, file size, tape label length 
 bytes, the file's mark, encoding, the original and updated headers in hex, and a
 finished flag. The final `checksum` node stores XXH64 in hex over all preceding bytes,
 including the directives and the newline after the stamp. Undo rejects a checksum
-mismatch or any difference between the two images of cards 39 and 40 as an invalid
-record before opening the target.
+mismatch, an empty stored path, a file size too small for the label and header, or
+any difference between the two images of cards 39 and 40. It reports “Invalid undo
+record” with the record path before opening the target. Read errors name the record
+and give the cause.
 
 The mark (`fileMark`) is one hash of the first and last 64 KiB without the 3,200 header
 bytes, or of the whole file without them when it holds 128 KiB or less, so a stamp
@@ -1501,8 +1503,8 @@ already in place this reports “nothing to do” and skips the write. Otherwise
 ensures the record is unfinished before writing and syncing the whole original header.
 This lets a second attempt recover an interrupted stamp or undo.
 
-A size or mark mismatch names both the file and the record. The mark cannot detect
-changes between the two ends of a longer file. Undo cannot tell apart files whose size,
+A size, mark or header mismatch names both the file and the record. The mark cannot
+detect changes between the two ends of a longer file. Undo cannot tell apart files whose size,
 marked bytes and header all match. Other programs should leave the file alone during
 either job.
 

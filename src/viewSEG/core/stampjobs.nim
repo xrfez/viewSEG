@@ -164,7 +164,8 @@ proc undo(ctx: JobContext; f: File; path, recordPath: string; r: StampRecord;
   let header = readHeader(f, path, r.offset)
   for i, c in header:
     if c != r.updated[i] and (r.finished or c != r.original[i]):
-      raise newException(ValueError, "A newer stamp or another program changed the header.")
+      raise newException(ValueError, "A newer stamp or another program changed the header " &
+        "since undo record " & recordPath & " was saved.")
   if header == r.original:
     ctx.setDetail("nothing to do")
   else:
