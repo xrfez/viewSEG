@@ -1,8 +1,12 @@
-## The tester's job admission, peak concurrency and default parallelism.
+## The tester's job admission, peak concurrency and default parallelism, and
+## the longer run limit of a file that compiles the program.
 ## Seen to fail with the gate bypassed in the runner, permission counted as
 ## a start, the cache refreshed at every call, overflowing memory parsed
 ## without recovery, or the default runs calculated from the job limit.
 ## The nested run also fails without Xvfb if it always expects a wait note.
+## Seen to fail: with `or f.compiles` removed from the runner's `limit`, and
+## with `compiles` not read from the header, the marked file was stopped on
+## both its runs.
 
 import std/[assertions, monotimes, options, os, tempfiles, times]
 from tester import defaultRuns
@@ -89,13 +93,23 @@ Buffers:  5 kB
     doAssert g.waitNote == ""
 
 when defined(linux):
-  proc runner(dir: string) =
+  proc copyRunner(dir: string): string =
+    ## Copies the runner and its helpers into `dir`/tests, which it returns.
     let tests = currentSourcePath().parentDir
-    let copy = dir / "tests"
-    createDir(copy / "utils")
+    result = dir / "tests"
+    createDir(result / "utils")
     for name in ["tester.nim", "utils/displaytests.nim", "utils/memorygate.nim",
         "utils/xdisplay.nim"]:
-      copyFile(tests / name, copy / name)
+      copyFile(tests / name, result / name)
+
+  proc runTester(dir: string; args: openArray[string]): tuple[output: string; exitCode: int] =
+    ## Builds the runner copied into `dir` and runs it with `args`.
+    execCmdEx(quoteShellCommand(@[getCurrentCompilerExe(), "c", "-r", "--hints:off",
+      "--warnings:off", "--nimcache:" & dir / "cache-tester", dir / "tests" / "tester.nim",
+      "--nimcache:" & dir / "cache-tests"] & @args))
+
+  proc runner(dir: string) =
+    let copy = copyRunner(dir)
     for (name, header) in [("ta", ""), ("tb", "## Separate binary: compile on its own\n"),
         ("tc", "## Runs alone: run after the others\n")]:
       writeFile(copy / name & ".nim", header & "proc main*() = discard\n\nwhen isMainModule: main()\n")
@@ -106,9 +120,7 @@ when defined(linux):
     defer:
       if wasSet: putEnv(MinGbVar, previous)
       else: delEnv(MinGbVar)
-    let (output, code) = execCmdEx(quoteShellCommand([getCurrentCompilerExe(), "c", "-r",
-      "--hints:off", "--warnings:off", "--nimcache:" & dir / "cache-tester", copy / "tester.nim",
-      "--jobs:4", "--runs:3", "--once", "--nimcache:" & dir / "cache-tests"]))
+    let (output, code) = runTester(dir, ["--jobs:4", "--runs:3", "--once"])
     doAssert code == 0, output
     let lines = output.strip.splitLines
     doAssert lines[^1].startsWith("All 3 test files passed; 0 failed, 0 flaky"), output
@@ -117,13 +129,34 @@ when defined(linux):
     else:
       doAssert "waited for memory" notin output, output
 
+  proc runLimits(dir: string) =
+    ## Two files whose runs outlast `--timeout`. The one that says it compiles
+    ## the program fails its first run by itself, so that it also runs again.
+    const
+      Limit = 15 ## seconds; the compile of the two files has four times that
+      Slow = "import std/os\n\nproc main*() =\n  sleep " & $((Limit + 3) * 1000) & "\n"
+      Main = "\nwhen isMainModule: main()\n"
+    let copy = copyRunner(dir)
+    writeFile(copy / "tmarked.nim", "## Compiles the program: it only sleeps here\n" & Slow &
+      "  if not fileExists(" & (dir / "ran").escape & "):\n" &
+      "    writeFile(" & (dir / "ran").escape & ", \"\")\n" &
+      "    quit 1\n" & Main)
+    writeFile(copy / "tplain.nim", Slow & Main)
+    let (output, code) = runTester(dir, ["--jobs:4", "--runs:2", "--timeout:" & $Limit])
+    let stopped = "timed out after " & $Limit & " s, stopped"
+    doAssert code != 0, output
+    doAssert "FLAKY tmarked.nim: exit code 1, then passed alone" in output, output
+    doAssert "FAILED tplain.nim: " & stopped & " (twice: first " & stopped & ")" in output, output
+
 proc main*() =
-  ## Checks the admission rules, the default limits and a three-test runner invocation on Linux.
+  ## Checks the admission rules and the default limits, and on Linux runs a copy of the
+  ## runner: with little memory, and with runs that outlast the time limit.
   let dir = createTempDir("viewSEG-ttestermemory-", "")
   defer: removeDir(dir)
   rules(dir)
   when defined(linux):
     runner(dir)
+    runLimits(dir / "limits")
 
 when isMainModule:
   main()

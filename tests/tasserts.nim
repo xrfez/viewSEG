@@ -15,6 +15,8 @@
 ##
 ## Needs a display: it builds and starts the window code, which the Windows
 ## job (no display, no GLFW) does not.
+##
+## Compiles the program: it builds the window code in release mode.
 
 import std/[os, osproc, strutils]
 import viewSEG/ui/imgui/asserts {.all.}

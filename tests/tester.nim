@@ -31,7 +31,9 @@
 ## - `--once`: a failed run is not run again (below).
 ## - `--timeout:S` stops a test whose run takes more than S seconds (default
 ##   300), or whose compile takes more than four times that, and reports it as
-##   failed.
+##   failed. A file whose header holds `## Compiles the program: <why>` builds
+##   the program, or a large part of it, while it runs: its run gets the
+##   compile's limit, the first time and when it runs again.
 ## - `--no-display` leaves out the files that need a display (`tgui*`, and any
 ##   that imports the window code or the GL layer: `tests/utils/displaytests`):
 ##   for a machine without an X server or OpenGL, such as CI's Windows job.
@@ -97,12 +99,13 @@ else:
   import std/streams
 
 const
-  DefaultTimeout = 300                 ## seconds a run may take; a compile, four times that
+  DefaultTimeout = 300                      ## seconds a run may take; a compile, four times that
+  CompilesLine = "## Compiles the program:" ## its run gets a compile's limit
   Screen = "1920x1080x24"
-  SeparateLine = "## Separate binary:" ## compiled alone; the rest of the line says why
+  SeparateLine = "## Separate binary:"      ## compiled alone; the rest of the line says why
   ExpectLine = "## Expect: "
-  AggregateFile = "alltests.nim"       ## generated, not a test; one program for the rest
-  TimesFile = "testtimes.txt"          ## in bin/: "<file> <compile s> <run s>" a line
+  AggregateFile = "alltests.nim"            ## generated, not a test; one program for the rest
+  TimesFile = "testtimes.txt"               ## in bin/: "<file> <compile s> <run s>" a line
 
 type
   Step = enum
@@ -113,6 +116,7 @@ type
     reject: bool    ## must fail to compile, printing `want`
     want: string
     alone: bool     ## runs by itself, after the others
+    compiles: bool  ## its run builds the program, so has a compile's limit
     joined: bool    ## runs from the one program, not a binary of its own
     took: array[Step, Duration]
     failure: string ## why it failed; "" while it passes
@@ -430,6 +434,7 @@ proc testFiles(testDir, binDir, logDir: string; opts: Options): seq[TestFile] =
       result.add TestFile(path: f, name: name, log: logDir / name & ".log",
         exe: binDir / name.changeFileExt(ExeExt),
         alone: head.anyIt(it.startsWith(AloneLine)),
+        compiles: head.anyIt(it.startsWith(CompilesLine)),
         joined: not separate and not head.anyIt(it.startsWith(SeparateLine)))
   for name in only:
     if not result.anyIt(it.name == name):
@@ -526,6 +531,10 @@ proc initRunner(opts: Options): Runner =
     else:
       result.queue.add (i, compileStep)
 
+func limit(timeout: Duration; f: TestFile; step: Step): Duration =
+  ## How long `step` of `f` may take, when a run may take `timeout`.
+  if step == compileStep or f.compiles: timeout * 4 else: timeout
+
 proc start(r: Runner; i: int; step: Step): Job =
   let f = r.files[i]
   result = Job(file: i, step: step, started: getMonoTime())
@@ -535,7 +544,7 @@ proc start(r: Runner; i: int; step: Step): Job =
                    "--nimcache:" & r.logDir / "cache-" & f.path.extractFilename]
                else: @["--out:" & f.exe]
     when not defined(posix):
-      spawnLimit = r.opts.timeout * 4
+      spawnLimit = limit(r.opts.timeout, f, step)
     result.pid = spawn(@[r.nim, "c"] & r.build & r.opts.flags & args & @[f.path], r.env, f.log)
     lowPriority(result.pid)
   else:
@@ -546,7 +555,7 @@ proc start(r: Runner; i: int; step: Step): Job =
         env.add "DISPLAY=:" & $result.display.number
     let argv = if f.joined: @[r.aggregate, f.name.changeFileExt("")] else: @[f.exe]
     when not defined(posix):
-      spawnLimit = r.opts.timeout
+      spawnLimit = limit(r.opts.timeout, f, step)
     result.pid = spawn(r.prefix & argv, env, f.log)
 
 proc report(r: var Runner; f: var TestFile) =
@@ -750,10 +759,10 @@ proc runAll(r: var Runner) =
     k = 0
     while k < r.jobs.len:
       var e = ended(r.jobs[k].pid)
-      let limit = if r.jobs[k].step == runStep: r.opts.timeout else: r.opts.timeout * 4
-      if not e.done and getMonoTime() - r.jobs[k].started > limit:
+      let most = limit(r.opts.timeout, r.files[r.jobs[k].file], r.jobs[k].step)
+      if not e.done and getMonoTime() - r.jobs[k].started > most:
         stop(r.jobs[k].pid)
-        e = Ended(done: true, failure: "timed out after " & $limit.inSeconds & " s, stopped")
+        e = Ended(done: true, failure: "timed out after " & $most.inSeconds & " s, stopped")
       if e.done:
         r.finish(r.jobs[k], e)
         r.jobs.delete k

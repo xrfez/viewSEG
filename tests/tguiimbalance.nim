@@ -8,6 +8,8 @@
 ## the debug probe failed the assertion.
 ##
 ## Needs a display: run under the tester, which gives each file its own.
+##
+## Compiles the program: it builds the window code, debug and release.
 
 import std/[os, osproc, strutils]
 

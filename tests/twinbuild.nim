@@ -11,6 +11,8 @@
 ##
 ## The resource compiler `platform/winres` runs at compile time is replaced
 ## by `true` (`-d:windresExe`): the resources are linked, never compiled to C.
+##
+## Compiles the program: it translates all of it to C for Windows.
 
 import std/[os, osproc, strutils]
 

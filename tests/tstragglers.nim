@@ -18,6 +18,8 @@
 ##
 ## The probe's first build compiles the core with ASan (a minute or two);
 ## later runs reuse its cache.
+##
+## Compiles the program: it builds the core under AddressSanitizer.
 
 import std/[os, osproc, strutils]
 

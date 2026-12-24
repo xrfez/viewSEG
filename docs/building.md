@@ -31,6 +31,9 @@ nim c -r tests/tfoo.nim # one file. Its checks are proc main*(), called only whe
                         # the file is the main module. A file that must be its own
                         # program says ## Separate binary: <why> (tests/tester.nim).
                         # tests/tester.nim --separate compiles every file alone.
+                        # A file that builds the program, or a large part of it,
+                        # while it runs says ## Compiles the program: <why>: its
+                        # run gets a compile's limit, four times --timeout.
 nim nimRelease          # build bin/viewSEG for this machine
 nim winRelease          # cross-build bin/viewSEG.exe for Windows (zig)
 ```
