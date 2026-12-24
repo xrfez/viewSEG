@@ -6,6 +6,8 @@ the [Model Context Protocol](https://modelcontextprotocol.io) (MCP), which Claud
 Claude Desktop and most AI editors speak. What the agent does happens in the window in
 front of you, through the same commands the window's own controls give.
 
+Agent control works on Linux only. The offline prompt bridge works on Linux and macOS.
+
 It is **off by default**, and nothing in viewSEG reaches the network: the agent is a
 program you run, on your own computer, that connects to a socket file.
 

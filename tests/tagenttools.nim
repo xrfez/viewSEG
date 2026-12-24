@@ -965,11 +965,12 @@ proc main*() =
 
   block readmePromptPlatforms:
     const readme = staticRead("../README.md")
-    const promptLink = "[MCP prompts](docs/agent-control.md#shipped-prompts) offer " &
-      "guides to first-break QC, receiver-position QC and map filters that clients can read " &
-      "through the bridge on Linux and macOS before the desktop program starts."
-    doAssert promptLink in readme.splitWhitespace.join(" "),
-      "the README should name the platforms where the offline prompt bridge is available"
+    const guide = staticRead("../docs/agent-control.md")
+    doAssert "[Agent control](docs/agent-control.md)" in readme,
+      "the README should link to the agent-control guide"
+    doAssert "offline prompt bridge works on Linux and macOS" in guide and
+      "Agent control works on Linux only" in guide,
+      "the agent-control guide should name the available platforms"
 
   block schemaFromCommand:
     let s = commandSchema()
