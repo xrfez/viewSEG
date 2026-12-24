@@ -47,6 +47,8 @@
   Shot log window, opened from **View > Grids > Shot log**, writes S records
   from the shot table in SPS Rev 1.0 or 2.1. Keep the original relation file
   for X records. [Shot log](user/QUICKSTART.md#import-a-shot-log)
+- **Be driven by an AI assistant on Windows.** Agent control works on Linux.
+  [Agent control](agent-control.md)
 - **Read or write tape directly.** Use a tape utility to transfer the records
   to files, then open those files in viewSEG.
 

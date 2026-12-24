@@ -24,8 +24,8 @@ where they were recorded.
   No window writes into a source file; selected edits go into a separate
   SEG-Y or SEG-D copy.
   [Projects](docs/project.md) · [Output](docs/user/QUICKSTART.md#output)
-- An AI assistant can drive it through its own local interface, within the
-  level you set. [Agent control](docs/agent-control.md)
+- On Linux, an AI assistant can drive it through its own local interface,
+  within the level you set. [Agent control](docs/agent-control.md)
 
 ![Trace quality report beside the recorded fold map](docs/images/mapqc.png)
 
