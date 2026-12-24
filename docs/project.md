@@ -236,7 +236,8 @@ whole survey**, an import never removes a source. Stations omitted by a later fi
 by Update stay in the survey.
 Choose one X relation file per import. With the usual SPS reading choices, Import
 counts names ending in `.x`, `.x01` or `.xps` as X files even when the preview
-says **unknown**. If two files supply X records when read, Import refuses the whole
+says **unknown**. When the window identifies one of those files as O, Import leaves
+it out of the X count. If two files supply X records when read, Import refuses the whole
 selection, even if a line name has no mapping. The previous map layers and trace
 keys stay in place. This also applies to a map-only import and a direct match.
 A direct match stops at the first chunk that supplies X records from a second
@@ -342,13 +343,14 @@ An open window comes forward and keeps your column edits and **Overwrite the who
 survey** setting. Choosing a file again ticks its existing row. Only **Import** loads
 the ticked files.
 
-**One X file at a time.** Adding or ticking an X relation file unticks the previous X.
-If you choose several together, the last in your selection stays ticked. The footer
-names the file kept and the files unticked until you change the rows again. Tick an
-earlier row to switch back with its columns and reading choices intact. Other files,
-including receiver-domain O files, keep their ticks. The same rule applies when you
-change **Read as** to **Relation**. If the name gives no kind, the window waits for
-the first lines to identify the file and respects your original selection order.
+**One X file at a time.** Adding or ticking a known X relation file unticks the previous X.
+The window waits for the first lines to identify a file before applying this rule.
+If you choose several together, the last X in your selection stays ticked. For
+separate offers, the last X file to arrive in the window wins. The footer names the
+file kept and the files unticked until you change the rows again. It includes folders
+when files share a name. Tick an earlier row to switch back with its columns and
+reading choices intact. Other files, including receiver-domain O files, keep their
+ticks. The same rule applies when **Read as** changes a known file to X.
 
 The table keeps each file on one line. Hover over a row to read
 its full path and details when cells are clipped. A loaded file shows the points

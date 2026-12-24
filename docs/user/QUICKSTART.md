@@ -152,7 +152,7 @@ Loading the same file again replaces it as before. When that leaves a kind with 
 R and S file, then an S file), Messages warns that no R file is loaded now. An import that
 replaces a file the project holds skips that warning because the missing kind may
 still be in the database. A project import merges stations from the selected files.
-Choose only one X file per import. Untick the loaded X before importing its replacement.
+Once the file kinds are known, Import survey ticks the replacement X and unticks the loaded X.
 Wait for the import to finish before loading another survey file. Even a file with a
 different label can replace the layers being imported. If an earlier Open identifies a
 survey file during the import, Messages tells you when to try again.
@@ -2012,9 +2012,9 @@ changed**. The **Import survey** window goes in the order of the work:
   if an X or O file has only incomplete records. Messages lists the required fields.
   If a text name alone rules out a record, it explains that only SPS 1.0 accepts
   text names for relations.
-  The [file rows](../project.md#survey-file-rows) keep the last X relation file you
-  add or tick. If two X files still reach Import and their names or reading choices identify them,
-  the import stops before reading the survey data and leaves the map and project as they were.
+  Once their kinds are known, the [file rows](../project.md#survey-file-rows) keep the last X
+  relation file you add or tick. If two X files still reach Import, the import refuses them and
+  leaves the map and project as they were.
   X records (field records,
   the source domain: shot gathers) and O records (receiver gathers, the receiver domain)
   can be imported together: the Project window and Messages count them apart ("96 sources,

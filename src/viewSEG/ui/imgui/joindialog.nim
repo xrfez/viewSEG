@@ -40,7 +40,8 @@
 ## and dimmed headers. A held reading is drawn only for the file it was made for.
 ## Selecting a file whose kind is still being read says so and does not show
 ## another file's columns, lines or sentence.
-## Only the last chosen X stays ticked. Unticked rows keep their reading choices.
+## Once their kinds are known, only the last chosen X stays ticked. Unticked rows keep their
+## reading choices.
 ## Columns, Header rows and Read as edit one SPS row. Import sends each ticked row's choices.
 ## A record click shows that SPS line's values in Columns and sets From for a selected field.
 ##
@@ -793,8 +794,8 @@ proc drawJoin*(ui: var JoinUi; title: string; st: var AppState; t: Theme;
     let footerTop = igGetCursorPosY()
     igSeparator()
     let warning = t.roles[rlWarning]
-    if ui.ticks.notice.len > 0:
-      let line = ui.ticks.notice.singleLine
+    let line = ui.ticks.notice.singleLine
+    if line.len > 0:
       wrapped(line, warning)
       marks.mark("join.relation " & line)
     if target >= 0:

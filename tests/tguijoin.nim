@@ -54,6 +54,10 @@
 ## Without inclusion boxes for added files the previous X could not be ticked again.
 ## Drawing the line when nothing was unticked showed one before any X was added.
 ## Sending unticked rows to Import loaded the displaced X files.
+## Guessing X from unread names dropped either X or O from Import. Counting a known O
+## as X at preflight refused the import even with both correctly ticked.
+## Showing only basenames made the footer name the same file twice on reopen.
+## Ignoring a Read as edit made the map X and the new X compete after reopening.
 ## The old survey and SPS filters hide .o, .o01, .x01 and .r01 in Add files.
 ## Without the overwrite checkbox, the project import offers no overwrite.
 ## Without its notice, the choice gives no preview. Without sending overwrite, the
@@ -564,7 +568,9 @@ proc oneRelation() =
     let b = fx.dir / "line.x01"
     let c = fx.dir / "late.sps"
     let d = fx.dir / "open.xps"
-    for path in [a, b, c, d]:
+    let revision = fx.dir / "revision" / "a.x"
+    createDir(revision.parentDir)
+    for path in [a, b, c, d, revision]:
       copyFile(sps.x, path)
     let answer = proc (kind: DialogKind; location: string): seq[string] =
       if kind == dkJoinFiles: @[a, sps.r, b] else: @[]
@@ -624,6 +630,78 @@ proc oneRelation() =
         doAssert f.core.survey.findFile(a) >= 0 and f.core.survey.findFile(sps.r) >= 0
         for path in [b, c, d]:
           doAssert f.core.survey.findFile(path) < 0, "imported an unticked file")
+    steps.add Step(name: "close after importing the first X", act: proc (f: FrameInfo) =
+      f.click(f.markOf("join.close").centre), done: proc (f: FrameInfo): bool =
+      f.markOf("join.add").size.x == 0)
+    steps.add openImport()
+    let originalLabel = fx.dir.extractFilename / "a.x"
+    let revisionLabel = "revision" / "a.x"
+    change("a revision displaces the X on the map", revisionLabel, originalLabel,
+      proc (f: FrameInfo) = f.dropPaths([revision], f.markOf("join").centre))
+    steps.add Step(name: "open Read as on the revision", act: proc (f: FrameInfo) =
+      f.click(f.markOf("join.read as").centre), done: proc (f: FrameInfo): bool =
+      f.markOf("join.read receivers").size.x > 0)
+    steps.add Step(name: "read the revision as receivers", act: proc (f: FrameInfo) =
+      f.click(f.markOf("join.read receivers").centre), done: proc (f: FrameInfo): bool =
+      result = f.markOf("join.read as receivers").size.x > 0
+      if result:
+        doAssert f.markNames("join.relation").len == 0, "Read as left an old X notice")
+    steps.add Step(name: "re-tick the X on the map", act: proc (f: FrameInfo) =
+      f.click(f.markOf("join.survey a.x").centre), done: proc (f: FrameInfo): bool =
+      doAssert f.markNames("join.relation").len == 0, "forced receivers competed with map X"
+      result = true)
+    steps.add Step(name: "open Read as again", act: proc (f: FrameInfo) =
+      f.click(f.markOf("join.read as").centre), done: proc (f: FrameInfo): bool =
+      f.markOf("join.read letter").size.x > 0)
+    change("return to the record letter and displace the map X", revisionLabel, originalLabel,
+      proc (f: FrameInfo) = f.click(f.markOf("join.read letter").centre))
+    steps.add Step(name: "import the revision", act: proc (f: FrameInfo) =
+      f.click(f.markOf("join.run").centre), done: proc (f: FrameInfo): bool =
+      result = f.core.survey.findFile(revision) >= 0 and not f.core.importing
+      if result:
+        doAssert f.core.joinReport.outcome == joMapOnly, $f.core.joinReport.words
+        doAssert f.core.survey.findFile(a) < 0 and f.core.survey.findFile(sps.r) >= 0)
+    drive(steps, @[], fx.dir, dialogs = answer)
+
+proc receiverRelationsWithX(oFirst: bool) =
+  withFixtures fx:
+    let sps = fx.surveySps()
+    let offset = fx.dir / "offset.x"
+    copyFile(fx.mapOps(), offset)
+    var calls = 0
+    let answer = proc (kind: DialogKind; location: string): seq[string] =
+      result = @[]
+      if kind == dkJoinFiles:
+        inc calls
+        if calls == 1:
+          result = if oFirst: @[offset, sps.x] else: @[sps.x, offset]
+        else:
+          result = @[sps.r]
+    let steps = @[openImport(),
+      Step(name: "add an X and an O with an X name", act: proc (f: FrameInfo) =
+      f.click(f.markOf("join.add").centre), done: proc (f: FrameInfo): bool =
+      result = f.markOf("join.kind offset.x SPS O").size.x > 0 and
+        f.markOf("join.kind survey.x SPS X").size.x > 0
+      if result:
+        doAssert f.markNames("join.relation").len == 0, "O and X displaced one another"),
+      Step(name: "close before adding a receiver file", act: proc (f: FrameInfo) =
+      f.click(f.markOf("join.close").centre), done: proc (f: FrameInfo): bool =
+      f.markOf("join.add").size.x == 0), openImport(),
+      Step(name: "add the receivers", act: proc (f: FrameInfo) =
+      f.click(f.markOf("join.add").centre), done: proc (f: FrameInfo): bool =
+      f.markOf("join.kind survey.r SPS R").size.x > 0),
+      Step(name: "import O, X and R together", act: proc (f: FrameInfo) =
+      f.click(f.markOf("join.run").centre), done: proc (f: FrameInfo): bool =
+      doAssert f.core.log.allIt("Name one relation file" notin it.text),
+        "preflight counted offset.x as X"
+      result = f.core.joinReport.serial > 0 and not f.core.importing
+      if result:
+        doAssert f.core.joinReport.outcome == joMapOnly, $f.core.joinReport.words
+        for path in [sps.x, offset, sps.r]:
+          doAssert f.core.survey.findFile(path) >= 0, path.extractFilename & " was not imported"
+        let layer = f.core.survey.findFile(offset)
+        doAssert f.core.survey.layers[layer].kind == fkSpsReceiverRelation,
+          "offset.x was not imported as O")]
     drive(steps, @[], fx.dir, dialogs = answer)
 
 proc checkFooter(f: FrameInfo; sentence: string) =
@@ -2227,6 +2305,8 @@ proc heldForItsFile() =
     echo "tguijoin: held reading stays with its file, ", steps.len, " steps"
 
 proc main*() =
+  receiverRelationsWithX(false)
+  receiverRelationsWithX(true)
   oneRelation()
   withFixtures fx:
     let path = fx.surveySps().r

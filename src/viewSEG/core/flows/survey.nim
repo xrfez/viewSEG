@@ -25,7 +25,7 @@ import ../app/[crsstate, joinreports, shotcalls, surveycount, surveydraft, surve
   surveyrequest,
   surveystate]
 import ../appstate
-from ../filekinds import fkP1, fkSps
+from ../filekinds import fkP1, fkSps, fkSpsReceiverRelation
 from ../projectjobs/surveyimport import importSurveyWork
 from ../reads/files import canonical, heldSurveyAt, readAs, recordsAccess, recordsOn,
   recordsWanted
@@ -740,14 +740,19 @@ proc keptChoices(state: AppState; path: string): SpsChoices =
   result = if at < 0: SpsChoices() else: state.project.doc.survey[at].choices
 
 proc fileReads(state: AppState; files: var openArray[JoinFile];
-    places: openArray[FilePlace] = []): SurveyRequest =
-  # The door's kind is for request validation. The worker checks the file's bytes.
+    places: openArray[FilePlace] = []; heads: openArray[SurveyHead] = []): SurveyRequest =
+  # Preflight uses a known O kind even when the file has an X name. The worker
+  # checks the file's records again before importing it.
   var specs: seq[SurveyFileSpec] = @[]
   for k, f in files.mpairs:
     let source = if k < places.len: places[k].source else: none(SourceCrs)
-    let kind = case f.kind
+    var kind = case f.kind
       of jkSps: fkSps
       of jkP1: fkP1
+    for head in heads:
+      if head.file.path == f.path and head.kind == fkSpsReceiverRelation:
+        kind = head.kind
+        break
     let choices = importChoices(f.choices, state.keptChoices(f.path))
     f.choices = some(choices)
     specs.add initSurveyFileSpec(f.path, kind, choices, source = source)
@@ -891,6 +896,13 @@ proc startHeldImport*(state: var AppState; files: seq[JoinFile]; cmd: Command; s
 
 # ------------------------------------------------------------------ join --
 
+proc joinRelationProblem(state: AppState; files: var openArray[JoinFile];
+    origin: CommandOrigin): string =
+  if origin == coWindow:
+    result = state.fileReads(files, heads = state.crs.heads).relationProblem
+  else:
+    result = state.fileReads(files).relationProblem
+
 func knownDatumless(state: AppState; path: string): bool =
   ## Whether survey file `path` is already known to hold points in latitude and longitude and
   ## to name no datum, with a project system set and no system chosen for it. A file not yet read is
@@ -924,7 +936,7 @@ proc startJoin*(state: var AppState; i: int; cmd: Command; carried = false) =
   if files.len == 0:
     state.ignore(cmd, "no survey file was named")
     return
-  let problem = state.fileReads(files).relationProblem
+  let problem = state.joinRelationProblem(files, cmd.origin)
   if problem.len > 0:
     state.log.add(sevWarning, "commands", problem)
     return

@@ -55,6 +55,8 @@
 ## without "ftUS".
 ## Using Jobs to cancel the ordered import reader left the import running.
 ## Without the request's relation-file check, two X files start an import.
+## Using another file's O header or letting a cached X bypass the name check started
+## a two-X import. Using a stale window header for an agent request did the same.
 ## Without the project request check, Update starts a job for two X files.
 ## Checking the interrupted import on reopen warned about two obsolete X files.
 ## Protecting b.x after reopen blocked export to that discarded original.
@@ -316,18 +318,31 @@ proc main*() =
       defer: st.shutdown()
       st.apply Command(kind: ckLoadSurvey, paths: @[survey.r])
       doAssert st.settle(st.surveyFiles == 1 and st.jobs.active.len == 0)
+      let offset = fx.dir / "offset.x"
+      copyFile(fx.mapOps(), offset)
+      st.apply Command(kind: ckSurveyUnits, unitsOf: sps(a, offset))
+      doAssert st.settle(st.jobs.active.len == 0 and st.surveyHead(a) >= 0 and
+        st.surveyHead(offset) >= 0)
+      doAssert st.heads[st.surveyHead(a)].kind == fkSpsRelation and
+        st.heads[st.surveyHead(offset)].kind == fkSpsReceiverRelation
+      let beforeWindow = st.log.len
+      st.apply Command(kind: ckJoin, joinFiles: sps(survey.s, a, b))
+      doAssert not st.importing, "two X files started an import"
+      doAssert st.log.len == beforeWindow + 1 and
+        st.log[beforeWindow].text == "Name one relation file: a.x and b.x both hold relations"
+      copyFile(survey.x, offset)
       st.apply Command(kind: ckAgentLevel, agentLevel: alChange)
       let before = st.log.len
       var applied = false
       let answer = st.runCommand(Frontend(), $(%*{"kind": "join geometry", "joinFiles": [
         {"path": survey.s, "kind": "SPS"}, {"path": a, "kind": "SPS"},
-        {"path": b, "kind": "SPS"}]}), applied)
-      doAssert not st.importing, "two X files started an import"
+        {"path": offset, "kind": "SPS"}]}), applied)
+      doAssert not st.importing, "an agent started a two-X import using an old O header"
       doAssert st.jobs.active.len == 0, "two X files started a job"
       doAssert st.surveyFiles == 1 and st.survey.findFile(survey.r) >= 0
       doAssert applied and parseJson(answer)["isError"].getBool, answer
       doAssert st.log.len == before + 1 and
-        st.log[before].text == "Name one relation file: a.x and b.x both hold relations"
+        st.log[before].text == "Name one relation file: a.x and offset.x both hold relations"
       let o = fx.dir / "gathers.o01"
       copyFile(survey.x, o)
       st.apply Command(kind: ckJoin, joinFiles: sps(a, o))

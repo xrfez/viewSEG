@@ -1,8 +1,10 @@
 ## Leaving all rows ticked missed late X headers, Read as edits and re-ticks.
 ## Choosing by display order let a slower header override the last offer.
 ## Counting a forced O file as X unticked the X beside it.
-## Ignoring the name of an unread row lost the X order of a selection. Keeping the line
-## after a row was removed, ticked or reread named files that were no longer unticked.
+## Treating an unread X name as X unticked a row before its kind was known.
+## Using bare filenames hid the difference between revisions with the same name.
+## Using only the immediate folder hid revisions in identically named folders.
+## Keeping the line after a row was removed, ticked or reread named old exclusions.
 ## Raw bytes hid the scaled size. A bare H00 label differed from the preview.
 ## Omitting the row words hid the revision, changed fields and unread lines.
 ## Ignoring the extension lost the warning or invented one for a mixed file.
@@ -10,7 +12,7 @@
 ## Ignoring saved or declared revisions called them detected. Counting zero records
 ## as a different letter warned on matching names.
 ## The former details string had no independently addressable file cells.
-import std/[assertions, options, strutils]
+import std/[assertions, options, os, strutils]
 import parseSEG/survey/sps
 import viewSEG/core/[filekinds, join]
 import viewSEG/core/app/surveypreview
@@ -53,12 +55,39 @@ proc main*() =
     ticks.resolve(@[RowReading(path: "a.x", kind: fkSpsRelation),
       RowReading(path: "o.sps", kind: fkSpsReceiverRelation, readAs: sraRelation)])
     doAssert ticks.included("a.x") and ticks.included("o.sps"), "an O file displaced X"
+  block unreadXNames:
+    for order in [["survey.x", "offset.x"], ["offset.x", "survey.x"]]:
+      for readAs in [sraLetter, sraRelation]:
+        var ticks = SurveyTicks()
+        var rows = @[RowReading(path: "survey.x"),
+          RowReading(path: "offset.x", readAs: readAs)]
+        for path in order:
+          ticks.setIncluded(path, true)
+        ticks.resolve(rows)
+        doAssert ticks.included("survey.x") and ticks.included("offset.x") and
+          ticks.notice == "", "an unread X name changed the selection"
+        rows[0].kind = fkSpsRelation
+        ticks.resolve(rows)
+        doAssert ticks.included("survey.x") and ticks.included("offset.x") and
+          ticks.notice == "", "a known X unticked an unread file"
+        rows[1].kind = fkSpsReceiverRelation
+        ticks.resolve(rows)
+        ticks.setIncluded("survey.r", true)
+        rows.add RowReading(path: "survey.r", kind: fkSpsReceiver)
+        ticks.resolve(rows)
+        for path in ["survey.x", "offset.x", "survey.r"]:
+          doAssert ticks.included(path), path & " was unticked"
+        doAssert ticks.notice == "", "O and R files must keep their ticks beside X"
   block offers:
     var ticks = SurveyTicks()
     var rows = @[RowReading(path: "a.x"), RowReading(path: "late.sps"),
       RowReading(path: "b.x01"), RowReading(path: "c.xps")]
     for path in ["late.sps", "b.x01", "c.xps", "a.x"]:
       ticks.setIncluded(path, true)
+    ticks.resolve(rows)
+    doAssert ticks.notice == "", "unread headers produced a replacement line"
+    for i in [0, 2, 3]:
+      rows[i].kind = fkSpsRelation
     ticks.resolve(rows)
     doAssert ticks.notice == "Kept a.x ticked. Unticked b.x01, c.xps.", "offer order lost"
     rows[1].kind = fkSpsRelation
@@ -71,6 +100,24 @@ proc main*() =
     rows.setLen(3)
     ticks.resolve(rows)
     doAssert ticks.notice == "", "the line outlived a removed row"
+  block sameName:
+    let original = "original" / "survey.x"
+    let revision = "revision" / "survey.x"
+    let other = "survey-2.x"
+    var ticks = SurveyTicks()
+    ticks.resolve(@[RowReading(path: original, kind: fkSpsRelation),
+      RowReading(path: other, kind: fkSpsRelation),
+      RowReading(path: revision, kind: fkSpsRelation)])
+    doAssert ticks.notice == "Kept " & revision & " ticked. Unticked " & original & ", " &
+      other & ".", "same name without folders"
+  block sameNameAndFolder:
+    let original = "original" / "data" / "survey.x"
+    let revision = "revision" / "data" / "survey.x"
+    var ticks = SurveyTicks()
+    ticks.resolve(@[RowReading(path: original, kind: fkSpsRelation),
+      RowReading(path: revision, kind: fkSpsRelation)])
+    doAssert ticks.notice == "Kept " & revision & " ticked. Unticked " & original & ".",
+      "same name and folder without distinct paths"
   let row = SurveyHead(file: JoinFile(path: "job.r"), kind: fkSpsReceiver, done: true, size: 81)
   let p = SpsPreview(revision: sps21, unreadLines: 1, dataLines: 2, lines: @[
     SpsPreviewLine(recordType: 'S'), SpsPreviewLine(recordType: 'R'),
