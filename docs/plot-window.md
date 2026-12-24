@@ -2325,9 +2325,10 @@ are averaged. The waveform and Spectrogram share a time axis for the full trace 
 together. The image uses the Seismic plot's filters and the last-used Spectrogram options, and is
 computed in the background when its strip is visible. Tick **Phase** to replace the image with
 the phase plot for a single trace. For a short window, scroll to bring the lower strip into view.
-When the trace's file closes, the window keeps its curves, waveform and any finished image,
-whether frozen or following the Seismic plot. Pending requests end and the updating indicator
-clears. An image still being computed gives way to the closed-file message.
+When the trace's file closes, also when another program changes the file, the window keeps
+its curves, waveform and any finished image, whether frozen or following the Seismic plot.
+Pending requests end and the updating indicator clears. An image still being computed
+gives way to the closed-file message.
 
 **The live Spectrum panel** (View > Windows > Spectrum; a tab behind the map in the first
 layout) shows the same for what the Seismic window shows: the selected traces of the

@@ -65,6 +65,9 @@
 ##   and the kills of its traces (an edit of another trace asks nothing);
 ## - the plot's filters' reach counts the traces it shows: with the seismic
 ##   ones killed and hidden, the auxiliary one alone is not reached;
+## - another program cuts or rewrites the file: the window keeps its curves, trace, image and
+##   title while the file is let go of, frozen or not; once the file is whole, a following window
+##   shows the plot's traces, and one that had no curves yet says there is no file meanwhile;
 ## - the file is never changed.
 ##
 ## Seen to fail: with the killed traces not left out of the request
@@ -116,6 +119,9 @@
 ## "the marked span".
 ## With the spectrum's generation cutoff omitted on file close, "a late spectrum replaced the
 ## displayed spectrum". With a finished unfrozen image dropped, "the FFT lost its finished image".
+## With a following window emptied whenever its plot shows no file (as before), "cut, following:
+## the curves went"; with a window that shows nothing left as it is, "a window with no curves says:
+## its file was closed".
 
 import std/[assertions, math, options, os, sequtils, strutils, times]
 import parseSEG
@@ -203,6 +209,114 @@ proc closeDuringSpectrumRead(path: string; live, frozen, askTwice: bool) =
     st.syncFftImages([sw.id])
     doAssert st.fftImage(sw).gen == image.gen and st.fftImage(sw).image == image.image,
       "the FFT lost its finished image"
+
+type DiskChange = enum
+  dcCut = "cut"
+  dcRewritten = "rewritten"
+
+proc openCuttable(st: var AppState; path: string) =
+  ## Opens `path` so that another program can cut it: Windows refuses that while it is mapped.
+  st.apply Command(kind: ckReopen, reopenPath: path, openChoice: OpenChoice(
+    access: when defined(windows): acUnmapped else: acMapped))
+  doAssert st.settle(st.sessions.len == 1 and st.panel(MainPanel).laidOut)
+  st.open(path)
+
+proc changeOnDisk(path: string; change: DiskChange) =
+  ## Changes the open file as another program would: the same file, truncated or written again.
+  case change
+  of dcCut:
+    writeFile(path, readFile(path)[0 ..< int(getFileSize(path) div 2)])
+  of dcRewritten:
+    let later = getLastModificationTime(path) + initDuration(seconds = 2)
+    writeFile(path, readFile(path))
+    setLastModificationTime(path, later)
+
+proc letGo(st: var AppState; id: SessionId): bool =
+  ## Whether the watch had the changed file `id` closed, with no other shown in its place yet.
+  waitUntil((discard st.drainInbox(); st.findSession(id) < 0)) and st.shownFile(0) < 0
+
+proc shownWhole(st: var AppState; w: int): bool =
+  ## Whether the plot shows the whole file again and FFT window `w` all its traces.
+  st.settle(st.sessions.len == 1 and st.sessions[0].len == SpectrumTraces and
+    st.shownFile(0) == 0 and st.panel(MainPanel).laidOut and
+    st.spectra[w].traces == toSeq(st.sessions[0].base ..< st.sessions[0].base + SpectrumTraces) and
+    not st.spectra[w].waiting and st.spectra[w].spectrum.averaged == SpectrumTraces)
+
+proc keepsPlotsOnDiskChange(path: string; change: DiskChange; frozen, imageDrawn: bool) =
+  ## Another program changes the file of an FFT window of trace 1. The next open of the file is
+  ## held, so the window is looked at while there is none.
+  let name = $change & ", " & (if frozen: "frozen" else: "following") &
+    (if imageDrawn: "" else: ", its image not made yet")
+  let whole = readFile(path)
+  var st = initAppState(watchEvery = initDuration(milliseconds = 150))
+  defer: st.shutdown()
+  st.openCuttable(path)
+  let s = st.sessions[0]
+  let w = st.fft(@[s.base])
+  template sw: untyped = st.spectra[w]
+  doAssert st.answered(w)
+  if imageDrawn:
+    doAssert waitUntil((discard st.drainInbox(); st.syncFftImages([sw.id]);
+      not st.fftImage(sw).image.isEmpty)), name & ": no finished image"
+  if frozen:
+    st.apply Command(kind: ckSpectrumDisplay, spectrum: sw.id, spectrumShow: sw.display,
+      frozen: true)
+  let shown = sw.spectrum
+  let title = sw.title
+  let image = st.fftImage(sw)
+  doAssert "trace 1" in title, title
+
+  proc checkKept(st: AppState) =
+    doAssert sw.spectrum.raw == shown.raw, name & ": the curves went"
+    doAssert sw.spectrum.gen == shown.gen, name & ": another spectrum is shown"
+    doAssert sw.spectrum.trace.samples == shown.trace.samples, name & ": the trace went"
+    doAssert st.fftImage(sw).gen == image.gen and st.fftImage(sw).image == image.image,
+      name & ": the image went"
+    doAssert sw.title == title, name & ": the title is now " & sw.title
+    doAssert not sw.waiting, name & ": the window waits"
+
+  block heldOpen:
+    fault(path, fkHang, {foMapped})
+    defer: release(path)
+    if not imageDrawn:
+      st.syncFftImages([sw.id])
+      doAssert waitUntil(hung() == 1), name & ": the image's read was not held"
+    changeOnDisk(path, change)
+    doAssert st.letGo(s.id), name & ": the changed file was not let go of"
+    st.checkKept()
+    if imageDrawn: # (an image's held read keeps the file, so the open cannot start)
+      doAssert waitUntil((discard st.drainInbox(); hung() > 0)), name & ": no open was held"
+      st.checkKept()
+    if change == dcCut: writeFile(path, whole)
+
+  if frozen:
+    doAssert st.settle(st.sessions.len == 1 and st.sessions[0].len == SpectrumTraces and
+      st.shownFile(0) == 0 and st.panel(MainPanel).laidOut), name & ": the file did not return"
+    st.checkKept()
+  else:
+    doAssert st.shownWhole(w), name & ": the window did not follow the plot: " & sw.title
+    doAssert sw.spectrum.gen > shown.gen, name & ": no new spectrum"
+
+proc emptyOnDiskChange(path: string) =
+  ## The file is cut while the FFT window waits for its first answer: it has nothing to keep.
+  let whole = readFile(path)
+  var st = initAppState(watchEvery = initDuration(milliseconds = 150))
+  defer: st.shutdown()
+  st.openCuttable(path)
+  let s = st.sessions[0]
+  var w = -1
+  block heldRead:
+    fault(path, fkHang, {foMapped})
+    defer: release(path)
+    w = st.fft(@[s.base])
+    doAssert waitUntil(hung() == 1), "the first spectrum's read was not held"
+    changeOnDisk(path, dcCut)
+    doAssert st.letGo(s.id), "the cut file was not let go of"
+    doAssert st.spectra[w].spectrum.problem == "the plot shows no file",
+      "a window with no curves says: " & st.spectra[w].spectrum.problem
+    doAssert not st.spectra[w].waiting and st.spectra[w].traces.len == 0
+    writeFile(path, whole)
+  doAssert st.shownWhole(w), "the empty window did not follow the plot"
 
 proc main*() =
 
@@ -1052,6 +1166,16 @@ proc main*() =
         for askTwice in [false, true]:
           closeDuringSpectrumRead(path, live = false, frozen = frozen, askTwice = askTwice)
       closeDuringSpectrumRead(path, live = true, frozen = true, askTwice = false)
+
+    block changedOnDisk:
+      install()
+      let copy = fx.dir / "changed.sgy"
+      copyFile(path, copy)
+      for change in DiskChange:
+        for frozen in [false, true]:
+          for imageDrawn in [true, false]:
+            keepsPlotsOnDiskChange(copy, change, frozen, imageDrawn)
+      emptyOnDiskChange(copy)
 
     block spanInks:
       # The lines at the ends of the FFT's samples show on the plot, and beside the trace,

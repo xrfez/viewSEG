@@ -2541,7 +2541,8 @@ proc followSpectra(state: var AppState) =
   ## it was opened from, by the same pick as a New plot window. Opened on
   ## chosen traces, it keeps those until that pick changes. Then the
   ## selection in the record on show wins; with none, the traces in view.
-  ## Frozen, it keeps the traces and the file it had.
+  ## Frozen, it keeps the traces and the file it had. While the plot shows no
+  ## file, only a window with no curves is emptied and says so.
   for w in 0 ..< state.spectra.len:
     template sw: untyped = state.spectra[w]
     if sw.id != LiveSpectrum and not sw.frozen:
@@ -2549,7 +2550,7 @@ proc followSpectra(state: var AppState) =
       if k >= 0 and state.panels[k].layers.len > 0:
         let i = state.shownFile(k)
         if i < 0:
-          state.blockSpectrum(w, -1, "the plot shows no file")
+          if sw.spectrum.raw.len == 0: state.blockSpectrum(w, -1, "the plot shows no file")
         elif sw.heldOpen and not state.spectrumMoved(w, k, i):
           state.followSpectrumFilters(w, k)
         else:
