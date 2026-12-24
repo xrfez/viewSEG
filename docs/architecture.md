@@ -26,7 +26,8 @@ src/viewSEG/view/             view models: what each panel shows, toolkit-neutra
 src/viewSEG/core/             application state, commands, jobs, kernels; no UI, no OS windows
         ▼
 parseSEG, processSEG, parseSSDAT, parseSSVIB, nimJPEGio, nimDeflate, nimPDFio
-                              (deps/, locked in atlas.lock; the first two bind-mounted in the devcontainer)
+                              (deps/, locked in atlas.lock; the maintainers' container bind-mounts
+                              parseSEG and processSEG)
 
 src/viewSEG/platform/         OS integration that needs raw OS APIs (Windows resources,
                               window chrome, config paths); used by the frontend
@@ -985,7 +986,7 @@ There are two parts, and both are needed. SDL and GLFW cannot supply the first.
   It also embeds the icon `res/viewSEG.ico` as resource 1 and version info taken from
   `viewSEG.nimble`, and links the GUI subsystem so no console window opens.
   - It works with MinGW (`windres`), MSVC (`rc`) and zig (`zig rc`).
-  - The zig path works from the Linux container: `nim winRelease`.
+  - The maintainers' Linux container includes zig for `nim winRelease`.
   - `-d:console` keeps a console for debugging.
 - **Run time** (`ui/imgui/shell` for what SDL3 provides, `platform/chrome` and
   `platform/trayguard` for the rest, `ui/imgui/frames` joining them; details and what to
