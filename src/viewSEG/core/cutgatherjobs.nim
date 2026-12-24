@@ -747,8 +747,20 @@ proc cutGather*(ctx: JobContext; file: ptr SeismicFile; source, dest: string;
         let k = plan.receiverKeys(r)
         if not (k.rcvX.isNaN or k.rcvY.isNaN): anyReceiverXY = true
       let rows = carryRows(plan)
-      let candidate = opts.standard == csSegdRev3 and not correlating and
-        carryRefusal(file[], plan, rows).len == 0
+      # Why the source's headers are not carried (`carryRefusal`), judged before a writer
+      # is opened; "" when they can be.
+      var noCarry =
+        if correlating: "correlated records are not the length of the recording's"
+        elif opts.standard == csSegy: "the output is SEG-Y"
+        else: ""
+      if noCarry.len == 0:
+        readingSource:
+          # only a Rev 3 trace's headers are read for it
+          if file[].kind == skSegd and isRev3(file[], 0) and not file[].inMemory:
+            fs.mappedRead(source, headers = true)
+          noCarry = carryRefusal(file[], plan, rows,
+            proc () {.gcsafe.} = ctx.checkCancelled())
+      let candidate = noCarry.len == 0
       let outSamples = if correlating: listen else: plan.samples
       # What the output says about itself (keys path only): text cards in SEG-Y's textual
       # header, which has them anyway; a SEG-D external header, which adds to each record.
@@ -836,12 +848,9 @@ proc cutGather*(ctx: JobContext; file: ptr SeismicFile; source, dest: string;
       # The one place the way of writing is chosen. A SEG-D source cut into SEG-D is
       # written like the source, so its extended header, channel sets and trace
       # header blocks (a vendor's own among them) are kept and the revision is its
-      # own; everything else, and a source the writer cannot copy (multiplexed,
-      # several records, extended recording mode), builds its headers from keys.
-      let why =
-        if correlating: "correlated records are not the length of the recording's"
-        elif opts.standard == csSegdRev3: openCarry(part, file[], plan, rows, vendors, w)
-        else: "the output is SEG-Y"
+      # own; everything else, and a source the writer cannot copy (`carryRefusal`),
+      # builds its headers from keys.
+      let why = if candidate: openCarry(part, file[], vendors, w) else: noCarry
       let carry = why.len == 0
       var written = receiverOrder(plan, coAsSource).order
       if opts.order != coAsSource:

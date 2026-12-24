@@ -12,13 +12,16 @@
 ## (when a loaded map names it) and, where the revision has a place for them,
 ## the source's line and point.
 ##
-## The choice between this and the keys path lives in `openCarry`.
+## `carryRefusal` says when the headers are built from keys instead, before a
+## writer is opened; `openCarry` opens the writer, and may still be refused.
 
-import std/[algorithm, math, options, strutils, tables]
+import std/[algorithm, math, options, sets, strutils, tables]
 import parseSEG
 import parseSEG/model/traceindex
 import processSEG/continuous/slice
 import ./[segmentclock, vendormaps]
+
+const CheckEvery = 256 ## traces read between two calls of a caller's `check`
 
 const TriggerTimeField* = "triggerTime"
   ## The vendor map field, beside `FirstSampleTimeField`, that says when a trace's data
@@ -136,12 +139,39 @@ proc carryShot*(file: SeismicFile; plan: SlicePlan; rows: CarryRows; shot: int):
       result.startsDiffer = true
       result.startUs = min(result.startUs, start)
 
-proc carryRefusal*(file: SeismicFile; plan: SlicePlan; rows: CarryRows): string =
+proc isRev3*(file: SeismicFile; trace: int): bool =
+  file.index.segdRecords[int(file.traceEntry(trace).record)].layout == slRev3
+
+proc blocksAfterExt1(file: SeismicFile; trace: int): seq[byte] =
+  ## The header blocks of a Rev 3 trace after Trace Header Extension #1; empty for Rev 2,
+  ## whose blocks have no type, and for a trace without any.
+  result = @[]
+  if isRev3(file, trace):
+    let e = file.traceEntry(trace)
+    let extra = int(e.headerBytes) - SegdTraceHeaderSize - SegdBlockSize
+    if extra >= SegdBlockSize:
+      result = file.copyBytes(e.offset + SegdTraceHeaderSize + SegdBlockSize, extra)
+
+proc statesOwnShot(file: SeismicFile; trace: int): bool =
+  ## Whether the writer refuses trace `trace` in a record with a new time
+  ## (`SubsetPatch.time`): a Rev 3 trace in a channel set that starts at 0 whose Timestamp
+  ## and Additional Source Info blocks state the time of its own shot. Reads its headers.
+  result = false
+  if isRev3(file, trace) and setStartUs(file, trace) == 0:
+    let recordZero = file.index.segdRecords[int(file.traceEntry(trace).record)].gh3.timeZero
+    result = traceShotTime(blocksAfterExt1(file, trace), recordZero).isSome
+
+proc carryRefusal*(file: SeismicFile; plan: SlicePlan; rows: CarryRows;
+    check: proc () {.gcsafe.} = nil): string =
   ## "" when the cut can carry the source's headers: a SEG-D source whose
   ## slices all come from one record (a subset is made of the traces of one)
   ## that is not multiplexed (the writer takes no multiplexed template) nor in
-  ## Rev 3 extended recording mode, and every receiver has a segment to take its
-  ## headers from. Else the reason, as a clause.
+  ## Rev 3 extended recording mode; every receiver has a segment to take its
+  ## headers from; and no trace the plan needs states its own shot (the writer cannot
+  ## give such a trace the slice's record time). Else the reason, as a clause.
+  ##
+  ## Reads the headers of the Rev 3 traces the plan needs. `check` is called now and then
+  ## while it does and may raise to stop.
   if file.kind != skSegd: return "the recording is not SEG-D"
   if file.demuxPath.len > 0: return "the recording holds multiplexed SEG-D"
   if plan.len == 0: return "no trace is read"
@@ -154,21 +184,24 @@ proc carryRefusal*(file: SeismicFile; plan: SlicePlan; rows: CarryRows): string 
   let head = file.index.segdRecords[int(rec)]
   if head.layout == slRev3 and head.gh3.extendedRecordingMode == 1:
     return "the record is in Rev 3 extended recording mode"
+  if head.layout == slRev3:
+    for i, t in plan.tracesNeeded:
+      if check != nil and i mod CheckEvery == 0: check()
+      if statesOwnShot(file, t): return "the recording's traces state their own shot's time"
 
-proc openCarry*(part: string; file: SeismicFile; plan: SlicePlan; rows: CarryRows;
-    reg: VendorRegistry; w: var SeismicWriter): string =
-  ## "", with `w` opened like `file`, when the cut has no `carryRefusal` and the
+proc openCarry*(part: string; file: SeismicFile; reg: VendorRegistry;
+    w: var SeismicWriter): string =
+  ## "", with `w` opened like `file`, for a cut without a `carryRefusal`, when the
   ## writer accepts the source as a template (its one other refusal, an output that
-  ## is the input file, is the writer's to say); else the reason, and `w` is left alone: the cut builds its headers from
-  ## keys. The samples are written as IEEE float32, as the keys path does,
-  ## whatever the source's sample format.
-  result = carryRefusal(file, plan, rows)
-  if result.len == 0:
-    try:
-      w = openSeismicWriter(part, like = file, segdFormat = tf8058)
-      if reg.maps.len > 0: w.useVendorMaps(reg)
-    except ValueError as e:
-      result = e.msg.replace(file.path, "the recording")
+  ## is the input file, is the writer's to say); else the reason, and `w` is left alone:
+  ## the cut builds its headers from keys. The samples are written as IEEE float32, as the
+  ## keys path does, whatever the source's sample format.
+  result = ""
+  try:
+    w = openSeismicWriter(part, like = file, segdFormat = tf8058)
+    if reg.maps.len > 0: w.useVendorMaps(reg)
+  except ValueError as e:
+    result = e.msg.replace(file.path, "the recording")
 
 proc carryBytes*(file: SeismicFile; plan: SlicePlan; rows: CarryRows; shots: int): int64 =
   ## The size of the carried output: per record the source record's header
@@ -191,12 +224,20 @@ proc carryHeaderBytes*(file: SeismicFile; components: int): int64 =
   ## What one carried record of `components` traces holds besides its samples, worked out
   ## from the whole file before any shot is planned (the summary's size): the first record's
   ## header blocks and, per component, the header bytes of the first trace. 0 when the file
-  ## would not be carried (not SEG-D, several records, Rev 3 extended recording mode).
+  ## would not be carried (not SEG-D, several records, Rev 3 extended recording mode, traces
+  ## that state their own shot). Whether they do is read from the first trace of each
+  ## channel set; `carryRefusal` reads every trace a cut needs.
   if file.kind != skSegd or file.len == 0: return 0
   let rec = file.traceEntry(0).record
   if file.traceEntry(file.len - 1).record != rec: return 0
   let head = file.index.segdRecords[int(rec)]
   if head.layout == slRev3 and head.gh3.extendedRecordingMode == 1: return 0
+  if head.layout == slRev3:
+    var seen = initHashSet[(int, int)]()
+    for t in 0 ..< file.len:
+      let e = file.traceEntry(t)
+      if not seen.containsOrIncl((int(e.scanType), e.channelSetIndex)) and
+          statesOwnShot(file, t): return 0
   head.headerBytes + int64(components) * int64(file.traceEntry(0).headerBytes)
 
 func revisionWords*(file: SeismicFile; plan: SlicePlan): string =
@@ -204,9 +245,6 @@ func revisionWords*(file: SeismicFile; plan: SlicePlan): string =
   let rec = file.traceEntry(plan.tracesNeeded[0]).record
   let r = file.index.segdRecords[int(rec)].revision
   "Rev " & $r.major & "." & $r.minor
-
-proc isRev3*(file: SeismicFile; trace: int): bool =
-  file.index.segdRecords[int(file.traceEntry(trace).record)].layout == slRev3
 
 type FoundField = tuple[map, target: string; field: VendorFieldFact]
 
@@ -263,14 +301,9 @@ const
 
 proc extensionTypes(file: SeismicFile; trace: int): set[uint8] =
   ## The block types (byte 32) of a Rev 3 trace's header blocks after Trace Header
-  ## Extension #1, as the writer finds the blocks it patches; empty for Rev 2, whose
-  ## blocks have no type.
-  if isRev3(file, trace):
-    let e = file.traceEntry(trace)
-    let extra = int(e.headerBytes) - SegdTraceHeaderSize - SegdBlockSize
-    if extra >= SegdBlockSize:
-      let bytes = file.copyBytes(e.offset + SegdTraceHeaderSize + SegdBlockSize, extra)
-      for (_, kind) in blocks(bytes): result.incl kind
+  ## Extension #1, as the writer finds the blocks it patches; empty for Rev 2.
+  result = {}
+  for (_, kind) in blocks(blocksAfterExt1(file, trace)): result.incl kind
 
 proc hasSourceHeader*(file: SeismicFile; trace: int): bool =
   ## A Rev 2 record's source header (General Header #3).

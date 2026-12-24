@@ -27,8 +27,8 @@ type SliceOption* = enum
 
 const
   NoCarry = "This recording's headers cannot be carried into the output (it has more than " &
-    "one record, or is in Rev 3 extended recording mode): they are built from the options, " &
-    "as Rev 3."
+    "one record, is in Rev 3 extended recording mode, or its traces state their own shot's " &
+    "time): they are built from the options, as Rev 3."
   ChooseFileTip = "Open the recording to slice; it is shown in the Seismic window"
   OpenCut = "Open the sliced file"
   ChooseFolderTip = "Choose a folder: every recording in it is sliced in one run, each to a " &

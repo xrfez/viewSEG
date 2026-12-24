@@ -15,15 +15,25 @@
 ## With unknown delays left in keys read before planning, only the first
 ## segment of a stamped Rev 3 recording could be placed. The carried slice,
 ## SEG-Y slice, correlated slice and shot count each found one shot of three.
+## With `carryRefusal` not asking whether the traces state their own shot: "The writer
+## refused every shot: record 101: SubsetPatch.time: trace 0 states its own shot"; without
+## its call of `check`, no cancel was raised. With the facts not asking, "own: the facts
+## give 404 header bytes a record"; asking the first trace only, "second: the facts give
+## 648"; asking also in a channel set that starts later than 0, "later: the facts give 0".
+## With the drive not asked before those headers are read: "an output was begun" by a slice,
+## and "the facts were read from a dead drive".
 
-import std/[algorithm, assertions, os, strutils, times]
+import std/[algorithm, assertions, options, os, strutils, times]
 import parseSEG
 import parseSEG/model/traceindex
 import parseSEG/segd/[reader, writer, headers, samples, rev3]
 import parseSEG/io/diskio
-import viewSEG/core/[cutcarry, cutfile, cutgather, cutgatherjobs, jobs, segmentclock, shotlog,
-  vendormaps]
+import processSEG/continuous/slice
+import viewSEG/core/[cutcarry, cutfile, cutfolderjobs, cutgather, cutgatherjobs, filesystem, jobs,
+  recordingkind, recordtime, segmentclock, shotlog, vendormaps]
+from viewSEG/core/filejobs import openSession
 from viewSEG/core/references import ReferenceOrigin, writeReferenceFile
+from viewSEG/core/session import close, filePtr
 from viewSEG/core/threads import markWorkerThread
 from viewSEG/core/writeest import setDriveFree
 import viewSEG/view/cutwords
@@ -193,6 +203,19 @@ proc runCut(jobs: Jobs; f: var SeismicFile; source, dest: string; shots: CutShot
     "the cut did not finish"
   let info = jobs.info(id).get
   (info.state, sink.result, info.error)
+
+proc runCutOpened(jobs: Jobs; path, dest: string; shots: CutShots; opts: CutOptions;
+    session: bool): Ran =
+  ## The slice of the file at `path` as a `session` holds it, the window's and an agent's
+  ## way (its unknown delays are already 0), or as a bare open gives it, a folder's way.
+  if session:
+    let s = openSession(path)
+    result = runCut(jobs, s.filePtr[], path, dest, shots, opts)
+    discard s.close()
+  else:
+    var src = openSeismic(path, keys = true)
+    defer: src.close()
+    result = runCut(jobs, src, path, dest, shots, opts)
 
 proc samplesOf(f: SeismicFile; trace: int): seq[float32] =
   let x = f.readTraces(trace .. trace)
@@ -457,15 +480,20 @@ proc get64(b: openArray[byte]; at: int): int64 =
   for i in 0 .. 7: result = (result shl 8) or int64(b[at + i])
 
 proc makeRev3(path: string; comps: int; csUs = 0'i64; place = false; secondSetUs = -1'i64;
-    componentNumbers = false) =
+    componentNumbers = false; shotUs = 0'i64; infoType = 0x20'u8; wordMs = 0.0;
+    skew = 0'u8) =
   ## Rev 3.0, one record, a trace per segment and component with a Timestamp block (0x42) and
   ## a vendor block (0xB0) holding the segment's start in GPS microseconds; the channel set
   ## starts `csUs` after the record's time zero. With `place`, each trace has a vibrator
   ## Source Description block (0x15) and a Position block (0x50-0x52) before those two.
   ## With `secondSetUs`, two components, the second in a channel set of its own that starts
   ## `secondSetUs` after time zero (the traces set by set). With `componentNumbers`, a
-  ## trace's number is its component's, so the keys alone tell the receivers apart.
+  ## trace's number is its component's, so the keys alone tell the receivers apart. With
+  ## `shotUs`, every trace states that shot's time (UTC microseconds) in an Additional Source
+  ## Info block of type `infoType` after its Timestamp and vendor blocks. `wordMs` and
+  ## `skew` are every trace's first timing word and sample skew.
   let sets = if secondSetUs >= 0: 2 else: 1
+  let extensions = 3 + (if place: 4 else: 0) + (if shotUs != 0: 1 else: 0)
   let fmt = sd8058
   var r = SegdRecord(layout: slRev3, format: some(fmt), revision: SegdRevision(major: 3, minor: 0))
   r.generalBlocks.add blockOf(0x11)
@@ -486,7 +514,7 @@ proc makeRev3(path: string; comps: int; csUs = 0'i64; place = false; secondSetUs
       channelSetNumber: uint16(n), channelType: 0x10, startTime: int32(start),
       endTime: endUs + int32(start), numSamples: SegLen, descaleMultiplier: 1.0,
       channelsInSet: uint32(Segments * comps div sets), samplingInterval: uint32(DtUs),
-      traceHeaderExtensions: (if place: 7 else: 3), verticalStack: 1, blockType1: 0x30,
+      traceHeaderExtensions: uint8(extensions), verticalStack: 1, blockType1: 0x30,
       blockType2: 0x31, blockType3: 0x32)
   var order: seq[(int, int)] = @[]
   for seg in 0 ..< Segments:
@@ -499,7 +527,7 @@ proc makeRev3(path: string; comps: int; csUs = 0'i64; place = false; secondSetUs
       t.header = SegdTraceHeader(fileNumber: 7, scanTypeNumber: 1,
         channelSetNumber: (if sets == 2: c + 1 else: 1),
         traceNumber: (if componentNumbers: c + 1 else: all.len + 1),
-        traceHeaderExtensions: (if place: 7'u8 else: 3'u8))
+        traceHeaderExtensions: uint8(extensions), firstTimingWord: wordMs, sampleSkew: skew)
       t.ext1Rev3 = some SegdTraceHeaderExt1Rev3(receiverLineNumber: 100,
         receiverPointNumber: 101, receiverPointIndex: 1, numSamples: SegLen,
         sensorType: uint8(2 + c), blockType: 0x40)
@@ -510,6 +538,10 @@ proc makeRev3(path: string; comps: int; csUs = 0'i64; place = false; secondSetUs
       vendor.put64(0, start)
       for i in 8 .. 30: vendor[i] = byte(31 * all.len + 3 * i + 1)
       t.extensions = ts & vendor
+      if shotUs != 0:
+        var info = blockOf(infoType)
+        info.put64(0, utcUsToGpsUs(shotUs))
+        t.extensions.add info
       if place:
         t.extensions = blockOf(0x15) & blockOf(0x50) & blockOf(0x51) & blockOf(0x52) &
           t.extensions
@@ -734,24 +766,23 @@ proc checkMixedStarts(dir: string; jobs: Jobs) =
           " is " & $x[j]
 
 proc checkTimestampKeys(dir: string; jobs: Jobs; csUs: int64; standard: CutStandard;
-    sweepPath = "") =
+    sweepPath = ""; session = false) =
   ## A Rev 3 recording timed by its Timestamp blocks alone (no map names a start time), its
   ## channel set starting at zero or 4 ms after time zero. The Timestamp places every
   ## segment, even when the shot-relative delay is unknown. With a known 4 ms delay, using
   ## the Timestamp as time zero instead gives "sample 0 of trace 0 is 8.0".
   base = BaseUs
   publishVendors(VendorRegistry())
-  let name = "tskeys-" & $csUs & "-" & $(sweepPath.len > 0) & standardExt(standard)
+  let name = "tskeys-" & $csUs & "-" & $(sweepPath.len > 0) & $session &
+    standardExt(standard)
   let path = dir / "rec" / (name & ".sgd")
   makeRev3(path, 1, csUs = csUs, componentNumbers = true)
-  var src = openSeismic(path, keys = true)
-  defer: src.close()
   let correlating = sweepPath.len > 0
   var opts = initCutOptions(LengthMs, (if correlating: 0.0 else: StartMs), standard = standard)
   opts.sweepPath = sweepPath
   if correlating: opts.sweepName = "test sweep"
   let dest = dir / "out" / name
-  let got = runCut(jobs, src, path, dest, shotsOf(true), opts)
+  let got = runCutOpened(jobs, path, dest, shotsOf(true), opts, session)
   doAssert got.st == jsDone, name & ": " & got.error & got.res.reason
   doAssert got.res.shotsWritten == 3 and got.res.shotsOutside == 0,
     name & " wrote " & $got.res.shotsWritten & " shots and found " & $got.res.shotsOutside &
@@ -768,6 +799,157 @@ proc checkTimestampKeys(dir: string; jobs: Jobs; csUs: int64; standard: CutStand
       for j in 0 ..< Window:
         doAssert x[j] == value(0, FirstSamples[o] + j), name & ": sample " & $j & " of trace " &
           $o & " is " & $x[j]
+
+proc makeFromKeys(path: string) =
+  ## The recording of one component written from its keys, in one Rev 3 record: each segment
+  ## at its own time, 500 ms after the shot its trace states.
+  var w = openSeismicWriter(path, SegdOutputOptions(sampleIntervalUs: float64(DtUs),
+    numSamples: SegLen))
+  for seg in 0 ..< Segments:
+    let us = sampleUs(seg * SegLen)
+    var k = initTraceKeys()
+    k.status = tsLive
+    k.record = 7
+    k.channel = float64(seg + 1)
+    k.rcvLine = 100
+    k.rcvPoint = 101
+    k.intervalUs = float64(DtUs)
+    k.time = toPosixSeconds(us)
+    k.noteRecordedTime(toFirstSample, us)
+    k.t0Ms = 500
+    var samples = newSeq[float32](SegLen)
+    for j in 0 ..< SegLen: samples[j] = value(0, seg * SegLen + j)
+    w.writeTrace(k, samples, channelType = sctSeismic)
+  discard w.close()
+
+type OwnShotWay = enum
+  ## How a recording whose traces state their own shot reaches the slice.
+  byFile, bySession, byFolder
+
+proc checkOwnShotOutput(dest, name: string) =
+  ## Three records, the shots' times, the first samples' times and the samples.
+  var g = openSeismic(dest, keys = true)
+  defer: g.close()
+  doAssert g.len == 3, name & " holds " & $g.len & " traces"
+  for o in 0 ..< 3:
+    let k = g.traceKeys(o)
+    doAssert k.timeZeroOfRecord(g.kind) == some(shotUs(o)), name & ": shot time of trace " &
+      $o & " is " & $k.timeZeroOfRecord(g.kind)
+    doAssert k.firstSampleUs == some(shotUs(o) + int64(StartMs * 1000)),
+      name & ": first sample of trace " & $o & " is at " & $k.firstSampleUs
+    let x = samplesOf(g, o)
+    doAssert x.len == Window
+    for j in 0 ..< Window:
+      doAssert x[j] == value(0, FirstSamples[o] + j), name & ": sample " & $j & " of trace " &
+        $o & " is " & $x[j]
+
+proc checkOwnShot(dir: string; jobs: Jobs; fromKeys, mapped: bool; infoType: uint8;
+    way: OwnShotWay; standard: CutStandard) =
+  ## A Rev 3 recording whose traces state their own shot (a Timestamp and Additional Source
+  ## Info, in a channel set that starts at 0): the writer cannot give such a trace the
+  ## slice's record time, so the headers are built from the options, every shot is written
+  ## and the result says why.
+  base = BaseUs
+  if mapped: discard publishMaps(dir, [Rev3Map])
+  else: publishVendors(VendorRegistry())
+  let name = "own-" & $fromKeys & "-" & $mapped & "-" & $infoType & "-" & $way
+  let folder = dir / "rec" / name
+  createDir(folder / "out")
+  createDir(folder / "in")
+  let path = folder / "in" / "own.sgd"
+  if fromKeys: makeFromKeys(path)
+  else: makeRev3(path, 1, componentNumbers = true, shotUs = sampleUs(0) - 500_000,
+    infoType = infoType)
+  let opts = initCutOptions(LengthMs, StartMs, standard = standard)
+  if way == byFolder:
+    var text = ""
+    for i in 0 ..< 3: text.add $Files[i] & "," & $shotUs(i) & "\n"
+    var m = initShotLogMap()
+    m.hasHeader = false
+    m.roles = @[crFileNumber, crTime]
+    m.dateTimePattern = EpochMicros
+    var flight = jobs.startFolder(FolderPlan(folder: folder / "in",
+      destFolder: folder / "out", rows: shots(parseShotLog(text, m), m).rows, opts: opts,
+      cacheDir: dir / "cache", write: true), KnownFacts())
+    doAssert waitUntil(flight.over(jobs)), "the folder job did not finish"
+    let (res, _) = flight.take()
+    doAssert res.files.len == 1 and res.files[0].written and res.files[0].shotsWritten == 3,
+      name & ": " & $res.files & res.reason
+    checkOwnShotOutput(res.files[0].dest, name & standardExt(standard))
+  else:
+    let dest = folder / "out" / ("own" & standardExt(standard))
+    let got = runCutOpened(jobs, path, dest, shotsOf(true), opts, way == bySession)
+    doAssert got.st == jsDone, name & ": " & got.error & got.res.reason
+    doAssert got.res.shotsWritten == 3 and got.res.shotsRefused == 0 and not got.res.carried,
+      name & ": " & $got.res
+    let said = got.res.lines.join("|")
+    doAssert (standard == csSegdRev3) == ("The headers were built from the options, not " &
+      "carried from the source: the recording's traces state their own shot's time" in said),
+      name & ": " & said
+    checkOwnShotOutput(dest, name & standardExt(standard))
+
+proc checkOwnShotStop(dir: string) =
+  ## Reading the headers for it asks `check`, so a cancel stops it.
+  let path = dir / "rec" / "own-stop.sgd"
+  makeRev3(path, 1, componentNumbers = true)
+  var src = openSeismic(path, keys = true)
+  defer: src.close()
+  let recording = planRecording(addr src, path, float64(DtUs) / 1000, VendorRegistry())
+  let plan = planSlices(recording.streams, shotsOf(true).shots,
+    SliceWindow(startMs: StartMs, lengthMs: LengthMs), soShotRecords, saNearest)
+  let rows = carryRows(plan)
+  doAssert carryRefusal(src, plan, rows).len == 0
+  doAssertRaises(JobCancelledError):
+    discard carryRefusal(src, plan, rows, proc () {.gcsafe.} =
+      raise newException(JobCancelledError, "stop"))
+
+proc failingRead(op: FsOp; path: string) {.nimcall, gcsafe, raises: [OSError].} =
+  ## The recording `own-drive.sgd` on a drive that does not answer.
+  if op in {foMapped, foHeaders} and path.extractFilename == "own-drive.sgd":
+    raise newException(OSError, "Input/output error")
+
+proc checkOwnShotDrive(dir: string; jobs: Jobs) =
+  ## The headers are read through the file system's check: a drive that fails ends the slice
+  ## before an output is begun, and ends the facts' job.
+  publishVendors(VendorRegistry())
+  let path = dir / "rec" / "own-drive.sgd"
+  makeRev3(path, 1, componentNumbers = true, shotUs = BaseUs - 500_000)
+  var src = openSeismic(path, keys = true)
+  defer: src.close()
+  setFsHook(failingRead)
+  defer: setFsHook(nil)
+  let got = runCut(jobs, src, path, dir / "out" / "own-drive.sgd", shotsOf(true),
+    initCutOptions(LengthMs, StartMs))
+  doAssert got.st == jsFailed and "Reading the recording failed" in got.res.reason,
+    got.res.reason
+  doAssert "partial file" notin got.res.reason, "an output was begun: " & got.res.reason
+  let sink = RecordingSink()
+  let id = jobs.submit(JobSpec(title: "facts", lane: jlBackground, reads: @[path]),
+    recordingFactsWork(addr src, path, float64(DtUs) / 1000, currentVendors(), addr sink[]))
+  doAssert waitUntil(jobs.info(id).get.state in {jsDone, jsFailed} and not jobs.workingOn(id))
+  doAssert jobs.info(id).get.state == jsFailed, "the facts were read from a dead drive"
+
+proc checkOwnShotFacts(dir: string; jobs: Jobs) =
+  ## The window's facts say the headers of such a recording are not carried, also when its
+  ## first channel set starts later than 0 and only the second states a shot; a set that
+  ## starts later is carried, as is a recording without the block.
+  publishVendors(VendorRegistry())
+  for (name, csUs, secondUs, shotUs, carried) in [("none", 0, -1, 0'i64, true),
+      ("own", 0, -1, BaseUs - 500_000, false), ("later", 4000, -1, BaseUs - 500_000, true),
+      ("second", 4000, 0, BaseUs - 500_000, false)]:
+    let path = dir / "rec" / ("facts-" & name & ".sgd")
+    makeRev3(path, (if secondUs >= 0: 2 else: 1), csUs = int64(csUs),
+      secondSetUs = int64(secondUs), componentNumbers = true, shotUs = shotUs)
+    let s = openSession(path)
+    let sink = RecordingSink()
+    let id = jobs.submit(JobSpec(title: "facts", lane: jlBackground, reads: @[path]),
+      recordingFactsWork(s.filePtr, path, float64(DtUs) / 1000, currentVendors(),
+        addr sink[]))
+    doAssert waitUntil(jobs.info(id).get.state in {jsDone, jsFailed} and not jobs.workingOn(id))
+    doAssert jobs.info(id).get.state == jsDone, jobs.info(id).get.error
+    doAssert (sink.facts.carryHeaderBytes > 0) == carried, name & ": the facts give " &
+      $sink.facts.carryHeaderBytes & " header bytes a record"
+    discard s.close()
 
 proc checkTimestampCount(dir: string; jobs: Jobs) =
   let path = dir / "rec" / "ts-count.sgd"
@@ -1106,6 +1288,14 @@ proc main*() =
   checkFallback(dir, jobs)
   checkMultiplexedSpace(dir, jobs)
   checkTimestampCount(dir, jobs)
+  for standard in [csSegdRev3, csSegy]:
+    for way in OwnShotWay:
+      checkOwnShot(dir, jobs, true, false, 0x20, way, standard)
+      checkOwnShot(dir, jobs, false, false, 0x20, way, standard)
+    checkOwnShot(dir, jobs, false, true, 0x1A, bySession, standard)
+  checkOwnShotStop(dir)
+  checkOwnShotFacts(dir, jobs)
+  checkOwnShotDrive(dir, jobs)
   let sweepPath = dir / "sweep.sgy"
   markWorkerThread()
   writeReferenceFile(sweepPath, "test sweep", float64(DtUs), [1.0'f32, -1.0'f32],

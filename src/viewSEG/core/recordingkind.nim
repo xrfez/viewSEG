@@ -496,6 +496,9 @@ proc recordingFactsWork*(file: ptr SeismicFile; source: string; dtMs: float64;
       ctx.checkCancelled()
       into.facts = describeRecording(plan)
       into.facts.ownKeys = not keysJoined(file[])
+      # only a Rev 3 trace's headers are read for it
+      if file[].kind == skSegd and isRev3(file[], 0) and not file[].inMemory:
+        fs.mappedRead(source, headers = true)
       into.facts.carryHeaderBytes = carryHeaderBytes(file[], into.facts.components)
 
 func kindTitle*(k: RecordingKind): string =
