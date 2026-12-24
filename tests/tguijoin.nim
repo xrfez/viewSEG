@@ -49,10 +49,11 @@
 ## S file is not on the map"; with Import disabled while no file is open (as
 ## before), "Import, no file open did not happen"; with the line controls
 ## drawn whatever the header, "line options start open".
-## Without the relation-file check, Import starts when two X files are selected.
-## Without .x01 among the relation endings, Import accepted line.x01 beside a.x
-## when only its name identified it as a relation file. With only headers in the first
-## 4 KiB, Add also missed the SPS X kind of line.x01.
+## Keeping every X ticked left Add, Open, drops, a Files row, a rows-from-the-map X and
+## Read as relation without a replacement line.
+## Without inclusion boxes for added files the previous X could not be ticked again.
+## Drawing the line when nothing was unticked showed one before any X was added.
+## Sending unticked rows to Import loaded the displaced X files.
 ## The old survey and SPS filters hide .o, .o01, .x01 and .r01 in Add files.
 ## Without the overwrite checkbox, the project import offers no overwrite.
 ## Without its notice, the choice gives no preview. Without sending overwrite, the
@@ -556,24 +557,73 @@ proc importNoFile() =
     drive(steps, @[], fx.dir, dialogs = answer)
     echo "tguijoin: no file open, ", steps.len, " steps"
 
-proc refuseTwoRelations(second: string) =
+proc oneRelation() =
   withFixtures fx:
     let sps = fx.surveySps()
-    let (a, b) = (fx.dir / "a.x", fx.dir / second)
-    copyFile(sps.x, a)
-    if second == "line.x01": writeFile(b, "H00 SPS format version num.     SPS 2.1;\n")
-    else: copyFile(sps.x, b)
-    let refusal = "Name one relation file: a.x and " & second & " both hold relations"
-    var steps: seq[Step] = @[]
+    let a = fx.dir / "a.x"
+    let b = fx.dir / "line.x01"
+    let c = fx.dir / "late.sps"
+    let d = fx.dir / "open.xps"
+    for path in [a, b, c, d]:
+      copyFile(sps.x, path)
     let answer = proc (kind: DialogKind; location: string): seq[string] =
-      if kind == dkJoinFiles: @[a, b] else: @[]
-    importSteps(steps, "refuse two relation files", proc (f: FrameInfo): bool =
-      doAssert not f.core.importing and f.core.joinReport.serial == 0,
-        "the window started an import of two X files"
-      doAssert f.core.survey.layers.len == 0, "the refused import changed the map"
-      for e in f.core.log:
-        if e.text == refusal: return true
-      result = false)
+      if kind == dkJoinFiles: @[a, sps.r, b] else: @[]
+    var steps = @[openImport()]
+    steps.add Step(name: "no line before an X is displaced", minFrames: 3,
+      act: proc (f: FrameInfo) = discard, done: proc (f: FrameInfo): bool =
+      doAssert f.markNames("join.relation").len == 0, "a replacement line at the start"
+      result = true)
+    proc change(name, kept, left: string; action: proc (f: FrameInfo)) =
+      steps.add Step(name: name, minFrames: 5, act: action, done: proc (f: FrameInfo): bool =
+        let line = f.markOf("join.relation Kept " & kept & " ticked. Unticked " & left & ".")
+        let button = f.markOf("join.run")
+        result = line.size.y > 0 and line.pos.y >= f.markOf("join").pos.y and
+          line.pos.y + line.size.y <= button.pos.y)
+    change("Add keeps the last X", "line.x01", "a.x", proc (f: FrameInfo) =
+      f.click(f.markOf("join.add").centre))
+    change("tick the first X again", "a.x", "line.x01", proc (f: FrameInfo) =
+      f.click(f.markOf("join.tick a.x").centre))
+    change("drop on the window", "late.sps", "a.x", proc (f: FrameInfo) =
+      f.dropPaths([c], f.markOf("join").centre))
+    change("Open", "open.xps", "late.sps", proc (f: FrameInfo) =
+      f.apply Command(kind: ckShowFile, panel: MainPanel, path: d, listFolder: true))
+    change("drop on the program", "a.x", "line.x01, open.xps", proc (f: FrameInfo) =
+      f.dropPaths([b, a]))
+    var wait = 0
+    var at: Vec2
+    steps.add Step(name: "a survey file chosen in Files", act: proc (f: FrameInfo) =
+      discard, done: proc (f: FrameInfo): bool =
+      inc wait
+      if wait == 2: # the window starts over Files: drag it by its title
+        let pos = f.markOf("join").pos
+        at = vec2(pos.x + 120, pos.y + 10)
+        f.moveMouse(at)
+      if wait == 4: f.pressMouse(at, true)
+      if wait == 6: f.moveMouse(vec2(at.x + 380, at.y))
+      if wait == 8: f.pressMouse(vec2(at.x + 380, at.y), false)
+      if wait in [12, 18]: f.click(f.markOf("files.row line.x01").centre)
+      result = f.markOf("join.relation Kept line.x01 ticked. Unticked a.x.").size.y > 0)
+    change("back to the first X", "a.x", "line.x01", proc (f: FrameInfo) =
+      f.click(f.markOf("join.tick a.x").centre))
+    var back = 0
+    steps.add Step(name: "drag the window back", act: proc (f: FrameInfo) =
+      discard, done: proc (f: FrameInfo): bool =
+      inc back
+      if back == 2:
+        let pos = f.markOf("join").pos
+        at = vec2(pos.x + 120, pos.y + 10)
+        f.moveMouse(at)
+      if back == 4: f.pressMouse(at, true)
+      if back == 6: f.moveMouse(vec2(at.x - 615, at.y))
+      if back == 8: f.pressMouse(vec2(at.x - 615, at.y), false)
+      back > 12)
+    steps.add Step(name: "import only the chosen X and receivers", act: proc (f: FrameInfo) =
+      f.click(f.markOf("join.run").centre), done: proc (f: FrameInfo): bool =
+      result = f.core.joinReport.serial > 0 and not f.core.importing
+      if result:
+        doAssert f.core.survey.findFile(a) >= 0 and f.core.survey.findFile(sps.r) >= 0
+        for path in [b, c, d]:
+          doAssert f.core.survey.findFile(path) < 0, "imported an unticked file")
     drive(steps, @[], fx.dir, dialogs = answer)
 
 proc checkFooter(f: FrameInfo; sentence: string) =
@@ -2177,6 +2227,7 @@ proc heldForItsFile() =
     echo "tguijoin: held reading stays with its file, ", steps.len, " steps"
 
 proc main*() =
+  oneRelation()
   withFixtures fx:
     let path = fx.surveySps().r
     let show = proc (f: FrameInfo) =
@@ -2217,8 +2268,6 @@ proc main*() =
   joinWindow()
   importAdded()
   importNoFile()
-  refuseTwoRelations("b.x")
-  refuseTwoRelations("line.x01")
   importPointCodes()
 
   if shots.len > 0 and privateFile("landSegd").len > 0 and

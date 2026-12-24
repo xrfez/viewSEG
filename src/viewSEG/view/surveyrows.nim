@@ -1,10 +1,83 @@
-## File table cells and tooltip summaries for Import survey.
-import std/[os, strutils]
-from parseSEG/survey/sps import spsAuto
+## File selection, table cells and tooltip summaries for Import survey.
+import std/[os, strutils, tables]
+from parseSEG/survey/sps import spsAuto, SpsReadAs, sraRelation, sraLetter
 from ../core/join import SurveyHead
 import ../core/filekinds
 import ../core/app/surveypreview
 from ./filetable import sizeText
+
+type
+  RowReading* = object
+    ## A file's current kind and effective Read as choice, including saved choices.
+    path*: string
+    kind*: FileKind
+    readAs*: SpsReadAs
+
+  Tick = object
+    off: bool
+    order: int
+    reading: SpsReadAs
+    seen: bool
+
+  SurveyTicks* = object
+    ## Inclusion by path, independent of display order and header completion order.
+    files: Table[string, Tick]
+    serial: int
+    left: seq[string]
+    notice: string
+
+func notice*(ticks: SurveyTicks): lent string {.inline.} =
+  ## The latest automatic change, empty after the next row edit.
+  ticks.notice
+
+func included*(ticks: SurveyTicks; path: string): bool {.inline.} =
+  ## New rows start ticked.
+  not ticks.files.getOrDefault(path).off
+
+proc setIncluded*(ticks: var SurveyTicks; path: string; on: bool) =
+  ## Record a checkbox change or an offered path in the user's order.
+  inc ticks.serial
+  ticks.files[path] = Tick(off: not on, order: ticks.serial)
+  ticks.notice = ""
+  ticks.left.setLen(0)
+
+proc resolve*(ticks: var SurveyTicks; rows: seq[RowReading]) =
+  ## Keep the last chosen X ticked. Reopened rows start in display order.
+  var previous = move(ticks.files)
+  var candidates: seq[string] = @[]
+  var kept = ""
+  var latest = 0
+  for row in rows:
+    var tick: Tick
+    discard previous.pop(row.path, tick)
+    if tick.seen and tick.reading != row.readAs:
+      inc ticks.serial
+      tick.order = ticks.serial
+      ticks.left.setLen(0)
+      ticks.notice = ""
+    tick.seen = true
+    tick.reading = row.readAs
+    ticks.files[row.path] = tick
+    let kind = if row.kind == fkUnknown: row.path.namedKind else: row.kind
+    let isX = case row.readAs
+      of sraLetter: kind == fkSpsRelation
+      of sraRelation: fkSpsReceiverRelation notin [kind, row.path.namedKind]
+      else: false
+    if isX and not tick.off:
+      candidates.add row.path
+      if tick.order >= latest:
+        latest = tick.order
+        kept = row.path
+  if previous.len > 0:
+    ticks.left.setLen(0)
+    ticks.notice = ""
+  for path in candidates:
+    if path != kept:
+      ticks.files[path].off = true
+      ticks.left.add path.extractFilename
+  if candidates.len > 1:
+    ticks.notice = "Kept " & kept.extractFilename & " ticked. Unticked " &
+      ticks.left.join(", ") & "."
 
 type SurveyRowCells* = object
   ## One survey file's display cells. Empty strings leave a cell blank.

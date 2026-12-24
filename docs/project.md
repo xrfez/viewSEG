@@ -338,9 +338,17 @@ project. Switching projects discards them.
 If the selection includes seismic files, Files lists them and shows a seismic file as
 usual. Choosing a folder lists its files. **Open recent** and the Seismic panel's recent
 files also open **Import survey** on a survey file, even if it is already on the map.
-If the window is already open, it comes forward and keeps the other files' ticks,
-your column edits and **Overwrite the whole survey**. Choosing a file again includes
-it again without adding a duplicate row. Only **Import** loads the selected files.
+An open window comes forward and keeps your column edits and **Overwrite the whole
+survey** setting. Choosing a file again ticks its existing row. Only **Import** loads
+the ticked files.
+
+**One X file at a time.** Adding or ticking an X relation file unticks the previous X.
+If you choose several together, the last in your selection stays ticked. The footer
+names the file kept and the files unticked until you change the rows again. Tick an
+earlier row to switch back with its columns and reading choices intact. Other files,
+including receiver-domain O files, keep their ticks. The same rule applies when you
+change **Read as** to **Relation**. If the name gives no kind, the window waits for
+the first lines to identify the file and respects your original selection order.
 
 The table keeps each file on one line. Hover over a row to read
 its full path and details when cells are clipped. A loaded file shows the points

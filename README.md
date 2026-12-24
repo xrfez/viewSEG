@@ -52,7 +52,7 @@ SEG P1 files only) to match stations to an open seismic file or put the survey o
 [the map](docs/user/QUICKSTART.md#the-map) alone. Open or drop survey files to
 [preview them in Import survey](docs/project.md#survey-file-rows) without waiting for
 the folder listing. Selecting a survey row in Files can open the preview too.
-Refreshing the list leaves the preview alone.
+Refreshing the list leaves the preview alone. The window keeps one X relation file ticked at a time.
 Files, Open and Import use the same [survey file kinds](docs/project.md#survey-file-types).
 When the filename gives no kind, the map uses the records loaded from the whole file.
 One file per import can supply X records, and an O file can accompany it.

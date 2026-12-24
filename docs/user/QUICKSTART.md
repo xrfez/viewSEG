@@ -2012,7 +2012,8 @@ changed**. The **Import survey** window goes in the order of the work:
   if an X or O file has only incomplete records. Messages lists the required fields.
   If a text name alone rules out a record, it explains that only SPS 1.0 accepts
   text names for relations.
-  Name one X relation file per import. When names or reading choices identify two X files,
+  The [file rows](../project.md#survey-file-rows) keep the last X relation file you
+  add or tick. If two X files still reach Import and their names or reading choices identify them,
   the import stops before reading the survey data and leaves the map and project as they were.
   X records (field records,
   the source domain: shot gathers) and O records (receiver gathers, the receiver domain)

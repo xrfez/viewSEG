@@ -40,6 +40,7 @@
 ## and dimmed headers. A held reading is drawn only for the file it was made for.
 ## Selecting a file whose kind is still being read says so and does not show
 ## another file's columns, lines or sentence.
+## Only the last chosen X stays ticked. Unticked rows keep their reading choices.
 ## Columns, Header rows and Read as edit one SPS row. Import sends each ticked row's choices.
 ## A record click shows that SPS line's values in Columns and sets From for a selected field.
 ##
@@ -73,6 +74,14 @@ type
     source: PreviewSource
     job: JobId = NoJob
 
+  ImportEntry = object
+    row: SurveyHead
+    input: JoinFile
+    choices: SpsChoices
+    units: SurveyHead
+    loaded: string
+    addedIndex: int = -1
+
   JoinUi* = object
     ## The window's own state between frames.
     shown*: bool                ## the window is open
@@ -84,7 +93,7 @@ type
     session: SessionId          ## the file chosen; `NoSession`: the one the plot shows
     added: seq[JoinFile]        ## Files added for import, including from Files.
     addRefusal: string          ## why a file was refused by the latest Add
-    unticked: seq[string]       ## loaded survey files left out (their paths)
+    ticks: SurveyTicks
     drawn: JoinUnits            ## the units Import would send
     drawnNote: string           ## the reason for the seismic file unit
     lineText: array[4096, char] ## the line names, as typed
@@ -146,13 +155,15 @@ proc placeAgain*(ui: var JoinUi) =
   ui.placeAgain = true
 
 proc addFiles*(ui: var JoinUi; paths: openArray[string]) =
-  ## Adds survey paths and remembers the refusal if any end in .csv.
+  ## Include survey paths in order. The last X takes precedence when rows are read.
+  ## Remember the refusal if any path ends in .csv.
   ui.addRefusal = ""
   for given in paths:
     if given.csvSurveyPath:
       ui.addRefusal = CsvSurveyRefusal
     else:
       let p = canonical(given) # as the map's layers name them
+      ui.ticks.setIncluded(p, true)
       var known = false
       for f in ui.added:
         if f.path == p: known = true
@@ -163,7 +174,8 @@ proc addFiles*(ui: var JoinUi; paths: openArray[string]) =
 proc offer*(ui: var JoinUi; paths: openArray[string]) =
   ## Brings Import survey forward, includes the files and shows the first one's lines.
   ## An open window keeps its edits and Overwrite setting. A file on the map that was
-  ## unticked is ticked again. A .csv path is refused (`CsvSurveyRefusal`); when it is the
+  ## unticked is included again unless a later X displaces it.
+  ## A .csv path is refused (`CsvSurveyRefusal`); when it is the
   ## first, `selected` names no row and the preview shows the first ticked one. With no paths
   ## it does nothing.
   if paths.len > 0:
@@ -321,9 +333,9 @@ func previewRow(ui: JoinUi; st: AppState): int =
       inc index
     for layer in st.survey.layers:
       if layer.origin == loSurveyFile and not st.isMadePath(layer.path):
-        consider(layer.path, layer.path notin ui.unticked)
+        consider(layer.path, ui.ticks.included(layer.path))
     for file in ui.added:
-      consider(file.path, true)
+      consider(file.path, ui.ticks.included(file.path))
 
 func source(row: SurveyHead; st: AppState): PreviewSource =
   PreviewSource(path: row.file.path, size: row.size, modified: row.modified,
@@ -337,7 +349,8 @@ proc rowSummary(ui: JoinUi; st: AppState; path: string): PreviewSummary =
   result = st.previewSummary(job)
 
 proc drawFileRow(ui: var JoinUi; path: string; cells: SurveyRowCells; expanded: bool;
-    addedIndex: int; on: var bool; drop: var int; marks: var Marks): (ImVec2_c, ImVec2_c) =
+    addedIndex: int; readings: seq[RowReading]; drop: var int;
+    marks: var Marks): (ImVec2_c, ImVec2_c) =
   # Submit the row controls before the spanning selectable so they get the click first.
   igPushID_Str(path.cstring)
   igTableNextRow(0, 0)
@@ -349,14 +362,15 @@ proc drawFileRow(ui: var JoinUi; path: string; cells: SurveyRowCells; expanded: 
   marks.marked("join.select " & cells.name)
   marks.mark("join.selector " & cells.name & " " & arrow & " " & $igGetItemID())
   tip(if expanded: "Hide the first lines" else: "Show this file's first lines below")
-  if addedIndex < 0:
-    discard igTableSetColumnIndex(1)
-    if igCheckbox("##include", addr on):
-      if on: ui.unticked.delete(ui.unticked.find(path))
-      else: ui.unticked.add path
-    marks.marked("join.survey " & cells.name)
-    tip("Include this file in the import")
-  else:
+  discard igTableSetColumnIndex(1)
+  var on = ui.ticks.included(path)
+  if igCheckbox("##include", addr on):
+    ui.ticks.setIncluded(path, on)
+    ui.ticks.resolve(readings)
+  let tickMark = if addedIndex < 0: "join.survey " else: "join.tick "
+  marks.marked(tickMark & cells.name)
+  tip("Include this file in the import")
+  if addedIndex >= 0:
     discard igTableSetColumnIndex(8)
     if igSmallButton(IconRemove.cstring): drop = addedIndex
     marks.marked("join.leave " & cells.name)
@@ -416,7 +430,8 @@ proc drawJoin*(ui: var JoinUi; title: string; st: var AppState; t: Theme;
   ## The window, titled `title`, while it is open. The selected file row's first lines
   ## are drawn in the monospaced face of `fonts`. The table clips cells to one line
   ## and highlights the shown file. The arrow hides its lines until the next selection.
-  ## Ticked rows still get summaries. A held reading belongs to the shown file.
+  ## Only ticked rows supply units, summaries and files for Import. A held reading belongs to
+  ## the shown file.
   if not ui.shown: return
   if ui.bringUp:
     igSetWindowFocus_Str(title.cstring)
@@ -477,18 +492,16 @@ proc drawJoin*(ui: var JoinUi; title: string; st: var AppState; t: Theme;
     igSeparatorText("Survey files")
     var gate = ImportGate()
     var heads: seq[SurveyHead] # what each chosen file's headers say, in order
-    var rows: seq[SurveyHead] # every file row, ticked or not, in order
     var rowRects: seq[(ImVec2_c, ImVec2_c)] = @[]
     # A file added that is on the map now (Import loaded it) is listed with
-    # the loaded ones, ticked: not twice.
+    # the loaded ones, retaining its tick.
     var a = 0
     while a < ui.added.len:
       if st.survey.findFile(ui.added[a].path) >= 0:
-        let off = ui.unticked.find(ui.added[a].path)
-        if off >= 0: ui.unticked.delete(off)
         ui.added.delete(a)
       else: inc a
-    let expandedRow = ui.previewRow(st)
+    var entries: seq[ImportEntry] = @[]
+    var readings: seq[RowReading] = @[]
     var ask: seq[JoinFile]
     template headOf(f: JoinFile): SurveyHead =
       block:
@@ -542,39 +555,38 @@ proc drawJoin*(ui: var JoinUi; title: string; st: var AppState; t: Theme;
         let changed = cached.done and
           (cached.size != l.size or cached.modified != l.modified)
         let row = if changed: cached else: loadedHead
-        rows.add row
-        var on = l.path notin ui.unticked
         let input = st.importRow(row.file)
-        let choices = input.choices.get(l.spsChoices)
-        let summary = ui.rowSummary(st, l.path)
-        if table:
-          let problem = columnProblem(row.kind, choices.problems, choices.readAs)
-          let cells = row.fileCells(l.summary, summary, problem)
-          rowRects.add ui.drawFileRow(l.path, cells, expandedRow == rows.high, -1, on, drop, marks)
-        if on:
-          files.add input
-          gate.checkRow(row, choices, summary)
-          heads.add(if useLayerUnit and not changed: loadedHead else: cached)
+        entries.add ImportEntry(row: row, input: input, choices: input.choices.get(l.spsChoices),
+          units: (if useLayerUnit and not changed: loadedHead else: cached), loaded: l.summary)
     for a in 0..<ui.added.len:
       let row = headOf(ui.added[a])
-      heads.add row
-      rows.add row
       ui.added[a].kind = row.file.kind
       let input = st.importRow(ui.added[a])
-      let choices = input.choices.get(SpsChoices())
-      let summary = ui.rowSummary(st, row.file.path)
+      entries.add ImportEntry(row: row, input: input, choices: input.choices.get(SpsChoices()),
+        units: row, addedIndex: a)
+    for entry in entries:
+      readings.add RowReading(path: entry.input.path, kind: entry.row.kind,
+        readAs: entry.choices.readAs)
+    ui.ticks.resolve(readings)
+    let expandedRow = ui.previewRow(st)
+    for i, entry in entries:
+      let row = entry.row
+      let path = entry.input.path
       if table:
-        var on = true
-        let problem = columnProblem(row.kind, choices.problems, choices.readAs)
-        let cells = row.fileCells("", summary, problem)
-        rowRects.add ui.drawFileRow(row.file.path, cells, expandedRow == rows.high, a,
-          on, drop, marks)
-      files.add input
-      gate.checkRow(row, choices, summary)
+        let problem = columnProblem(row.kind, entry.choices.problems, entry.choices.readAs)
+        let cells = row.fileCells(entry.loaded, ui.rowSummary(st, path), problem)
+        rowRects.add ui.drawFileRow(path, cells, expandedRow == i, entry.addedIndex, readings,
+          drop, marks)
     if table:
       igPopStyleVar(2)
       igEndTable()
     let shownRow = ui.previewRow(st)
+    for entry in entries:
+      let path = entry.input.path
+      if ui.ticks.included(path):
+        files.add entry.input
+        gate.checkRow(entry.row, entry.choices, ui.rowSummary(st, path))
+        heads.add entry.units
     if drop >= 0:
       result.commands.add Command(kind: ckSurveyDraft, draftFile: ui.added[drop])
       ui.added.delete(drop)
@@ -591,19 +603,19 @@ proc drawJoin*(ui: var JoinUi; title: string; st: var AppState; t: Theme;
       dim(ui.addRefusal, t)
       marks.mark("join.add refusal:" & ui.addRefusal)
     # -- the preview of the selected row, else of the first ticked file
-    let wanted = if shownRow >= 0 and rows[shownRow].done:
-        rows[shownRow].source(st)
+    let wanted = if shownRow >= 0 and entries[shownRow].row.done:
+        entries[shownRow].row.source(st)
       else: PreviewSource()
     if wanted != ui.previewed:
       if wanted.path != ui.previewed.path:
         ui.columnPick = ColumnPick()
       ui.previewed = wanted
       ui.previewJob = if wanted.path.len > 0:
-          st.requestSurveyPreview(wanted.path, rows[shownRow].kind)
+          st.requestSurveyPreview(wanted.path, entries[shownRow].row.kind)
         else: NoJob
     ui.updateSummaries(st, heads)
     if shownRow >= 0:
-      let row = rows[shownRow]
+      let row = entries[shownRow].row
       if table:
         let (a, b) = rowRects[shownRow]
         marks.markRect("join.selected " & row.file.path.extractFilename, a, b)
@@ -781,6 +793,10 @@ proc drawJoin*(ui: var JoinUi; title: string; st: var AppState; t: Theme;
     let footerTop = igGetCursorPosY()
     igSeparator()
     let warning = t.roles[rlWarning]
+    if ui.ticks.notice.len > 0:
+      let line = ui.ticks.notice.singleLine
+      wrapped(line, warning)
+      marks.mark("join.relation " & line)
     if target >= 0:
       let conflict = st.unitChoices.fileUnit(st.sessions[target].path, ui.fileUnits,
         units.survey).conflict

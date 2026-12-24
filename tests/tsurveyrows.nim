@@ -1,3 +1,8 @@
+## Leaving all rows ticked missed late X headers, Read as edits and re-ticks.
+## Choosing by display order let a slower header override the last offer.
+## Counting a forced O file as X unticked the X beside it.
+## Ignoring the name of an unread row lost the X order of a selection. Keeping the line
+## after a row was removed, ticked or reread named files that were no longer unticked.
 ## Raw bytes hid the scaled size. A bare H00 label differed from the preview.
 ## Omitting the row words hid the revision, changed fields and unread lines.
 ## Ignoring the extension lost the warning or invented one for a mixed file.
@@ -12,6 +17,60 @@ import viewSEG/core/app/surveypreview
 import viewSEG/view/surveyrows
 
 proc main*() =
+  block relations:
+    var ticks = SurveyTicks()
+    var rows = @[RowReading(path: "old.x", kind: fkSpsRelation),
+      RowReading(path: "other.o", kind: fkSpsReceiverRelation),
+      RowReading(path: "point.r", kind: fkSpsReceiver),
+      RowReading(path: "new.sps")]
+    ticks.resolve(rows)
+    doAssert ticks.included("old.x") and ticks.notice == "", "unknown displaced X"
+    rows[3].kind = fkSpsRelation
+    ticks.resolve(rows)
+    doAssert not ticks.included("old.x") and ticks.included("new.sps"), "late X ignored"
+    doAssert ticks.included("other.o") and ticks.included("point.r"), "non-X unticked"
+    ticks.resolve(rows)
+    doAssert ticks.notice == "Kept new.sps ticked. Unticked old.x.", "notice lost"
+    ticks.setIncluded("old.x", true)
+    ticks.resolve(rows)
+    doAssert ticks.notice == "Kept old.x ticked. Unticked new.sps.", "tick did not swap"
+    ticks.setIncluded("old.x", false)
+    ticks.resolve(rows)
+    doAssert ticks.notice == "" and not ticks.included("new.sps"), "tick resurrected"
+    ticks.setIncluded("new.sps", true)
+    rows[2].readAs = sraRelation
+    ticks.resolve(rows)
+    doAssert ticks.notice == "Kept point.r ticked. Unticked new.sps.", "Read as ignored"
+    rows[2].readAs = sraReceivers
+    ticks.setIncluded("old.x", true)
+    ticks.resolve(rows)
+    doAssert ticks.included("point.r") and ticks.notice == "", "forced point treated as X"
+    rows.setLen(1)
+    ticks.resolve(rows)
+    doAssert ticks.included("new.sps"), "removed row kept its old tick"
+  block forcedReceiverDomain:
+    var ticks = SurveyTicks()
+    ticks.resolve(@[RowReading(path: "a.x", kind: fkSpsRelation),
+      RowReading(path: "o.sps", kind: fkSpsReceiverRelation, readAs: sraRelation)])
+    doAssert ticks.included("a.x") and ticks.included("o.sps"), "an O file displaced X"
+  block offers:
+    var ticks = SurveyTicks()
+    var rows = @[RowReading(path: "a.x"), RowReading(path: "late.sps"),
+      RowReading(path: "b.x01"), RowReading(path: "c.xps")]
+    for path in ["late.sps", "b.x01", "c.xps", "a.x"]:
+      ticks.setIncluded(path, true)
+    ticks.resolve(rows)
+    doAssert ticks.notice == "Kept a.x ticked. Unticked b.x01, c.xps.", "offer order lost"
+    rows[1].kind = fkSpsRelation
+    ticks.resolve(rows)
+    doAssert ticks.included("a.x") and not ticks.included("late.sps"), "slow header won"
+    doAssert ticks.notice == "Kept a.x ticked. Unticked b.x01, c.xps, late.sps.", "batch lost"
+    ticks.setIncluded("b.x01", true)
+    ticks.resolve(rows)
+    doAssert ticks.notice == "Kept b.x01 ticked. Unticked a.x.", "unticked X listed twice"
+    rows.setLen(3)
+    ticks.resolve(rows)
+    doAssert ticks.notice == "", "the line outlived a removed row"
   let row = SurveyHead(file: JoinFile(path: "job.r"), kind: fkSpsReceiver, done: true, size: 81)
   let p = SpsPreview(revision: sps21, unreadLines: 1, dataLines: 2, lines: @[
     SpsPreviewLine(recordType: 'S'), SpsPreviewLine(recordType: 'R'),

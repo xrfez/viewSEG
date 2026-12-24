@@ -25,6 +25,7 @@
 import std/[assertions, importutils, math, monotimes, options, os, sequtils, strutils]
 import viewSEG/core/[geometry, jobs, state]
 import viewSEG/ui/imgui/app
+from viewSEG/view/surveyrows import included
 from viewSEG/ui/imgui/joindialog import JoinUi, offer
 import utils/[faultyfs, fixtures, waiting]
 
@@ -133,7 +134,7 @@ proc main*() =
           f.click("join.overwrite")
         if wait == 15: f.click("join.select planted.r")
         if wait == 21:
-          doAssert first in f.joinWindow.unticked
+          doAssert not f.joinWindow.ticks.included(first)
           doAssert f.joinWindow.linesHidden
           doAssert f.markOf("join.replacement").size.x > 0
           # The window starts over Files. Drag its title to uncover the rows.
@@ -151,7 +152,7 @@ proc main*() =
           doAssert f.markOf("join.row planted.r").size.x > 0
           doAssert f.markOf("join.row second.r").size.x > 0, "second row missing"
           doAssert f.markOf("join.selected second.r").size.x > 0, "second preview hidden"
-          doAssert first in f.joinWindow.unticked, "first tick changed"
+          doAssert not f.joinWindow.ticks.included(first), "first tick changed"
           doAssert f.markOf("join.replacement").size.x > 0, "Overwrite lost"
           f.next "added"
       of 6: # on the map and unticked: Enter reads it as a load does, and offers nothing
@@ -162,7 +163,7 @@ proc main*() =
         if wait == 15:
           doAssert f.said("planted.r is loaded already, as it is now.") == 1, "no load sent"
           doAssert f.joinWindow.selected == second, "loaded row offered"
-          doAssert first in f.joinWindow.unticked, "loaded row ticked again"
+          doAssert not f.joinWindow.ticks.included(first), "loaded row ticked again"
           doAssert f.joinWindow.added.len == 1, "duplicate row"
           f.next "planted.r"
       of 7: # not on the map: Space offers it
@@ -229,7 +230,7 @@ proc main*() =
           doAssert f.joinWindow.added.mapIt(it.path).filterIt(it in dropped) == dropped
           doAssert f.joinWindow.selected == dropped[0]
           for path in dropped:
-            doAssert path notin f.joinWindow.unticked
+            doAssert f.joinWindow.ticks.included(path)
             doAssert f.core.survey.findFile(path) < 0, "a dropped file reached the map"
           lines = f.messages
           f.next "dropped"
