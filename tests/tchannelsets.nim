@@ -8,7 +8,8 @@
 ## Seen to fail: with `value` giving the channel set's 0-based index, the
 ## cycling check found 0, 1, 2, 3; with the sort key ignoring the channel set
 ## (`rows.channelSetIndex` not passed), `sortByIt` found the file's order; with the
-## number taken as the place (index + 1), `ownNumbers` found 1, 2, 3.
+## number taken as the place (index + 1), `ownNumbers` found 1, 2, 3; with an unlisted type
+## given by its name alone, `unlistedType` found "2 · not in the standard".
 
 import std/[math, os, strutils]
 import parseSEG
@@ -32,9 +33,9 @@ proc main*() =
         doAssert text.startsWith($(t mod 4 + 1) & " · "), text
         doAssert text.len > 4, text
         doAssert k.value(hfTraceId, t).isNaN, "SEG-D has no trace ID code"
-      doAssert headerLabel(hfChannelSet, 2, f.channelSetText(1)) ==
+      doAssert headerLabel(hfChannelSet, 2, f.channelSetText(1), tcrCaller) ==
           f.channelSetText(1)
-      doAssert headerLabel(hfChannelSet, 2, "") == "2"
+      doAssert headerLabel(hfChannelSet, 2, "", tcrCaller) == "2"
       doAssert tracetable.keyValue(f.traceKeys(2), "keys.channelSet",
           f.channelSetNumberOf(2)) == 3
       doAssert tracetable.keyLabel("keys.channelSet").len > 0
@@ -85,6 +86,22 @@ proc main*() =
       finally:
         f.close()
 
+  block unlistedType:
+    # a type the standard does not list keeps its number, in the readout and in the
+    # display header; a listed one reads as its name
+    withFixtures fx:
+      var f = openSeismic(fx.unlistedSetSegd(), keys = true)
+      try:
+        doAssert f.channelSetText(0) == "1 · time break", f.channelSetText(0)
+        const want = "2 · type 213 (not in the standard)"
+        doAssert f.channelSetText(1) == want, f.channelSetText(1)
+        var p = noPick()
+        (p.inside, p.found, p.channelSet) = (true, true, f.channelSetText(1))
+        doAssert p.text(rfChannelSet) == want, p.text(rfChannelSet)
+        doAssert headerLabel(hfChannelSet, 2, p.channelSet, tcrCaller) == want
+      finally:
+        f.close()
+
   block segyHasNone:
     withFixtures fx:
       var f = openSeismic(fx.vibThirteenSegy(), keys = true)
@@ -93,8 +110,8 @@ proc main*() =
         let k = f.traceKeys(1)
         doAssert k.value(hfChannelSet, 1, f.channelSetNumberOf(1)).isNaN
         doAssert k.value(hfTraceId, 1) == 19
-        doAssert headerLabel(hfTraceId, 19, "") == "vibrator baseplate (19)"
-        doAssert headerLabel(hfTraceId, NaN, "") == ""
+        doAssert headerLabel(hfTraceId, 19, "", tcrRev1) == "vibrator baseplate (19)"
+        doAssert headerLabel(hfTraceId, NaN, "", tcrRev1) == ""
       finally:
         f.close()
 

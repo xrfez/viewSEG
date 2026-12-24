@@ -1595,11 +1595,12 @@ proc codeWordsOf(state: AppState; w: AnalysisWindow; n: int): string =
   if i >= 0 and state.sessions[i].filePtr != nil:
     let local = w.traces[n] - state.sessions[i].base
     if local in 0 ..< state.sessions[i].filePtr[].len:
-      result = traceIdText(int(state.sessions[i].filePtr[].traceKeys(local).traceCode))
+      let keys = state.sessions[i].filePtr[].traceKeys(local)
+      result = traceIdText(int(keys.traceCode), keys.traceCodeRev)
 
 proc vibTraceNames*(state: AppState; w: AnalysisWindow): seq[string] =
   ## The window's traces as the vibrator signature's pickers list them: "trace 7 · code
-  ## 30 (not in the standard)", "trace 1 · vibrator reference (21)"; the number alone
+  ## 30 (optional use)", "trace 1 · vibrator reference (21)"; the number alone
   ## for a trace without a code.
   result = state.traceNames(w)
   for n in 0 ..< w.traces.len:

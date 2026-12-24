@@ -245,7 +245,7 @@ proc text*(p: Pick; f: ReadoutField): string =
       of tsAuxiliary: "auxiliary"
     of rfTraceId: (if p.channelSet.len > 0 and k.traceCode != 0: p.channelSet & " (" &
         $k.traceCode & ")"
-      else: traceIdText(int(k.traceCode), k.status != tsUnknown))
+      else: traceIdText(int(k.traceCode), k.traceCodeRev))
     of rfChannelSet: fullName(p.channelSet)
     of rfTime, rfSample, rfAmplitude, rfRawAmplitude: "" # handled above
 
@@ -280,7 +280,7 @@ func editNote*(p: Pick): string =
   if p.keys.status == tsDead: result = "dead"
   elif p.keys.status in {tsAuxiliary, tsUnknown} and p.keys.traceCode != 0:
     result = if p.channelSet.len > 0: fullName(p.channelSet) & " (" & $p.keys.traceCode & ")"
-             else: traceIdText(int(p.keys.traceCode), p.keys.status != tsUnknown)
+             else: traceIdText(int(p.keys.traceCode), p.keys.traceCodeRev)
   for (edit, word) in [(teKilled, "killed"), (teReversed, "polarity reversed"),
       (teExcluded, "excluded from the plot's filters")]:
     if edit in p.edits and word notin p.ruleNote: result.add (if result.len > 0: ", " else: "") & word

@@ -125,7 +125,7 @@ const
       line: "case s.filePtr[].traceKeys(t).traceCode",
       why: CachedTraceKeys),
     MapAllowance(file: PlotsFlow,
-      line: "result = traceIdText(int(state.sessions[i].filePtr[].traceKeys(local).traceCode))",
+      line: "let keys = state.sessions[i].filePtr[].traceKeys(local)",
       why: CachedTraceKeys),
     MapAllowance(file: PlotsFlow,
       line: "if f[].traceKeys(t).traceCode == SweepTraceCode: return t",

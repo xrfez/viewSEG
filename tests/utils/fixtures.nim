@@ -1437,6 +1437,14 @@ proc numberedSetsSegd*(fx: Fixtures): string =
       SetSpec(channelType: 0x98, number: 3), SetSpec(channelType: 0x20, number: 12)],
       stations = false, positioned = false)
 
+proc unlistedSetSegd*(fx: Fixtures): string =
+  ## A record of two one-trace auxiliary channel sets: a time break, and a set of type
+  ## 0xD5 (213), which the standard does not list.
+  result = fx.dir / "unlisted-set.sgd"
+  if not fileExists(result):
+    writeSegdRecord(result, [SetSpec(channelType: 0x20), SetSpec(channelType: 0xD5)],
+      stations = false, positioned = false)
+
 proc areasSegd*(fx: Fixtures): string =
   ## `twoSetSegd`'s record with an extended header (one block, starting
   ## with `SegdExtendedText`) and an external header (two blocks, starting

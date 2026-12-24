@@ -98,8 +98,12 @@ proc main*() =
       doAssert st.plots[t].params.roles.places == (0, 3, 2, 1) and
         st.plots[t].params.roles.source == rsCodes, $st.plots[t].params.roles
       doAssert st.plots[t].traces.len == 13, "every trace of the record can be picked"
-      doAssert st.vibTraceNames(st.plots[t])[4] == "trace 5 · code 29 (not in the standard)",
+      doAssert st.vibTraceNames(st.plots[t])[4] == "trace 5 · code 29 (optional use)",
         $st.vibTraceNames(st.plots[t])
+      # a Rev 2 file's code 29 has a name
+      st.showFile(fx.rev2FieldsSegy())
+      let rev2 = st.vibTraceNames(AnalysisWindow(traces: @[st.sessions[^1].base + 1]))
+      doAssert rev2[0].endsWith(" · electric field, in-line (29)"), $rev2
       st.apply Command(kind: ckClosePlot, plot: st.plots[t].id)
       # "Roles from the codes" forgets the choice
       let a = st.open(fx.vibFourAgainSegy())

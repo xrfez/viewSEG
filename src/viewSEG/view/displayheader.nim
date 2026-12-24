@@ -8,7 +8,7 @@
 ## are multiples of the stride, a zoomed-out tile has a value for each.
 
 import std/[math, tables]
-from parseSEG import index, isSeismic
+from parseSEG import TraceCodeRev, index, isSeismic
 import ../core/state
 from ../core/readout import numberText
 from shotlogwords import utcMicrosText
@@ -41,19 +41,26 @@ func headerText*(v: float64): string =
   ## others with up to two; "" when unknown (as the status bar shows them).
   numberText(v)
 
-proc headerLabel*(f: HeaderRef; v: float64; channelSet: string): string =
+proc headerLabel*(f: HeaderRef; v: float64; channelSet: string; rev: TraceCodeRev): string =
   ## What the header shows for value `v` of field `f`: `headerText`, except
   ## for the channel set (`channelSet`, its number and type in words, when the
-  ## tile has it), the trace ID code (the code in words) and the start time
+  ## tile has it), the trace ID code (in the words of the revision `rev` it is
+  ## numbered in: the trace's `traceCodeRev`) and the start time
   ## (UTC microseconds as a UTC date and time to the microsecond, as the shot log
   ## shows a time). A vendor field is shown as a number, unknown ("") when absent.
   case f.field
   of hfChannelSet: (if channelSet.len > 0: headerName(channelSet) else: headerText(v))
   of hfTraceId:
     (if v.isNaN: "" elif channelSet.len > 0: headerName(channelSet) # (a signature file's own names)
-      else: traceIdText(int(v)))
+      else: traceIdText(int(v), rev))
   of hfStartTime: (if v.isNaN or abs(v) > 1e17: "" else: utcMicrosText(int64(v)))
   else: headerText(v)
+
+proc headerLabel*(t: Tile; line, row: int): string =
+  ## What line `line` of the display header says for row `row` of tile `t`, its trace ID
+  ## code in the words of the trace's own file's revision.
+  headerLabel(t.fields[line], t.header[line][row], (if row < t.sets.len: t.sets[row] else: ""),
+    if row < t.keys.len: t.keys[row].traceCodeRev else: tcrCaller)
 
 type
   AuxPlotMark* = enum

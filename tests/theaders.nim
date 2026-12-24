@@ -84,7 +84,7 @@ proc main*() =
         doAssert sweep.value == "7 (not in the standard)", "undefined sweep: " & sweep.value
         let first = rowOf(f.traceRows(0), "trace", "traceIdCode")
         let expectedId = if major >= 2: "29 (electric field, in-line)"
-                         else: "29 (not in the standard)"
+                         else: "29 (optional use)"
         doAssert first.value == expectedId, "trace code by revision: " & first.value
         doAssert first.number == 29 and first.description == "Trace identification code"
         let second = f.traceRows(1)

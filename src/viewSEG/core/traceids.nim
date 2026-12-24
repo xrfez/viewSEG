@@ -2,15 +2,22 @@
 ## window, and the four vibrator codes the vibrator signature takes its roles
 ## from.
 ##
-## The names are the SEG-Y rev 1 list (codes 1 to 22). A code outside it is
-## shown as it is, "not in the standard": what a manufacturer's own code
-## means is not guessed.
+## The names are the standard's, by the revision a code is numbered in: Rev 0 lists
+## 1 to 8, Rev 1 adds -1, 0 and 9 to 22, Rev 2 adds 23 to 41. A code a revision leaves
+## to the user reads "optional use", any other "not in the standard": what a
+## manufacturer's own code means is not guessed.
+
+from std/strutils import endsWith
+from parseSEG import TraceCodeRev
 
 const
-  VibReactionMassCode* = 18'i16 ## vibrator reaction mass
-  VibBaseplateCode* = 19'i16    ## vibrator baseplate
-  VibGroundForceCode* = 20'i16  ## vibrator estimated ground force
-  VibReferenceCode* = 21'i16    ## vibrator reference
+  UnlistedCode* = "not in the standard" ## said of a code the file's revision does not list
+  OptionalUse* = "optional use"         ## said of a code the standard leaves to the user
+
+  VibReactionMassCode* = 18'i16         ## vibrator reaction mass
+  VibBaseplateCode* = 19'i16            ## vibrator baseplate
+  VibGroundForceCode* = 20'i16          ## vibrator estimated ground force
+  VibReferenceCode* = 21'i16            ## vibrator reference
 
   StandardIdNames = ["seismic data", "dead", "dummy", "time break", "uphole", "sweep",
     "timing", "water break", "near-field gun signature", "far-field gun signature",
@@ -31,27 +38,37 @@ const Rev2IdNames = ["time-depth pairs", "depth-velocity pairs", "depth domain s
   "rotational sensor, yaw"]
   ## Codes 23 to 41 of SEG-Y rev 2 (parseSEG docs/spec/segy_rev2_1.md, section 4.5).
 
-func traceIdName*(code: int; rev2 = false): string =
-  ## The standard's name of trace identification code `code` ("vibrator baseplate" for 19):
-  ## codes 1 to 22 in every revision, 23 to 41 in rev 2 and later (`rev2`), -1 "other";
-  ## "" for 0 (not set) and for any other code.
-  if code == -1: "other"
-  elif code in 1 .. StandardIdNames.len: StandardIdNames[code - 1]
-  elif rev2 and code in 23 .. 41: Rev2IdNames[code - 23]
-  else: ""
+func traceIdMeaning*(code, major: int): string =
+  ## What SEG-Y revision `major` says of trace identification code `code`: its name
+  ## ("vibrator baseplate" for 19 from Rev 1), "unknown" for 0 from Rev 1, `OptionalUse`
+  ## for a code left to the user (9 and up in Rev 0, 23 and up in Rev 1, 256 to 16383 in
+  ## Rev 2), else `UnlistedCode`. From Rev 2 a listed code plus 16384 is an interpolated
+  ## trace's: "interpolated " stands before its meaning.
+  let base = if major >= 2 and code in 16384 .. 32767: code - 16384 else: code
+  let (named, optional) =
+    if major == 0: (1 .. 8, 9 .. 32767)
+    elif major == 1: (-1 .. 22, 23 .. 32767)
+    else: (-1 .. 41, 256 .. 16383)
+  if base in optional: result = OptionalUse
+  elif base notin named: result = UnlistedCode
+  elif base == -1: result = "other"
+  elif base == 0: result = "unknown"
+  elif base <= StandardIdNames.len: result = StandardIdNames[base - 1]
+  else: result = Rev2IdNames[base - StandardIdNames.len - 1]
+  if base != code and result != UnlistedCode: result = "interpolated " & result
 
-func traceIdText*(code: int; rev2 = false): string =
-  ## What the user is told of a trace's identification code: "vibrator baseplate (19)",
-  ## "code 29 (not in the standard)"; "" when it is not set (0, as every SEG-D and SEG-2
-  ## trace has). `rev2`: the file is SEG-Y rev 2 or later, whose codes 23 to 41 have names
-  ## and whose 256 to 16383 are optional use, and whose +16384 marks an interpolated trace
-  ## ("interpolated vertical sensor (16396)").
-  if code == 0: return ""
-  if rev2 and code >= 16384 and code <= 32767:
-    let base = traceIdName(code and 0x3FFF, true)
-    return (if base.len > 0: "interpolated " & base else: "interpolated code " &
-      $(code and 0x3FFF)) & " (" & $code & ")"
-  let name = traceIdName(code, rev2)
-  if name.len > 0: name & " (" & $code & ")"
-  elif rev2 and code in 256 .. 16383: "code " & $code & " (optional use)"
-  else: "code " & $code & " (not in the standard)"
+func traceIdText*(code: int; rev: TraceCodeRev): string =
+  ## What the user is told of a trace's identification code, numbered in revision `rev`
+  ## (a trace's `traceCodeRev`; `tcrCaller` reads as Rev 1): "vibrator baseplate (19)",
+  ## "code 29 (optional use)", "code 50 (not in the standard)"; "" for 0, which every
+  ## SEG-D and SEG-2 trace has too.
+  if code == 0: result = ""
+  else:
+    let major = case rev
+      of tcrRev0: 0
+      of tcrCaller, tcrRev1: 1
+      of tcrRev2: 2
+    let meaning = traceIdMeaning(code, major)
+    result = if meaning == UnlistedCode or meaning.endsWith(OptionalUse):
+        "code " & $code & " (" & meaning & ")"
+      else: meaning & " (" & $code & ")"

@@ -3,9 +3,7 @@
 import std/strutils
 import parseSEG
 from fielddocs import wordsOf
-from traceids import traceIdName
-
-const UnlistedCode = "not in the standard"
+from traceids import OptionalUse, UnlistedCode, traceIdMeaning
 
 func nameAt(code: int64; names: openArray[string]; first = 0): string =
   result = UnlistedCode
@@ -56,21 +54,6 @@ func segdFormatName(code: int64; revision: StandardRevision): string =
       else:
         UnlistedCode
     else: UnlistedCode
-
-func segyIdName(code: int64; major: int): string =
-  # SEG-Y Rev 0 §4.2, Rev 1 C8 and Rev 2 §4.5.
-  result = UnlistedCode
-  let base = if major >= 2 and code in 16384..32767: code - 16384 else: code
-  if base == 0 and major >= 1:
-    result = "unknown"
-  elif (major == 0 and base in 1..8) or (major >= 1 and base in -1..41):
-    let name = traceIdName(int(base), major >= 2)
-    if name.len > 0:
-      result = name
-  elif major >= 2 and base in 256..16383:
-    result = "optional use"
-  if base != code and result != UnlistedCode:
-    result = "interpolated " & result
 
 func segdChannelName*(code: int64; rev3: bool): string =
   ## Name a channel type in SEG-D Rev 2.1 §4.3 or Rev 3 §4.12.
@@ -149,7 +132,7 @@ func headerCodeName*(kind: HeaderBlock; field: string; code: int64;
           "single fold continuous profile", "horizontally stacked", "common source point",
           "common receiver point", "common offset point", "common midpoint",
           "common conversion point"], -1)
-    of "traceIdCode": result = segyIdName(code, major)
+    of "traceIdCode": result = traceIdMeaning(int(code), major)
     of "dataUse": result = nameAt(code, ["production", "test"], 1)
     of "sweepType": result = nameAt(code, ["linear", "parabolic", "exponential", "other"], 1)
     of "taperType": result = nameAt(code, ["linear", "cos²", "other"], 1)
@@ -171,7 +154,7 @@ func headerCodeName*(kind: HeaderBlock; field: string; code: int64;
         result = UnlistedCode
     of "gainType":
       if code in 4..32767:
-        result = "optional use"
+        result = OptionalUse
       else:
         result = nameAt(code, ["fixed", "binary", "floating point"], 1)
     of "timeBasisCode":
@@ -188,7 +171,7 @@ func headerCodeName*(kind: HeaderBlock; field: string; code: int64;
       if major == 0:
         result = UnlistedCode
       elif field == "traceValueUnit" and major >= 2 and code in 256..32767:
-        result = "optional use"
+        result = OptionalUse
       else:
         result = nameAt(code, ["other", "unknown", "pascal", "volts", "millivolts",
           "amperes", "metres", "metres per second", "metres per second squared", "newton",

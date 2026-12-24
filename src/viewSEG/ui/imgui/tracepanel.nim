@@ -187,10 +187,6 @@ type
       ## do not jump as the view pans)
     bandKey: (uint64, seq[HeaderRef])
 
-func setOf(t: Tile; row: int): string {.inline.} =
-  ## The channel set in words of row `row` of tile `t`; "" for none.
-  if row < t.sets.len: t.sets[row] else: ""
-
 func caption(h: HeaderRef): string =
   ## A header row's name as it stands left of the plot: short, so it fits
   ## beside the time axis; a vendor field's own name.
@@ -339,7 +335,7 @@ proc labelChars(tp: var TracePanelUi; t: Tile): int =
   if t.id notin tp.labelChars:
     var n = 1
     for i, row in t.header:
-      for r, v in row: n = max(n, headerLabel(t.fields[i], v, setOf(t, r)).len)
+      for r in 0 ..< row.len: n = max(n, headerLabel(t, i, r).len)
     tp.labelChars[t.id] = n
   tp.labelChars[t.id]
 
@@ -357,8 +353,7 @@ proc bandChars(tp: var TracePanelUi; tiles: openArray[Tile]; fields: openArray[H
       if t.id notin tp.fieldChars:
         var chars = newSeq[int](t.header.len)
         for i, row in t.header:
-          for r, v in row:
-            chars[i] = max(chars[i], headerLabel(t.fields[i], v, setOf(t, r)).len)
+          for r in 0 ..< row.len: chars[i] = max(chars[i], headerLabel(t, i, r).len)
         tp.fieldChars[t.id] = chars
       for i, n in tp.fieldChars[t.id]:
         if i < tp.bandChars.len: tp.bandChars[i] = max(tp.bandChars[i], n)
@@ -403,22 +398,20 @@ proc inBand(b: HeaderBands; i: int; extent: float32): float32 =
   if b.axis == saY: b.start[i]
   else: b.start[i] + b.size[i] - extent - round(igGetFontSize() * 0.4)
 
-func headerValue(tiles: openArray[Tile]; fields: openArray[HeaderRef]; row,
-    position: int): (bool, float64, string) =
-  ## The value of header row `row` at `position`, from the newest tile that
-  ## has it with these fields, and the trace's channel set in words (""
-  ## when the tile has none).
+proc shownLabel(tiles: openArray[Tile]; fields: openArray[HeaderRef]; row,
+    position: int): string =
+  ## What header row `row` says at `position` (`headerLabel`), from the newest
+  ## tile that has it with these fields; "" when none has.
   for i in countdown(tiles.high, 0):
     let r = tiles[i].request
     if tiles[i].fields == fields and position >= r.first and position <= r.last and
         (position - r.first) mod r.stride == 0:
-      let at = (position - r.first) div r.stride
-      return (true, tiles[i].header[row][at], tiles[i].setOf(at))
-  (false, NaN, "")
+      return headerLabel(tiles[i], row, (position - r.first) div r.stride)
+  ""
 
 func headerJoined(tiles: openArray[Tile]; fields: openArray[HeaderRef]; row,
     position: int): bool =
-  ## Whether the value of header row `row` at `position` (as `headerValue`
+  ## Whether the value of header row `row` at `position` (as `shownLabel`
   ## finds it) was given by a geometry join, not by the trace's header.
   for i in countdown(tiles.high, 0):
     let r = tiles[i].request
@@ -611,18 +604,16 @@ proc drawHeader(tp: var TracePanelUi; tiles: openArray[Tile]; fields: openArray[
     ImDrawList_AddText_Vec2(dl, at, dim, name.cstring, nil)
     ImDrawList_PushClipRect(dl, vec(ta, t0, b0), vec(ta, t1, b1), true)
     for pos in labelled(vis, step):
-      let (have, v, set) = headerValue(tiles, fields, i, pos)
-      if have:
-        let text = headerLabel(f, v, set)
-        if text.len > 0:
-          let c = traceAt(view, m, plotPos, plotSize, float64(pos))
-          let ts = igCalcTextSize(text.cstring, nil, false, -1)
-          let w = ts.along(ta)
-          let left = round(c - w / 2)
-          if left >= t0 and left + w <= t1: # whole labels only
-            let colour = if headerJoined(tiles, fields, i, pos): joinedInk else: ink
-            ImDrawList_AddText_Vec2(dl, vec(ta, left, bands.inBand(i, ts.along(bands.axis))),
-              colour, text.cstring, nil)
+      let text = shownLabel(tiles, fields, i, pos)
+      if text.len > 0:
+        let c = traceAt(view, m, plotPos, plotSize, float64(pos))
+        let ts = igCalcTextSize(text.cstring, nil, false, -1)
+        let w = ts.along(ta)
+        let left = round(c - w / 2)
+        if left >= t0 and left + w <= t1: # whole labels only
+          let colour = if headerJoined(tiles, fields, i, pos): joinedInk else: ink
+          ImDrawList_AddText_Vec2(dl, vec(ta, left, bands.inBand(i, ts.along(bands.axis))),
+            colour, text.cstring, nil)
     ImDrawList_PopClipRect(dl)
   ImDrawList_PopClipRect(dl)
 func editColour*(has: set[TraceEdit]; shownFilter: bool; shownShift = false): Role =
@@ -872,8 +863,7 @@ proc drawCursorHeader(tp: var TracePanelUi; tiles: openArray[Tile];
   let (t0, t1) = (plotPos.along(ta), plotPos.along(ta) + plotSize.along(ta))
   let pad = if ta == saX: 6'f32 else: 2'f32 # around the text, along the traces
   for i, f in fields:
-    let (have, v, set) = headerValue(tiles, fields, i, position)
-    let text = if have: headerLabel(f, v, set) else: ""
+    let text = shownLabel(tiles, fields, i, position)
     tp.cursorHeader.add text
     if text.len > 0:
       let ts = igCalcTextSize(text.cstring, nil, false, -1)

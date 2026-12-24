@@ -1019,7 +1019,8 @@ point by default): right-click them, or their names at the left, to choose its f
 (automatic, or the ones you tick); the gear button has the same choice. Two rows are never
 on until you tick them: **channel set** (SEG-D: the trace's channel set and its type, "2 · seismic",
 to tell the traces of a record of auxiliary signals apart) and **trace ID code** (SEG-Y: the
-code in words). A type parseSEG has no name for is shown as its code.
+code in words). A channel type the standard does not list keeps its number: "4 · type 213 (not
+in the standard)".
 
 Under the fields, **Vendor fields** lists the fields of the vendor header maps that the
 shown file has (see `vendor-maps.md`; Tools > Reload vendor maps loads the maps again). Tick a
@@ -1321,8 +1322,10 @@ buttons and keys repeat while held, and the picture brightens or darkens at once
 marks dead is never drawn, whatever the gain: it is a flat line of zeros in the wiggles and blank in density, it does
 not count in the brightness, and the status bar says "dead" over it. A trace that is not
 seismic data says what it is there too, by its SEG-Y trace identification code in words
-("vibrator baseplate (19)"); a code the standard does not list is shown as it is ("code 29
-(not in the standard)"), never guessed at. The Headers window's Trace tab shows the number first
+("vibrator baseplate (19)"), in the list of its file's revision. A code that revision leaves to
+the user is shown as it is, "code 29 (optional use)" (from 9 in Rev 0, from 23 in Rev 1, 256 to
+16383 in Rev 2), and one it does not list as "code 50 (not in the standard)" (42 to 255 in
+Rev 2): neither is guessed at. The Headers window's Trace tab shows the number first
 ("19 (vibrator baseplate)"), and **trace ID code** (and, for SEG-D, **channel set**) is a field you can add to the status bar
 (right-click it).
 

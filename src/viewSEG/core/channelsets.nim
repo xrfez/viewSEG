@@ -5,6 +5,7 @@
 
 import parseSEG
 import headers
+from traceids import UnlistedCode
 
 func channelSetIndexOf*(f: SeismicFile; trace: int): int =
   ## The 0-based channel set of trace `trace` within its scan type; -1 when it
@@ -39,10 +40,12 @@ func channelSetNumberOf*(f: SeismicFile; trace: int): int =
 
 func channelSetText*(f: SeismicFile; trace: int): string =
   ## "2 · seismic": the trace's channel set number and its channel type as
-  ## `channelTypeName` words it; "" for a trace with no channel set.
+  ## `channelTypeName` words it; a type the standard does not list keeps its
+  ## number, "4 · type 213 (not in the standard)"; "" for a trace with no
+  ## channel set.
   let at = f.channelSetIndexOf(trace)
-  if at < 0: return ""
-  let e = f.index.entries[trace]
-  $f.channelSetNumberOf(trace) & " · " & channelTypeName(f.index.segdRecords[int(
-      e.record)].isRev3,
-    int(e.channelType))
+  if at >= 0:
+    let e = f.index.entries[trace]
+    let name = channelTypeName(f.index.segdRecords[int(e.record)].isRev3, int(e.channelType))
+    result = $f.channelSetNumberOf(trace) & " · " &
+      (if name == UnlistedCode: "type " & $e.channelType & " (" & name & ")" else: name)
