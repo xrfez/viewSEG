@@ -17,6 +17,9 @@
 ## offered the same drop twice. Ignoring cancellation read the next path or posted
 ## a cancelled result. Accepting late mail offered a retired probe. Checking admission
 ## for an empty result logged a busy warning on a seismic browse.
+## Keeping the pending selection, show or drop at Open brought old files into
+## the new project. Clearing them at first New lost them. Refresh as a new
+## browse offered the selection again.
 
 import std/[assertions, options, os, sequtils, strutils]
 import viewSEG/core/state {.all.}
@@ -222,6 +225,53 @@ proc checkProjectChange(root, record, listed, unlisted: string) =
     st.apply Command(kind: ckNewProject, projectPath: other)
     st.settleProject(other)
 
+  for change in [swFirstNew, swFirstOpen]:
+    block selection:
+      var st = initAppState()
+      defer: st.shutdown()
+      st.holdFile(listed)
+      defer: fileGate.open()
+      st.apply Command(kind: ckBrowse, paths: @[listed, record], showFirst: true)
+      let probes = st.jobs.active.filterIt(it.spec.title == "Check for survey files")
+      doAssert probes.len == 1, "missing selection probe"
+      st.make(change, root / "selection", other)
+      if change == swFirstOpen:
+        doAssert st.jobs.info(probes[0].id).get.state == jsCancelled, "Open left the probe queued"
+      fileGate.open()
+      doAssert st.settle(st.jobs.active.len == 0)
+      if change == swFirstNew:
+        doAssert st.surveyOffers == @[listed], "first New lost the pending selection"
+        doAssert st.shownPath == record, "first New lost the pending show"
+      else:
+        doAssert st.surveyOffers.len == 0, "Open kept the pending selection"
+        doAssert st.shownPath.len == 0, "Open showed the old selection"
+
+    block drop:
+      var st = initAppState()
+      defer: st.shutdown()
+      st.holdFile(listed)
+      defer: fileGate.open()
+      st.apply Command(kind: ckBrowse, paths: @[listed], projectDrop: true)
+      st.make(change, root / "drop", other)
+      fileGate.open()
+      doAssert st.settle(st.jobs.active.len == 0)
+      if change == swFirstNew:
+        doAssert st.fileList.folder == folder, "first New lost the drop check"
+        doAssert st.surveyOffers == @[listed], "first New lost the drop"
+      else:
+        doAssert st.fileList.folder != folder, "Open kept the drop check"
+        doAssert st.surveyOffers.len == 0, "Open kept the drop"
+
+  block posted:
+    var st = begin(swClose, root / "posted")
+    defer: st.shutdown()
+    st.apply Command(kind: ckBrowse, paths: @[listed, unlisted])
+    doAssert waitUntil(st.jobs.active.len == 0)
+    # Both answers are still in the inbox when Close leaves the project.
+    st.apply Command(kind: ckCloseProject)
+    doAssert st.settle(st.jobs.active.len == 0)
+    doAssert st.surveyOffers.len == 0, "Close accepted the old project's reply"
+
   for change in Switch:
     block waiting:
       var st = begin(change, root / "waiting")
@@ -321,6 +371,18 @@ proc main*() =
 
     let paths = @[survey.x, survey.s, record, survey.r]
     let surveyPaths = @[survey.x, survey.s, survey.r]
+    block refresh:
+      var st = initAppState()
+      defer: st.shutdown()
+      st.apply Command(kind: ckBrowse, paths: paths)
+      doAssert st.settle(st.jobs.active.len == 0)
+      doAssert st.takeSurveyOffers() == surveyPaths
+      let gen = st.fileList.gen
+      st.apply Command(kind: ckBrowse, paths: st.fileList.asked, listOnly: true)
+      doAssert st.settle(st.jobs.active.len == 0)
+      doAssert st.fileList.gen > gen and st.fileList.entries.len == paths.len
+      doAssert st.surveyOffers.len == 0, "Refresh offered the selection again"
+
     checkHeld(paths, surveyPaths, listed, record)
     checkSelections(paths, surveyPaths, record)
     checkStartup(fx.dir / "startup", paths, surveyPaths)

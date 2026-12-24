@@ -13,12 +13,13 @@
 ## disabled, "a refused star sent the add"; with a filled star sending the add instead of the removal, "a filled star
 ## removes it did not happen"; with a filled star dimmed, "the star is grey"; with no reason for
 ## chosen files, "chosen files did not happen"; with rows for two folders listed at once,
-## "folder rows of two folders".
+## "folder rows of two folders". Sending another browse on Refresh probed the chosen
+## files again.
 ##
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
 ## `VIEWSEG_SCREENSHOTS=<dir>` saves filesfolders.png there.
 
-import std/[math, monotimes, options, os, sequtils, strutils]
+import std/[assertions, math, monotimes, options, os, sequtils, strutils]
 import viewSEG/core/[geometry, project, state]
 import viewSEG/view/[filetable, theme]
 import viewSEG/ui/imgui/app
@@ -158,6 +159,18 @@ proc main*() =
         doAssert not f.core.log.anyIt(holds in it.text), "a refused star sent the add")
     step("chosen files", browse(@[top / "a.sgy", day2 / "b.sgy"]), proc (f: FrameInfo): bool =
       f.core.fileList.entries.len == 2 and f.has("files.star off " & chosenFiles))
+    var generation: uint64
+    var probes: int
+    step("refresh chosen files", proc (f: FrameInfo) =
+      generation = f.core.fileList.gen
+      probes = f.core.jobs.list.countIt(it.spec.title == "Check for survey files")
+      f.click(f.at("files.refresh")),
+      proc (f: FrameInfo): bool =
+      result = f.core.fileList.gen > generation and not f.core.fileList.scanning
+      if result:
+        doAssert f.core.fileList.entries.len == 2, "Refresh lost the chosen files"
+        doAssert f.core.jobs.list.countIt(it.spec.title == "Check for survey files") == probes,
+          "Refresh probed the chosen files again")
     step("two folders at once", browse(@[top, only]), proc (f: FrameInfo): bool =
       result = f.core.fileList.folder == "" and not f.core.fileList.scanning and
         f.core.fileList.entries.len == 1 and f.has("files.row a.sgy")

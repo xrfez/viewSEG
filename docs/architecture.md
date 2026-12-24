@@ -1158,8 +1158,11 @@ one `mkNamedSurvey` message. The job ID ties the reply to the original survey
 admission check. Window selections go to Import survey. Startup and agent requests
 load those files directly if admitted. A single drop starts the same probe alongside
 the project check. The resulting listing skips a second probe. Replacing a listing
-leaves the probes alone. Survey files inside a named folder stay listed until a row
-is chosen.
+leaves the probes alone. Files' Refresh uses `listOnly` to repeat the scan without
+a probe. A change of project cancels all pending probes and the drop check, ignores
+their queued replies and clears the pending request to show the first seismic file.
+Creating the first project keeps that work. Survey files inside a named folder stay
+listed until a row is chosen.
 What is not a regular file (a named
 pipe, a socket, a device) is counted and never opened: opening a named pipe waits for a
 writer, which would hold the scan, the background lane and the quit. One file named alone stands for its

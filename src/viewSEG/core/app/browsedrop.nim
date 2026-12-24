@@ -9,7 +9,7 @@ type BrowseDrop* = object
   browse: Command
 
 proc cancel*(drop: var BrowseDrop; jobs: Jobs) =
-  ## A newer browse supersedes this one, including results already in the inbox.
+  ## A new listing or change of project discards the check, including a reply in the inbox.
   discard jobs.cancel(drop.job)
   drop = BrowseDrop()
 

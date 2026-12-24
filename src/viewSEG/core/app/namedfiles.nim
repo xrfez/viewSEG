@@ -35,3 +35,9 @@ proc take*(named: var NamedFiles; job: JobId; refusal: var SurveyRefusal): bool 
 proc finish*(named: var NamedFiles; job: JobId) {.inline.} =
   ## Releases a request that ended without posting survey files.
   named.pending.del(job)
+
+proc cancel*(named: var NamedFiles; jobs: Jobs) =
+  ## Cancels every outstanding probe and discards replies already in the inbox.
+  for job in named.pending.keys:
+    discard jobs.cancel(job)
+  named.pending.clear()

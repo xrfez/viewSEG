@@ -8,8 +8,10 @@
 import std/[importutils, monotimes, options, os, sequtils, strutils, tables, times]
 import ../[agentlevels, appstate, command, inbox, jobs, log, project, projectjobs, session,
   survey, threads, vibprofile]
-import ../app/[crsstate, dbfind, jobcountsstate, lifecycle, listsync, shotimport, shottable,
+import ../app/[browsedrop, crsstate, dbfind, jobcountsstate, lifecycle, listsync, namedfiles,
+  shotimport, shottable,
   surveycount, surveydoor, surveydraft, surveystate, vibchoices]
+from ../panels import NoPanel
 from ../reads/files import canonical, shownTraces
 from ../reads/survey import addFolderRefusal, originIndex, vendorFolders
 from ../reads/project import lastFolderAfterRemove, lastFolderStart, leaveRefusal, livePresets,
@@ -463,6 +465,9 @@ proc forgetSurveyDraft*(state: var AppState) =
   state.surveyDoor.forget()
 
 proc clearSession(state: var AppState) =
+  state.namedFiles.cancel(state.jobs)
+  state.browseDrop.cancel(state.jobs)
+  state.showFound = NoPanel
   state.dropShotLogs()
   state.cancelSessionWork()
   state.closeSessionFiles()

@@ -249,7 +249,7 @@ proc drawFolderRow(ui: var FileListUi; st: AppState; f: FileList; t: Theme; mark
   let asked = if f.folder.len > 0: @[f.folder] else: f.asked
   igBeginDisabled(asked.len == 0)
   if igButton((IconRefresh & "##refresh").cstring, ImVec2_c(x: button, y: button)):
-    res.commands.add Command(kind: ckBrowse, paths: asked)
+    res.commands.add Command(kind: ckBrowse, paths: asked, listOnly: true)
   igEndDisabled()
   marks.mark("files.refresh")
   focused(marks)
