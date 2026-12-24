@@ -79,9 +79,10 @@ type
   FileFindings = object
     counts: Counts
     unreadable: string
-    cut: string   ## Why the file's end is missing, "" for a whole file.
-    empty: string ## Why the file has no trace to look for on the line.
-    offLine: bool ## It has such traces and all are placed elsewhere.
+    problem: string ## The first error from opening the recording.
+    contributed: bool
+    empty: string   ## Why the file has no trace to look for on the line.
+    offLine: bool   ## It has such traces and all are placed elsewhere.
     otherInterval: float64
 
   Selection = object
@@ -99,7 +100,7 @@ type
     picked: seq[Pick]
     stamp: FileInfo
     counts: Counts
-    cut: string
+    problem: string
     traces: int           ## In the file, of any kind.
     selected, onLine: int ## Live traces of the component, and those of them in a bin of the line.
 
@@ -214,6 +215,11 @@ proc requireKeyOnly(path: string; progress: Progress) =
         if record.multiplexed:
           raise newException(IOError, "multiplexed SEG-D needs a demultiplexed copy to stack")
 
+proc checkFatal(log: DiagLog) =
+  for d in log:
+    if d.severity == sevFatal:
+      raise newException(IOError, d.msg)
+
 proc scan(it: ItemContext; args: ptr ScanArgs; index: int): FileScan {.nimcall, gcsafe.} =
   it.checkCancelled()
   let ask = args.ask
@@ -233,8 +239,13 @@ proc scan(it: ItemContext; args: ptr ScanArgs; index: int): FileScan {.nimcall, 
       s = nil
       clearCycleRoots()
     let file = s.filePtr
+    if file[].kind == skUnknown:
+      checkFatal(file[].log)
+    for d in file[].log:
+      if d.severity in {sevError, sevFatal}:
+        result.problem = firstLine(d.msg)
+        break
     discard it.joinCmpKeys(file, ask.survey, ask.options, ask.moves)
-    result.cut = cutTraceWhy(file[])
     result.traces = file[].len
     let rulesKill = ask.rules.anyKill
     for t, bin, key in it.cmpKeys(file[], ask.grid, ask.component):
@@ -337,9 +348,7 @@ proc writeSection(part: string; stack: StackResult[float32]; unit: SurveyUnit) =
     of suFeet, suUsFeet: 2'i16
     else: 0'i16
   let log = writeStack(part, stack, SegyOutputOptions(measurementSystem: system))
-  for d in log:
-    if d.severity == sevFatal:
-      raise newException(IOError, d.msg)
+  checkFatal(log)
 
 proc readStackKeys(ctx: JobContext; path, cacheDir: string; scan: FileScan; axis: Axis;
     headers: Binning; file: var SeismicFile; picked: var array[bool, Selection];
@@ -382,31 +391,27 @@ proc summary(answer: BruteStackResult; title: string; files: seq[BruteStackFile]
     $answer.filesStacked & " files into " & $answer.binsWithFold & " bins with fold."
   var total: Counts
   var names: seq[string] = @[]
-  var unreadable, cut, empty, offLine, affected = 0
+  var unreadable, empty, offLine = 0
   for i, found in findings:
     let words = countWords(found.counts)
     for kind, n in found.counts: inc total[kind], n
     if found.unreadable.len > 0: inc unreadable
-    if found.cut.len > 0: inc cut
     if found.empty.len > 0: inc empty
-    let named = words.len > 0 or found.unreadable.len > 0 or found.cut.len > 0 or
-      found.empty.len > 0
-    if not named and found.offLine: inc offLine
-    if named:
-      inc affected
-      if names.len < 5:
-        var reasons = words
-        if found.empty.len > 0: reasons.add found.empty
-        if found.cut.len > 0: reasons.add found.cut
-        if found.otherInterval > 0:
-          reasons.add "other interval " & $(found.otherInterval / 1000) & " ms"
-        if found.unreadable.len > 0:
-          reasons.add "unreadable (" & found.unreadable & ")"
-        names.add files[i].path.extractFilename & " (" & reasons.join(", ") & ")"
+    let elsewhere = found.offLine and words.len == 0 and found.empty.len == 0
+    inc offLine, ord(elsewhere)
+    if not found.contributed and names.len < 5:
+      var reasons = words
+      if elsewhere: reasons.add "no trace on the line"
+      if found.empty.len > 0: reasons.add found.empty
+      if found.problem.len > 0: reasons.add found.problem
+      if found.otherInterval > 0:
+        reasons.add "other interval " & $(found.otherInterval / 1000) & " ms"
+      if found.unreadable.len > 0:
+        reasons.add "unreadable (" & found.unreadable & ")"
+      names.add files[i].path.extractFilename & " (" & reasons.join(", ") & ")"
   var totals = countWords(total)
   if unreadable > 0:
     totals.add $unreadable & (if unreadable == 1: " unreadable file" else: " unreadable files")
-  if cut > 0: totals.add $cut & (if cut == 1: " file cut short" else: " files cut short")
   if empty > 0:
     totals.add $empty & (if empty == 1: " file" else: " files") & " without a trace to stack"
   if offLine > 0:
@@ -415,14 +420,19 @@ proc summary(answer: BruteStackResult; title: string; files: seq[BruteStackFile]
   if totals.len > 0:
     result.add " Findings: " & totals.join(", ") & "."
     if total[Interval] > 0: result.add " Stack interval " & $(intervalUs / 1000) & " ms."
-    result.add " " & names.join(", ")
-    if affected > names.len: result.add ", and " & $(affected - names.len) & " more files"
+  let missing = files.len - answer.filesStacked
+  if missing > 0:
+    result.add " " & $missing & (if missing == 1: " file" else: " files") &
+      " gave no trace. " & names.join(", ")
+    if missing > names.len: result.add ", and " & $(missing - names.len) & " more files"
     result.add "."
 
 proc bruteStackWork*(ask: sink BruteStackAsk; target: pointer;
     reply: BruteStackReply): JobWork {.jobMaker.} =
   ## Uses the first usable trace's interval and time grid. Compatible starts and lengths
   ## extend the window. The budget is checked from keys alone. Files stack in list order.
+  ## Counts listed files that gave no trace and names up to five with their first read error.
+  ## A recording that changes between passes or during accumulation fails the job.
   ## Writes all bins to the first free `stem.sgy`, `stem 2.sgy`, ... in `folder` when any
   ## bin has fold. The caller keeps target alive until work returns. A failed or cancelled
   ## job gives no reply.
@@ -462,10 +472,10 @@ proc bruteStackWork*(ask: sink BruteStackAsk; target: pointer;
       if outcome.ok:
         template read: untyped = outcome.value
         findings[i].counts = read.counts
-        findings[i].cut = read.cut
+        findings[i].problem = read.problem
         findings[i].offLine = read.onLine == 0
         if read.traces == 0:
-          if read.cut.len == 0: findings[i].empty = "without traces"
+          findings[i].empty = "without traces"
         elif read.selected == 0:
           findings[i].empty =
             if mine.component.isSome: "without a live trace of the component"
@@ -475,7 +485,7 @@ proc bruteStackWork*(ask: sink BruteStackAsk; target: pointer;
       elif outcome.failure.cancelled:
         raise newException(JobCancelledError, "cancelled")
       else:
-        findings[i].unreadable = outcome.failure.msg
+        findings[i].unreadable = firstLine(outcome.failure.msg)
 
     if ctx.parallelItems(mine.files.len, addr args, scan, prepare, twoFiles).stopped:
       raise newException(JobCancelledError, "cancelled")
@@ -509,8 +519,7 @@ proc bruteStackWork*(ask: sink BruteStackAsk; target: pointer;
           except JobCancelledError:
             raise
           except CatchableError as e:
-            findings[j].unreadable = e.msg
-            return
+            raise newException(IOError, path.extractFilename & " — " & firstLine(e.msg))
           ctx.setPhase "stacking " & path.extractFilename
           ctx.checkCancelled()
           let progress: Progress = proc (done, total: int64): bool {.gcsafe, raises: [].} =
@@ -536,15 +545,21 @@ proc bruteStackWork*(ask: sink BruteStackAsk; target: pointer;
               inc counted[Muted], muted
               if filtered: counted[Filter] = added
               inc stacked, added
-          if stacked > 0: inc answer.filesStacked
-          # A cut found during the read gives zeros past it, so what was added may be incomplete.
+          # A mapped read past a cut can give zeros. Neither those nor sums made
+          # from a changed recording can be taken back out of the accumulator.
           let cut = cutWhy(file)
-          if cut.len > 0: findings[j].cut = cut
+          if cut.len > 0:
+            raise newException(IOError, path.extractFilename & " — " & cut)
+          if not outcome.value.stamp.sameStamp(fs.getFileInfo(path)):
+            raise newException(IOError, path.extractFilename & " changed while it was stacked.")
+          findings[j].contributed = stacked > 0
+          inc answer.filesStacked, ord(findings[j].contributed)
           for kind, n in counted: inc findings[j].counts[kind], n
         elif outcome.failure.cancelled:
           raise newException(JobCancelledError, "cancelled")
         else:
-          findings[j].unreadable = outcome.failure.msg
+          raise newException(IOError, path.extractFilename & " — " & firstLine(
+              outcome.failure.msg))
 
       ctx.setPhase "placing traces on the stack line"
       if ctx.parallelItems(ready.len, addr args, scan, take, twoFiles).stopped:

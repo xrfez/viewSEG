@@ -38,16 +38,6 @@ proc cutWhy*(f: SeismicFile): string =
   ## "" when it can be read.
   if f.cutShort: cutWords(f.readFailed) else: ""
 
-func cutTraceWhy*(f: SeismicFile): string =
-  ## Why `f` lacks a trace, when its open found the file cut short inside one (a file still
-  ## being written, or cut before), "" when every trace it starts is whole. A missing SEG-Y
-  ## trailer is only a warning in the log and cuts no trace. A file cut between two traces
-  ## cannot be told from a whole one.
-  result = ""
-  for d in f.log:
-    if d.code == dcTruncated and d.severity in {sevError, sevFatal}:
-      return "the file was cut short, its last trace is not whole"
-
 proc readProblem*(e: ref CatchableError): string =
   ## What a part says of a read that raised `e`: a file cut short, a drive,
   ## or another reason (`e.msg`).

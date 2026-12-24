@@ -8,11 +8,13 @@
 ## Without the folder and stem checks, output escaped its folder. Writing zero fold made a file.
 ## Skipping cleanup left a part after cancellation, a short write or a failed move.
 ## A shift passed on without its sign turned moved the event the other way. Without the
-## cut, empty and off-line findings a listed file was missing from the summary. Without the
-## check after the read, a file cut meanwhile was not named. Counting filters before the
+## empty and off-line findings a listed file was missing from the summary. Omitting
+## the first error lost the reader's reason. Counting files with contributions hid names.
+## Skipping a changed input between passes published a partial sum. Without the final
+## stamp or cut check the job missed a change or lost the reason. Counting filters before the
 ## stack counted a trace that never entered it.
 
-import std/[assertions, atomics, math, options, os, sequtils, strutils, tempfiles]
+import std/[assertions, atomics, math, options, os, sequtils, strutils, tempfiles, times]
 import parseSEG
 import parseSEG/model/traceindex
 import processSEG/[batch, core/rows, stack/binning, stack/nmo, stack/stack, velocity/model]
@@ -371,9 +373,12 @@ proc main*() =
     for i in 0..3:
       mixed.files.add write(dir / ("extra-" & $i & ".sgy"), @[source])
       mixed.files[^1].kills = @[0]
+    discard mixed.files[0].edits.setOwnFilters([1],
+      OwnFilter(spec: Processing(band: pbLowCut)))
     let named = jobs.collect(mixed).answer.said
-    doAssert "extra-0.sgy" in named and "extra-1.sgy" notin named and "3 more files" in named,
-      "more than five files were named: " & named
+    doAssert "8 files gave no trace" in named and "extra-0.sgy" in named and
+      "extra-1.sgy" notin named and "3 more files" in named,
+      "wrong count or names of files that gave no trace " & named
 
     mixed.files = @[write(dir / "mixed.sgy", @[source,
       Input(record: 3, channel: 2, centre: 1000, north: 1000, interval: 1000),
@@ -387,12 +392,7 @@ proc main*() =
 
   block everyFileAccountedFor:
     let row = Input(record: 3, channel: 1, centre: 1000, north: 1000)
-    let whole = readFile(write(dir / "whole.sgy", @[row, row]).path)
     let one = readFile(write(dir / "one.sgy", @[row]).path)
-    let traceBytes = whole.len - one.len
-    proc cutTo(name: string; bytes: string; size: int): BruteStackFile =
-      writeFile(dir / name, bytes[0..<size])
-      result = BruteStackFile(path: dir / name)
     proc alone(f: BruteStackFile; component = none(TraceSensor)): BruteStackResult =
       var pair = ask
       pair.files = @[second, f]
@@ -400,29 +400,31 @@ proc main*() =
       pair.cacheDir = dir / "indexes"
       discard jobs.collect(pair)
       result = jobs.collect(pair).answer # with the saved index, as a second stack reads it
-    let short = alone(cutTo("cut-second.sgy", whole, whole.len - traceBytes div 2))
-    doAssert short.tracesStacked == 3 and short.filesStacked == 2 and
-      "1 file cut short" in short.said and "cut-second.sgy (the file was cut short" in short.said,
-      "a file that lost its last trace was not named: " & short.said
-    for (name, size) in [("cut-samples.sgy", one.len - traceBytes div 2),
-        ("cut-header.sgy", one.len - traceBytes + 100)]:
-      let got = alone(cutTo(name, one, size))
-      doAssert got.tracesStacked == 2 and name & " (the file was cut short" in got.said,
-        "a file cut inside its only trace was not named: " & got.said
-    # Revision 2 with one trailer record declared and none there: every trace is whole.
-    var noTrailer = whole
-    noTrailer[3500] = '\2'
-    noTrailer[3531] = '\1'
-    let untailed = alone(cutTo("no-trailer.sgy", noTrailer, noTrailer.len))
-    doAssert untailed.tracesStacked == 4 and "no-trailer.sgy" notin untailed.said,
-      "a file without its trailer was said to be cut: " & untailed.said
-    let bare = alone(cutTo("bare.sgy", one, one.len - traceBytes))
-    doAssert "bare.sgy (without traces)" in bare.said, "an empty file was not named: " & bare.said
+    for (name, data) in [("short.sgy", one.substr(0, one.high - 100)),
+        ("unknown.sgy", "unknown format")]:
+      let path = dir / name
+      writeFile(path, data)
+      var input = openSeismic(path, keys = true)
+      defer: input.close()
+      var why = ""
+      for diag in input.log:
+        if diag.severity in {sevError, sevFatal}:
+          why = firstLine(diag.msg)
+          break
+      doAssert why.len > 0, "expected a reader error for " & name
+      let got = alone(BruteStackFile(path: path))
+      doAssert got.tracesStacked == 2 and "1 file gave no trace" in got.said and
+        name in got.said and why in got.said, "lost the first error of " & name & " " & got.said
+    let barePath = dir / "bare.sgy"
+    writeFile(barePath, one.substr(0, 3599))
+    let bare = alone(BruteStackFile(path: barePath))
+    doAssert "bare.sgy (without traces" in bare.said, "an empty file was not named " & bare.said
     let elsewhere = alone(write(dir / "elsewhere.sgy", @[
       Input(record: 3, channel: 1, centre: 1000, north: 800)]))
     doAssert "1 file has no trace on the line." in elsewhere.said and
-      "elsewhere.sgy" notin elsewhere.said,
-      "a file off the line was not counted, or was named: " & elsewhere.said
+      "elsewhere.sgy (no trace on the line)" in elsewhere.said and
+      "1 file gave no trace" in elsewhere.said,
+      "a file off the line was missed " & elsewhere.said
     let unplaced = alone(write(dir / "nowhere.sgy", @[
       Input(record: 3, channel: 1, unplaced: true)]))
     doAssert "nowhere.sgy (1 trace without a position" in unplaced.said and
@@ -528,21 +530,31 @@ proc main*() =
 
   installSteps()
   block changedSource:
-    for phase in ["placing traces on the stack line", "opening stack samples from replaced.sgy"]:
+    for phase in ["placing traces on the stack line", "opening stack samples from replaced.sgy",
+        "stacking replaced.sgy"]:
       let rows = @[Input(record: 1, channel: 1, centre: 1000, north: 1000)]
       let original = write(dir / "replaced.sgy", rows)
       var pending = ask
-      pending.files = @[original, second]
+      pending.folder = dir / "changed"
+      pending.files = @[second, original]
       holdStep(phase)
       defer: releaseStep(phase)
       var got: Run
       let id = jobs.submit(bruteStackSpec(pending), bruteStackWork(pending, addr got, receive))
       doAssert waitUntil(id in inStep(phase)), "stack did not reach " & phase
-      discard write(original.path, rows & rows)
+      case phase
+      of "placing traces on the stack line":
+        writeFile(original.path, readFile(original.path).substr(0, 3600))
+      of "opening stack samples from replaced.sgy":
+        discard write(original.path, rows & rows)
+      else:
+        setLastModificationTime(original.path, getLastModificationTime(original.path) -
+          initDuration(seconds = 10))
       releaseStep(phase)
-      doAssert jobs.done(id).state == jsDone and got.answer.tracesStacked == 2 and
-        "replaced.sgy" in got.answer.said and "recording changed" in got.answer.said,
-        "a changed recording was read after " & phase
+      let info = jobs.done(id)
+      doAssert info.state == jsFailed and got.replies == 0 and "replaced.sgy" in info.error and
+        "changed" in info.error and not dirExists(pending.folder),
+        "a changed recording was accepted at " & phase & " " & info.error
 
     let rows = @[Input(record: 1, channel: 1, centre: 1000, north: 1000)]
     let original = write(dir / "changes-in-preflight.sgy", rows)
@@ -656,6 +668,7 @@ proc main*() =
         inputs.add Input(record: 1, channel: i + 1, centre: 1000, north: 1000)
       let record = write(dir / "cut-later.sgy", inputs)
       var pending = ask
+      pending.folder = dir / "cut later"
       pending.files = @[record, second]
       var got: Run
       let id = jobs.submit(bruteStackSpec(pending), bruteStackWork(pending, addr got, receive))
@@ -663,9 +676,10 @@ proc main*() =
       let bytes = readFile(record.path)
       writeFile(record.path, bytes[0 ..< bytes.len * 3 div 5])
       releaseChunk.open()
-      doAssert jobs.done(id).state == jsDone and
-        "cut-later.sgy" in got.answer.said and cutWords(false) in got.answer.said,
-        "a file cut while it was stacked was not named: " & got.answer.said
+      let info = jobs.done(id)
+      doAssert info.state == jsFailed and got.replies == 0 and "cut-later.sgy" in info.error and
+        cutWords(false) in info.error and not dirExists(pending.folder),
+        "lost the cut during stacking " & info.error
 
 when isMainModule:
   main()

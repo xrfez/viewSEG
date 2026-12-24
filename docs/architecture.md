@@ -1130,10 +1130,11 @@ so the wait the user notices is never behind a long job.
   traces, and checks processSEG's memory estimate against the budget (1 GiB by default)
   before decoding samples. Aligned starts extend the window, and an unknown start counts as
   0 ms. The job reports traces with incompatible timing and files it cannot read, including
-  multiplexed SEG-D that needs a demultiplexed copy. Every listed file is accounted for: one
-  cut short inside its last trace is named as cut, also when its whole traces are stacked, one
-  without a live trace of the component is named, and those with no trace on the line are
-  counted. A file cut while it is read is named too, and what was read of it stays in the stack.
+  multiplexed SEG-D that needs a demultiplexed copy.
+  The summary counts listed files that contributed no trace. It names up to five in list
+  order, with the first error line from parseSEG when one is available. A recording that
+  changes or is cut between the header pass and the end of its sum fails the job. The
+  failure names the recording and no section is written.
   The item pool scans the next file's keys while the job stacks the current file. One
   accumulator adds files in list order, so changing the worker count preserves the result.
   The stack applies kills, reversals and whole-sample shifts, a positive shift moving the
