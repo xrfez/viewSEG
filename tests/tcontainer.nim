@@ -1,10 +1,9 @@
 ## Guard test: contrib/devcontainer, the container for people who use this repository, keeps up with
-## CI. It fails when the Dockerfile's Nim differs from a `nim-version` of ci.yml, or its SDL tag from
-## the branch ci.yml builds; when ci.yml installs a system package the Dockerfile lacks (a line that
-## holds `# container: not needed` is left out); when a README
-## no longer names what is there; or when ci.yml no longer builds the image (a comment that tells of
-## it does not count). CI's job `container`
-## builds it and runs the suite in it.
+## CI. It fails when the Dockerfile's Nim differs from a `nim-version` of ci.yml, or its SDL tag
+## from the branch ci.yml builds; when ci.yml installs a system package the Dockerfile lacks (a
+## line that holds `# container: not needed` is left out); when a README no longer names what is
+## there; or when ci.yml no longer builds the image (a comment that tells of it does not count).
+## CI's job `container` builds it and runs the suite in it.
 ##
 ## Seen to fail, one file changed at a time: with `nim-version: '2.4.0'` in ci.yml, "ci.yml uses
 ## Nim 2.4.0, the Dockerfile 2.4.2"; with `ARG SDL_TAG=release-3.4.0` in the Dockerfile, "ci.yml
@@ -15,7 +14,13 @@
 ## "CI does not build contrib/devcontainer". The readers have their own cases below: before
 ## `installed` read options and `apt`, `sudo apt-get -y install libfoo-dev` failed it.
 ## Each reader's check, removed alone, fails one of them: the comment stop, "an install in a comment
-## counts"; the whole-path comparison, "a longer path counts as the folder".
+## counts"; the whole-path comparison, "a longer path counts as the folder". With the tester
+## command out of the folder README, "one test file is not run by tester". With `nim test
+## tsmoke` written there, "nim test is given a file name". With the copy step silent on the
+## shell, "the copy step names no Unix command". With no word to remove an old
+## `.devcontainer`, "an old .devcontainer is left in place". With x86-64 only left out, "the
+## container is not named as x86-64 only". With "needs AVX2" left out, "the container does not
+## say the program needs AVX2".
 
 import std/[os, strutils]
 
@@ -26,19 +31,18 @@ proc installed(text: string): seq[string] =
   ## after `install`, continuation lines included and comments left out.
   result = @[]
   for line in text.replace("\\\n", " ").splitLines:
-    if "# container: not needed" in line:
-      continue
-    for command in line.multiReplace(("&&", ";"), ("|", ";")).split(';'):
-      var manager, install = false
-      for word in command.splitWhitespace:
-        if word.startsWith("#"):
-          break
-        elif install and not word.startsWith("-"):
-          result.add word
-        elif word in ["apt", "apt-get"]:
-          manager = true
-        elif manager and word == "install":
-          install = true
+    if "# container: not needed" notin line:
+      for command in line.multiReplace(("&&", ";"), ("|", ";")).split(';'):
+        var manager, install = false
+        for word in command.splitWhitespace:
+          if word.startsWith("#"):
+            break
+          elif install and not word.startsWith("-"):
+            result.add word
+          elif word in ["apt", "apt-get"]:
+            manager = true
+          elif manager and word == "install":
+            install = true
 
 proc builds(ci, folder: string): bool =
   ## Whether a line of `ci`, continuation lines joined and comments left out, runs `docker build`
@@ -158,8 +162,18 @@ proc main*() =
   for package in ci.installed:
     doAssert package in there, "CI installs " & package & ", the Dockerfile does not"
 
-  doAssert readFile(folder / "README.md").names("Nim " & nim),
-    "contrib/devcontainer/README.md does not name Nim " & nim
+  block readme_words:
+    let folderReadme = readFile(folder / "README.md")
+    doAssert folderReadme.names("Nim " & nim),
+      "contrib/devcontainer/README.md does not name Nim " & nim
+    doAssert "nim c -r tests/tester.nim tsmoke" in folderReadme,
+      "one test file is not run by tester"
+    doAssert "nim test tsmoke" notin folderReadme, "nim test is given a file name"
+    doAssert "Unix command (on Windows: WSL)" in folderReadme,
+      "the copy step names no Unix command"
+    doAssert "old `.devcontainer`" in folderReadme, "an old .devcontainer is left in place"
+    doAssert "x86-64 only" in folderReadme, "the container is not named as x86-64 only"
+    doAssert "needs AVX2" in folderReadme, "the container does not say the program needs AVX2"
   doAssert readFile(root / "README.md").names("contrib/devcontainer"),
     "README.md does not tell of contrib/devcontainer"
   doAssert ci.builds("contrib/devcontainer"), "CI does not build contrib/devcontainer"

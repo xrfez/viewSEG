@@ -1,8 +1,9 @@
 # A minimal container for building and testing viewSEG
 
 This folder holds a small, self-contained build environment: what the project's CI uses on
-Linux, and nothing more. To develop in it, put it where you need it; CI's `container` job builds
-it from here and runs the test suite in it.
+Linux, and nothing more. The container is for x86-64 only: the program needs AVX2. To develop
+in it, put it where you need it; CI's `container` job builds it from here and runs the test
+suite in it.
 
 - `Dockerfile`: Ubuntu 24.04, the GUI build libraries, Xvfb and Mesa (for the headless GUI
   tests), SDL 3.4.18 built from source, and Nim 2.4.2 with atlas, nimble and nimpretty.
@@ -11,7 +12,8 @@ it from here and runs the test suite in it.
 
 ## With an editor that supports dev containers
 
-1. Copy this folder to `.devcontainer/` at the repository's root:
+1. Copy this folder to `.devcontainer/` at the repository's root.
+   This is a Unix command (on Windows: WSL). Remove an old `.devcontainer` first, then:
    `cp -r contrib/devcontainer .devcontainer`
 2. Open the repository and choose "Reopen in Container". The first build takes a few minutes
    (SDL is compiled from source); the dependencies are fetched once it starts.
@@ -32,7 +34,7 @@ clone.
     nim depsCheck               # the lock, nim.cfg and deps/ agree
     nim c src/viewSEG.nim       # build the program
     nim test                    # the whole suite (GUI tests run on Xvfb, headless)
-    nim test tsmoke             # one test file
+    nim c -r tests/tester.nim tsmoke # one test file (`nim test` takes no names)
 
 The first build of a program that uses coordinates also compiles PROJ, SQLite, libtiff and zlib
 for the coordinate library (about 8 minutes, about 15 MB of downloads); later builds reuse it.
