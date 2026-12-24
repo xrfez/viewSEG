@@ -35,7 +35,7 @@ from ../vibjudge import RecordedRefWords
 import ../records/[storeprotocol, storethread]
 from ../records/queries import ContentId, ContentRow, apartKey, okApart, readLists, recordKey,
   timeOfNs, toEditLists
-import ../app/[gatheredits, gathersources, jobcountsstate, surveystate]
+import ../app/[fftimagestate, gatheredits, gathersources, jobcountsstate, surveystate]
 from ../reads/project import liveBreakModel, liveProcessing
 from ../reads/files import editsAt, hiddenOf, keyOf, seismicAt, storeFor, templateTraces
 from ../reads/panels import auxIndex, fileHasAuxiliary, joinedOf
@@ -768,6 +768,7 @@ proc closeSession*(state: var AppState; i: int; quiet = false; keepLayers = fals
         if sw.spectrum.raw.len == 0:
           sw.spectrum.problem = "its file was closed"
         inc sw.revision
+  state.fftImages.dropFile(state.analysisReader, s.id, state.spectra)
   let joined = state.joinedOf(s.id)
   if joined >= 0: state.survey.joins.delete(joined)
   let positions = state.survey.layers.findTraces(s.id)

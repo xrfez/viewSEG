@@ -6,6 +6,7 @@ import ../[analysis, analysisreader, edits, jobs, session, spectra]
 
 type
   ImageSlot = object
+    session: SessionId ## the file the image is read from
     spectrumGen: uint64
     asked: uint64
     params: AnalysisParams
@@ -33,7 +34,8 @@ proc askImage*(state: var FftImageState; reader: AnalysisReader; jobs: Jobs;
   if jobs.hold(s.path):
     template trace: untyped = sp.trace
     inc state.serial
-    state.slots[sp.id] = ImageSlot(spectrumGen: sp.gen, asked: state.serial, params: params)
+    state.slots[sp.id] = ImageSlot(session: s.id, spectrumGen: sp.gen,
+      asked: state.serial, params: params)
     var a = AnalysisAsk(id: readerId(sp.id), gen: state.serial, view: avSpectrogram, params: params,
       file: s.filePtr, correlated: s.correlatedView, path: s.path, size: s.size,
       traces: @[trace.index], processing: trace.processing, own: trace.own)
@@ -55,6 +57,16 @@ proc dropImage*(state: var FftImageState; reader: AnalysisReader; id: int) =
   ## Releases the image and cancels the work of a closed FFT window.
   reader.cancel(readerId(id))
   state.slots.del id
+
+proc dropFile*(state: var FftImageState; reader: AnalysisReader; session: SessionId;
+    windows: openArray[SpectrumWindow]) =
+  ## Cancels the image work of `windows` that reads a closing file and releases its images.
+  ## A frozen window keeps a finished image.
+  for w in windows:
+    if w.id in state.slots:
+      template slot: untyped = state.slots[w.id]
+      if slot.session == session and not (w.frozen and slot.answer.gen > 0):
+        state.dropImage(reader, w.id)
 
 proc takeImage*(state: var FftImageState; answer: sink AnalysisResult) =
   ## Accepts an answer only for the request still held by its window.

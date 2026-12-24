@@ -2422,6 +2422,7 @@ proc blockSpectrum(state: var AppState; w, i: int; problem: string) =
   ## The FFT window stays open and says `problem`; nothing is asked.
   template sw: untyped = state.spectra[w]
   if not state.spectrumReader.isNil: state.spectrumReader.cancel(sw.id)
+  state.fftImages.dropImage(state.analysisReader, sw.id)
   let name = if i >= 0: state.sessions[i].name else: ""
   if sw.spectrum.problem == problem and sw.traces.len == 0 and not sw.waiting and sw.file == name:
     return
