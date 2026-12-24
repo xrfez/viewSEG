@@ -109,7 +109,8 @@ func snapshot(b: FirstBreaks; positions: openArray[TraceKeys]; marks: openArray[
   result = SuggestInput(farX: newSeq[float64](n), farY: newSeq[float64](n),
     times: newSeq[float64](n), rows: newSeq[SuggestRow](n), site: site, moves: moves,
     recorded: recorded, active: active,
-    modelAvailable: model.segments > 0 and b.passNote.len == 0,
+    # `passNote` speaks of the automatic fit, not of a model the user gave.
+    modelAvailable: model.segments > 0 and (b.isGiven or b.passNote.len == 0),
     guideMs: b.rule.guideWindowMs, headerDiffers: b.headerDiffers)
   if model.segments == 2:
     result.crossoverM = model.crossover * site.offsetUnit.metresPerUnit

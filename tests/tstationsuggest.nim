@@ -2,6 +2,7 @@
 ## Substituting an empty fit drops the known displacement. Bypassing the selection and
 ## current-job checks admits excluded picks and lets an older job publish into a newer view.
 ## Starting from the previous coordinates admits traces acquired under the wrong position.
+## Asking a given model for an empty pass note refuses a model the overlay shows.
 
 import std/[assertions, math, options, strutils]
 from parseSEG import TraceKeys, initTraceKeys, stationKey
@@ -284,6 +285,15 @@ proc main*() =
     g.breaks.fit.v1 = 1800
     g.breaks.passNote = "The fit is untrusted."
     doAssert "no trusted model" in g.answer(jobs).suggestWords, "an untrusted model is refused"
+    g.breaks.modelMs = newSeq[float64](g.rows.len)
+    for k in g.rows: g.breaks.offsetAbs.add hypot(k.srcX, k.srcY)
+    let automatic = g.breaks
+    g.breaks = automatic.withModel(BreakModel(source: bmGiven, v1: 850, v2: 1800, crossover: 600))
+    doAssert g.breaks.isGiven and g.breaks.passNote.len > 0, "the automatic pass's note stays"
+    let given = g.answer(jobs)
+    doAssert given.fit.why == sfSuggested and "beyond 650.0 m offset" in given.suggestWords,
+      "a given model is used whatever the automatic pass left: " & given.suggestWords
+    g.breaks = automatic
     g.current.rcvX = NaN
     doAssert "position in force is missing" in g.answer(jobs).suggestWords,
       "a missing receiver position is refused"
