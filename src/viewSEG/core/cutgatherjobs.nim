@@ -54,7 +54,6 @@ import parseSEG/model/traceindex
 import processSEG
 import processSEG/continuous/slice
 import processSEG/core/[rows, workspace]
-from ./unknownstart import prepareKeys
 import cutcarry, cutcorrelate, cutfile, cutfills, cutgather, cutheaders, cutpipe,
     correlatejobs, filesystem, jobs, outputbinary, outputjobs, outputtext, recordingkind,
     references, segmentclock, shotlog, threads, vendormaps, writeest
@@ -660,11 +659,6 @@ proc cutGather*(ctx: JobContext; file: ptr SeismicFile; source, dest: string;
         let mismatch = correlationWhy(sweep.len, sweepDtMs * 1000.0, opts.recordMs, dtMs)
         if mismatch.len > 0: abort(sink, dest, part, false, mismatch, false)
         listen = listenSamples(sweep.len, opts.recordMs, dtMs)
-      readingSource:
-        if not file[].hasKeys:
-          if not file[].inMemory: fs.mappedRead(source, headers = true)
-          file[].prepareKeys()
-
       ctx.setPhase "planning"
       var recording: RecordingPlan
       readingSource:

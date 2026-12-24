@@ -8,7 +8,8 @@
 ## extended header, channel set descriptors and every trace's header and
 ## vendor extension blocks are the source's; the shot says what changes: the
 ## file number, the record time, the trace number, the first-sample time of
-## a Rev 3 trace's timestamp block, the start time of a trace's vendor block
+## a Rev 3 trace's timestamp block (with its first timing word and sample skew
+## set to 0), the start time of a trace's vendor block
 ## (when a loaded map names it) and, where the revision has a place for them,
 ## the source's line and point.
 ##
@@ -346,7 +347,8 @@ proc traceOverrides*(file: SeismicFile; trace, ordinal: int; firstUs: int64;
     reg: VendorRegistry; startField, dead: bool; counts: var StartCount): seq[HeaderOverride] =
   ## What a written trace changes of its source trace's headers: its number in
   ## its channel set, the instant of its first sample in a Rev 3 timestamp
-  ## block (`firstUs`, UTC microseconds), and, when `startField`, the start time of
+  ## block (`firstUs`, UTC microseconds; the first timing word and the sample skew, which
+  ## count from that block, become 0), and, when `startField`, the start time of
   ## the vendor block in the unit and epoch the map gives it (`counts` says how many
   ## were set and how many traces had none), the trigger time of the vendor block as
   ## `TriggerTimeField` says; `dead` marks the trace dead.
@@ -356,6 +358,10 @@ proc traceOverrides*(file: SeismicFile; trace, ordinal: int; firstUs: int64;
   if dead: result.add headerOverride("trace.traceEdit", 1)
   if TimestampBlock in extensionTypes(file, trace):
     result.add headerOverride("timestamp.timeZeroOfData", utcUsToGpsUs(firstUs))
+    # A reader adds both to the Timestamp: left as the source's, they would move the
+    # slice's first sample off the instant just written.
+    result.add headerOverride("trace.firstTimingWord", 0)
+    result.add headerOverride("trace.sampleSkew", 0)
   if startField or reg.declares(TriggerTimeField):
     let shown = vendorTrace(file, trace, reg)
     let start = shown.findField(FirstSampleTimeField)

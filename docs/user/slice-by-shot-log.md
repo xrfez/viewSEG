@@ -291,7 +291,8 @@ choose the folder again.
   record time, the trace number (one per component, the same in every record: the trace number,
   not the trace's place in the record, tells the components apart, as a component whose segment
   is missing comes from a later segment and so later in its record), the time of the first
-  sample in a Rev 3 trace's timestamp block, the start time and the trigger time in a vendor
+  sample in a Rev 3 trace's timestamp block (with the first timing word and the sample skew,
+  which readers add to it, set to 0), the start time and the trigger time in a vendor
   block, when a vendor header map names them (`firstSampleTime` and `triggerTime`, in "us GPS"
   or "us UTC"), and the source line and point where the revision has a place for them (Rev 2:
   the source header; its coordinates have none). Messages says what was rewritten, in how many

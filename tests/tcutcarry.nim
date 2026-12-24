@@ -22,6 +22,8 @@
 ## 648"; asking also in a channel set that starts later than 0, "later: the facts give 0".
 ## With the drive not asked before those headers are read: "an output was begun" by a slice,
 ## and "the facts were read from a dead drive".
+## With the first timing word, or the sample skew, left as the source's: "first sample of
+## trace 0 reads 1000 us late".
 
 import std/[algorithm, assertions, options, os, strutils, times]
 import parseSEG
@@ -731,6 +733,32 @@ proc checkRev3(dir: string; jobs: Jobs; comps: int; startMs: float64; origin: in
     doAssert clock.times[o] == toPosixSeconds(sampleUs(FirstSamples[o div comps]) +
       123 * int64(o div comps))
 
+proc checkTimingWord(dir: string; jobs: Jobs; wordMs: float64; skew: uint8) =
+  ## A Rev 3 recording whose traces have a first timing word or a sample skew: a reader adds
+  ## both to the Timestamp, which holds the slice's first sample, so the slice has them at 0
+  ## and its first sample reads back at that instant, with a known delay.
+  base = BaseUs
+  discard publishMaps(dir, [Rev3Map])
+  let name = "word-" & $wordMs & "-" & $skew
+  let path = dir / "rec" / (name & ".sgd")
+  makeRev3(path, 1, wordMs = wordMs, skew = skew)
+  var src = openSeismic(path, keys = true)
+  defer: src.close()
+  doAssert src.traceKeys(0).firstSampleUs == some(sampleUs(0) + 1000),
+    name & ": the source's first sample is not 1 ms after its Timestamp"
+  let dest = dir / "out" / (name & ".sgd")
+  let got = runCut(jobs, src, path, dest, shotsOf(true), initCutOptions(LengthMs, StartMs))
+  doAssert got.st == jsDone and got.res.carried and got.res.shotsWritten == 3, $got.res
+  var g = openSeismic(dest, keys = true)
+  defer: g.close()
+  for o in 0 ..< 3:
+    let k = g.traceKeys(o)
+    let firstUs = shotUs(o) + int64(StartMs * 1000)
+    doAssert k.firstSampleUs == some(firstUs), name & ": first sample of trace " & $o &
+      " reads " & $(k.firstSampleUs.get(0) - firstUs) & " us late"
+    doAssert k.t0Ms == 0, name & ": delay of trace " & $o & " is " & $k.t0Ms
+    doAssert samplesOf(g, o)[0] == value(0, FirstSamples[o]), name
+
 proc checkMixedStarts(dir: string; jobs: Jobs) =
   ## Two components in channel sets that start 0 and 4 ms after time zero: the record's
   ## time is the first sample's less the earlier start, each trace's Timestamp is its own
@@ -1281,6 +1309,8 @@ proc main*() =
   checkNoSourcePlace(dir, jobs)
   checkSourcePlace(dir, jobs)
   checkMixedStarts(dir, jobs)
+  checkTimingWord(dir, jobs, 1.0, 0)
+  checkTimingWord(dir, jobs, 0.0, 128) # half the 2 ms interval
   checkTrigger(dir, jobs)
   checkTriggerNoUnit(dir, jobs)
   checkTriggerOtherMap(dir, jobs)
@@ -1302,6 +1332,7 @@ proc main*() =
     ReferenceOrigin())
   for standard in [csSegdRev3, csSegy]:
     checkTimestampKeys(dir, jobs, 0, standard)
+    checkTimestampKeys(dir, jobs, 0, standard, session = true)
     checkTimestampKeys(dir, jobs, 4000, standard)
     checkTimestampKeys(dir, jobs, 0, standard, sweepPath)
   when not defined(windows): # Windows refuses to cut a file that is mapped
