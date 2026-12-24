@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+`contrib/devcontainer` holds a container for building and testing viewSEG, for an
+editor with dev container support or for Docker alone. See its
+[README](contrib/devcontainer/README.md).
+
 Opening an older project restores the survey held in its database. An interrupted
 survey import is no longer resumed, and the next save drops its file list.
 

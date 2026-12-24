@@ -155,6 +155,30 @@ jobs:
           path: dist/viewSEG-*-linux-x64.tar.gz
           if-no-files-found: error
 
+  # contrib/devcontainer works for someone who just cloned this: the image
+  # builds, and the suite passes in it.
+  container:
+    if: github.event.repository.private == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 150 # the image, then the suite (about an hour on 4 cores)
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Build the image
+        run: docker build -t viewseg-dev contrib/devcontainer
+
+      # On a copy that belongs to the image's own user, as in an editor. The
+      # dependencies as the linux job fetches them (safe here: nothing mounted).
+      - name: Run the test suite inside it
+        run: |
+          docker run -d --init --name dev viewseg-dev sleep infinity
+          docker exec -u 0 dev mkdir /work
+          docker cp "$GITHUB_WORKSPACE/." dev:/work
+          docker exec -u 0 dev chown -R dev:dev /work
+          docker exec -w /work dev bash -c \
+            "atlas rep atlas.lock && nim c -r --hints:off tests/tester.nim --timeout:900"
+
   # bin/viewSEG.exe cross-built with zig, as `nim winRelease` does in the
   # devcontainer: static SDL3 (tools/sdl3-windows.sh), no DLLs to ship; then
   # packaged with `nim package`.

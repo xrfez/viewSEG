@@ -214,6 +214,8 @@ view the warning and exit normally.
 
 For build instructions, test runner options and the start-up smoke check, see
 [docs/building.md](docs/building.md).
+To build and test in a container, use [contrib/devcontainer](contrib/devcontainer/README.md), in an
+editor or with Docker alone: `docker build -t viewseg-dev contrib/devcontainer`.
 
 ## What is coming
 

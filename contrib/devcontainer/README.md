@@ -1,7 +1,8 @@
 # A minimal container for building and testing viewSEG
 
-This folder holds a small, self-contained build environment: what the project's CI installs,
-and nothing more. It is not used by the repository itself; put it where you need it.
+This folder holds a small, self-contained build environment: what the project's CI uses on
+Linux, and nothing more. To develop in it, put it where you need it; CI's `container` job builds
+it from here and runs the test suite in it.
 
 - `Dockerfile`: Ubuntu 24.04, the GUI build libraries, Xvfb and Mesa (for the headless GUI
   tests), SDL 3.4.18 built from source, and Nim 2.4.2 with atlas, nimble and nimpretty.
@@ -21,6 +22,9 @@ and nothing more. It is not used by the repository itself; put it where you need
     docker run --rm -it -v "$PWD":/src -w /src viewseg-dev bash
     atlas rep atlas.lock        # the dependencies, at the commits atlas.lock names
 
+The container's user has user and group id 1000. If yours differ, build with
+`--build-arg USER_UID="$(id -u)" --build-arg USER_GID="$(id -g)"`, so it can write to your clone.
+
 ## Inside the container
 
     nim depsCheck               # the lock, nim.cfg and deps/ agree
@@ -32,5 +36,5 @@ The first build of a program that uses coordinates also compiles PROJ, SQLite, l
 for the coordinate library (about 8 minutes, about 15 MB of downloads); later builds reuse it.
 
 Not included: the Windows cross-build (`nim winRelease` needs zig) and anything beyond building
-and testing. So one test, `twinchrome` (it builds the Windows program), says "skipped (no zig)",
-as it does in CI's test job; every other test runs.
+and testing. So the test `twinchrome` (it builds the Windows program) says "skipped (no zig)",
+as it does in CI's test job. Checks that need files a clone does not hold are skipped too.

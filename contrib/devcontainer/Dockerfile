@@ -1,4 +1,4 @@
-# A minimal build-and-test environment for viewSEG: what CI installs, nothing more.
+# A minimal build-and-test environment for viewSEG: what CI's Linux jobs use, nothing more.
 # Ubuntu 24.04, the GUI build libraries and Xvfb, SDL 3.4.18 built from source (Ubuntu ships
 # no SDL 3.4), and Nim 2.4.2 with its bundled atlas. See README.md in this folder.
 FROM ubuntu:24.04
@@ -12,10 +12,11 @@ ENV DEBIAN_FRONTEND=noninteractive
 
 # The same system packages as .github/workflows/ci.yml, plus the compilers and tools a bare
 # image lacks, and two that CI's runner has already: python3 (a store test locks its database
-# from a second process) and AppIndicator (the tray test's menu steps).
+# from a second process) and AppIndicator (the tray test's menu steps). binutils comes with
+# build-essential; it is named because ci.yml installs it.
 RUN apt-get update -qq \
  && apt-get install -y -qq --no-install-recommends \
-      build-essential ca-certificates curl git xz-utils python3 libayatana-appindicator3-1 \
+      build-essential binutils ca-certificates curl git xz-utils python3 libayatana-appindicator3-1 \
       xvfb xauth libgl1-mesa-dri dbus-daemon cmake ninja-build pkg-config \
       libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxfixes-dev libxi-dev \
       libxinerama-dev libxss-dev libxtst-dev libxkbcommon-dev libwayland-dev \
