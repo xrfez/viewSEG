@@ -3,7 +3,10 @@
 ## A fixed velocity flattened the wrong event. Removing kills, reversal or shift changed
 ## the section. Ignoring timing let incompatible traces reach the stack, and removing
 ## the budget check let it run. Ignoring the chunk callback kept decoding after cancel.
-## Bypassing the publication check sent a cancelled answer.
+## Bypassing publication sent a cancelled answer. The in-memory result was a gather.
+## Removing the exclusive part claim or the no-replace move lost an existing file.
+## Without the folder and stem checks, output escaped its folder. Writing zero fold made a file.
+## Skipping cleanup left a part after cancellation, a short write or a failed move.
 ## A shift passed on without its sign turned moved the event the other way. Without the
 ## cut, empty and off-line findings a listed file was missing from the summary. Without the
 ## check after the read, a file cut meanwhile was not named. Counting filters before the
@@ -12,7 +15,10 @@
 import std/[assertions, atomics, math, options, os, sequtils, strutils, tempfiles]
 import parseSEG
 import parseSEG/model/traceindex
-import processSEG/[stack/binning, velocity/model]
+import processSEG/[batch, core/rows, stack/binning, stack/nmo, stack/stack, velocity/model]
+when defined(posix):
+  from std/posix import RLimit, getrlimit, setrlimit, signal, SIGXFSZ, SIG_IGN, SIG_DFL
+  let rlimitFsize {.importc: "RLIMIT_FSIZE", header: "<sys/resource.h>".}: cint
 import viewSEG/core/[brutestack, cmpgather, components, cutfile, edits, jobs, join, processing,
   receivergather, session, stationmoves, tracerules]
 import utils/[faultyfs, steps, waiting]
@@ -78,6 +84,16 @@ proc done(jobs: Jobs; id: JobId): JobInfo =
 proc collect(jobs: Jobs; ask: BruteStackAsk): Run =
   let id = jobs.submit(bruteStackSpec(ask), bruteStackWork(ask, addr result, receive))
   result.info = jobs.done(id)
+
+proc opened(answer: BruteStackResult): Session =
+  let path = answer.path
+  doAssert fileExists(path), "missing stack file " & path & " " & answer.said
+  result = newSession(path, openSeismic(path, keys = true))
+
+proc empty(folder: string): bool =
+  result = true
+  for entry in walkDir(folder):
+    return false
 
 proc samples(s: Session; i: int): seq[float32] =
   var log: DiagLog
@@ -156,29 +172,60 @@ proc main*() =
     grid: gridBinning(1000, 1000, 90, 200, 200, 2, 3, firstInline = 11,
       firstCrossline = 21, inlineStep = 2, crosslineStep = 3),
     projectUnit: suMetres, velocity: @[VelocityKnot(tMs: 600, vrms: 2000)],
-    stretchMute: Inf)
+    stretchMute: Inf, folder: dir / "sections", stem: "inline 11 at 2000")
   let jobs = initJobs()
   defer: jobs.stop()
   jobs.setItemThreads(2)
   block typedVelocity:
     let got = jobs.collect(ask)
-    doAssert got.info.state == jsDone and got.replies == 1 and got.answer.session != nil,
+    doAssert got.info.state == jsDone and got.replies == 1 and got.answer.path.len > 0,
       "typed velocity produced no section: " & got.info.error
+    let path = ask.folder / (ask.stem & ".sgy")
+    doAssert got.answer.path == path, "the first name was skipped"
+    let original = readFile(path)
+    let section = got.answer.opened
     for i in 0..1:
-      doAssert got.answer.session.samples(i)[300] > 0.9,
+      doAssert section.samples(i)[300] > 0.9,
         "the typed velocity did not flatten the event"
     var slower = ask
     slower.velocity = @[VelocityKnot(tMs: 600, vrms: 1400)]
     let other = jobs.collect(slower)
-    doAssert other.answer.session.samples(0)[300] < 0.65,
+    doAssert other.answer.path == ask.folder / (ask.stem & " 2.sgy") and
+      readFile(path) == original, "the second run replaced the first"
+    doAssert other.answer.opened.samples(0)[300] < 0.65,
       "a different velocity also flattened the event"
 
   block lineAndFold:
     let got = jobs.collect(ask).answer
-    let s = got.session
-    doAssert s.file.inMemory and s.file.len == 2 and got.filesStacked == 2 and
+    let s = got.opened
+    doAssert not s.file.inMemory and not s.gathered, "the stack was not an ordinary disk file"
+    doAssert s.file.len == 3 and got.filesStacked == 2 and
       got.tracesStacked == 4 and got.binsWithFold == 2, "wrong inline membership"
+    doAssert not s.derived and s.gatherSource(0) == "" and
+      s.file.index.segy.binary.traceSorting == 4 and s.file.index.segy.binary.measurementSystem == 1
     doAssert "inline 11" in s.name and "2000" in s.name, "the section lost its line or velocity"
+    let grid = gridBinning(1000, 1000, 90, 200, 200, 1, 3, firstInline = 11,
+      firstCrossline = 21, crosslineStep = 3)
+    var acc: StackAccumulator[float32]
+    for input in ask.files:
+      var file = openSeismic(input.path, keys = true)
+      defer: file.close()
+      for i in 0..1:
+        file.mindex.keys[i].deriveGeometry(overwrite = true)
+      acc.bruteStackInto(file, 0..1, grid, rmsVelocity(ask.velocity),
+        initBruteStackOptions(nmo = initNmoParams(maxStretch = Inf)))
+    let stack = acc.finishBruteStack(grid)
+    let rows = rowBlock(stack.data)
+    for i in 0..2:
+      let want = stack.stackKeys(i)
+      let k = s.file.traceKeys(i)
+      doAssert k.ensemble == want.ensemble and k.status == want.status and
+        k.intervalUs == want.intervalUs and k.t0Ms == want.t0Ms and k.inline == want.inline and
+        k.crossline == want.crossline and k.cmpX == want.cmpX and k.cmpY == want.cmpY and
+        s.fold(i) == stack.maxFold(i), "the file lost the stack keys of bin " & $i
+      let actual = s.samples(i)
+      doAssert equalMem(addr actual[0], rows.rowPtr(i), actual.len * sizeof(float32)),
+        "samples differ from the accumulator in bin " & $i
     for i in 0..1:
       let k = s.file.traceKeys(i)
       doAssert k.inline == 11 and k.crossline == float64(21 + 3 * i) and
@@ -186,7 +233,7 @@ proc main*() =
       doAssert s.fold(i) == jobs.cmpCount(ask, 0, i), "inline fold differs from the live CMP count"
     var cross = ask
     cross.line = StackLine(kind: Crossline)
-    let c = jobs.collect(cross).answer.session
+    let c = jobs.collect(cross).answer.opened
     doAssert c.file.len == 2 and c.file.traceKeys(1).inline == 13 and
       c.file.traceKeys(1).cmpY == 800, "wrong crossline membership or direction"
     for i in 0..1:
@@ -195,8 +242,8 @@ proc main*() =
     var twoD = ask
     twoD.line = StackLine(kind: Line2D)
     twoD.grid = lineBinning(1000, 1000, 90, 200, 3, firstCdp = 4, maxOffLine = 25, cdpStep = 2)
-    let d = jobs.collect(twoD).answer.session
-    doAssert d.file.len == 2 and d.file.traceKeys(1).ensemble == 6 and
+    let d = jobs.collect(twoD).answer.opened
+    doAssert d.file.len == 3 and d.file.traceKeys(1).ensemble == 6 and
       d.fold(1) == jobs.cmpCount(twoD, 0, 1), "wrong membership or numbering for the 2D line"
 
   block corrections:
@@ -205,9 +252,9 @@ proc main*() =
     discard edited.files[1].edits.change(teKilled, [1], true)
     discard edited.files[1].edits.change(teReversed, [0], true)
     let got = jobs.collect(edited).answer
-    doAssert got.session.file.len == 1 and got.tracesStacked == 2 and "2 traces killed" in got.said,
+    doAssert got.binsWithFold == 1 and got.tracesStacked == 2 and "2 traces killed" in got.said,
       "file kills did not remove the traces"
-    doAssert abs(got.session.samples(0)[300]) < 0.1, "reversal was lost"
+    doAssert abs(got.opened.samples(0)[300]) < 0.1, "reversal was lost"
 
     # At zero offset the correction leaves the trace as it is, so the stack of one trace is
     # what the display draws for it.
@@ -223,7 +270,7 @@ proc main*() =
       var wanted = source
       wanted.applyStoredShift(shiftMs, 2.0)
       doAssert wanted.maxIndex == 300 + int(shiftMs / 2)
-      let stacked = jobs.collect(shifted).answer.session.samples(0)
+      let stacked = jobs.collect(shifted).answer.opened.samples(0)
       doAssert stacked.maxIndex == wanted.maxIndex, "a stored shift of " & $shiftMs &
         " ms peaks at sample " & $stacked.maxIndex & ", not " & $wanted.maxIndex
       for i, x in stacked:
@@ -237,7 +284,7 @@ proc main*() =
     joined.files = @[input]
     joined.component = some(TraceSensor(kind: ckVertical))
     let got = jobs.collect(joined).answer
-    doAssert got.tracesStacked == 1 and got.session.samples(0)[300] > 0.9,
+    doAssert got.tracesStacked == 1 and got.opened.samples(0)[300] > 0.9,
       "the survey join or component selection changed the stack"
     let station = stationKey(10, 1, 1)
     doAssert joined.rules.put(TraceRule(station: station, component: 12,
@@ -245,19 +292,20 @@ proc main*() =
     doAssert joined.rules.put(TraceRule(station: station, component: 12,
       kind: rkFilter, always: true, on: true, filter: OwnFilter(spec: Processing(band: pbLowCut))))
     let filtered = jobs.collect(joined).answer
-    doAssert filtered.session.samples(0)[300] < -0.9 and "stacked unfiltered" in filtered.said,
+    doAssert filtered.opened.samples(0)[300] < -0.9 and "stacked unfiltered" in filtered.said,
       "the reversal rule or the skipped filter was lost"
     doAssert joined.rules.put(TraceRule(station: station, component: 12,
       kind: rkKilled, always: true, on: true))
     let killed = jobs.collect(joined).answer
-    doAssert killed.session == nil and "1 trace killed" in killed.said,
+    doAssert killed.path.len == 0 and "1 trace killed" in killed.said,
       "a kill rule left the trace in the stack"
     var moved = ask
     moved.files = @[input]
     moved.component = joined.component
     moved.moves.add StationMove(station: station, x: 1400, y: 1000)
-    let relocated = jobs.collect(moved).answer
-    doAssert relocated.session.file.traceKeys(0).crossline == 24,
+    let relocated = jobs.collect(moved).answer.opened
+    doAssert relocated.file.traceKeys(1).crossline == 24 and
+      relocated.file.traceKeys(1).status == tsLive,
       "a moved station did not move the trace to its new bin"
 
     # Two traces with the same filter, one of them shifted off its own end.
@@ -297,7 +345,7 @@ proc main*() =
     var withUnknown = ask
     withUnknown.files = @[BruteStackFile(path: path)]
     let got = jobs.collect(withUnknown).answer
-    doAssert got.tracesStacked == 1 and got.session.file.traceKeys(0).t0Ms == 0 and
+    doAssert got.tracesStacked == 1 and got.opened.file.traceKeys(0).t0Ms == 0 and
       "unknown start used as 0 ms" in got.said, "the unknown start was not used as zero"
 
   block timingAndUnreadable:
@@ -314,7 +362,7 @@ proc main*() =
     mixed.files.add BruteStackFile(path: dir / "missing.sgy")
     let got = jobs.collect(mixed)
     doAssert got.info.state == jsDone and got.answer.tracesStacked == 5, got.info.error
-    doAssert got.answer.session.file.traceKeys(0).t0Ms == -4,
+    doAssert got.answer.opened.file.traceKeys(0).t0Ms == -4,
       "an aligned earlier start did not extend the section"
     for words in ["one-ms.sgy", "another sample interval", "different-start.sgy",
         "start that would need resampling", "unplaced.sgy", "without a position",
@@ -388,6 +436,16 @@ proc main*() =
       "a file of another component was not named: " & other.said
     doAssert "Findings" notin jobs.collect(ask).answer.said, "whole files got findings"
 
+  block noFold:
+    var noneLive = ask
+    noneLive.folder = dir / "no fold"
+    noneLive.files = @[second]
+    discard noneLive.files[0].edits.setTimeShifts([0, 1], 5000.0, 2.0)
+    let got = jobs.collect(noneLive)
+    doAssert got.info.state == jsDone and got.replies == 1 and got.answer.path.len == 0 and
+      got.answer.binsWithFold == 0 and not dirExists(noneLive.folder),
+      "a line without fold wrote a section or lost the summary"
+
   block budgetBeforeSamples:
     var tight = ask
     tight.memoryBudget = 1
@@ -425,6 +483,12 @@ proc main*() =
       doAssert got.replies == 0 and message in got.info.error,
         "invalid velocity did not get its refusal: " & got.info.error
     var invalid = ask
+    invalid.stem = "../outside"
+    doAssert "file name" in jobs.collect(invalid).info.error, "accepted a path as the stem"
+    invalid = ask
+    invalid.folder = ""
+    doAssert "folder" in jobs.collect(invalid).info.error, "accepted an empty output folder"
+    invalid = ask
     invalid.line.index = 2
     doAssert "inside the survey grid" in jobs.collect(invalid).info.error
     invalid.line = StackLine(kind: Line2D)
@@ -457,9 +521,9 @@ proc main*() =
     var many = single
     many.workers = 8
     jobs.setItemThreads(1)
-    let one = jobs.collect(single).answer.session
+    let one = jobs.collect(single).answer.opened
     jobs.setItemThreads(8)
-    let eight = jobs.collect(many).answer.session
+    let eight = jobs.collect(many).answer.opened
     doAssert one.bytes == eight.bytes, "one worker and eight workers wrote different bytes"
 
   installSteps()
@@ -495,17 +559,65 @@ proc main*() =
       "changed while its keys were read" in got.answer.said,
       "the preflight accepted a recording changed during the header walk"
 
-  block cancelledPublication:
+  block output:
+    var outAsk = ask
+    outAsk.folder = dir / "busy"
+    createDir(outAsk.folder)
+    let path = outAsk.folder / (outAsk.stem & ".sgy")
+    let busy = outAsk.folder / (outAsk.stem & ".part")
+    writeFile(busy, "unrelated")
+    let got = jobs.collect(outAsk)
+    doAssert got.answer.path == path and fileExists(path), "a busy part blocked a free name"
+    doAssert readFile(busy) == "unrelated", "a pre-existing part was lost"
+    outAsk.folder = first.path / "impossible"
+    let blocked = jobs.collect(outAsk)
+    doAssert blocked.info.state == jsFailed and blocked.replies == 0 and
+      "impossible" in blocked.info.error, "folder failure was lost " & blocked.info.error
+    outAsk.folder = dir / "failed"
+    let dest = outAsk.folder / (outAsk.stem & ".sgy")
     const phase = "publishing the stack"
     holdStep(phase)
     defer: releaseStep(phase)
-    var got: Run
-    let id = jobs.submit(bruteStackSpec(ask), bruteStackWork(ask, addr got, receive))
-    doAssert waitUntil(id in inStep(phase)), "stack did not reach publication"
-    let asked = jobs.cancel(id)
+    var failed: Run
+    let id = jobs.submit(bruteStackSpec(outAsk), bruteStackWork(outAsk, addr failed, receive))
+    doAssert waitUntil(id in inStep(phase))
+    fault(dest, fkFail, {foWrite})
     releaseStep(phase)
-    doAssert asked and jobs.done(id).state == jsCancelled and got.replies == 0,
-      "a publication cancelled before commit sent an answer"
+    let info = jobs.done(id)
+    release(dest)
+    doAssert info.state == jsFailed and failed.replies == 0 and empty(outAsk.folder),
+      "a failed move left output"
+
+  when defined(posix):
+    block fullDrive:
+      var limited = ask
+      limited.folder = dir / "full"
+      var original: RLimit
+      doAssert getrlimit(rlimitFsize, original) == 0
+      var limit = original
+      limit.rlim_cur = 4096
+      signal(SIGXFSZ, SIG_IGN)
+      defer: signal(SIGXFSZ, SIG_DFL)
+      doAssert setrlimit(rlimitFsize, limit) == 0
+      defer: doAssert setrlimit(rlimitFsize, original) == 0
+      let got = jobs.collect(limited)
+      doAssert got.info.state == jsFailed and got.replies == 0 and empty(limited.folder),
+        "a short write left output or sent an answer " & got.info.error
+
+  block cancelledPublication:
+    for phase in ["writing the stack", "publishing the stack"]:
+      var pending = ask
+      pending.folder = dir / phase
+      holdStep(phase)
+      defer: releaseStep(phase)
+      var got: Run
+      let id = jobs.submit(bruteStackSpec(pending), bruteStackWork(pending, addr got, receive))
+      doAssert waitUntil(id in inStep(phase)), "stack did not reach " & phase
+      doAssert not empty(pending.folder), "no part to cancel"
+      let asked = jobs.cancel(id)
+      releaseStep(phase)
+      doAssert asked and jobs.done(id).state == jsCancelled and got.replies == 0 and
+        empty(pending.folder), "cancel during " & phase & " left output or sent an answer"
 
   block cancelled:
     chunks.store(0)

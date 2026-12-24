@@ -1139,8 +1139,14 @@ so the wait the user notices is never behind a long job.
   The stack applies kills, reversals and whole-sample shifts, a positive shift moving the
   trace later as in the display. Traces with their own filter go into the stack unfiltered,
   after the other traces of their file, and are counted in the summary once they are added.
-  The in-memory SEG-Y section holds one trace per occupied bin, with its survey coordinates
-  and maximum sample fold.
+  When any bin has fold, processSEG's `writeStack` writes one SEG-Y trace per bin in order,
+  with survey coordinates and maximum sample fold. Empty bins have dead traces. The caller
+  supplies the output folder and a file name stem giving the line and velocity. The job
+  creates the folder, writes a private part beside the destination, then moves it to the
+  first free name (`stem.sgy`, `stem 2.sgy`, …) without overwriting another file. A cancel
+  during the write takes effect before publication. A failure or cancellation removes the
+  part. The reply gives the summary and a path to open as an ordinary file. With no fold
+  the path is empty and no file is written.
 - **A job** (`JobSpec`, `JobInfo`) has a title in plain words, a lane, a state (queued,
   running, done, failed, cancelled), progress (done of total, a phase label), and the
   files it reads or needs to itself. Queued jobs can be reordered. Cancelling a queued
@@ -2916,7 +2922,7 @@ ones in its next `ckView`; zoomed in, nothing new is read.
 | `rowsOf(list)` keys, then `sortOrder` (a panel's order, `core/sorting`) | panel reader, while it holds the file | Positions: a `seq[int]` of trace numbers |
 | `pool.pickInto`, `fitShot`, `traceAmplitudeInto`, `recordAmplitude`, `windowSnrInto`, `windowPowersInto`, `unitSnrDb`, `traceRolesInto`, `recordCompleteness`, `addFold`, `preplotFold` | job | The caller's seqs; a `FoldMap` (moved, never copied) |
 | `initSpectrumPlan`, `averageAmplitudeInto`, `amplitudeInto`, `toDbInto` | spectrum reader (`toDbInto` on the UI thread, per frame, over a window's bins) | The caller's `amp`, `phase`, `db` |
-| `bruteStack(f, T, binning, velocity, opts, progress)` | job (blocks) | A `StackResult`, moved to the UI through the inbox |
+| `bruteStackInto`, `finishBruteStack`, `writeStack` | background job | The job owns the accumulator and section. Its reply carries a path and summary. |
 | `writeHeaderPatch`; `openEditor(move f)`, `release(move ed)` | job (the editor: exclusive) | A patch file; the editor owns the file until `release` |
 
 ### Thread-safety rules
@@ -3086,7 +3092,7 @@ type
     of mkJoined: joinedSession, stats, changed, joinedRevision, heldAtJoin # a join done
     of mkInspected: inspected: Inspected # the Headers reader's answer: a SEG-D record's
                                  # headers, the chosen traces' fields and samples; moved
-    # to come: mkResult (FoldMap, StackResult, QC rows ...)
+    # to come: mkResult (FoldMap, QC rows ...)
 
   AppState = object          # move-only; owned by the UI thread
     log: MessageLog          # core/log: bounded (10 000 by default), oldest dropped, serials

@@ -1,10 +1,10 @@
-## Stacks one line of the survey fold grid into an in-memory seismic session.
+## Stacks one line of the survey fold grid into a new SEG-Y file.
 
 import std/[math, options, os, strutils, times]
 import parseSEG
 import parseSEG/io/memsource
 import parseSEG/model/[indexwalk, traceindex]
-import processSEG/[batch, core/rows, core/timeshift, stack/binning, stack/nmo, stack/stack,
+import processSEG/[batch, core/timeshift, stack/binning, stack/nmo, stack/stack,
   velocity/model]
 import cmpgather, cutfile, edits, filejobs, filesystem, itempool, jobs, join, processing,
   receivergather, session, stationmoves, threads, tracerules, vendormaps
@@ -38,17 +38,19 @@ type
     projectUnit*: SurveyUnit            ## Distance unit of coordinates and velocities.
     velocity*: seq[VelocityKnot]        ## Increasing positive times in ms, positive RMS velocities.
     stretchMute*: float64 = 0.3         ## Maximum fractional stretch. Inf disables the mute.
+    folder*: string                     ## Output folder, created when a bin has fold.
+    stem*: string                       ## File name with line and velocity, without .sgy.
     cacheDir*: string
     memoryBudget*: int64 = 1'i64 shl 30 ## Bytes.
     workers*: Positive = 1              ## Sample prefetch and correction workers.
 
   BruteStackResult* = object
     ## The completed stack and its findings.
-    session*: Session   ## Nil when no bin has fold.
+    path*: string       ## New SEG-Y file, empty when no bin has fold.
     said*: string       ## What was stacked, then what was left out and from which files.
     filesStacked*: int  ## Files that gave at least one trace to the stack.
     tracesStacked*: int ## Traces added over all bins.
-    binsWithFold*: int  ## Bins of the line with at least one trace, the traces of `session`.
+    binsWithFold*: int  ## Live bins. The file also has a dead trace for each empty bin.
 
   BruteStackReply* = proc (target: pointer; job: JobId; answer: sink BruteStackResult) {.
     nimcall, gcsafe.}
@@ -317,31 +319,27 @@ proc checkMemory(ask: BruteStackAsk; line: LineGrid; axis: Axis;
     raise newException(RefusedJobError, prefix & "The estimate is " & $estimate &
       " bytes. " & budget)
 
-proc makeSession(ctx: JobContext; title: string; stack: StackResult[float32];
-    unit: SurveyUnit; bins: var int): Session =
-  let key = freshGatherKey(title)
+iterator names(base, extension: string): string =
+  yield base & extension
+  var n = 2
+  while true:
+    yield base & " " & $n & extension
+    inc n
+
+proc claimPart(base: string): string =
+  for path in names(base, ".part"):
+    if fs.createExclusive(path):
+      return path
+
+proc writeSection(part: string; stack: StackResult[float32]; unit: SurveyUnit) =
   let system = case unit
     of suMetres: 1'i16
     of suFeet, suUsFeet: 2'i16
     else: 0'i16
-  var writer = openSeismicWriterBytes(SegyOutputOptions(traceSorting: 4,
-    measurementSystem: system), key)
-  let samples = rowBlock(stack.data)
-  var sources: seq[int32] = @[]
-  for bin, fold in stack.binTraces:
-    if fold > 0:
-      ctx.checkCancelled()
-      writer.writeTrace(stack.stackKeys(bin), samples.row(bin), stack.stackOverrides(bin))
-      sources.add -1'i32
-  bins = sources.len
-  if bins > 0:
-    var bytes = writer.finishBytes()
-    let size = int64(bytes.len)
-    let progress: Progress = proc (done, total: int64): bool {.gcsafe, raises: [].} =
-      ctx.progress(done, total)
-    var file = openSeismicBytes(move bytes, key, keys = true, progress = progress)
-    result = newSession(key, file, size, getTime())
-    result.asGathered(title, @[], sources)
+  let log = writeStack(part, stack, SegyOutputOptions(measurementSystem: system))
+  for d in log:
+    if d.severity == sevFatal:
+      raise newException(IOError, d.msg)
 
 proc readStackKeys(ctx: JobContext; path, cacheDir: string; scan: FileScan; axis: Axis;
     headers: Binning; file: var SeismicFile; picked: var array[bool, Selection];
@@ -425,7 +423,9 @@ proc bruteStackWork*(ask: sink BruteStackAsk; target: pointer;
     reply: BruteStackReply): JobWork {.jobMaker.} =
   ## Uses the first usable trace's interval and time grid. Compatible starts and lengths
   ## extend the window. The budget is checked from keys alone. Files stack in list order.
-  ## The caller keeps target alive until work returns. Refusal or cancellation gives no reply.
+  ## Writes all bins to the first free `stem.sgy`, `stem 2.sgy`, ... in `folder` when any
+  ## bin has fold. The caller keeps target alive until work returns. A failed or cancelled
+  ## job gives no reply.
   var mine = ask
   result = proc (ctx: JobContext) {.gcsafe.} =
     ctx.checkCancelled()
@@ -436,6 +436,9 @@ proc bruteStackWork*(ask: sink BruteStackAsk; target: pointer;
       raise newException(RefusedJobError, "Import the survey (relations) to lay the bins.")
     if mine.projectUnit == suDegrees:
       raise newException(RefusedJobError, "Brute stack needs a survey grid in units of distance.")
+    if mine.folder.len == 0 or mine.stem.extractFilename != mine.stem or
+        not isValidFilename(mine.stem):
+      raise newException(RefusedJobError, "Choose a folder and a file name for the stack.")
     let line = lineGrid(mine)
     var opts: BruteStackOptions
     try:
@@ -477,6 +480,10 @@ proc bruteStackWork*(ask: sink BruteStackAsk; target: pointer;
     if ctx.parallelItems(mine.files.len, addr args, scan, prepare, twoFiles).stopped:
       raise newException(JobCancelledError, "cancelled")
     var answer = BruteStackResult()
+    let base = mine.folder / mine.stem
+    var part = ""
+    defer:
+      if part.len > 0: fs.removeFile(part)
     if ready.len > 0:
       mine.checkMemory(line, axis, opts)
       args.ready = addr ready
@@ -550,9 +557,24 @@ proc bruteStackWork*(ask: sink BruteStackAsk; target: pointer;
           # corresponding survey numbers and centres, including the original numbering gaps.
           stack.binning = line.geometry
           answer.tracesStacked = stack.stacked
-          answer.session = makeSession(ctx, title, stack, mine.projectUnit, answer.binsWithFold)
+          for fold in stack.binTraces:
+            inc answer.binsWithFold, ord(fold > 0)
+          if answer.binsWithFold > 0:
+            try:
+              fs.createDir(mine.folder)
+              part = claimPart(base)
+              ctx.setPhase "writing the stack"
+              writeSection(part, stack, mine.projectUnit)
+            except CatchableError as e:
+              raise newException(IOError, "Cannot write " & base & ".sgy. " & firstLine(e.msg))
     answer.said = summary(answer, title, mine.files, findings, axis.dt)
     clearCycleRoots()
     ctx.setPhase "publishing the stack"
     if not ctx.commit(): raise newException(JobCancelledError, "cancelled")
+    if part.len > 0:
+      for dest in names(base, ".sgy"):
+        if fs.moveNoReplace(part, dest):
+          part = ""
+          answer.path = dest
+          break
     reply(target, ctx.id, answer)
