@@ -1,4 +1,4 @@
-## Number formatting for plot readouts, legends and tips.
+## Number formatting for plot readouts, legends, tips and the Trace table.
 
 import std/[math, strutils]
 
@@ -23,3 +23,11 @@ func trimFloat*(value: float64; precision: range[0..32] = 4): string =
   result = formatFloat(value, ffDecimal, precision)
   result.trimZeros()
   if result == "-0": result = "0"
+
+func numberText*(v: float64): string =
+  ## A header value: whole numbers without decimals, others with up to two;
+  ## "" when unknown.
+  if v.classify in {fcNan, fcInf, fcNegInf}: ""
+  elif v == floor(v) and abs(v) < 1e15: $int64(v)
+  else: formatFloat(v, ffDecimal, 2).strip(leading = false, chars = {'0'}).strip(
+    leading = false, chars = {'.'})

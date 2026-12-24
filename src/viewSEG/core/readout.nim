@@ -15,7 +15,9 @@
 
 import std/[math, options, strutils, times]
 import parseSEG
-import components, edits, pick, sensors, sigtypes, traceids
+import components, edits, pick, sensors, sigtypes, traceids, valuetext
+
+export valuetext.numberText
 
 type
   ReadoutField* = enum
@@ -78,14 +80,6 @@ func caption*(f: ReadoutField): string =
   of rfChannelSet: "set"
 
 func known(v: float64): bool {.inline.} = v.classify notin {fcNan, fcInf, fcNegInf}
-
-func numberText*(v: float64): string =
-  ## A header value: whole numbers without decimals, others with up to two;
-  ## "" when unknown.
-  if not known(v): ""
-  elif v == floor(v) and abs(v) < 1e15: $int64(v)
-  else: formatFloat(v, ffDecimal, 2).strip(leading = false, chars = {'0'}).strip(
-    leading = false, chars = {'.'})
 
 func numberChars*(v: float64): int =
   ## The length of `numberText(v)`; a whole number's is counted, not made.

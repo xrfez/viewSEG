@@ -575,6 +575,33 @@ proc main*() =
 
   # A drive that stops answering: a hung read of a trace header leaves the
   # window drawing, and says so; a failing one says why.
+  block theTableShowsLengthsShort:
+    # A source X with more decimals than a cell shows. Seen to fail with the
+    # table's cells drawn from `traceCellText`: stopped at "the trace table".
+    withFixtures fx:
+      let path = fx.dir / "long.sgy"
+      var w = openSeismicWriter(path, SegyOutputOptions(traceSorting: 1))
+      var buf = newSeq[float32](Samples)
+      for channel in 1 .. 3:
+        var k = initTraceKeys()
+        (k.record, k.channel, k.srcX, k.srcY) = (1.0, float64(channel), 1234.5678901, 5000.0)
+        (k.t0Ms, k.intervalUs, k.status) = (0.0, DtMs * 1000, tsLive)
+        w.writeTrace(k, buf)
+      discard w.close()
+      runSteps(path, [
+        ("shown", Step(proc (f: FrameInfo; wait: int): bool = f.laidOut and wait > 3)),
+        ("the trace table", Step(proc (f: FrameInfo; wait: int): bool =
+          if wait == 1:
+            var wanted = f.core.settings.headers
+            (wanted.tab, wanted.tableScope, wanted.tableFields) =
+              (htTable, tsFile, @["keys.srcX", "keys.srcY", "keys.channel"])
+            f.apply Command(kind: ckHeadersOptions, origin: coAgent, headersOptions: wanted)
+          result = wait > 8 and f.shown("table.text 0 0 1234.57")
+          if result:
+            doAssert f.shown("table.text 0 1 5000") and f.shown("table.text 0 2 1")
+            f.shoot("headers-table-digits.png")))],
+        fx.dir / "cache")
+
   block aDriveThatStopsAnswering:
     install()
     withFixtures fx:

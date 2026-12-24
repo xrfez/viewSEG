@@ -343,10 +343,18 @@ func dataText*(traces: openArray[TraceDetail]; column = -1): string =
     result.add '\n'
 
 func traceCellText*(t: TableAnswer; row, column: int): string =
-  ## The number shown and copied for a trace-table cell, or "" for a missing value.
+  ## The whole number of a trace-table cell, as it is copied, or "" for a missing value.
   let number = t.values[row][column]
   if not number.isNaN:
     result = exactText(number)
+
+func traceShownText*(t: TableAnswer; row, column: int): string =
+  ## The text a trace-table cell shows: a length or an angle to the decimals of
+  ## its column (`digitsOf`), another number as it is copied; "" for a missing value.
+  let number = t.values[row][column]
+  let digits = digitsOf(t.view.fields[column], t.angles)
+  if digits == dgAll or not (abs(number) < Inf): traceCellText(t, row, column)
+  else: shownNumber(number, digits)
 
 func traceTableText*(labels: openArray[string]; t: TableAnswer; rows = 0 .. int.high): string =
   ## The trace table's rows read (those of `rows`, indices into them), as

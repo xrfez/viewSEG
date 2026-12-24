@@ -1979,7 +1979,10 @@ plot (a new request each frame) never starts it again; the order (`orderOf`) is 
 The answer carries the rows read, the count, the graph as at most 2048 buckets of least and
 most (never
 a whole column), and the fields of the scope's first trace for the column chooser. The
-window keeps no copy of any of it. Cells, Copy, Find, sort and graph use the numeric values.
+window keeps no copy of any of it. Copy, sort, graph and the agent's answer use the numeric values. A cell
+of a length or an angle column (`digitsOf`, by the column's name) shows fewer decimals
+(`traceShownText`), and Find matches that number too; `TableAsk.degrees`
+(`positionsInAngles`) says that the horizontal positions may be angles.
 
 `core/headercodes` derives the rules for a header from its SEG-Y file or SEG-D record.
 Summary, File headers, Trace and the `headers` tool use those rules for code meanings.

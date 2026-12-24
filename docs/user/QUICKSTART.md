@@ -2993,7 +2993,12 @@ holds, read-only, in four tabs:
   use, layout-aware inline and crossline and the values a survey import gave included,
   then every field of the traces, with a filter to find one). Click a column's header to
   sort by it, again for the other way; **Find** keeps the rows whose chosen column holds
-  a value (`1001`) or a value in a range (`1001..1010`); **Graph** draws a column along
+  a value (`1001`) or a value in a range (`1001..1010`). A length (an offset, a distance,
+  a coordinate, an elevation or a depth) shows as the status bar writes it, with two
+  decimals at most; where the coordinates, or a survey import's positions, are angles,
+  the horizontal positions and the offset show seven at most. **Copy** gives the whole
+  number, sort and graph use it, and **Find** finds it as it is copied or as it is shown;
+  **Graph** draws a column along
   the rows above the table, the rows in view shaded. The rows are linked with the plot
   and the map: point at a row and its trace lights up in both, click to select it
   (Ctrl+click adds or takes away, Shift+click selects a range), double-click to show its
@@ -3014,8 +3019,8 @@ revision does not list shows `7 (not in the standard)`, one it leaves to the use
 defines as unknown shows `0 (unknown)`, one it does not list `0 (not set)`. A sample format
 viewSEG reads although the file's revision does not list it shows both the format and its
 revision restriction, as in `5 (4-byte IEEE float, not in Rev 0)`. Point at a clipped value
-to read it in full. Copy includes the full value. The **Trace table** displays and copies
-numeric values and uses them for Find, sort and graph. Select a row and open
+to read it in full. Copy includes the full value. The **Trace table** keeps the codes
+as numbers, to find, sort and graph them. Select a row and open
 **Trace > Header** to read the meaning of that trace's header codes.
 For SEG-D, **Summary** shows Rev 1.0 when General Header 2 stores revision bytes
 `00 00` or `00 01`.

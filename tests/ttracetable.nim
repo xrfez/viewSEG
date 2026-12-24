@@ -123,6 +123,38 @@ proc main*() =
       not parseFind("-inf").valid and not parseFind("1e400").valid
     doAssert not parseFind("1..nan").valid and not parseFind("inf..2").valid
 
+  block lengthsAndAngles:
+    # Seen to fail with `traceShownText` showing `traceCellText`: "the offset
+    # is not shown to two decimals".
+    var t = TableAnswer(view: TableView(fields: @["keys.offset", "keys.srcX", "keys.time",
+      "trace.sourceX", "ext1.phaseAngle", "trace.sourceWaterDepth"]), rowTraces: @[0],
+      values: @[@[1234.5678901, 12.123456789, 1.23456789, 7.0, 3.123456789, 2.5]])
+    doAssert t.traceShownText(0, 0) == "1234.57", "the offset is not shown to two decimals"
+    doAssert t.traceShownText(0, 1) == "12.12" and t.traceShownText(0, 2) == "1.23456789"
+    doAssert t.traceShownText(0, 3) == "7" and t.traceShownText(0, 5) == "2.5"
+    doAssert t.traceShownText(0, 4) == "3.1234568", "an angle's field: " & t.traceShownText(0, 4)
+    doAssert "1234.5678901\t12.123456789" in traceTableText(["a", "b", "c", "d", "e", "f"], t),
+      "the copy is not the whole number"
+    t.angles = true
+    doAssert t.traceShownText(0, 1) == "12.1234568", "degrees: " & t.traceShownText(0, 1)
+    doAssert t.traceShownText(0, 0) == "1234.5678901", "an offset a join derived in degrees"
+    doAssert digitsOf("trace.sourceX", true) == dgAngle and
+      digitsOf("ext1.extCdpY", false) == dgLength and digitsOf("trace.RECEIVER_LOCATION",
+      false) == dgLength and digitsOf("keys.srcZ", true) == dgLength and
+      digitsOf("trace.timeOffsetDeployment", false) == dgAll
+    t.values[0][0] = NaN
+    doAssert t.traceShownText(0, 0) == "" and shownNumber(NaN, dgAngle) == ""
+    (t.values[0][0], t.angles) = (Inf, false)
+    doAssert t.traceShownText(0, 0) == "inf", "an infinite value looks missing"
+    # Find: the number as it is copied and as it is shown.
+    for typed in ["1234.5678901", "1234.57"]:
+      doAssert parseFind(typed).matches(1234.5678901, dgLength), typed
+    doAssert parseFind("1235").matches(1234.999, dgLength), "not found as it is shown"
+    doAssert parseFind("1200..1235").matches(1235.004, dgLength)
+    doAssert not parseFind("1235").matches(1234.999), "a number that is not a length"
+    doAssert not parseFind("1235").matches(1234.99, dgLength)
+    doAssert not parseFind("13").matches(12.9999999, dgAngle)
+
   block rowsInOrder:
     let values = [3.0, NaN, 1.0, 3.0, 2.0]
     doAssert orderOf(values, [], false) == @[2'i32, 4, 0, 3, 1], "missing last, ties in order"
@@ -225,6 +257,70 @@ proc main*() =
           doAssert field.description.len > 0, field.name
       doAssert "ext2.sourcePointNumber" in names, $names
       doAssert "ext2.phaseControl" notin names, $names
+      st.shutdown()
+
+  block degreesThroughReader:
+    # A SEG-Y Rev 1 file (no trace header extension) whose every source X is
+    # patched to 12345.9999, its coordinate unit metres then degrees. Seen to
+    # fail with Find not told the column's digits, "not found as shown"; with
+    # `TableAsk.degrees` not set, "not marked as angles".
+    withFixtures fx:
+      let base = fx.dir / "unit.sgy"
+      var w = openSeismicWriter(base, SegyOutputOptions(revision: SegyRevision(major: 1),
+        traceSorting: 1, measurementSystem: 1))
+      var buf = newSeq[float32](Samples)
+      for channel in 1 .. Channels:
+        var k = initTraceKeys()
+        (k.record, k.channel, k.srcX, k.srcY) = (1.0, float64(channel), 500000.0, 4000000.0)
+        (k.t0Ms, k.intervalUs, k.status) = (0.0, DtMs * 1000, tsLive)
+        w.writeTrace(k, buf)
+      discard w.close()
+      var bytes = readFile(base)
+      let size = (bytes.len - 3600) div Channels
+      proc put(at, value, width: int) =
+        for k in 0 ..< width:
+          bytes[at + k] = char((value shr (8 * (width - 1 - k))) and 0xff)
+      for degrees in [false, true]:
+        for t in 0 ..< Channels:
+          let at = 3600 + t * size
+          put(at + 70, -10000, 2)
+          put(at + 72, 123_459_999, 4)
+          put(at + 88, (if degrees: 3 else: 1), 2)
+        let path = fx.dir / ("unit-" & $degrees & ".sgy")
+        writeFile(path, bytes)
+        var st = initAppState()
+        st.apply Command(kind: ckShowFile, panel: MainPanel, path: path)
+        doAssert st.settle(st.sessions.len == 1 and st.panel(MainPanel).laidOut)
+        let a = st.table(TableView(fields: @["keys.srcX"], scope: tsFile,
+          findField: "keys.srcX", findValue: "12346", rows: 0 .. 0))
+        doAssert a.angles == degrees, "not marked as angles: " & $degrees
+        if degrees:
+          doAssert a.count == 0, "found by a text not shown: " & $a.count
+        else:
+          doAssert a.count == Channels, "not found as shown: " & $a.count
+        let all = st.table(TableView(fields: @["keys.srcX"], scope: tsFile, rows: 0 .. 0))
+        doAssert all.traceShownText(0, 0) == (if degrees: "12345.9999" else: "12346"),
+          all.traceShownText(0, 0)
+        doAssert all.traceCellText(0, 0) == "12345.9999", all.traceCellText(0, 0)
+        st.shutdown()
+
+  block aJoinInDegrees:
+    # The survey's positions said to be degrees, the file's headers metres.
+    # Seen to fail with `positionsInAngles` asking the geometry units only:
+    # "a join in degrees".
+    withFixtures fx:
+      let survey = fx.surveySps()
+      var files: seq[JoinFile]
+      for p in [survey.s, survey.r, survey.x]: files.add JoinFile(path: p, kind: jkSps)
+      var st = initAppState()
+      st.apply Command(kind: ckShowFile, panel: MainPanel, path: fx.stationsSegd())
+      doAssert st.settle(st.sessions.len == 1 and st.panel(MainPanel).laidOut)
+      st.apply Command(kind: ckJoin, joinFile: st.sessions[0].id, joinFiles: files,
+        joinUnits: JoinUnits(survey: suDegrees))
+      doAssert st.settle(st.joinReport.serial > 0)
+      doAssert st.joinReport.outcome == joJoined, $st.joinReport.words
+      let a = st.table(TableView(fields: @["keys.srcX"], scope: tsFile, rows: 0 .. 0))
+      doAssert a.angles, "a join in degrees: its positions are not marked as angles"
       st.shutdown()
 
   block codedColumn:

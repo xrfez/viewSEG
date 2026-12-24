@@ -142,6 +142,8 @@ type
       ## the geometry joins ended so far: a column of keys read before
       ## another ended is read again
     angles*: bool ## the coordinates are angles: the distance is empty too
+    degrees*: bool
+      ## the horizontal positions may be angles (`positionsInAngles`): shown with more decimals
     lengths*: bool = true
       ## the file's offsets and coordinates are lengths of one unit: the distance and the
       ## offset error are empty otherwise (`core/geometryqc`)
@@ -439,7 +441,8 @@ proc serveTable(p: ptr InspectorObj; f: InspectFile; ask: TableAsk; why: string;
   ## The trace table's rows and columns: false when a newer request came
   ## first (nothing is posted then).
   result = true
-  answer = TableAnswer(path: f.path, session: int(f.session), traces: ask.traces, view: ask.view)
+  answer = TableAnswer(path: f.path, session: int(f.session), traces: ask.traces, view: ask.view,
+    angles: ask.degrees)
   if why.len > 0:
     answer.problems.add why
     return
@@ -496,7 +499,8 @@ proc serveTable(p: ptr InspectorObj; f: InspectFile; ask: TableAsk; why: string;
       if findKey.len > 0:
         keep = newSeq[bool](n)
         let values = cache.columns[cache.indexOf(findKey)].values
-        for i in 0 ..< n: keep[i] = find.matches(values[i])
+        let digits = digitsOf(view.findField, ask.degrees)
+        for i in 0 ..< n: keep[i] = find.matches(values[i], digits)
       cache.order = if sortKey.len > 0:
           orderOf(cache.columns[cache.indexOf(sortKey)].values, keep, view.descending)
         else: orderOf([], keep, false)

@@ -386,13 +386,15 @@ proc drawTraceTable*(ui: var TableUi; st: AppState; fonts: Fonts; t: Theme; mark
       fonts.withFont(frMono, 0):
         for c in 0 ..< ui.view.fields.len:
           if igTableNextColumn() and read and c < answer.values[r].len:
-            let v = traceCellText(answer, r, c)
+            let v = traceShownText(answer, r, c)
             let clipped = igCalcTextSize(v.cstring, nil, false, -1).x > igGetContentRegionAvail().x
             rightAlign(v)
             igTextUnformatted(v.cstring, nil)
             if clipped:
               tip(v)
-            if row < 400 and c < 8: marks.mark("table.cell " & $row & " " & $c)
+            if row < 400 and c < 8:
+              marks.mark("table.cell " & $row & " " & $c)
+              marks.mark("table.text " & $row & " " & $c & " " & v)
       igPopID()
   ImGuiListClipper_End(clipper)
   ImGuiListClipper_destroy(clipper)
