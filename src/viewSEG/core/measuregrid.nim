@@ -10,8 +10,9 @@ from mapview import MapPoint
 
 type
   LonLat* = object
-    ## A geographic position in degrees, positive east and north.
-    lon*, lat*: float64
+    ## A geographic position in degrees.
+    lon*: float64 ## Degrees, positive east.
+    lat*: float64 ## Degrees, positive north.
 
   GridDef* {.requiresInit.} = object
     ## The geographic origin and ellipsoid that define a measuring grid.
@@ -259,7 +260,8 @@ func placeOnGrid*(g: MeasureGrid; lons, lats: openArray[float64]): seq[MapPoint]
 func centredOn*(points: openArray[LonLat]; semiMajorAxis, inverseFlattening: float64): GridDef =
   ## Defines a grid at the midpoint of the latitude extent and the shortest
   ## longitude arc containing the survey, rounded to 0.01 degree.
-  ## Raises ValueError for empty or invalid positions or an invalid ellipsoid.
+  ## Raises ValueError for empty or invalid positions, an invalid ellipsoid, or
+  ## a middle latitude that rounds to a pole.
   if points.len == 0:
     raise newException(ValueError, "The measuring grid needs at least one survey position.")
   let anchor = wrapLongitude(points[0].lon)
