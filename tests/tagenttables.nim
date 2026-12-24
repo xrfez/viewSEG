@@ -2104,7 +2104,8 @@ proc main*() =
     let rows = reply["missingOptions"]["options"]
     let ids = ["tab.file", "file.add", "add.confirm", "add.cancel", "file.stop",
       "tab.folder", "folder", "subfolders", "run", "untold", "folder.add", "folder.stop",
-      "figures", "export", "statistics", "skipped", "unmatched", "notchecked", "filter",
+      "figures", "export", "export.pdf", "pdf.paper", "statistics", "skipped", "unmatched",
+      "notchecked", "filter",
       "sort.receiver.line", "sort.receiver.point", "sort.source.line", "sort.source.point",
       "sort.missing", "tab.database", "database.side", "database.allrows", "database.sort",
       "database.export", "database.previous", "database.next"]
@@ -2123,6 +2124,9 @@ proc main*() =
     doAssert byId["folder.stop"]["whyNot"].getStr == "No scan is running for this tab."
     doAssert byId["figures"]["label"] == %"Help for the statistic lines" and
       byId["figures"]["refused"].getStr.startsWith("Informational."), $byId["figures"]
+    doAssert byId["export.pdf"]["label"] == %"Export PDF..." and
+      byId["export.pdf"].hasKey("refused")
+    doAssert byId["pdf.paper"]["value"] == %"Letter" and byId["pdf.paper"].hasKey("refused")
     for id in ["database.side", "database.allrows", "database.sort", "filter", "statistics"]:
       doAssert byId[id]["value"].getStr == "" and "user's choice" in byId[id]["refused"].getStr
     doAssert byId["database.export"]["whyNot"].getStr ==

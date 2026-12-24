@@ -513,12 +513,13 @@ refused when no table part is named, and a non-zero `offset` when more than one 
   in the window. The read works with the window open, closed or never opened and gives the
   reasons held by the application when a control is unavailable.
 - Request `{"parts":["missingOptions"]}` for the Missing traces controls with their tooltip
-  text in draw order. The folder, subfolders and untold values follow the saved settings.
+  text in draw order. The folder, subfolders, untold and PDF paper values follow the saved settings.
   Use `report options` with `reportWindow: "missing"` and the field named by the row.
   Run uses `run missing traces`, Add job counts gives the preview's `jobConsumer`, and
   Stop gives the running scan's job number for `cancel job`. The tab, station filter and
-  sort, export choices and Database selection belong to the user in the window. The statistic
-  lines row gives hover help. The read works with the window open, closed or never opened.
+  sort, export choices, PDF paper and Database selection belong to the user in the window.
+  The statistic lines row gives hover help. The read works with the window open, closed or never
+  opened.
 - Request `{"parts":["headersOptions"]}` for the Headers window's controls and tooltips.
   For `headers options`, read the saved replacement arrays at `headersOptions.columns` and
   `headersOptions.tableFields`. The columns array includes `Description`, which the window
@@ -1236,7 +1237,7 @@ window follows its run until the user picks a
 folder or files there: the pick is kept. The user can replace the folder or files during
 listing, which asks the old listing to stop. During judging, the window shows Cancel and keeps
 tick edits for the next Run. The report refuses a second run while it lists or judges.
-Running writes no file: a CSV stays the user's Export.
+Running writes no file. The user saves the report with an export control.
 
 `state`'s `missing.run`, `quality.run` and `vibratorQc` say where the latest run is: `state`
 (`none`, `listing` (Vibrator QC), `running`, `done`, `cancelled`, `failed` with `why`), `job`

@@ -30,6 +30,7 @@
 ## from one to the other.
 
 import std/[math, sequtils]
+from missingpdf import MissingPdfPaper
 import agentlevels, components, displaypresets, geometry, itempool, join, log, mapkinds, noisearea,
   outputrevision, panels, pickerplaces, plotoptions, readout, scales, sensors, shotlayout, spectra,
       tracetable, units
@@ -227,9 +228,10 @@ type
 
   MissingView* = object
     ## What the Missing traces window offers again.
-    folder*: string     ## the folder its Folder tab checks; "" for none chosen
-    subfolders*: bool   ## the Folder tab also checks the folders inside it; off until ticked
-    untold*: UntoldKind ## what the files whose kind cannot be told are taken for
+    folder*: string            ## the folder its Folder tab checks; "" for none chosen
+    subfolders*: bool          ## the Folder tab also checks the folders inside it; off until ticked
+    untold*: UntoldKind        ## what the files whose kind cannot be told are taken for
+    pdfPaper*: MissingPdfPaper ## the paper for a Missing traces PDF (Letter by default)
 
   QualityView* = object
     ## What the Trace quality window offers again.
@@ -301,7 +303,7 @@ type
     shotLog*: ShotLogView ## the Shot log window's follow tick
     cutGather*: CutGatherView ## the Slice by shot log window's record length and tick
     output*: OutputView ## the Output window's revisions
-    missing*: MissingView ## the Missing traces window's folder scan options
+    missing*: MissingView ## the Missing traces window's folder scan and PDF options
     quality*: QualityView ## the Trace quality window's folder scan options
     hideKilled*: bool
       ## killed traces are left out of the plot (the traces beside them close

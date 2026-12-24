@@ -120,7 +120,7 @@ proc writeMissingPdf*(rows: openArray[StationRow]; side: StationSide; stats: Mis
   ## `countsLine` and `statisticLines` for that tab. Pass the filter text only when
   ## it narrowed the rows. No row and no filter says `NothingMissing`; a filter that
   ## left no row says `NoRows`. Use an initialized creation time.
-  ## The title uses Courier-Bold. Other first-page text uses Courier, with unsupported
+  ## The title and column headings use Courier-Bold. Other text uses Courier, with unsupported
   ## characters and malformed bytes replaced with question marks and counted before
   ## shortening. Checks `cancelled` before each page. Returns false on cancellation,
   ## leaving any emitted bytes incomplete. Errors from the writer and `emit` propagate.

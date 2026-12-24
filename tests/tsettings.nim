@@ -52,6 +52,7 @@
 
 import std/[assertions, math, monotimes, os, random, sequtils, strutils, times]
 import viewSEG/core/[foldsplit, geometry, itempool, nif, outputrevision, state]
+from viewSEG/core/missingpdf import mppLetter, mppA4
 import utils/[fixtures, owntime, waiting]
 
 func has(log: MessageLog; part: string; severity = sevInfo): bool =
@@ -438,6 +439,9 @@ proc main*() =
     top.missing.untold = ukShot
     doAssert roundTrip(top)[0].missing.untold == ukShot, "the choice for files not told"
     doAssert old.missing.untold == ukNotChecked
+    doAssert old.missing.pdfPaper == mppLetter, "older settings must default to Letter"
+    top.missing.pdfPaper = mppA4
+    doAssert roundTrip(top)[0].missing.pdfPaper == mppA4, "PDF paper was not remembered"
 
   block qualityFolderRemembered:
     ## Seen to fail: with the folder not written, the remembered folder read back as "".

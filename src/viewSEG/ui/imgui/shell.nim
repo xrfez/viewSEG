@@ -76,6 +76,9 @@ type
     dkAddUnderlay = "Add underlay"             ## GeoTIFF files to draw under the map
     dkFindUnderlay = "Find underlay"           ## the file a missing underlay moved to
 
+    dkExportMissingPdf = "Export missing traces PDF"
+      ## A PDF file to write (a save dialog).
+
 func pickerName*(kind: DialogKind): string =
   ## The stable name the settings keep a picker's last folder under: it never
   ## follows the enum's order or its labels, so a new dialog shifts nothing.
@@ -96,6 +99,7 @@ func pickerName*(kind: DialogKind): string =
   of dkProjectData: "projectData"
   of dkLocateFolder: "locateFolder"
   of dkExportMissing: "exportMissing"
+  of dkExportMissingPdf: "exportMissingPdf"
   of dkExportQuality: "exportQuality"
   of dkExportVibFolder: "exportVibFolder"
   of dkOutputSource: "outputSource"
@@ -122,7 +126,7 @@ func isFolderDialog*(kind: DialogKind): bool =
 func isSaveDialog*(kind: DialogKind): bool =
   ## Whether the dialog names a file to write.
   kind in {dkExportSettings, dkExportLayout, dkExportLog, dkExportEdits, dkExportMissing,
-    dkExportQuality, dkExportVibFolder, dkExportShotSps, dkOutputLog}
+    dkExportMissingPdf, dkExportQuality, dkExportVibFolder, dkExportShotSps, dkOutputLog}
 
 type
   ShellEventKind* = enum
@@ -352,6 +356,10 @@ let csvFilters = [
   SDL_DialogFileFilter(name: "CSV table (*.csv)", pattern: "csv"),
   SDL_DialogFileFilter(name: "All files", pattern: "*")]
 
+let pdfFilters = [
+  SDL_DialogFileFilter(name: "PDF (*.pdf)", pattern: "pdf"),
+  SDL_DialogFileFilter(name: "All files", pattern: "*")]
+
 let spsFilters = [
   SDL_DialogFileFilter(name: "SPS (*.sps, *.s01)", pattern: "sps;s01"),
   SDL_DialogFileFilter(name: "All files", pattern: "*")]
@@ -438,6 +446,9 @@ proc showDialog*(kind: DialogKind; parentWindowId = 0'u32; location = "") =
   of dkExportMissing, dkExportQuality, dkExportVibFolder:
     SDL_ShowSaveFileDialog(onDialogResult, userdata, parent, addr csvFilters[0],
       csvFilters.len.cint, at)
+  of dkExportMissingPdf:
+    SDL_ShowSaveFileDialog(onDialogResult, userdata, parent, addr pdfFilters[0],
+      pdfFilters.len.cint, at)
   of dkExportShotSps:
     SDL_ShowSaveFileDialog(onDialogResult, userdata, parent, addr spsFilters[0],
       spsFilters.len.cint, at)

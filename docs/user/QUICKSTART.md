@@ -599,6 +599,13 @@ words in the filter box, only the rows they let through. It does not write over 
 also writes the figures of the whole result beside it, with `-statistics` before the
 extension and the filter text in its last column.
 
+**Export PDF...** on the File and Folder tabs writes the same rows in their displayed
+order, with the figures above the table. The report prints the filter text when it
+hides rows. Choose **Letter** or **A4** beside the button. Letter is the default,
+and the choice is remembered. The same files are protected as for the CSV.
+The export appears in **Jobs**, where you can cancel it. A failed or cancelled PDF
+export leaves the destination as it was. The window takes one export at a time.
+
 ## Trace quality
 
 **View > Grids > Trace quality** measures the traces of the file shown, or of the files of a

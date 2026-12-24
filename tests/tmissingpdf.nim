@@ -5,11 +5,17 @@
 ## Printing "Nothing to show." for an empty table with no filter failed the nothing-missing
 ## sentence. Hardcoding the File tab's figure lines failed a one-file folder against the
 ## window. Skipping the width break let a counted-per line cross the margin.
+## Skipping part cleanup left a part file after a failed write. Publishing after a
+## cancellation at close replaced the old destination.
+## Without the initial cancellation check, a cancelled job opened a part file.
+## Ignoring the writer's cancellation result prepared a cancelled PDF for publication.
 
-import std/[assertions, strutils, times]
+import std/[assertions, atomics, monotimes, options, os, strutils, tempfiles, times]
 import nimPDFio/[lexer, objects, parser]
 from nimDeflate import inflate, isOk
-import viewSEG/core/[missingpdf, missingreport]
+import viewSEG/core/[filesystem, jobs, missingpdf, missingreport]
+import viewSEG/core/app/missingpdfexport
+import utils/waiting
 
 type
   TextRun = object
@@ -135,7 +141,8 @@ proc windowFigures(s: MissingStats; folder: bool): seq[string] =
 
 proc figureLines(page: Page; header: string): seq[string] =
   var stop = 0
-  while stop < page.runs.len and page.runs[stop].text != header:
+  while stop < page.runs.len:
+    if page.runs[stop].text == header: break
     inc stop
   doAssert stop >= 4, "first page lacks its figures"
   if page.runs[stop - 1].text.startsWith("Filter:"):
@@ -158,7 +165,174 @@ proc checkCancellation(stopAfter: int) =
   doAssert not done and chunks == stopAfter and checks == stopAfter + 1,
     "cancellation did not stop at a page boundary"
 
+proc checkSinglePage*(bytes, noun: string; width, height: float64;
+    rows: seq[string]; filter = ""; empty = "") =
+  ## Checks the PDF saved by the window against the displayed single-page table.
+  let pages = readPages(bytes)
+  doAssert pages.len == 1
+  let page = pages[0]
+  doAssert abs(page.width - width) < 0.01 and abs(page.height - height) < 0.01,
+    "export used the wrong paper size"
+  var runs: seq[string] = @[]
+  var filters: seq[string] = @[]
+  for run in page.runs:
+    runs.add run.text
+    if run.text.startsWith("Filter: "): filters.add run.text
+  let header = runs.find(noun & " line")
+  doAssert header >= 0, "export used the wrong station side: " & $runs
+  doAssert runs[header + 1..header + 2] == @[noun & " point", "Missing"]
+  doAssert filters == (if filter.len == 0: @[] else: @["Filter: " & filter]),
+    "PDF filter differs from the rows it hid"
+  var expected: seq[string] = @[]
+  for row in rows: expected.add row.split(' ')
+  if empty.len > 0: expected.add empty
+  doAssert runs[header + 3..^2] == expected, "PDF rows differ from the window: " & $runs
+
+var closedPart: Atomic[bool]
+var diskFailureArmed: Atomic[bool]
+var allowRename: Gate
+var writingPart: Atomic[bool]
+var allowWrite: Gate
+var exportReady: Gate
+var openedPart: Atomic[bool]
+
+proc pauseAfterClose(op: FsOp; path: string) {.nimcall, gcsafe, raises: [OSError].} =
+  if op == foClose and ".pdf.part." in path:
+    closedPart.store(true)
+    if not waitUntil(allowRename.isOpen):
+      raise newException(OSError, "the PDF close gate did not open")
+
+proc submitPdf(queue: Jobs; dest: string; rowCount = 1): JobId =
+  queue.submit(JobSpec(title: "Export missing traces PDF", lane: jlBackground),
+    proc (ctx: JobContext) =
+    var rows = newSeq[StationRow](rowCount)
+    for i in 0..<rows.len:
+      rows[i] = StationRow(line: 10, point: float64(i + 4), missing: 1)
+    ctx.writePdfFile(dest, rows, MissingStats(), false, "Synthetic", mppLetter, ""))
+
+proc finished(queue: Jobs; id: JobId): JobInfo =
+  doAssert waitUntil(queue.info(id).get.state notin {jsQueued, jsRunning}),
+    "the PDF export did not finish"
+  result = queue.info(id).get
+
+proc checkFilePublication() =
+  let folder = createTempDir("viewseg-pdf-", "")
+  defer: removeDir(folder)
+  let queue = initJobs()
+  defer: queue.stop()
+  let existing = folder / "existing.pdf"
+  let kept = "old report"
+  writeFile(existing, kept)
+
+  block diskFull:
+    setFsHook(proc (op: FsOp; path: string) =
+      if op == foWrite and ".pdf.part." in path and diskFailureArmed.exchange(false):
+        raise newException(OSError, "disk full"))
+    defer: setFsHook(nil)
+    for path in [folder / "new.pdf", existing]:
+      diskFailureArmed.store(true)
+      let info = queue.finished(queue.submitPdf(path))
+      doAssert info.state == jsFailed and "disk full" in info.error, info.error
+      doAssert readFile(existing) == kept, "a failed export replaced the old PDF"
+      doAssert not fileExists(folder / "new.pdf"), "a failed export published a PDF"
+      for file in walkFiles(folder / "*"):
+        doAssert file == existing, "a failed export left a part file"
+
+  block unwritableDestination:
+    let blocker = folder / "ordinary-file"
+    writeFile(blocker, "ordinary file")
+    let dest = blocker / "new.pdf"
+    let info = queue.finished(queue.submitPdf(dest))
+    doAssert info.state == jsFailed
+    doAssert not fileExists(dest) and readFile(blocker) == "ordinary file"
+
+  block renameRefused:
+    setFsHook(proc (op: FsOp; path: string) =
+      if op == foWrite and path.endsWith("existing.pdf"):
+        raise newException(OSError, "destination access denied"))
+    defer: setFsHook(nil)
+    let info = queue.finished(queue.submitPdf(existing))
+    doAssert info.state == jsFailed and "destination access denied" in info.error, info.error
+    doAssert readFile(existing) == kept, "a refused rename replaced the old PDF"
+    for file in walkFiles(folder / "*.part.*"):
+      doAssert false, "a refused rename left a part file: " & file
+
+  block cancelledBeforeOpen:
+    exportReady.close()
+    allowWrite.close()
+    openedPart.store(false)
+    setFsHook(proc (op: FsOp; path: string) =
+      if op == foOpen and ".pdf.part." in path: openedPart.store(true))
+    defer:
+      allowWrite.open()
+      setFsHook(nil)
+    let id = queue.submit(JobSpec(title: "Export missing traces PDF", lane: jlBackground),
+      proc (ctx: JobContext) =
+      exportReady.open()
+      if not waitUntil(allowWrite.isOpen):
+        raise newException(IOError, "the PDF start gate did not open")
+      ctx.writePdfFile(existing, @[], MissingStats(), false, "Synthetic", mppLetter, ""))
+    doAssert waitUntil(exportReady.isOpen)
+    doAssert queue.cancel(id)
+    allowWrite.open()
+    doAssert queue.finished(id).state == jsCancelled
+    doAssert not openedPart.load(), "a cancelled export created a part file"
+
+  block cancelledWhileWriting:
+    allowWrite.close()
+    writingPart.store(false)
+    closedPart.store(false)
+    setFsHook(proc (op: FsOp; path: string) =
+      if ".pdf.part." in path:
+        if op == foClose: closedPart.store(true)
+        if op == foWrite and not writingPart.exchange(true):
+          if not waitUntil(allowWrite.isOpen):
+            raise newException(OSError, "the PDF write gate did not open"))
+    defer:
+      allowWrite.open()
+      setFsHook(nil)
+    let id = queue.submitPdf(existing, 1000)
+    doAssert waitUntil(writingPart.load())
+    doAssert queue.cancel(id)
+    allowWrite.open()
+    doAssert queue.finished(id).state == jsCancelled
+    doAssert not closedPart.load(), "a cancelled PDF was prepared for publication"
+
+  block cancelledAfterClose:
+    allowRename.close()
+    closedPart.store(false)
+    setFsHook(pauseAfterClose)
+    defer:
+      allowRename.open()
+      setFsHook(nil)
+    let id = queue.submitPdf(existing)
+    doAssert waitUntil(closedPart.load()), "the export never reached close"
+    doAssert readFile(existing) == kept, "PDF was published before it was closed"
+    doAssert queue.cancel(id)
+    allowRename.open()
+    let info = queue.finished(id)
+    doAssert readFile(existing) == kept, "a cancelled export replaced the old PDF"
+    doAssert info.state == jsCancelled
+    for file in walkFiles(folder / "*.part.*"):
+      doAssert false, "a cancelled export left a part file: " & file
+
+  block millionRows:
+    let dest = folder / "million.pdf"
+    let id = queue.submit(JobSpec(title: "Export missing traces PDF", lane: jlBackground),
+      proc (ctx: JobContext) =
+      var rows = newSeq[StationRow](1_000_000)
+      for i in 0..<rows.len:
+        rows[i] = StationRow(line: 10, point: float64(i + 1), missing: 1)
+      ctx.writePdfFile(dest, rows, MissingStats(), true, "Synthetic", mppLetter, ""))
+    let info = queue.finished(id)
+    doAssert info.state == jsDone, info.error
+    let bytes = readFile(dest)
+    doAssert bytes.startsWith("%PDF-1.7\n") and bytes.endsWith("%%EOF\n")
+    doAssert bytes.rfind("\nstartxref\n") > 0
+
 proc main*() =
+  ## Checks the PDF's pages, figures, station rows and cancellation.
+  checkFilePublication()
   block paginated:
     var rows: seq[StationRow] = @[]
     for i in 0..<267:
@@ -209,7 +383,8 @@ proc main*() =
             run.y + run.size * 0.8 <= page.height - 36 + Epsilon,
             "text crosses a vertical margin: " & run.text
         if i == 0:
-          while at < page.runs.len and page.runs[at].text != noun & " line":
+          while at < page.runs.len:
+            if page.runs[at].text == noun & " line": break
             inc at
           doAssert page.runs[0].text == "Missing traces"
           doAssert page.runs[1].text == "Project: Synthetic (north) ?"
@@ -232,7 +407,8 @@ proc main*() =
           doAssert headers[0].text == noun & " line" and headers[1].text == noun & " point" and
             headers[2].text == "Missing", "missing repeated column headers"
           var previousY = headers[0].y
-          while at < tableEnd and page.runs[at].text != noun & " line":
+          while at < tableEnd:
+            if page.runs[at].text == noun & " line": break
             doAssert at + 2 < tableEnd, "unexpected text after station rows: " & page.runs[at].text
             let cells = page.runs[at..at + 2]
             doAssert row < expected.high, "PDF has extra station rows"

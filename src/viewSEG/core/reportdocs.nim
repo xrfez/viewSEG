@@ -3,6 +3,7 @@
 ## holds. Choices kept by either window have no reported value.
 
 import std/options
+from missingpdf import MissingPdfPaper
 import optiondocs, qualityreport, state
 import records/jobcountread
 from reads/files import recordsOn
@@ -48,6 +49,8 @@ type
     moFileStop = "file.stop"                ## Stop the File scan.
     moFolderStop = "folder.stop"            ## Stop the Folder scan.
     moFigures = "figures"                   ## Hover help of each statistic line, not a control.
+    moExportPdf = "export.pdf"              ## Export the File or Folder table to PDF.
+    moPdfPaper = "pdf.paper"                ## Choose the paper size of the PDF.
     moSkipped = "skipped"                   ## Show skipped files.
     moUnmatched = "unmatched"               ## Show unmatched records.
     moNotChecked = "notchecked"             ## Show files left out of the Folder scan.
@@ -66,8 +69,9 @@ type
 
 const
   SettingBacked* = {roFolder, roSubfolders, roUntold}
-    ## the options the program keeps in the settings (`QualityView`, `MissingView`): a
-    ## field added to either needs an option here
+    ## The saved options common to `QualityView` and `MissingView`.
+  MissingSettingBacked = {moPdfPaper}
+  PdfPaperLabels*: array[MissingPdfPaper, string] = ["Letter", "A4"] ## Paper sizes as shown.
   NeedFileWhy* = "Open a file first."
   QualitySignatureWhy* = "A vibrator signature file is not measured here: use Vibrator QC."
   MissingSignatureWhy* = "A vibrator signature file is not checked: it holds no survey" &
@@ -100,7 +104,8 @@ static:
   doAssert fields == SettingBacked.card, "a setting of the Trace quality window has no option"
   fields = 0
   for _, _ in MissingView().fieldPairs: inc fields
-  doAssert fields == SettingBacked.card, "a setting of the Missing traces window has no option"
+  doAssert fields == SettingBacked.card + MissingSettingBacked.card,
+    "a setting of the Missing traces window has no option"
 
 func optionLabel*(w: ReportWindow; o: ReportOption): string =
   ## The option's label as the window shows it.
@@ -215,6 +220,8 @@ func missingLabel*(o: MissingOption): string =
   of moAddCancel: qoAddCancel.qualityLabel
   of moFileStop, moFolderStop: QualityStopLabel
   of moFigures: "Help for the statistic lines"
+  of moExportPdf: "Export PDF..."
+  of moPdfPaper: "PDF paper"
   of moSkipped: "Skipped"
   of moUnmatched: "Unmatched"
   of moNotChecked: "Not checked"
@@ -244,6 +251,8 @@ func missingTip*(o: MissingOption): string =
       "each record that calls for it, so found and missing can add up to more than the " &
       "template: a station found in one record and missing from another is in both."
   of moSkipped: "List the files the scan skipped and why."
+  of moExportPdf: "Write the table and its figures as a printable PDF."
+  of moPdfPaper: "Choose Letter or A4 for the PDF. The choice is kept with your settings."
   of moUnmatched: "List the records the scan could not match and why."
   of moNotChecked: "List the files the scan left out of the check and why."
   of moReceiverLine, moReceiverPoint, moSourceLine, moSourcePoint:
@@ -606,6 +615,12 @@ func missingDoc(o: MissingOption; st: AppState): OptionDoc =
     result.refused = UserAction
   of moFigures:
     result.refused = "Informational. This row gives hover help for the statistic lines."
+  of moExportPdf:
+    result.whyNot = "The user chooses the table to export in the window."
+    result.refused = UserAction
+  of moPdfPaper:
+    result.value = PdfPaperLabels[st.settings.missing.pdfPaper]
+    result.refused = NoCommand
   of moDatabase, moDbSide, moDbAllRows, moDbSort, moReceiverLine..moMissing:
     result.whyNot = UserChoice
     result.refused = UserChoice
@@ -627,8 +642,10 @@ func missingDocs*(st: AppState; overview = false): seq[OptionDoc] =
     result.add o.missingReportDoc(st)
   for o in [moFolderAdd, moFolderStop, moFigures]:
     result.add o.missingDoc(st)
-  for o in [roExport, roStats]:
-    result.add o.missingReportDoc(st)
+  result.add roExport.missingReportDoc(st)
+  for o in [moExportPdf, moPdfPaper]:
+    result.add o.missingDoc(st)
+  result.add roStats.missingReportDoc(st)
   for o in moSkipped..moNotChecked:
     result.add o.missingDoc(st)
   result.add roFilter.missingReportDoc(st)

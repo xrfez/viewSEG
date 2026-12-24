@@ -1,5 +1,5 @@
 ## Missing traces and Trace quality protect the input data, open files, records database,
-## project files, legacy survey copies and shot-log sources when exporting CSV. A matching
+## project files, legacy survey copies and shot-log sources when exporting reports. A matching
 ## name beside the project folder alone does not protect a file.
 
 import std/os

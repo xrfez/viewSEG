@@ -50,7 +50,8 @@
 ##  (shotLog (followPlot false))
 ##  (cutGather (recordMs 10000.0) (correlated false))
 ##  (output (segyRevision same) (segdRevision same))
-##  (missing (folder "/jobs/Land 2026/lines") (subfolders true) (untold notChecked))
+##  (missing (folder "/jobs/Land 2026/lines") (subfolders true) (untold notChecked)
+##   (pdfPaper letter))
 ##  (quality (folder "/jobs/Land 2026/lines") (subfolders false) (untold shot))
 ##  (hideKilled false)
 ##  (itemThreads 0)
@@ -85,6 +86,7 @@
 
 import std/[math, strutils]
 from std/fenv import maximumPositiveValue
+from missingpdf import MissingPdfPaper
 import agentlevels, analysis, breakmodel, foldsplit, geometry, itempool, join, log, nif,
     noisearea, outputrevision, panels,
   plotoptions, readout, scales, settings, tracetable, units
@@ -134,6 +136,7 @@ const
   HeadersTabNames: array[HeadersTab, string] = ["summary", "fileHeaders", "trace", "traceTable"]
   TableScopeNames: array[TableScope, string] = ["record", "file"]
   UntoldKindNames: array[UntoldKind, string] = ["notChecked", "shot", "receiver"]
+  PdfPaperNames: array[MissingPdfPaper, string] = ["letter", "a4"]
   OutputRevisionNames: array[OutputRevision, string] = ["same", "segy0", "segy1", "segy20",
     "segy21", "segd30", "segd31"]
   TraceTabNames: array[TraceTab, string] = ["header", "data", "edits"]
@@ -165,7 +168,7 @@ func persistedNames*(): seq[seq[string]] =
     @StatNames, @LengthNames, @FieldNames, @ReadoutNames, @SeverityNames, @HeadersTabNames,
     @TraceTabNames, @HeaderColumnNames, @SpectrumScaleNames, @SpectrumTimeNames,
     @PhasePictureNames, @PhaseAgainstNames, @PhaseShowNames, @TableScopeNames, @UnitNames,
-    @OutputRevisionNames, @UntoldKindNames, @AgentLevelNames]
+    @OutputRevisionNames, @UntoldKindNames, @PdfPaperNames, @AgentLevelNames]
 
 # ----------------------------------------------------------------- writing --
 
@@ -554,6 +557,7 @@ proc settingsDocument*(s: Settings): string =
   w.value("folder", s.missing.folder)
   w.value("subfolders", s.missing.subfolders)
   w.choice("untold", UntoldKindNames[s.missing.untold])
+  w.choice("pdfPaper", PdfPaperNames[s.missing.pdfPaper])
   w.close()
   w.open("quality")
   w.value("folder", s.quality.folder)
@@ -1336,6 +1340,7 @@ proc readSettings*(doc: openArray[NifNode]; name: string; base: Settings;
           if k.isTree("folder"): r.text(k, result.missing.folder, allowEmpty = true)
           elif k.isTree("subfolders"): r.flag(k, result.missing.subfolders)
           elif k.isTree("untold"): r.choice(k, UntoldKindNames, result.missing.untold)
+          elif k.isTree("pdfPaper"): r.choice(k, PdfPaperNames, result.missing.pdfPaper)
           else: r.unknown(k, "missing")
       of "quality":
         for k in c.kids:

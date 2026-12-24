@@ -137,7 +137,7 @@ proc onShellEvent*(ui: var Ui; ev: ShellEvent) =
       ui.core.apply Command(kind: ckExportEdits, panel: MainPanel, listPath: path)
     of dkJoinFiles:
       ui.join.addFiles(ev.paths)
-    of dkExportMissing:
+    of dkExportMissing, dkExportMissingPdf:
       ui.missing.startExport(ui.core, ev.paths[0])
     of dkExportQuality:
       ui.quality.startExport(ui.core, ev.paths[0])
@@ -163,14 +163,14 @@ proc onShellEvent*(ui: var Ui; ev: ShellEvent) =
     of dkShotLog:
       ui.core.apply Command(kind: ckImportShotLog, logPath: ev.paths[0], logShowMap: true)
       ui.windows.bringForward(awShotLog)
-  of seCancelled:
+  of seCancelled, seDialogFailed:
     if ev.dialog == dkFindUnderlay: ui.findUnderlay = ""
-  of seDialogFailed:
-    if ev.dialog == dkFindUnderlay: ui.findUnderlay = ""
-    const hint = when defined(linux):
-        " (Linux needs xdg-desktop-portal with a GTK or KDE backend, or zenity.)"
-      else: ""
-    ui.say($ev.dialog & ": the dialog could not be shown: " & ev.error & hint, mlError)
+    if ev.dialog in {dkExportMissing, dkExportMissingPdf}: ui.missing.dropExport()
+    if ev.kind == seDialogFailed:
+      const hint = when defined(linux):
+          " (Linux needs xdg-desktop-portal with a GTK or KDE backend, or zenity.)"
+        else: ""
+      ui.say($ev.dialog & ": the dialog could not be shown: " & ev.error & hint, mlError)
   of seThemeChanged:
     ui.say("System theme: " & $ev.theme)
     ui.look.systemChanged(ui.core, ev.theme)

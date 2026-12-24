@@ -11,6 +11,9 @@ opened for want of it. A driver that reports OpenGL 3.3 and rejects the drawing 
 ends the start with that message instead of crashing. The quick start says how to add a
 software OpenGL on Windows.
 
+The Missing traces File and Folder tabs export printable PDFs in Letter or A4.
+The PDF includes the displayed rows and the report figures.
+
 Opening an older project restores the survey held in its database. An interrupted
 survey import is no longer resumed, and the next save drops its file list.
 

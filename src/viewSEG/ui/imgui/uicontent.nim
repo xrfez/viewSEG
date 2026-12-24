@@ -310,9 +310,9 @@ proc drawUi*(ui: var Ui): set[MenuAction] =
   if ui.windows.shows(awMissing):
     ui.windows.beforeDrawing(awMissing)
     var missing = ui.missing.drawMissing(missingTitle, ui.core, ui.marks)
-    for c in missing.commands.mitems:
-      ui.core.apply move c
-    if missing.exportAsked: ui.ask(dkExportMissing, missing.exportPath)
+    for c in missing.commands.mitems: ui.core.apply move c
+    if missing.exportAsked:
+      ui.ask(if missing.exportPdf: dkExportMissingPdf else: dkExportMissing, missing.exportPath)
     if missing.askFolder: ui.ask(dkMissingFolder, missing.askAt, explicit = true)
     if missing.close: ui.windows.hide(awMissing)
   else:

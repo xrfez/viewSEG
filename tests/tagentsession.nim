@@ -155,7 +155,7 @@ const Reached = {
   "cutGather.recordMs": "",
   "cutGather.correlated": "",
   "output.segyRevision": "", "output.segdRevision": "", "missing.folder": "",
-  "missing.subfolders": "", "missing.untold": "", "quality.folder": "",
+  "missing.subfolders": "", "missing.untold": "", "missing.pdfPaper": "", "quality.folder": "",
   "quality.subfolders": "", "quality.untold": "", "hideKilled": "",
   "tray.icon": "", "tray.minimize": "", "itemThreads": "", "recordsAgeDays": "",
   "componentColours": "component colours",

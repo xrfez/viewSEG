@@ -225,13 +225,14 @@ viewSEG is released often. Later:
 
 - Brute stack and controls for CMP gathers and binning.
 - A velocity model window.
+- More printable PDF reports.
 - Rotation of node components.
-- Printable PDF reports.
 - Reading and writing tape.
 
 ## More
 
 - [Quick start and user guide](docs/user/QUICKSTART.md)
+- Export the [Missing traces table](docs/user/QUICKSTART.md#missing-traces) as CSV or PDF.
 - [Agent control](docs/agent-control.md): let an AI assistant work the running program while
   you watch. Agent control is off by default and local only. It can open a
   [CMP gather by fold-map bin](docs/agent-control.md#cmp-gathers) and report the valid range
@@ -240,7 +241,7 @@ viewSEG is released often. Later:
   receiver-position QC and map filters that clients can read through the bridge on Linux and
   macOS before the desktop program starts.
 - [Architecture](docs/architecture.md), including [core layers](docs/architecture.md#layers),
-  [Missing traces PDF generation](docs/architecture.md#missing-traces-pdf),
+  [Missing traces PDF export](docs/architecture.md#missing-traces-pdf),
   [how the CMP gather job orders traces on a common time axis](docs/architecture.md#threads),
   the background jobs for stamping SEG-Y text headers, checking undo records and
   undoing stamps newest first,

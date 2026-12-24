@@ -50,16 +50,30 @@
 ## tab alone, "the CSV is not written over the records database" did not happen (the file
 ## seam still refused the write, in its own words).
 ##
+## With the PDF button omitted, the File tab had no PDF export control.
+## With every nonempty filter sent to the PDF writer, an all-matching filter was printed.
+## Without releasing the dismissed request, the next PDF dialog could not open.
+## Without the PDF taken-path check, the export replaced the input file.
+## Without the File and Folder export lock, PDF was offered during a CSV write.
+## Without the Database export lock, its CSV was offered during a PDF write.
+## Forcing the export controls onto one line clipped them at minimum width.
+## The selected paper survives a restart. The export holds its snapshot when the window closes.
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
 
 import support/viewmenu
-import std/[json, math, monotimes, options, os, strutils]
+import std/[atomics, json, math, monotimes, options, os, strutils]
 import parseSEG
-import viewSEG/core/[geometry, jobs, settings, state]
+import imguin/cimgui
+import viewSEG/core/[filesystem, geometry, jobs, settings, state]
+from viewSEG/core/missingpdf import mppA4
+from viewSEG/core/missingreport import NoRows, NothingMissing
+from viewSEG/core/project import documentOf, ProjectDoc
+from viewSEG/core/projectnif import projectDocument
 import viewSEG/remote/tools
 import viewSEG/ui/imgui/app
 import viewSEG/view/[missingwords, theme]
 import utils/[fixtures, jobseed, sigfiles, waiting]
+from tmissingpdf import checkSinglePage
 
 type
   Step = object
@@ -74,6 +88,10 @@ proc click(f: FrameInfo; at: Vec2) =
   f.moveMouse(at)
   f.pressMouse(at, true)
   f.pressMouse(at, false)
+
+proc tap(f: FrameInfo; key: SimKey) =
+  f.pressKey(key, true)
+  f.pressKey(key, false)
 
 proc put(line: var string; at: int; text: string) =
   let i = at - 1
@@ -155,11 +173,23 @@ proc receiverGatherFile(path: string) =
     w.writeTrace(k, @[0'f32])
   doAssert w.close().len == 0, "receiver file was not written: " & path
 
+var exportReached: Atomic[bool]
+var exportGate: Gate
+
+proc pauseExport(op: FsOp; path: string) {.nimcall, gcsafe, raises: [OSError].} =
+  if op == foWrite and ("held-pdf.pdf.part." in path or "held-csv.csv." in path):
+    exportReached.store(true)
+    if not waitUntil(exportGate.isOpen):
+      raise newException(OSError, "the export gate did not open")
+
 proc main*() =
   var wait = 0
   var since = getMonoTime()
 
   withFixtures fx:
+    let projectFolder = fx.dir / "project"
+    createDir(projectFolder)
+    writeFile(documentOf(projectFolder), projectDocument(ProjectDoc(name: "Synthetic")))
     let folder = fx.dir / "line"
     createDir(folder / "sub")
     shotFile(folder / "one.sgd", 1 .. 2)
@@ -186,6 +216,11 @@ proc main*() =
     createDir(fx.dir / "logs")
     let shots = currentSourcePath().parentDir.parentDir / ".scratch" / "shots"
     createDir(shots)
+    let evidence = getEnv("VIEWSEG_MISSING_PDF_EVIDENCE")
+    if evidence.len > 0: createDir(evidence)
+    defer:
+      exportGate.open()
+      setFsHook(nil)
 
     var asked: seq[DialogKind]
     var answer: seq[string]
@@ -201,13 +236,48 @@ proc main*() =
     proc jobTitles(f: FrameInfo): seq[string] =
       for j in f.core.jobs.list(): result.add j.spec.title
 
+    proc press(name: string): proc (f: FrameInfo) =
+      result = proc (f: FrameInfo) = f.click(f.markOf(name).centre)
+
+    proc pdfStep(name, dest, noun: string; width, height: float64; filter = ""; empty = "") =
+      let pdf = if dest.endsWith(".pdf"): dest else: dest & ".pdf"
+      var rows: seq[string] = @[]
+      step(name, proc (f: FrameInfo) =
+        for mark in f.markNames("missing.row "): rows.add mark["missing.row ".len..^1]
+        asked.setLen 0
+        answer = @[dest]
+        f.click(f.markOf("missing.pdf").centre),
+        proc (f: FrameInfo): bool =
+        result = f.has("missing.exported Wrote the PDF.")
+        if result:
+          doAssert asked == @[dkExportMissingPdf], $asked
+          checkSinglePage(readFile(pdf), noun, width, height, rows, filter, empty))
+
+    proc changeFilter(text: string; backspaces: int; ready: proc (f: FrameInfo): bool) =
+      step("edit the station filter", press("missing.filter"), proc (f: FrameInfo): bool =
+        if wait == 3: f.tap(skEnd)
+        if wait in 5..<5 + 3 * backspaces and (wait - 5) mod 3 == 0: f.tap(skBackspace)
+        if wait == 6 + 3 * backspaces and text.len > 0: f.typeText(text)
+        result = wait > 9 + 3 * backspaces and ready(f))
+
+    proc startHeld(mark, path: string): proc (f: FrameInfo) =
+      result = proc (f: FrameInfo) =
+        exportReached.store(false)
+        exportGate.close()
+        setFsHook(pauseExport)
+        asked.setLen 0
+        answer = @[path]
+        f.click(f.markOf(mark).centre)
+
+    proc reachedDisk(f: FrameInfo): bool = exportReached.load()
+
     proc missingOptions(f: FrameInfo): JsonNode =
       let reply = parseJson(f.core.stateReport(f.frontend, """{"parts":["missingOptions"]}"""))
       parseJson(reply["content"][0]["text"].getStr)["missingOptions"]["options"]
 
     var beforeOpen: JsonNode
     step("closed at the start", noop, proc (f: FrameInfo): bool =
-      result = wait > 4
+      result = wait > 4 and f.core.projectDir == projectFolder
       if result:
         beforeOpen = f.missingOptions()
         doAssert awMissing in f.hiddenWindows, $f.hiddenWindows
@@ -253,8 +323,31 @@ proc main*() =
           doAssert t != "Missing traces in line",
             "the window computes the file only, a job for the folder: " & t
         doAssert f.has("missing.statsbox")
+        doAssert f.has("missing.pdf"), "the File tab has no PDF export control"
+        doAssert f.has("missing.paper.current Letter"), "the File tab did not default to Letter"
+        if evidence.len > 0: doAssert f.savePng(evidence / "missing-1920x1080.png")
         doAssert f.savePng(shots / "missing-file.png"), "file shot was not written"
     step("the File tab: statistics and the receiver line, point, Missing", showFile, fileStats)
+
+    let letter = fx.dir / "out" / "file-letter.pdf"
+    pdfStep("File makes a Letter PDF of the receiver rows", letter, "Receiver", 612, 792)
+    step("the PDF paper choices appear", press("missing.paper"),
+      proc (f: FrameInfo): bool = f.has("missing.paper Letter") and f.has("missing.paper A4"))
+    step("A4 is selected", press("missing.paper A4"),
+      proc (f: FrameInfo): bool =
+      result = f.has("missing.paper.current A4")
+      if not result and wait mod 8 == 4:
+        let item = if f.has("missing.paper A4"): "missing.paper A4" else: "missing.paper"
+        f.click(f.markOf(item).centre))
+    pdfStep("File makes an A4 PDF of the receiver rows", fx.dir / "out" / "file-a4",
+      "Receiver", 595.28, 841.89)
+
+    step("closing the save dialog releases the PDF request", proc (f: FrameInfo) =
+      asked.setLen 0
+      answer.setLen 0
+      f.click(f.markOf("missing.pdf").centre),
+      proc (f: FrameInfo): bool = asked == @[dkExportMissingPdf])
+    pdfStep("File can replace a PDF after a dismissed dialog", letter, "Receiver", 595.28, 841.89)
 
     var fileBytes = ""
     var fileShown = ""
@@ -267,6 +360,14 @@ proc main*() =
       proc (f: FrameInfo): bool =
       result = f.has("missing.exported " & ExportIsData) or readFile(fileShown) != fileBytes
       if result: doAssert readFile(fileShown) == fileBytes, "the data file was replaced")
+
+    const PdfRefused = "missing.exported The PDF was not written:"
+    step("File refuses the open seismic file as a PDF destination", proc (f: FrameInfo) =
+      answer = @[fileShown]
+      f.click(f.markOf("missing.pdf").centre),
+      proc (f: FrameInfo): bool =
+      result = f.markNames(PdfRefused).len == 1 or readFile(fileShown) != fileBytes
+      if result: doAssert readFile(fileShown) == fileBytes, "PDF replaced the input file")
 
     proc folderTab(f: FrameInfo) = f.click(f.markOf("missing.tab Folder").centre)
     proc folderIdle(f: FrameInfo): bool =
@@ -339,6 +440,12 @@ proc main*() =
       true
     step("Export CSV... writes the receiver line, point and Missing", exportCsv, exported)
 
+    changeFilter("10", 0, proc (f: FrameInfo): bool =
+      f.has("missing.row 10 3 1") and f.has("missing.row 10 4 2"))
+    pdfStep("Folder omits a filter that hides no rows", fx.dir / "out" / "folder-all",
+      "Receiver", 595.28, 841.89)
+    changeFilter("", 2, proc (f: FrameInfo): bool = f.has("missing.row 10 3 1"))
+
     let filtered = fx.dir / "out" / "filtered.csv"
     var filterClicked, boxClicked, secondExport = false
     proc typeFilter(f: FrameInfo) =
@@ -367,6 +474,12 @@ proc main*() =
       true
     step("Export CSV... writes the rows the filter shows, and the filter", typeFilter,
       exportedFiltered)
+    pdfStep("Folder PDF carries the filter and its one receiver row", fx.dir / "out" /
+      "folder-filtered", "Receiver", 595.28, 841.89, filter = "4")
+    changeFilter("999", 1, proc (f: FrameInfo): bool = f.has("missing.norows"))
+    pdfStep("Folder PDF says why the filtered table is empty", fx.dir / "out" / "folder-empty",
+      "Receiver", 595.28, 841.89, filter = "999", empty = NoRows)
+    changeFilter("4", 3, proc (f: FrameInfo): bool = f.has("missing.row 10 4 2"))
 
     proc isDatabase(path: string): bool = readFile(path).startsWith("SQLite format 3")
     proc exportTo(mark, path: string): proc (f: FrameInfo) =
@@ -379,8 +492,52 @@ proc main*() =
         doAssert isDatabase(f.core.recordsFile), "the records database was replaced"
     step("the Folder tab does not write the CSV over the records database",
       proc (f: FrameInfo) =
-      doAssert f.has("missing.exported " & Written) and isDatabase(f.core.recordsFile)
+      doAssert isDatabase(f.core.recordsFile)
       exportTo("missing.export", f.core.recordsFile)(f), refusedDatabase)
+
+    var projectDoc, projectBytes: string
+    step("Folder refuses the project document as a PDF destination",
+      proc (f: FrameInfo) =
+      projectDoc = documentOf(f.core.projectDir)
+      projectBytes = readFile(projectDoc)
+      exportTo("missing.pdf", projectDoc)(f),
+      proc (f: FrameInfo): bool =
+      result = f.markNames(PdfRefused).len == 1 or readFile(projectDoc) != projectBytes
+      if result: doAssert readFile(projectDoc) == projectBytes, "PDF replaced the project file")
+
+    let heldCsv = fx.dir / "out" / "held-csv.csv"
+    let heldPdf = fx.dir / "out" / "held-pdf.pdf"
+    let busyPdf = fx.dir / "out" / "busy.pdf"
+    let busyCsv = fx.dir / "out" / "busy.csv"
+    step("the CSV job is writing", startHeld("missing.export", heldCsv), reachedDisk)
+    step("PDF waits while the CSV job is writing", exportTo("missing.pdf", busyPdf),
+      proc (f: FrameInfo): bool =
+      exportGate.open()
+      doAssert asked == @[dkExportMissing], "PDF was offered while CSV was writing"
+      result = f.has("missing.exported " & Written))
+    step("the PDF job is writing", startHeld("missing.pdf", heldPdf), reachedDisk)
+    step("CSV waits while the PDF job is writing", exportTo("missing.export", busyCsv),
+      proc (f: FrameInfo): bool =
+      doAssert asked == @[dkExportMissingPdf], "CSV was offered while PDF was writing"
+      result = true)
+    step("a second PDF waits while the PDF job is writing", exportTo("missing.pdf", busyPdf),
+      proc (f: FrameInfo): bool =
+      doAssert asked == @[dkExportMissingPdf], "a second PDF was offered while PDF was writing"
+      result = true)
+    step("a cancelled PDF is discarded", proc (f: FrameInfo) =
+      var id = NoJob
+      for job in f.core.jobs.list():
+        if job.spec.title == "Export missing traces PDF" and job.state == jsRunning:
+          id = job.id
+      doAssert id != NoJob, "PDF export was missing from Jobs"
+      f.apply Command(kind: ckCancelJob, job: id)
+      exportGate.open(),
+      proc (f: FrameInfo): bool =
+      result = f.has("missing.exported PDF export cancelled.")
+      if result:
+        doAssert not fileExists(heldPdf) and not fileExists(busyPdf) and not fileExists(busyCsv)
+        for part in walkFiles(fx.dir / "out" / "*.part.*"):
+          doAssert false, "abandoned PDF part file: " & part)
 
     proc fileTab(f: FrameInfo) =
       f.apply Command(kind: ckShowFile, panel: MainPanel, path: folder / "two.sgd",
@@ -434,6 +591,8 @@ proc main*() =
         doAssert not f.has("missing.header Receiver line")
     step("set as a receiver gather in the Files window, the report is of its shots",
       forceSliced, sliceAsReceiver)
+    pdfStep("File PDF can show an empty source table", fx.dir / "out" / "file-source",
+      "Source", 595.28, 841.89, empty = NothingMissing)
     proc forceShot(f: FrameInfo) =
       f.apply Command(kind: ckTreatAs, treatPath: slicePath, treatKind: "shot")
     proc sliceAsShot(f: FrameInfo): bool =
@@ -484,7 +643,15 @@ proc main*() =
             afterClose.add row
         doAssert folderSettings.len == 3 and afterClose == folderSettings,
           "closing Missing traces changed the saved settings"
+    step("a File PDF starts before the window closes", startHeld("missing.pdf", heldPdf),
+      reachedDisk)
     step("the window's close button hides it", closeIt, closedDone)
+    step("the File PDF finishes with the window closed",
+      proc (f: FrameInfo) = exportGate.open(),
+      proc (f: FrameInfo): bool =
+      result = fileExists(heldPdf)
+      if result:
+        checkSinglePage(readFile(heldPdf), "Receiver", 595.28, 841.89, @["10 4 1"]))
 
     proc returned(f: FrameInfo): bool =
       f.windowPlace("missing").inSight and f.has("missing.tab File")
@@ -519,9 +686,11 @@ proc main*() =
       if result:
         doAssert most <= 1, "stepping left " & $most & " File jobs running at once"
         for e in f.core.log:
-          doAssert ".sgd is done" notin e.text, "stepping through files is quiet: " & e.text
+          doAssert not (e.text.startsWith(sheet) and ".sgd is done" in e.text),
+            "stepping through files is quiet: " & e.text
         for n in f.core.notices:
-          doAssert ".sgd is done" notin n.text, "a toast for a file stepped to: " & n.text
+          doAssert not (n.text.startsWith(sheet) and ".sgd is done" in n.text),
+            "a toast for a file stepped to: " & n.text
     step("stepping through files is quiet", stepFiles, quiet)
 
     let sigDat = datFile(fx.dir / "sig", "0042_20010203T040506.789000000Z.dat")
@@ -622,14 +791,16 @@ proc main*() =
         $f.markNames("missing.counts")
     step("run again: they are checked as receiver gathers, and it says so", runAgain,
       takenAsReceivers)
+    pdfStep("Folder PDF can show an empty source table", fx.dir / "out" / "folder-source",
+      "Source", 595.28, 841.89, empty = NothingMissing)
 
     # The Database tab: the stored counts, whatever file is shown or folder run. Their files
     # are none of those opened here.
     let dbCsv = fx.dir / "out" / "database.csv"
     proc dbHas(f: FrameInfo; text: string): bool = f.has("missing.db." & text)
     proc dbRows(f: FrameInfo): seq[string] = f.markNames("missing.db.row|")
-    proc press(name: string): proc (f: FrameInfo) =
-      result = proc (f: FrameInfo) = f.click(f.markOf(name).centre)
+    step("a Folder PDF starts before switching to the Database tab",
+      startHeld("missing.pdf", heldPdf), reachedDisk)
     step("the Database tab with nothing stored says so", press("missing.tab Database"),
       proc (f: FrameInfo): bool =
       if not f.dbHas("receivers") and wait mod 8 == 4:
@@ -642,9 +813,15 @@ proc main*() =
       result = f.dbHas("totals Receiver stations: 4   Expected: 30   Loaded: 24   " &
         "Missing: 6 (20.00%)")
       if result:
+        doAssert not f.has("missing.pdf") and not f.has("missing.paper")
         doAssert f.dbRows == @["missing.db.row|10|1|-|10|7 \xC2\xB10.5|3 \xC2\xB10.5",
           "missing.db.row|10|3|-|10|7|3"], $f.dbRows
         doAssert f.savePng(shots / "missing-database.png"))
+    step("Database CSV waits while the PDF job is writing", exportTo("missing.db.export", busyCsv),
+      proc (f: FrameInfo): bool =
+      exportGate.open()
+      doAssert asked == @[dkExportMissingPdf], "Database CSV was offered while PDF was writing"
+      result = f.has("missing.exported Wrote the PDF."))
     step("the shots' percentage counts valid shots only", press("missing.db.shots"),
       proc (f: FrameInfo): bool =
       result = f.dbHas("totals Valid shots: 3   Expected: 40   Loaded: 35   " &
@@ -694,11 +871,61 @@ proc main*() =
       proc (f: FrameInfo): bool =
       result = f.dbHas("message No job counts yet.") and f.dbRows.len == 0)
 
+    step("the File tab before closing the project", press("missing.tab File"),
+      proc (f: FrameInfo): bool =
+      if not f.has("missing.pdf") and wait mod 8 == 4:
+        f.click(f.markOf("missing.tab File").centre)
+      result = f.has("missing.pdf"))
+    pdfStep("File PDF carries its filtered receiver row", fx.dir / "out" / "file-filtered",
+      "Receiver", 595.28, 841.89, filter = "4")
+
+    var resized = false
+    step("the narrow window fits the export controls", proc (f: FrameInfo) =
+      let title = f.windowName("missing")
+      let window = igFindWindowByName(title.cstring)
+      doAssert window != nil
+      igSetWindowDock(window, 0, ImGui_Cond_Always.cint),
+      proc (f: FrameInfo): bool =
+      let window = f.windowPlace("missing")
+      if not window.docked and not resized:
+        let title = f.windowName("missing")
+        igSetWindowSize_Str(title.cstring, ImVec2_c(x: 1, y: 560), ImGui_Cond_Always.cint)
+        igSetWindowPos_Str(title.cstring, ImVec2_c(x: 280, y: 100), ImGui_Cond_Always.cint)
+        resized = true
+      elif resized:
+        result = window.inSight and f.has("missing.pdf")
+        if result:
+          doAssert window.rect.size.x < 320, "the window did not shrink to its minimum width"
+          for name in ["missing.export", "missing.pdf", "missing.paper", "missing.statsbox"]:
+            let control = f.markOf(name)
+            doAssert control.size.x > 0 and
+              control.pos.x + control.size.x <= window.rect.pos.x + window.rect.size.x,
+              "clipped export control: " & name
+          if evidence.len > 0: doAssert f.savePng(evidence / "missing-narrow.png"))
+
+    let afterClose = fx.dir / "after-close"
+    createDir(afterClose)
+    let leavingPdf = afterClose / "held-pdf.pdf"
+    step("a PDF starts before the project closes", startHeld("missing.pdf", leavingPdf), reachedDisk)
+    step("closing the project leaves the PDF job its snapshot",
+      proc (f: FrameInfo) = f.apply(Command(kind: ckCloseProject)),
+      proc (f: FrameInfo): bool = f.core.projectDir != projectFolder)
+    step("the PDF keeps its table after closing the project",
+      proc (f: FrameInfo) = exportGate.open(),
+      proc (f: FrameInfo): bool =
+      result = fileExists(leavingPdf)
+      if result:
+        checkSinglePage(readFile(leavingPdf), "Receiver", 595.28, 841.89, @["10 4 1"],
+          filter = "4"))
+
     var at = 0
     var started = false
     var failed = ""
     proc onFrame(f: FrameInfo) =
-      if f.index == 0: f.moveMouse(vec2(4, 4))
+      if f.index == 0:
+        f.moveMouse(vec2(4, 4))
+        f.keepInMainWindow()
+        if evidence.len > 0: f.resizeWindow(1920, 1080)
       if at >= steps.len or failed.len > 0:
         f.stop()
         return
@@ -713,17 +940,26 @@ proc main*() =
           inc at
           started = false
         elif overdue(wait, 400, since):
-          failed = steps[at].name & " did not happen"
+          failed = steps[at].name & " did not happen; window " & $f.windowPlace("missing") &
+            ", messages " & $f.markNames("missing.message ")
           f.stop()
-    let code = run(RunOptions(windowSize: (1920, 1080), theme: forceDark, persist: true,
+    var opts = RunOptions(windowSize: (1920, 1080), theme: forceDark, persist: true,
+      openPaths: @[projectFolder],
       configDir: some(fx.dir / "config"), logDir: some(fx.dir / "logs"),
       indexCacheDir: some(fx.dir / "cache"),
       userThemeDir: some(fx.dir / "no-user-themes"),
       assetDirs: some(@[currentSourcePath().parentDir.parentDir / "assets"]),
-      dialogs: hook, onFrame: onFrame))
+      dialogs: hook, onFrame: onFrame)
+    let code = run(opts)
     doAssert code == 0, "run() exit code " & $code
     doAssert failed.len == 0, failed
     doAssert at == steps.len, "stopped at " & steps[min(at, steps.high)].name
+    var restarted = false
+    opts.onFrame = proc (f: FrameInfo) =
+      doAssert f.core.settings.missing.pdfPaper == mppA4, "PDF paper did not survive a restart"
+      restarted = true
+      f.stop()
+    doAssert run(opts) == 0 and restarted
     echo "tguimissing: ", steps.len, " steps"
 
 when isMainModule:

@@ -17,9 +17,9 @@ import std/[algorithm, options, os, strutils, tables]
 import parseSEG
 import imguin/cimgui
 from explainmenu import TipWidth
-import ../../core/[edits, exporttaken, filelist, filesystem, jobs, missingjobs, missingreport,
-  qualityjobs, reportdocs, reportrun, state]
-import ../../core/app/jobcountexport
+import ../../core/[edits, exporttaken, filelist, filesystem, jobs, missingjobs, missingpdf,
+  missingreport, qualityjobs, reportdocs, reportrun, state]
+import ../../core/app/[jobcountexport, missingpdfexport]
 import ../../core/records as filerecs
 import ../../view/missingwords
 import focus, icons, jobcountbutton, jobcountpages, marks, overflow
@@ -31,11 +31,14 @@ type
   ExportAsk* = object
     rows*: seq[StationRow]
     stats*: MissingStats
-    filter*: string                   ## the text that narrowed `rows`; "" for none
+    filter*: string                   ## the filter box text at the time of the request
     side*: StationSide                ## which stations the rows are: the CSV's header says
     withStats*, live*: bool
     database*: Option[DatabaseExport] ## the Database tab's rows instead of `rows`
     taken*: ProtectedFiles            ## normalised paths an export must not replace
+    pdf, folder: bool
+    paper: MissingPdfPaper
+    project: string
 
   Scan = object
     ## One tab's job and what it answered.
@@ -54,6 +57,7 @@ type
     wantFile: string ## the File tab's key for the file shown now; "" for none
     chosen: string
     exportJob: JobId = NoJob
+    exportPdf: bool
     exported: bool
     status: string
     withStats: bool
@@ -69,10 +73,20 @@ type
   MissingOutput* = object
     commands*: seq[Command]
     exportAsked*: bool
+    exportPdf*: bool ## the save dialog offers PDF
     exportPath*: string
     askFolder*: bool ## the Folder... button was clicked
     askAt*: string
     close*: bool     ## the window's close button was clicked
+
+const
+  PdfButton = moExportPdf.missingLabel
+  PdfName = "missing-traces.pdf"
+  PdfWritten = "Wrote the PDF."
+  PdfFailed = "The PDF could not be written."
+  PdfCancelled = "PDF export cancelled."
+  PdfIsData = "The PDF was not written: that file is one the scan read, " &
+    "one that is open in viewSEG, or one of the project's own files."
 
 proc setFolder*(ui: var MissingUi; path: string) =
   ## The folder dialog's answer: kept in the settings on the next draw.
@@ -233,6 +247,10 @@ proc buttonWidth(label: string): float32 =
 proc checkWidth(label: string): float32 =
   igGetFrameHeight() + igGetStyle().ItemInnerSpacing.x + textWidth(label) + 8
 
+proc minimumWidth(): float32 =
+  let style = igGetStyle()
+  checkWidth(WithStats) + style.WindowPadding.x * 2 + style.ScrollbarSize
+
 proc fitsBeside(need: float32): bool =
   let edge = igGetCursorScreenPos().x + igGetContentRegionAvail().x
   edge - igGetItemRectMax().x >= need + igGetStyle().ItemSpacing.x
@@ -388,22 +406,21 @@ proc consider(ui: var MissingUi; st: var AppState) =
     ui.seenRun = run.serial
     ui.adopt(ui.folder, run, folderKey)
 
+proc dropExport*(ui: var MissingUi) =
+  ## Releases the snapshot when the save dialog closes without a destination.
+  ui.ask = ExportAsk()
+
 proc startExport*(ui: var MissingUi; st: AppState; path: string) =
-  ## Writes the CSV asked for when Export CSV... was clicked: the list shown
-  ## then, and the statistics beside it when asked. `path` gains ".csv" when
-  ## it has no extension. A file the scan read, one open in viewSEG, or one of the
-  ## project's own (`exportTaken`) is not written: the window says so, and the file is
-  ## left as it was.
+  ## Queues the table captured when an export was requested. Adds the selected format's
+  ## extension when `path` has none. Protected inputs and project files are refused.
   if not ui.ask.live: return
-  let ask = ui.ask
-  ui.ask.live = false
+  let ask = move(ui.ask)
   var dest = path
-  if dest.splitFile.ext.len == 0: dest.add ".csv"
-  let beside = statsBeside(dest)
-  if ui.exportJob != NoJob:
-    discard st.jobs.cancel(ui.exportJob)
-    ui.exportJob = NoJob
-  let spec = JobSpec(title: "Export missing traces", lane: jlBackground, reads: @[])
+  if dest.splitFile.ext.len == 0: dest.add (if ask.pdf: ".pdf" else: ".csv")
+  ui.status = ""
+  ui.exportPdf = ask.pdf
+  let title = if ask.pdf: "Export missing traces PDF" else: "Export missing traces"
+  let spec = JobSpec(title: title, lane: jlBackground)
   if ask.database.isSome:
     let d = ask.database.get
     if normalizedPath(dest) in ask.taken:
@@ -413,10 +430,24 @@ proc startExport*(ui: var MissingUi; st: AppState; path: string) =
     return
   ui.exportJob = st.jobs.submit(spec, proc (ctx: JobContext) {.gcsafe.} =
     ctx.checkCancelled()
-    if normalizedPath(dest) in ask.taken or normalizedPath(beside) in ask.taken:
-      raise newException(IOError, ExportIsData)
-    writeCsv(dest, stationsCsv(ask.rows, ask.side))
-    if ask.withStats: writeCsv(beside, statsCsv(ask.stats, ask.filter)))
+    if ask.pdf:
+      if normalizedPath(dest) in ask.taken:
+        raise newException(IOError, PdfIsData)
+      if ask.filter.len == 0:
+        ctx.writePdfFile(dest, ask.rows, ask.stats, ask.folder, ask.project, ask.paper, "")
+      else:
+        let rows = shownRows(ask.rows, ask.filter)
+        let filter = if rows.len < ask.rows.len: ask.filter else: ""
+        ctx.writePdfFile(dest, rows, ask.stats, ask.folder, ask.project, ask.paper, filter)
+    else:
+      let beside = statsBeside(dest)
+      if normalizedPath(dest) in ask.taken or normalizedPath(beside) in ask.taken:
+        raise newException(IOError, ExportIsData)
+      writeCsv(dest, stationsCsv(ask.rows, ask.side))
+      if ask.withStats: writeCsv(beside, statsCsv(ask.stats, ask.filter)))
+
+func exportBusy(ui: MissingUi): bool {.inline.} =
+  ui.ask.live or ui.exportJob != NoJob
 
 proc pollExport(ui: var MissingUi; st: AppState) =
   if ui.exportJob == NoJob: return
@@ -425,9 +456,12 @@ proc pollExport(ui: var MissingUi; st: AppState) =
   elif info.get.state notin {jsQueued, jsRunning}:
     if info.get.state == jsDone:
       ui.exported = true
-      ui.status = Written
+      ui.status = if ui.exportPdf: PdfWritten else: Written
     elif info.get.state == jsFailed:
-      ui.status = if info.get.error.len > 0: info.get.error else: ExportFailed
+      ui.status = if info.get.error.len > 0: info.get.error
+        elif ui.exportPdf: PdfFailed else: ExportFailed
+    elif info.get.state == jsCancelled and ui.exportPdf:
+      ui.status = PdfCancelled
     ui.exportJob = NoJob
 
 proc applySort(ui: var MissingUi) =
@@ -487,6 +521,52 @@ proc drawRows(ui: var MissingUi; rows: openArray[StationRow]; side: StationSide;
   ImGuiListClipper_End(clipper)
   ImGuiListClipper_destroy(clipper)
   igEndTable()
+
+proc drawExports(ui: var MissingUi; st: AppState; report: StationReport; folder: bool;
+    paths: seq[string]; marks: var Marks; out0: var MissingOutput) =
+  let paper = st.settings.missing.pdfPaper
+  let padding = igGetStyle().FramePadding.x * 2
+  let buttonSize = ImVec2_c(x: 0, y: 0)
+  igBeginDisabled(ui.exportBusy)
+  let csv = igButton(ExportButton.cstring, buttonSize)
+  tip(MissingExportTip)
+  marks.mark("missing.export")
+  sameLineIfFits(buttonWidth(PdfButton))
+  let pdf = igButton(PdfButton.cstring, buttonSize)
+  tip(moExportPdf.missingTip)
+  marks.mark("missing.pdf")
+  igEndDisabled()
+  let paperWidth = textWidth(PdfPaperLabels[mppLetter]) +
+    padding + igGetFrameHeight()
+  sameLineIfFits(paperWidth)
+  igSetNextItemWidth(paperWidth)
+  if igBeginCombo("##pdfPaper", PdfPaperLabels[paper].cstring, 0):
+    for choice in MissingPdfPaper:
+      if igSelectable_Bool(PdfPaperLabels[choice].cstring, paper == choice, 0, buttonSize):
+        var settings = st.settings
+        settings.missing.pdfPaper = choice
+        out0.commands.add Command(kind: ckSettings, settings: settings)
+      marks.mark("missing.paper " & PdfPaperLabels[choice])
+    igEndCombo()
+  marks.mark("missing.paper")
+  marks.mark("missing.paper.current " & PdfPaperLabels[paper])
+  tip(moPdfPaper.missingTip)
+  sameLineIfFits(checkWidth(WithStats))
+  discard igCheckbox((WithStats & "##stats").cstring, addr ui.withStats)
+  marks.mark("missing.statsbox")
+  tip(StatsTip)
+  if csv or pdf:
+    let filter = filterText(ui.filter)
+    let dir = if folder and st.settings.missing.folder.len > 0: st.settings.missing.folder
+      else: st.shownPath.parentDir
+    # A value copy keeps the order at the click if another scan or sort follows.
+    let rows = if pdf: report.rows else: shownRows(report.rows, filter)
+    ui.ask = ExportAsk(rows: rows, stats: report.stats, side: report.stats.side, filter: filter,
+      withStats: ui.withStats, taken: exportTaken(st, paths), live: true, pdf: pdf, folder: folder,
+      paper: paper, project: st.project.doc.name)
+    out0.exportAsked = true
+    out0.exportPdf = pdf
+    out0.exportPath = dir / (if pdf: PdfName else: SuggestedName)
 
 proc drawScan(ui: var MissingUi; st: AppState; folderTab: bool; marks: var Marks;
     out0: var MissingOutput) =
@@ -572,21 +652,7 @@ proc drawScan(ui: var MissingUi; st: AppState; folderTab: bool; marks: var Marks
     if not folderTab and st.shownHasKilled:
       igTextUnformatted(KilledNote.cstring, nil)
       marks.mark("missing.message " & KilledNote)
-    if igButton(ExportButton.cstring, ImVec2_c(x: 0, y: 0)):
-      let text = filterText(ui.filter)
-      let taken = exportTaken(st, if s.sink != nil: s.sink.result.paths else: @[])
-      ui.ask = ExportAsk(rows: shownRows(side.rows, text), stats: side.stats,
-        side: side.stats.side, filter: text, withStats: ui.withStats, taken: taken,
-        live: true)
-      out0.exportAsked = true
-      out0.exportPath = (if folderTab and st.settings.missing.folder.len > 0:
-        st.settings.missing.folder else: st.shownPath.parentDir) / SuggestedName
-    tip(MissingExportTip)
-    marks.mark("missing.export")
-    igSameLine(0, -1)
-    discard igCheckbox((WithStats & "##stats").cstring, addr ui.withStats)
-    marks.mark("missing.statsbox")
-    tip(StatsTip)
+    ui.drawExports(st, side[], folderTab, scan.sink.result.paths, marks, out0)
   var skippedLines: seq[string] = @[]
   for row in r.skipped: skippedLines.add row.path & " — " & row.why
   var unmatchedLines: seq[string] = @[]
@@ -665,7 +731,7 @@ proc closed*(ui: var MissingUi; st: var AppState) =
 
 proc drawMissing*(ui: var MissingUi; title: string; st: var AppState;
     marks: var Marks): MissingOutput =
-  ## The window titled `title`. Closing it cancels what runs.
+  ## Draws the window titled `title`. Export jobs own their input after submission.
   if ui.chosen.len > 0:
     var s = st.settings
     s.missing.folder = ui.chosen
@@ -676,6 +742,8 @@ proc drawMissing*(ui: var MissingUi; title: string; st: var AppState;
   ui.applySort()
   var open = true
   var fileShown = false
+  igSetNextWindowSizeConstraints(ImVec2_c(x: minimumWidth(), y: 0),
+    ImVec2_c(x: high(cfloat), y: high(cfloat)), nil, nil)
   if igBegin(title.cstring, addr open, 0):
     ui.focus.watch()
     marks.markWindow("missing")
@@ -706,7 +774,8 @@ proc drawMissing*(ui: var MissingUi; title: string; st: var AppState;
       marks.mark("missing.tab Database")
       if databaseOn:
         ui.tab = mtDatabase
-        let asked = ui.database.drawDatabase(st, ctMissing, marks, "missing.db", ExportButton)
+        let asked = ui.database.drawDatabase(st, ctMissing, marks, "missing.db", ExportButton,
+          canExport = not ui.exportBusy)
         if asked.isSome:
           ui.ask = ExportAsk(database: asked, taken: exportTaken(st), live: true)
           result.exportAsked = true

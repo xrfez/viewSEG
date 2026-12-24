@@ -105,8 +105,9 @@ proc drawTable(rows: openArray[CountRow]; side: CountSide; report: CountReport;
   igEndTable()
 
 proc drawDatabase*(tab: var DatabaseTab; st: var AppState; report: CountReport;
-    marks: var Marks; prefix, exportLabel: string): Option[DatabaseExport] =
+    marks: var Marks; prefix, exportLabel: string; canExport = true): Option[DatabaseExport] =
   ## The tab's contents, marked under `prefix`; what to export when its button was clicked.
+  ## Disables the export button while the caller has an export in progress.
   result = none(DatabaseExport)
   if radio(ReceiverSide, "dbreceivers", tab.side == cnReceivers, marks, prefix & ".receivers"):
     tab.side = cnReceivers
@@ -157,6 +158,7 @@ proc drawDatabase*(tab: var DatabaseTab; st: var AppState; report: CountReport;
     let line = if report == ctMissing: missingTotalsLine(tab.side, totals.get)
       else: qualityTotalsLine(tab.side, totals.get)
     say(line, marks, prefix & ".totals " & line)
+  igBeginDisabled(not canExport)
   if igButton(exportLabel.cstring, ImVec2_c(x: 0, y: 0)):
     var head = "# job counts, " & $ask.side & ", " &
       (if ask.rows == crAll: "all rows" else: "rows with missing") & "\n"
@@ -164,6 +166,7 @@ proc drawDatabase*(tab: var DatabaseTab; st: var AppState; report: CountReport;
       head.add "# component: " & ComponentNames[tab.component] & "\n"
     result = some(DatabaseExport(ask: ask, dbPath: st.recordsFile, head: head))
   marks.mark(prefix & ".export")
+  igEndDisabled()
   tip(if report == ctQuality: CountsExportTip else: moDbExport.missingTip)
   igSameLine(0, -1)
   let (number, shown) = (view.pageNumber, view.page.rows.len)

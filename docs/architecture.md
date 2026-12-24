@@ -665,13 +665,20 @@ and `statisticLines` for that tab, the same words the Missing traces window show
 no filter says that every station the template calls for is in the data. A filter that left
 no row says there is nothing to show. The report uses portrait Letter by default and also
 supports A4. The table reads down each column group, then across the page. Each group repeats
-the column headings, and each page has a numbered footer. The title is Courier-Bold. Other
-text is Courier. The first page reports any characters replaced by question marks.
+the column headings, and each page has a numbered footer. The title and column headings
+use Courier-Bold. Other text is Courier. The first page reports any characters replaced
+by question marks.
 
 The writer passes one page at a time to a callback, followed by the cross-reference table
 and trailer. nimPDFio retains object offsets until that final chunk. The caller owns the
 destination and discards partial output after cancellation or a write failure. The writer
 checks cancellation before each page.
+
+The File and Folder tabs share their CSV export workflow with PDF. The window captures
+the rows, filter, figures and paper when the save dialog opens. The background job
+checks the protected paths, applies the filter, and streams through
+`core/app/missingpdfexport` to an exclusive sibling part file. It checks the flush and
+close before committing the job and renaming that file.
 
 ## Job row reduction
 
@@ -2355,12 +2362,12 @@ appended to the session log and flushed by the UI thread at once (`ui/imgui/asse
   the user's own database. The reports' Database tabs ask this way too
   (`core/app/jobcounttabs`: the page on screen and the unfiltered totals, again every few
   seconds while shown); their CSV is read on a worker through its own read-only connection
-  (`core/app/jobcountexport`). No tab of either report writes its CSV over a data file its
-  scan read, a file open in viewSEG, or one of the project's own files (`core/exporttaken`:
+  (`core/app/jobcountexport`). Both reports protect data files their scans read, files
+  open in viewSEG, and the project's own files (`core/exporttaken`:
   the records database, and `core/project`'s `ownFiles`: its copy in the project folder,
   the project document and the survey files the project holds and those they
   were read from, at their path in the project and where they were found, not a same-named
-  file only beside the project folder); the list is taken when Export CSV... is clicked and the
+  file only beside the project folder); the list is taken when an export button is clicked and the
   destination is compared with it. Where the store open is the user's own, the tab shows why
   the read is refused. The whole shot table is read back by
   `rqShots` (interactive; `readShotTable`, one transaction, so the rows, the column catalogue
