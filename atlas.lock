@@ -119,6 +119,12 @@
       "url": "https://github.com/xrfez/nimDeflate",
       "commit": "a30dad8124aeddbb8b964ec095fcc29e2d561b9a",
       "version": ""
+    },
+    "nimPDFio": {
+      "dir": "$deps/nimpdfio",
+      "url": "https://github.com/xrfez/nimPDFio",
+      "commit": "f2d11af73f6c595f8fd13d4ff2f7c85cff8006e3",
+      "version": ""
     }
   },
   "nimcfg": [
@@ -135,6 +141,7 @@
     "--path:\"deps/nimdeflate/src\"",
     "--path:\"deps/nimjpegio/src\"",
     "--path:\"deps/nimlapack\"",
+    "--path:\"deps/nimpdfio/src\"",
     "--path:\"deps/opencl/src\"",
     "--path:\"deps/parseSEG/src\"",
     "--path:\"deps/parseSSDAT/src\"",
@@ -165,8 +172,9 @@
       "requires \"nim >= 2.4.2\"",
       "requires \"https://github.com/xrfez/parseSEG >= 0.25.0\"",
       "requires \"https://github.com/xrfez/processSEG >= 0.20.0\"",
-      "requires \"https://github.com/xrfez/nimJPEGio >= 0.1.0\"",
-      "requires \"https://github.com/xrfez/nimDeflate >= 0.1.0\"",
+      "requires \"https://github.com/xrfez/nimJPEGio >= 0.1.1\"",
+      "requires \"https://github.com/xrfez/nimDeflate >= 0.3.0\"",
+      "requires \"https://github.com/xrfez/nimPDFio >= 0.1.0\"",
       "requires \"https://github.com/xrfez/parseSSDAT >= 0.1.1\"",
       "requires \"https://github.com/xrfez/parseSSVIB >= 0.1.0\"",
       "requires \"https://github.com/dinau/imguin >= 1.92.9.0\"",
