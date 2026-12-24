@@ -17,7 +17,9 @@
 ##
 ## - an agent's settings out of the GUI's ranges (a null window, an overlap
 ##   of 120 %, a floor above 0 dB, one harmonic) are ignored and said with
-##   their range; a setting the view does not use is not judged.
+##   their range; a setting the view does not use is not judged. A
+##   Cross-correlation's `phaseWithinDb` is judged when it opens and when it is
+##   changed.
 ##
 ## - a frozen window keeps the kills it was frozen with, a kill made after
 ##   the freeze not taken when a setting changes.
@@ -41,9 +43,9 @@
 ## the cold file counted a read for each of the interval, plot and shift.
 ## With the map marked cut, the same fallback raised SegTruncatedError.
 ## Stopping at the first unknown interval refused a shift with a usable second trace.
-## Without the Envelope first-trace limit, "an envelope of @[2, 1]".
 ## Without the index check a past-end trace raised IndexDefect. Without the
-## interval check a missing SEG-2 keyword gave NaN instead of zero.
+## interval check a missing SEG-2 keyword gave NaN instead of zero. Without the
+## range check of `phaseWithinDb`, "a within of 0.0 was taken".
 
 import std/[assertions, math, os, strutils]
 import parseSEG
@@ -566,6 +568,28 @@ proc main*() =
       st.apply Command(kind: ckPlotDisplay, plot: st.plots[shown].id, plotParams: bad)
       doAssert st.plots[shown].params.floorDb == -60.0 and
         "floorDb must be from -400 to below 0 dB, not 3.0" in st.log.lastText, st.log.lastText
+      # a Cross-correlation's "within N dB" band is judged at both doors
+      for (db, said) in [(0.0, "0.0"), (-20.0, "-20.0"), (401.0, "401.0"), (NaN, "null")]:
+        var within = AnalysisParams()
+        within.phaseWithinDb = db
+        st.apply Command(kind: ckOpenPlot, plotView: avCorrelation, plotTraces: @[s.base],
+          plotParams: within)
+        doAssert st.plots.len == before + 1 and
+          "phaseWithinDb must be above 0 and at most 400 dB, not " & said in st.log.lastText,
+          "a within of " & said & " was taken: " & st.log.lastText
+      var within = AnalysisParams()
+      within.phaseWithinDb = 400
+      st.apply Command(kind: ckOpenPlot, plotView: avCorrelation, plotTraces: @[s.base],
+        plotParams: within)
+      doAssert st.plots.len == before + 2 and st.plots[^1].params.phaseWithinDb == 400,
+        st.log.lastText
+      within.phaseWithinDb = 401
+      st.apply Command(kind: ckPlotDisplay, plot: st.plots[^1].id, plotParams: within)
+      doAssert st.plots[^1].params.phaseWithinDb == 400 and
+        "phaseWithinDb must be above 0 and at most 400 dB, not 401.0" in st.log.lastText,
+        st.log.lastText
+      st.apply Command(kind: ckClosePlot, plot: st.plots[^1].id)
+      doAssert st.plots.len == before + 1, st.log.lastText
       # a vibrator's harmonics are judged on it; a setting the view does not use is not
       var vib = AnalysisParams()
       vib.harmonics = 1

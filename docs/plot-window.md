@@ -1081,7 +1081,7 @@ given by its first and last sample times. A trace longer than the reference
 lead-in up (a delay), but the phase to the reference, measured as if both started together,
 does not.
 
-- **View > Analysis**, on the traces selected in the Seismic window (only the seven
+- **View > Analysis**, on the traces selected in the Seismic window (only the six
   plot rows are greyed while no file is shown; the submenu stays enabled, and Compare
   two traces still runs. With no trace selected a plot window opens and says what to
   click, for example "Click a trace in the Seismic window to show its spectrogram.",
@@ -1157,7 +1157,8 @@ right of that line's first row. A change works it out again.
   2/W kHz; 128 ms at first), the frames' overlap (%, 75 at first), the floor (the lowest
   dB drawn, -60 at first) and the colour map (density's maps; viridis at first). Each
   frame is placed at its centre's time. Each trace's mean is removed first, so a direct
-  current offset is not the brightest row.
+  current offset is not the brightest row. A trace with a sample that is not a number is left
+  out and counted in the window's line of words.
 - **Cross-correlation:** the reference is the one chosen in View > Grids > Reference archive,
   and only that. The bar says "Project's reference: <name>" and **References** opens that window.
   For a [trace of each record](user/references.md#a-trace-of-the-record), the bar
@@ -1224,18 +1225,21 @@ right of that line's first row. A change works it out again.
   says "(earlier)" or "(later)". The **Trace** column marks every copy of the reference
   with "(the reference)". These copies are drawn only when all traces match the reference
   sample for sample. The amplitude ratio and the phase
-  difference are given where the reference's amplitude is within the same N dB (20) of
-  its peak. The time shifts shown: ±250 ms at first.
+  difference are given where the reference's amplitude is within 20 dB of its peak (an
+  agent's `phaseWithinDb` sets another figure, above 0 and at most 400). The time shifts
+  shown: ±250 ms at first.
 - **f-k:** the box's times (**From**, **to**, ms; empty: the traces' ends), the floor and
   the colour map as a spectrogram's, and **Raw** (off at first: through the Seismic
   window's filters, so the effect of a filter shows; on: the plot's filters left out.
   A trace's own filter is applied either way). The box is
   tapered (a cosine over 10 % at each end) along time and across the traces, which are
   zero-padded to twice their number; each trace's mean over the box is removed first. A
-  trace with a sample that is not a number is left out, and the window's first line says so: the traces
-  that remain are taken as they are, so when that makes their spacing irregular the rule
-  for irregular offsets applies (wavenumber per trace). The wavenumber is worked out from the trace spacing
-  when it is regular (the signed offsets, else the receivers' distances along the line) and
+  killed, dead or unreadable trace is left out and counted in the window's first line: the
+  traces that remain are taken as they are, so when that makes their spacing irregular the
+  rule for irregular offsets applies (wavenumber per trace). A sample that is not a number
+  is taken as zero: its trace keeps its row, and the first line counts such traces. The
+  wavenumber is worked out from the trace spacing when it is regular (the signed offsets,
+  else the receivers' distances along the line) and
   the unit of the file's distances (the unit confirmed with its import, else what its
   headers say: the measurement system, the coordinate unit, the CRS). Trace offsets are
   in the measurement system (not the coordinates' unit); the receivers' distances are in

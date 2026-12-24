@@ -22,7 +22,9 @@
 ## reader's raw curve, "the phase spectrum did not move 180 degrees". Leaving
 ## it out of `applyOwnQc` does not fail that check (the amplitude flags use
 ## the absolute mean). With reverse-all left out of `effectivelyReversed`,
-## "reverse-all did not move 180 degrees in phase".
+## "reverse-all did not move 180 degrees in phase". With no plot window asked
+## when reverse-all is undone, "an open window did not ask again when
+## reverse-all was undone".
 
 import std/[math, os, strutils]
 import viewSEG/core/[analysis, processing, state]
@@ -348,11 +350,13 @@ proc main*() =
     doAssert "reference, Trace" notin st.plots[corr].result.note, st.plots[corr].result.note
     # undo asks again and puts the phase back
     let asksS1 = st.spectra[spec].asks
+    let asksE1 = st.plots[env].asks
     st.apply Command(kind: ckUndoEdit, panel: MainPanel)
-    doAssert st.settle(st.spectra[spec].asks > asksS1 and
-      not st.spectra[spec].waiting),
+    doAssert st.settle(st.spectra[spec].asks > asksS1 and st.plots[env].asks > asksE1 and
+      not st.spectra[spec].waiting and not st.plots[env].waiting),
       "an open window did not ask again when reverse-all was undone"
     doAssert "reversed" notin st.spectra[spec].filterText, st.spectra[spec].filterText
+    doAssert st.plots[env].reverseLine.len == 0, st.plots[env].reverseLine
     doAssert closeSeq(plainPhase, st.spectra[spec].spectrum.rawPhase, 1e-3),
       "undo of reverse-all did not put the phase back"
     # redo asks again

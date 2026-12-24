@@ -26,13 +26,13 @@ import processSEG/fft/[hilbert, plan, spectrogram, spectrum]
 import processSEG/vibroseis/[crosscorrelate, sweeptrack, vibqc]
 import processSEG/core/[rows, workspace]
 import processSEG/core/types except StopCheck
-import colourmaps, matchpeak, panels, phasepicture, phaseshow, plotcursor, sigjudge,
+import colourmaps, matchpeak, panels, phaseshow, plotcursor, sigjudge,
     signalend, vibjudge
 
 import analysis/[plotmodel, plotnames, plotranges]
 
 export ColourMap, PlotCursor, Polarity, VibLimits
-export phasepicture, phaseshow
+export phaseshow
 export vibjudge
 export sigjudge
 export matchpeak.NoClearMatch
@@ -54,7 +54,7 @@ export plotmodel.RecordedKey, plotmodel.forceAxisLabel, plotmodel.AnalysisView,
   plotmodel.MaxAnalysisCurves, plotmodel.isEmpty, plotmodel.valueAt
 export plotranges.SettingRange, plotranges.MaxTimeMs, plotranges.MaxLimit,
   plotranges.WindowMsRange, plotranges.OverlapRange, plotranges.FloorDbRange,
-  plotranges.LagMsRange, plotranges.TimeMsRange,
+  plotranges.PhaseWithinRange, plotranges.LagMsRange, plotranges.TimeMsRange,
   plotranges.HarmonicRange, plotranges.TopHzRange, plotranges.TargetPctRange,
   plotranges.MassKgRange, plotranges.ForceHundredRange, plotranges.HundredUnits,
   plotranges.ForceScaleRange, plotranges.NumberRange, plotranges.SweepMatchRange,

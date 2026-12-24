@@ -3,12 +3,12 @@
 ## settings file keeps (`Settings.plotOptions`).
 ##
 ## Only a kind's own options are remembered: the spectrogram's frame, overlap,
-## floor and colour map; the
-## correlation's lags; the vibrator signature's harmonics, masses and limits;
-## the f-k's floor, colour map and Raw; the envelope's phase against the reference
-## or of the trace itself; for the envelope, correlation and vibrator signature, whether a
-## phase is shown Absolute or Signed (`phaseshow`). What is not an option is not: which traces, the
-## vibrator's roles, the f-k's time box (they belong to a file), the frozen
+## floor and colour map; the correlation's lags; the vibrator signature's
+## harmonics, masses and limits; the f-k's floor, colour map and Raw; the
+## envelope's phase against the reference or of the trace itself; for the
+## envelope, correlation and vibrator signature, whether a phase is shown
+## Absolute or Signed (`phaseshow`). What is not an option is not: which traces,
+## the vibrator's roles, the f-k's time box (they belong to a file), the frozen
 ## state, the cursor, the axes' zoom. The node orientation has no options.
 ##
 ## An `AnalysisParams` holds a window's options with those; `remember` takes

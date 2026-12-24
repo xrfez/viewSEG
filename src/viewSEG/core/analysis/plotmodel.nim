@@ -192,7 +192,7 @@ type
     yLo*, yHi*: float64 = NaN
       ## the value axis, fixed, when both are numbers (a phase magnitude's
       ## 0 to 180); NaN: the data's
-    aside*: string ## appended to the cursor readout (a delay taken off, in ms)
+    aside*: string ## appended to the cursor readout (an Envelope's phase against the reference, in words)
     dimmed*: seq[Slice[float64]]
       ## stretches of x drawn dimmed (a vibrator sweep's tapers, left out of its judgement)
 
