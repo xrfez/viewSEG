@@ -315,15 +315,19 @@ proc writeLicencesTo*(root, dest: string; os = "linux") =
   p.writeLicences(Target(os: os), dest)
 
 proc writeDocs(p: Packager; dir: string) =
-  let dest = dir / "docs"
-  createDir(dest)
-  requireFile(p.root / "README.md", "README.md")
-  copyFile(p.root / "README.md", dest / "README.md")
-  let userDocs = p.root / "docs/user"
-  requireFile(userDocs / "QUICKSTART.md", "docs/user/QUICKSTART.md")
-  for f in walkDirRec(userDocs, relative = true):
-    createDir((dest / f).parentDir)
-    copyFile(userDocs / f, dest / f)
+  let
+    dest = dir / "docs"
+    source = p.root / "docs"
+    readme = p.root / "README.md"
+  requireFile(readme, "README.md")
+  requireFile(source / "user/QUICKSTART.md", "docs/user/QUICKSTART.md")
+  copyDir(source, dest)
+  # The release keeps README.md inside docs/, beside the pages it links to.
+  writeFile(dest / "README.md", readFile(readme).replace("](docs/", "]("))
+  writeFile(dest / "QUICKSTART.md", "# viewSEG quick start\n\n" &
+    "[Open the quick start](user/QUICKSTART.md).\n\n" &
+    "## No graphics card, or an old driver (Windows)\n\n" &
+    "[Set up OpenGL on Windows](user/QUICKSTART.md#no-graphics-card-or-an-old-driver-windows).\n")
   let parseSEGDir = p.root / "deps/parseSEG"
   let parseSEGRev = revision(parseSEGDir, "vendormaps")
   let locked = lockedCommit(p.root, "parseSEG")
