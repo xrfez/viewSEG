@@ -53,10 +53,11 @@ const Root = currentSourcePath().parentDir.parentDir
 proc unnumbered(source: string): seq[int] =
   ## The lines of `source` that start an X server without naming its display:
   ## a `-displayfd` argument with no `":" & $n` just before it, or the program
-  ## named in a file that has no `-displayfd` at all (line 0).
+  ## named in a file that has no `-displayfd` at all (line 0). Asking whether the
+  ## program is installed (`findExe("Xvfb").len`) starts nothing.
   result = @[]
   var at = source.find("\"-displayfd\"")
-  if at < 0 and "\"Xvfb\"" in source:
+  if at < 0 and "\"Xvfb\"" in source.replace("findExe(\"Xvfb\").len"):
     result.add 0
   while at >= 0:
     if "\":\" & $" notin source[max(0, at - 40) ..< at]:
@@ -69,6 +70,9 @@ proc theScanSeesAnUnnumberedStart() =
   doAssert unnumbered("""start("Xvfb", ["-screen", "0"])""") == @[0],
     "not seen: Xvfb with neither"
   doAssert unnumbered("""start("Xvfb", [":" & $n, "-displayfd", "1"])""").len == 0
+  doAssert unnumbered("""if findExe("Xvfb").len > 0: discard""").len == 0
+  doAssert unnumbered("""let x = findExe("Xvfb"); start(x, ["-screen", "0"])""") == @[0],
+    "not seen: a start of the program findExe found"
 
 proc everyStartNamesItsDisplay() =
   var sources = @[Root / "config.nims"]
