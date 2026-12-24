@@ -83,7 +83,9 @@ type
 static:
   doAssert plainData(FileScan)
 
-const CancelEvery = 4096
+const
+  CancelEvery = 4096
+  cmpUnplaced* = -2 ## A trace without a finite midpoint. Outside the grid is -1.
 
 func cmpGatherSpec*(ask: CmpGatherAsk): JobSpec =
   ## The background job opens its own files, independently of open sessions.
@@ -93,6 +95,40 @@ func cmpGatherSpec*(ask: CmpGatherAsk): JobSpec =
 
 func finite(x: float64): bool {.inline.} = x.classify notin {fcNan, fcInf, fcNegInf}
 
+proc joinCmpKeys*(it: ItemContext; file: ptr SeismicFile; survey: ptr SurveyGeometry;
+    options: JoinOptions; moves: StationMoves): OwnJoin =
+  ## Places the keys of a recording held by this thread, with cancellation during the join.
+  if file[].kind == skUnknown:
+    raise newException(IOError, "the recording format could not be read")
+  let report = proc (done, total: int): bool {.gcsafe, raises: [].} =
+    it.progress(done, total)
+  result = joinOwnFile(file, survey, options, moves, report)
+
+iterator cmpKeys*(it: ItemContext; file: SeismicFile; grid: Binning;
+    component: Option[TraceSensor]): tuple[trace, bin: int; key: TraceKeys] =
+  ## Yields live or unknown-status keys of the selected component in trace order.
+  ## Derives missing midpoints and includes keys outside the grid as well as unplaced keys.
+  for t in 0..<file.len:
+    if t mod CancelEvery == 0 and not it.progress(t, file.len): it.checkCancelled()
+    var k = file.traceKeys(t)
+    if k.status in {tsLive, tsUnknown} and
+        (component.isNone or sensorsMatch(sensorOf(file.kind, k), component.get)):
+      if not (finite(k.cmpX) and finite(k.cmpY)):
+        k.deriveGeometry(overwrite = true)
+      let bin =
+        if finite(k.cmpX) and finite(k.cmpY): grid.binAt(k.cmpX, k.cmpY)
+        else: cmpUnplaced
+      yield (t, bin, k)
+
+func cmpKilled*(file: SeismicFile; trace: int; kills: seq[int]; rules: TraceRules;
+    rulesKill: bool): bool {.inline.} =
+  ## Combines the recording's ascending kill list with enabled project kill rules.
+  kills.binarySearch(trace) >= 0 or (rulesKill and rules.ruleHolds(file, trace, rkKilled))
+
+func cmpOffset*(k: TraceKeys): float64 {.inline.} =
+  ## Unsigned distance between the input positions. A missing coordinate gives NaN.
+  hypot(k.rcvX - k.srcX, k.rcvY - k.srcY)
+
 proc scan(it: ItemContext; args: ptr ScanArgs; index: int): FileScan {.nimcall, gcsafe.} =
   let ask = args.ask
   template source: untyped = ask.files[index]
@@ -101,38 +137,27 @@ proc scan(it: ItemContext; args: ptr ScanArgs; index: int): FileScan {.nimcall, 
     {.cast(gcsafe).}:
       s = openKeys(source.path, ask.cacheDir, it)
       let file = s.filePtr
-      if file[].kind == skUnknown:
-        raise newException(IOError, "the recording format could not be read")
-      let reportJoin = proc (done, total: int): bool {.gcsafe, raises: [].} =
-        it.progress(done, total)
-      let joined = joinOwnFile(file, ask.survey, ask.options, ask.moves, reportJoin)
+      let joined = it.joinCmpKeys(file, ask.survey, ask.options, ask.moves)
       let rulesKill = ask.rules.anyKill
       result = FileScan(traceCount: file[].len)
-      for t in 0..<file[].len:
-        if t mod CancelEvery == 0 and not it.progress(t, file[].len): it.checkCancelled()
-        var k = file[].traceKeys(t)
-        if k.status in {tsLive, tsUnknown} and
-            (ask.component.isNone or sensorsMatch(sensorOf(file[].kind, k), ask.component.get)):
-          if not (finite(k.cmpX) and finite(k.cmpY)):
-            k.deriveGeometry(overwrite = true)
-          if not (finite(k.cmpX) and finite(k.cmpY)):
-            inc result.unplaced
-          elif ask.grid.binAt(k.cmpX, k.cmpY) == args.bin:
-            let samples = int(file[].index.entries[t].numSamples)
-            if samples <= 0 or not (k.intervalUs > 0 and k.intervalUs < Inf):
-              inc result.badInterval
-            else:
-              inc result.matches
-              if result.candidates.len < args.maxTraces:
-                let killed = source.kills.binarySearch(t) >= 0 or
-                  (rulesKill and ask.rules.ruleHolds(file[], t, rkKilled))
-                # A missing coordinate gives NaN, even if the header supplied an offset.
-                k.offset = hypot(k.rcvX - k.srcX, k.rcvY - k.srcY)
-                var trace = gatherTrace(s, k, t, joined.bases)
-                if trace.moved.isSome:
-                  let b = trace.moved.get
-                  trace.moved.get.offset = hypot(b.rcvX - k.srcX, b.rcvY - k.srcY)
-                result.candidates.add Candidate(samples: samples, killed: killed, trace: trace)
+      for t, bin, key in it.cmpKeys(file[], ask.grid, ask.component):
+        if bin == cmpUnplaced:
+          inc result.unplaced
+        elif bin == args.bin:
+          let samples = int(file[].index.entries[t].numSamples)
+          if samples <= 0 or not (key.intervalUs > 0 and key.intervalUs < Inf):
+            inc result.badInterval
+          else:
+            inc result.matches
+            if result.candidates.len < args.maxTraces:
+              let killed = cmpKilled(file[], t, source.kills, ask.rules, rulesKill)
+              var k = key
+              k.offset = cmpOffset(k)
+              var trace = gatherTrace(s, k, t, joined.bases)
+              if trace.moved.isSome:
+                let b = trace.moved.get
+                trace.moved.get.offset = hypot(b.rcvX - k.srcX, b.rcvY - k.srcY)
+              result.candidates.add Candidate(samples: samples, killed: killed, trace: trace)
       if result.candidates.len > 0:
         result.identity = quickIdentity(source.path, result.modified)
         if result.identity.size != s.size or result.modified != s.modified:

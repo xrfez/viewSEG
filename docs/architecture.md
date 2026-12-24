@@ -1123,6 +1123,19 @@ so the wait the user notices is never behind a long job.
   keeps the original time span. Each file supplies at most the trace limit in candidates
   before these checks. The time axis and in-memory file use `GatherAxis` and `gatherSession`
   in `core/receivergather`.
+- The brute stack job (`core/brutestack`) uses the same survey join, midpoint bins, component
+  selection and kill rules as the CMP gather. It takes one inline, one crossline or the
+  whole 2D line, with explicit RMS time–velocity pairs and a stretch mute. A header pass
+  chooses the first usable sample interval and time grid, sizes the window from compatible
+  traces, and checks processSEG's memory estimate against the budget (1 GiB by default)
+  before decoding samples. Aligned starts extend the window, and an unknown start counts as
+  0 ms. The job reports traces with incompatible timing and files it cannot read, including
+  multiplexed SEG-D that needs a demultiplexed copy.
+  The item pool scans the next file's keys while the job stacks the current file. One
+  accumulator adds files in list order, so changing the worker count preserves the result.
+  The stack applies kills, reversals and whole-sample shifts. Traces with their own filter
+  go into the stack unfiltered and are counted in the summary. The in-memory SEG-Y section
+  holds one trace per occupied bin, with its survey coordinates and maximum sample fold.
 - **A job** (`JobSpec`, `JobInfo`) has a title in plain words, a lane, a state (queued,
   running, done, failed, cancelled), progress (done of total, a phase label), and the
   files it reads or needs to itself. Queued jobs can be reordered. Cancelling a queued

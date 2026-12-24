@@ -1,0 +1,505 @@
+## Stacks one line of the survey fold grid into an in-memory seismic session.
+
+import std/[math, options, os, strutils, times]
+import parseSEG
+import parseSEG/io/memsource
+import parseSEG/model/[indexwalk, traceindex]
+import processSEG/[batch, core/rows, stack/binning, stack/nmo, stack/stack, velocity/model]
+import cmpgather, edits, filejobs, filesystem, itempool, jobs, join, receivergather,
+  session, stationmoves, threads, tracerules, vendormaps
+
+type
+  StackLineKind* {.pure.} = enum
+    ## Which part of the survey grid to stack.
+    Inline, Crossline, Line2D
+
+  StackLine* = object
+    ## One row or column of the survey grid, or the whole 2D line.
+    kind*: StackLineKind
+    index*: Natural ## Zero-based inline or crossline index. Unused for Line2D.
+
+  BruteStackFile* = object
+    ## One recording and its own edits.
+    path*: string
+    kills*: seq[int]  ## Ascending source trace indices.
+    edits*: FileEdits ## Additional kills, reversals, time shifts and own filters.
+
+  BruteStackAsk* = object
+    ## Inputs for one line of the survey fold grid.
+    files*: seq[BruteStackFile]         ## Files in accumulation order.
+    survey*: ptr SurveyGeometry         ## Read-only. The caller holds it until work returns.
+    options*: JoinOptions
+    moves*: StationMoves
+    grid*: Binning
+    line*: StackLine
+    component*: Option[TraceSensor]     ## None selects all components.
+    rules*: TraceRules
+    projectUnit*: SurveyUnit            ## Distance unit of coordinates and velocities.
+    velocity*: seq[VelocityKnot]        ## Increasing positive times in ms, positive RMS velocities.
+    stretchMute*: float64 = 0.3         ## Maximum fractional stretch. Inf disables the mute.
+    cacheDir*: string
+    memoryBudget*: int64 = 1'i64 shl 30 ## Bytes.
+    workers*: Positive = 1              ## Sample prefetch and correction workers.
+
+  BruteStackResult* = object
+    ## The completed stack and its findings.
+    session*: Session ## Nil when no bin has fold.
+    said*: string
+    filesStacked*, tracesStacked*, binsWithFold*: int
+
+  BruteStackReply* = proc (target: pointer; job: JobId; answer: sink BruteStackResult) {.
+    nimcall, gcsafe.}
+    ## Receives the answer on the job thread.
+
+type
+  LineGrid = object
+    geometry, headers: Binning
+    first, stride: int
+    label: string
+
+  Finding {.pure.} = enum
+    NoPosition = "without a position or offset"
+    Killed = "killed"
+    BadAxis = "with missing samples or invalid timing"
+    Interval = "at another sample interval (nothing resampled)"
+    Start = "at a start that would need resampling"
+    Decode = "unreadable"
+    Muted = "without live samples after NMO"
+    Filter = "with their own filter, stacked unfiltered"
+    UnknownStart = "with an unknown start used as 0 ms"
+    RoundedShift = "with a shift rounded to whole samples"
+
+  Counts = array[Finding, int]
+
+  FileFindings = object
+    counts: Counts
+    unreadable: string
+    otherInterval: float64
+
+  Pick = object
+    trace, bin, samples: int
+    dt, start, offset: float64
+    correction: TraceCorrection
+    unknownStart, filtered, roundedShift: bool
+
+  FileScan = object
+    picked: seq[Pick]
+    stamp: FileInfo
+    counts: Counts
+
+  ReadyFile = object
+    index: int
+    stamp: FileInfo
+
+  ScanArgs = object
+    ask: ptr BruteStackAsk
+    line: LineGrid
+    ready: ptr seq[ReadyFile] ## Nil during header preflight.
+
+  Axis = object
+    dt, first, lo, hi: float64 ## Time anchor in ms, bounds in samples relative to it.
+    inSamples: int
+
+func lineLabel(ask: BruteStackAsk): string =
+  result = case ask.line.kind
+    of Inline: "inline"
+    of Crossline: "crossline"
+    of Line2D: "2D line"
+  if ask.grid.kind == bnGrid and ask.grid.len > 0:
+    case ask.line.kind
+    of Inline:
+      if ask.line.index < ask.grid.inlines:
+        result = "inline " & $ask.grid.location(ask.line.index * ask.grid.crosslines).inline
+    of Crossline:
+      if ask.line.index < ask.grid.crosslines:
+        result = "crossline " & $ask.grid.location(ask.line.index).crossline
+    of Line2D: discard
+
+func bruteStackSpec*(ask: BruteStackAsk): JobSpec =
+  ## A background job that opens its own files.
+  JobSpec(title: "Brute stack " & ask.lineLabel, lane: jlBackground)
+
+proc lineGrid(ask: BruteStackAsk): LineGrid =
+  let grid = ask.grid
+  result = LineGrid(label: ask.lineLabel, stride: 1)
+  case ask.line.kind
+  of Line2D:
+    if grid.kind != bnLine:
+      raise newException(RefusedJobError, "Choose the 2D line of a 2D survey grid.")
+    result.geometry = grid
+    result.headers = cdpBinning(1, grid.len)
+  of Inline, Crossline:
+    if grid.kind != bnGrid:
+      raise newException(RefusedJobError, "Choose an inline or crossline of a 3D survey grid.")
+    let alongInline = ask.line.kind == Inline
+    let count = if alongInline: grid.inlines else: grid.crosslines
+    if ask.line.index >= count:
+      raise newException(RefusedJobError, "Choose a line inside the survey grid.")
+    let ni = if alongInline: 1 else: grid.inlines
+    let nc = if alongInline: grid.crosslines else: 1
+    result.first = ask.line.index * (if alongInline: grid.crosslines else: 1)
+    result.stride = if alongInline: 1 else: grid.crosslines
+    let loc = grid.location(result.first)
+    var di, dc = 1.0
+    var clockwise = true
+    if ni > 1:
+      let next = grid.location(result.first + grid.crosslines)
+      di = next.inline - loc.inline
+      let az = degToRad(grid.azimuthDeg)
+      clockwise = (next.x - loc.x) * cos(az) - (next.y - loc.y) * sin(az) > 0
+    if nc > 1:
+      dc = grid.location(result.first + 1).crossline - loc.crossline
+    result.geometry = gridBinning(loc.x, loc.y, grid.azimuthDeg, grid.crosslineSpacing,
+      grid.inlineSpacing, ni, nc, loc.inline, loc.crossline, clockwise, di, dc)
+    result.headers = inlineCrosslineBinning(1, ni, 1, nc)
+
+func indexOnLine(line: LineGrid; bin: int): int {.inline.} =
+  let delta = bin - line.first
+  result = -1
+  if delta >= 0 and delta mod line.stride == 0:
+    let i = delta div line.stride
+    if i < line.headers.len: result = i
+
+func finite(x: float64): bool {.inline.} = x.classify notin {fcNan, fcInf, fcNegInf}
+
+proc velocityOf(pairs: seq[VelocityKnot]): VelocityFunction =
+  if pairs.len == 0:
+    raise newException(RefusedJobError, "Enter at least one time-velocity pair.")
+  var previous = 0.0
+  for i, pair in pairs:
+    if not (pair.tMs.finite and pair.vrms.finite and pair.tMs > 0 and pair.vrms > 0):
+      raise newException(RefusedJobError,
+        "Time and velocity in pair " & $(i + 1) & " must be finite and above zero.")
+    if pair.tMs <= previous:
+      raise newException(RefusedJobError, "Times must rise from one velocity pair to the next.")
+    previous = pair.tMs
+  result = rmsVelocity(pairs)
+
+func sameStamp(a, b: FileInfo): bool {.inline.} =
+  a.id == b.id and a.size == b.size and a.lastWriteTime == b.lastWriteTime
+
+proc requireKeyOnly(path: string; progress: Progress) =
+  # parseSEG's normal open demultiplexes SEG-D samples. Check for such records
+  # through its header-only index before using that open.
+  var f: File
+  if not fs.open(f, path):
+    raise newException(IOError, "the recording could not be opened")
+  var head: array[8192, byte]
+  let count =
+    try: fs.readBuffer(f, path, addr head[0], head.len)
+    finally: f.close()
+  if count > 0:
+    if detectKind(head.toOpenArray(0, count - 1)) == skSegd:
+      fs.mappedRead(path, headers = true)
+      let src = openMemFileSource(path)
+      defer: src.close()
+      let index = buildIndex(src, skSegd, progress = progress)
+      for record in index.segdRecords:
+        if record.multiplexed:
+          raise newException(IOError, "multiplexed SEG-D needs a demultiplexed copy to stack")
+
+proc scan(it: ItemContext; args: ptr ScanArgs; index: int): FileScan {.nimcall, gcsafe.} =
+  it.checkCancelled()
+  let ask = args.ask
+  let preparing = args.ready == nil
+  let i = if preparing: index else: args.ready[][index].index
+  template input: untyped = ask.files[i]
+  {.cast(gcsafe).}:
+    let stamp = fs.getFileInfo(input.path)
+    if preparing:
+      let progress: Progress = proc (done, total: int64): bool {.gcsafe, raises: [].} =
+        it.progress(done, total)
+      requireKeyOnly(input.path, progress)
+    elif not stamp.sameStamp(args.ready[][index].stamp):
+      raise newException(IOError, "the recording changed after its time axis was read")
+    var s = openKeys(input.path, ask.cacheDir, it)
+    defer:
+      s = nil
+      clearCycleRoots()
+    let file = s.filePtr
+    discard it.joinCmpKeys(file, ask.survey, ask.options, ask.moves)
+    let rulesKill = ask.rules.anyKill
+    for t, bin, key in it.cmpKeys(file[], ask.grid, ask.component):
+      if bin == cmpUnplaced:
+        inc result.counts[NoPosition]
+      else:
+        let local = args.line.indexOnLine(bin)
+        if local >= 0:
+          let offset = key.cmpOffset
+          let samples = int(file[].index.entries[t].numSamples)
+          if cmpKilled(file[], t, input.kills, ask.rules, rulesKill) or
+              input.edits.has(teKilled, t):
+            inc result.counts[Killed]
+          elif not offset.finite:
+            inc result.counts[NoPosition]
+          elif samples <= 0 or not (key.intervalUs > 0 and key.intervalUs < Inf) or
+              key.t0Ms in [Inf, -Inf]:
+            inc result.counts[BadAxis]
+          else:
+            var pick = Pick(trace: t, bin: local, offset: offset, samples: samples,
+              dt: key.intervalUs, start: key.t0Ms, unknownStart: s.startUnknown(t))
+            if not preparing:
+              let reversed = (input.edits.has(teReversed, t) or
+                ask.rules.ruleHolds(file[], t, rkReversed)) xor input.edits.allReversed
+              let shift = input.edits.shiftOf(t) * 1000 / pick.dt
+              let whole = round(shift)
+              pick.correction = TraceCorrection(polarity: (if reversed: -1 else: 1),
+                shiftSamples: int(clamp(whole, -float64(samples), float64(samples))))
+              pick.roundedShift = abs(shift - whole) > 1e-6
+              pick.filtered = input.edits.hasFilter(t) or ask.rules.ruleHolds(file[], t, rkFilter)
+            result.picked.add pick
+    if not stamp.sameStamp(fs.getFileInfo(input.path)):
+      raise newException(IOError, "the recording changed while its keys were read")
+    result.stamp = stamp
+
+func samplesFromAnchor(axis: Axis; pick: Pick): float64 {.inline.} =
+  (pick.start - axis.first) * 1000 / axis.dt
+
+func aligned(offset: float64): bool {.inline.} =
+  abs(offset - round(offset)) <= 1e-6
+
+proc planAxis(axis: var Axis; picked: seq[Pick]; found: var FileFindings): bool =
+  ## Checks the recorded time grid and sizes the full span without reading samples.
+  for pick in picked:
+    if axis.inSamples == 0:
+      axis.dt = pick.dt
+      axis.first = pick.start
+    if pick.dt != axis.dt:
+      if found.counts[Interval] == 0: found.otherInterval = pick.dt
+      inc found.counts[Interval]
+    else:
+      let offset = axis.samplesFromAnchor(pick)
+      if not offset.aligned:
+        inc found.counts[Start]
+      else:
+        let first = round(offset)
+        axis.lo = min(axis.lo, first)
+        axis.hi = max(axis.hi, first + float64(pick.samples))
+        axis.inSamples = max(axis.inSamples, pick.samples)
+        result = true
+
+proc checkMemory(ask: BruteStackAsk; line: LineGrid; axis: Axis;
+    opts: var BruteStackOptions) =
+  let bins = line.geometry.len
+  let prefix = "The line has " & $bins & " bins. "
+  let budget = "The budget is " & $ask.memoryBudget &
+    (if ask.memoryBudget == 1: " byte." else: " bytes.")
+  var estimate: int
+  try:
+    let span = axis.hi - axis.lo
+    if not (span < float64(high(int))):
+      raise newException(ValueError, "the time span is too large")
+    opts.samples = int(span)
+    opts.startMs = axis.first + axis.lo * (axis.dt / 1000)
+    estimate = bruteStackMemory(float32, bins, opts.samples, axis.inSamples, opts.workers,
+      opts.chunkTraces, opts.maxRingBytes, opts.velocityCacheBytes)
+  except ValueError:
+    raise newException(RefusedJobError, prefix & "The memory estimate overflows. " & budget)
+  if int64(estimate) > ask.memoryBudget:
+    raise newException(RefusedJobError, prefix & "The estimate is " & $estimate &
+      " bytes. " & budget)
+
+proc makeSession(ctx: JobContext; title: string; stack: StackResult[float32];
+    unit: SurveyUnit; bins: var int): Session =
+  let key = freshGatherKey(title)
+  let system = case unit
+    of suMetres: 1'i16
+    of suFeet, suUsFeet: 2'i16
+    else: 0'i16
+  var writer = openSeismicWriterBytes(SegyOutputOptions(traceSorting: 4,
+    measurementSystem: system), key)
+  let samples = rowBlock(stack.data)
+  var sources: seq[int32] = @[]
+  for bin, fold in stack.binTraces:
+    if fold > 0:
+      ctx.checkCancelled()
+      writer.writeTrace(stack.stackKeys(bin), samples.row(bin), stack.stackOverrides(bin))
+      sources.add -1'i32
+  bins = sources.len
+  if bins > 0:
+    var bytes = writer.finishBytes()
+    let size = int64(bytes.len)
+    let progress: Progress = proc (done, total: int64): bool {.gcsafe, raises: [].} =
+      ctx.progress(done, total)
+    var file = openSeismicBytes(move bytes, key, keys = true, progress = progress)
+    result = newSession(key, file, size, getTime())
+    result.asGathered(title, @[], sources)
+
+proc readStackKeys(ctx: JobContext; path, cacheDir: string; scan: FileScan; axis: Axis;
+    headers: Binning; file: var SeismicFile; traces: var seq[int];
+    edits: var seq[TraceCorrection]; found: var Counts) =
+  fs.unmappedFail(path)
+  fs.mappedRead(path, headers = true)
+  let progress: Progress = proc (done, total: int64): bool {.gcsafe, raises: [].} =
+    ctx.progress(done, total)
+  file = openSeismic(path, keys = true, progress = progress,
+    opts = OpenOptions(cache: indexCacheFile(cacheDir, path), vendors: currentVendors()))
+  if not scan.stamp.sameStamp(fs.getFileInfo(path)):
+    raise newException(IOError, "the recording changed after its positions were read")
+  for pick in scan.picked:
+    if pick.dt == axis.dt:
+      let offset = axis.samplesFromAnchor(pick)
+      if offset.aligned:
+        let t = pick.trace
+        let loc = headers.location(pick.bin)
+        template k: untyped = file.mindex.keys[t]
+        k.ensemble = loc.cdp
+        k.inline = loc.inline
+        k.crossline = loc.crossline
+        k.t0Ms = pick.start
+        k.offset = pick.offset
+        traces.add t
+        edits.add pick.correction
+        inc found[Filter], ord(pick.filtered)
+        inc found[UnknownStart], ord(pick.unknownStart)
+        inc found[RoundedShift], ord(pick.roundedShift)
+
+func countWords(counts: Counts): seq[string] =
+  for finding, n in counts:
+    if n > 0:
+      result.add $n & (if n == 1: " trace " else: " traces ") & $finding
+
+proc summary(answer: BruteStackResult; title: string; files: seq[BruteStackFile];
+    findings: seq[FileFindings]; intervalUs: float64): string =
+  result = title & " stacked " & $answer.tracesStacked & " traces from " &
+    $answer.filesStacked & " files into " & $answer.binsWithFold & " bins with fold."
+  var total: Counts
+  var names: seq[string] = @[]
+  var unreadable, affected = 0
+  for i, found in findings:
+    let words = countWords(found.counts)
+    for kind, n in found.counts: inc total[kind], n
+    if found.unreadable.len > 0: inc unreadable
+    if words.len > 0 or found.unreadable.len > 0:
+      inc affected
+      if names.len < 5:
+        var reasons = words
+        if found.otherInterval > 0:
+          reasons.add "other interval " & $(found.otherInterval / 1000) & " ms"
+        if found.unreadable.len > 0:
+          reasons.add "unreadable (" & found.unreadable & ")"
+        names.add files[i].path.extractFilename & " (" & reasons.join(", ") & ")"
+  var totals = countWords(total)
+  if unreadable > 0: totals.add $unreadable & " unreadable files"
+  if totals.len > 0:
+    result.add " Findings: " & totals.join(", ") & "."
+    if total[Interval] > 0: result.add " Stack interval " & $(intervalUs / 1000) & " ms."
+    result.add " " & names.join(", ")
+    if affected > names.len: result.add ", and " & $(affected - names.len) & " more files"
+    result.add "."
+
+proc bruteStackWork*(ask: sink BruteStackAsk; target: pointer;
+    reply: BruteStackReply): JobWork {.jobMaker.} =
+  ## Uses the first usable trace's interval and time grid. Compatible starts and lengths
+  ## extend the window. The budget is checked from keys alone. Files stack in list order.
+  ## The caller keeps target alive until work returns. Refusal or cancellation gives no reply.
+  var mine = ask
+  result = proc (ctx: JobContext) {.gcsafe.} =
+    ctx.checkCancelled()
+    let velocity = velocityOf(mine.velocity)
+    if mine.survey == nil:
+      raise newException(RefusedJobError, "Import the survey (relations) to lay the bins.")
+    if mine.survey[].relationCount(rdSource) == 0 and mine.survey[].relationCount(rdReceiver) == 0:
+      raise newException(RefusedJobError, "Import the survey (relations) to lay the bins.")
+    if mine.projectUnit == suDegrees:
+      raise newException(RefusedJobError, "Brute stack needs a survey grid in units of distance.")
+    let line = lineGrid(mine)
+    var opts: BruteStackOptions
+    try:
+      opts = initBruteStackOptions(nmo = initNmoParams(maxStretch = mine.stretchMute),
+        workers = mine.workers)
+    except ValueError as e:
+      raise newException(RefusedJobError, e.msg)
+    opts.velocityCacheBytes = 0 # A function has one velocity column.
+    var velocityWords = newSeqOfCap[string](mine.velocity.len)
+    for pair in mine.velocity: velocityWords.add $pair.tMs & " ms at " & $pair.vrms
+    let title = "Brute stack " & line.label & " (" & velocityWords.join(", ") & ")"
+
+    var axis: Axis
+    var ready: seq[ReadyFile] = @[]
+    var findings = newSeq[FileFindings](mine.files.len)
+    var args = ScanArgs(ask: addr mine, line: line)
+    # The slot is freed before take runs. During take only the next file can enter.
+    let twoFiles = ItemOptions(window: 1)
+    ctx.setPhase "checking stack headers"
+    proc prepare(i: int; outcome: sink ItemOutcome[FileScan]) {.gcsafe.} =
+      if outcome.ok:
+        findings[i].counts = outcome.value.counts
+        if axis.planAxis(outcome.value.picked, findings[i]):
+          ready.add ReadyFile(index: i, stamp: outcome.value.stamp)
+      elif outcome.failure.cancelled:
+        raise newException(JobCancelledError, "cancelled")
+      else:
+        findings[i].unreadable = outcome.failure.msg
+
+    if ctx.parallelItems(mine.files.len, addr args, scan, prepare, twoFiles).stopped:
+      raise newException(JobCancelledError, "cancelled")
+    var answer = BruteStackResult()
+    if ready.len > 0:
+      mine.checkMemory(line, axis, opts)
+      args.ready = addr ready
+      var acc: StackAccumulator[float32]
+      proc take(i: int; outcome: sink ItemOutcome[FileScan]) {.gcsafe.} =
+        let j = ready[i].index
+        let path = mine.files[j].path
+        if outcome.ok:
+          var file: SeismicFile
+          defer: file.close()
+          var traces: seq[int] = @[]
+          var edits: seq[TraceCorrection] = @[]
+          var counted: Counts
+          try:
+            ctx.setPhase "opening stack samples from " & path.extractFilename
+            ctx.checkCancelled()
+            {.cast(gcsafe).}:
+              readStackKeys(ctx, path, mine.cacheDir, outcome.value, axis, line.headers,
+                file, traces, edits, counted)
+            fs.unmappedFail(path)
+            fs.mappedRead(path)
+          except SegCancelledError:
+            raise newException(JobCancelledError, "cancelled")
+          except JobCancelledError:
+            raise
+          except CatchableError as e:
+            findings[j].unreadable = e.msg
+            return
+          ctx.setPhase "stacking " & path.extractFilename
+          ctx.checkCancelled()
+          let progress: Progress = proc (done, total: int64): bool {.gcsafe, raises: [].} =
+            when defined(testJobOrder):
+              if done < total: ctx.setPhase("stacked a chunk")
+            ctx.progress(done, total)
+          let failed = acc.failed
+          let skipped = acc.skipped
+          try:
+            {.cast(gcsafe).}:
+              acc.bruteStackInto(file, traces, line.headers, velocity, opts, edits, progress)
+          except SegCancelledError:
+            raise newException(JobCancelledError, "cancelled")
+          ctx.checkCancelled()
+          counted[Decode] = acc.failed - failed
+          counted[Muted] = acc.skipped - skipped
+          if traces.len > counted[Decode] + counted[Muted]: inc answer.filesStacked
+          for kind, n in counted: inc findings[j].counts[kind], n
+        elif outcome.failure.cancelled:
+          raise newException(JobCancelledError, "cancelled")
+        else:
+          findings[j].unreadable = outcome.failure.msg
+
+      ctx.setPhase "placing traces on the stack line"
+      if ctx.parallelItems(ready.len, addr args, scan, take, twoFiles).stopped:
+        raise newException(JobCancelledError, "cancelled")
+      if acc.dtMs > 0:
+        ctx.setPhase "making the stacked section"
+        {.cast(gcsafe).}:
+          var stack = acc.finishBruteStack(line.headers)
+          # The processing headers gave each row an exact dense bin index. Publish the
+          # corresponding survey numbers and centres, including the original numbering gaps.
+          stack.binning = line.geometry
+          answer.tracesStacked = stack.stacked
+          answer.session = makeSession(ctx, title, stack, mine.projectUnit, answer.binsWithFold)
+    answer.said = summary(answer, title, mine.files, findings, axis.dt)
+    clearCycleRoots()
+    ctx.setPhase "publishing the stack"
+    if not ctx.commit(): raise newException(JobCancelledError, "cancelled")
+    reply(target, ctx.id, answer)
