@@ -4,7 +4,7 @@
 ## Every wait is for the condition itself, with a deadline far above what the
 ## event needs (a minute: a machine at a load of 100 makes a job of a tenth
 ## of a second take seconds), so a loaded machine passes and a broken feature
-## fails instead of hanging: the caller's `doAssert` says what was waited for.
+## fails instead of hanging. `waitUntil` and `settle` print their call site on timeout.
 ##
 ## - `waitUntil` polls a condition.
 ## - `settle` polls it as a frame does: the program's inbox drained first,
@@ -29,19 +29,23 @@ const Patience* = initDuration(seconds = 60) ## the longest any test waits
 
 template waitUntil*(cond: untyped; timeout = Patience): bool =
   ## Polls `cond` every millisecond until it holds (true) or `timeout`
-  ## passes (false).
+  ## passes (false). On timeout, prints the caller's file and line.
   let deadline = getMonoTime() + timeout
   var met = bool(cond)
   while not met and getMonoTime() < deadline:
     sleep 1
     met = bool(cond)
+  if not met:
+    const site = instantiationInfo()
+    echo site.filename, ":", site.line, ": wait timed out"
   met
 
 template settle*(st, cond: untyped): bool =
   ## Polls `cond` after draining the inbox of `st` (an `AppState`), as a
   ## frame does, until it holds after a drain and again after the next one
-  ## (true), or `Patience` passes (false). `cond` may declare names: each
-  ## look at it is a scope of its own. An open project's lists are read
+  ## (true), or `Patience` passes (false, with the caller's file and line printed).
+  ## `cond` may declare names. Each look at it is a scope of its own.
+  ## An open project's lists are read
   ## (`listSync.opening`). A job that has ended is not active, and what it
   ## made is applied only when the end is taken. While nothing is active, a
   ## look does not pass with that end waiting (`finishPending`): the drain

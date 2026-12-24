@@ -35,6 +35,10 @@ nim nimRelease          # build bin/viewSEG for this machine
 nim winRelease          # cross-build bin/viewSEG.exe for Windows (zig)
 ```
 
+`waitUntil` and `settle` print the caller's file and line to standard output when a wait
+expires. The message appears before the caller's assertion or cleanup runs, including on
+Windows.
+
 The test runner starts a job beside others only while `NIM_DEV_MIN_GB` GB (6 by default) of
 memory are available, when `/proc/meminfo` supplies a usable reading. The runner reports how
 often it waited for memory and the peak number of jobs it started concurrently. The available
