@@ -7,6 +7,9 @@
 ## Both files name each checksum of Nim (Linux x64, Linux arm64, Windows x64), with the same 64
 ## hexadecimal digits, also where only one of them uses it (arm64 the Dockerfile, Windows ci.yml).
 ## That it is the checksum of the file at either place, only the download itself proves.
+## Each step that downloads Nim (three in ci.yml, one in the Dockerfile) checks its archive with
+## `sha256sum --check --strict`, not commented out, and its second `get` ends the step (`|| exit 1`).
+## No line of ci.yml names `setup-nim-action`: a job that gets Nim that way checks no checksum.
 ##
 ## Seen to fail, one file changed at a time: with `NIM_VERSION: '2.4.0'` in ci.yml, "NIM_VERSION:
 ## ci.yml has 2.4.0, the Dockerfile 2.4.4"; with one digit of a checksum or of NIM_NIGHTLY changed,
@@ -34,6 +37,10 @@
 ## A build in a commented command chain or in a step name hid a missing build. A package in a
 ## commented chain was collected. Commenting out the Nim pins and SDL clone, separately, left
 ## each pin check passing.
+## With `setup-nim-action` as a job's Nim (the windows job, `nim-version: '2.2.0'`), "a job of
+## ci.yml gets Nim another way". With one `sha256sum --check --strict` commented out, "a Nim
+## download is not checked". With `|| exit 1` left off the second `get` of ci.yml's Windows step
+## or of the Dockerfile's RUN, "the second get does not end its step".
 
 import std/[assertions, os, parseutils, sequtils, strutils]
 
@@ -274,6 +281,23 @@ proc main*() =
     # A second job on Linux names the same two again.
     doAssert ci.addresses.deduplicate == expected,
       "ci.yml gets Nim from " & $ci.addresses & ", the Dockerfile from " & $linux
+
+  block nim_downloads_checked:
+    for raw in ci.splitLines:
+      doAssert "setup-nim-action" notin raw, "a job of ci.yml gets Nim another way: " & raw.strip
+    # Each download of Nim has its checksum check, and its second `get` ends the step.
+    for text in [ci, dockerfile]:
+      var downloads, checks = 0
+      for raw in text.splitLines:
+        let line = raw.uncommented
+        if "get \"https://nim-lang.org/download/" in line:
+          inc downloads
+        if "sha256sum --check --strict" in line:
+          inc checks
+        if "get \"https://github.com/nim-lang/nightlies/" in line:
+          doAssert "|| exit 1" in line, "the second get does not end its step: " & line.strip
+      doAssert checks == downloads, "a Nim download is not checked: " & $checks &
+        " checks for " & $downloads & " downloads"
 
   var sdls = 0
   for raw in ci.splitLines:

@@ -69,7 +69,7 @@ RUN arch=$(dpkg --print-architecture) \
       return 1; \
     } \
  && { get "https://nim-lang.org/download/nim-${NIM_VERSION}-${a}.tar.xz" \
-      || get "https://github.com/nim-lang/nightlies/releases/download/${NIM_NIGHTLY}/nim-${NIM_VERSION}-${a}.tar.xz"; } \
+      || get "https://github.com/nim-lang/nightlies/releases/download/${NIM_NIGHTLY}/nim-${NIM_VERSION}-${a}.tar.xz" || exit 1; } \
  && mkdir -p /opt/nim && tar -xJf "$f" -C /opt/nim --no-same-owner --strip-components=1 && rm "$f"
 ENV PATH=/opt/nim/bin:$PATH
 
