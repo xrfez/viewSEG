@@ -10,18 +10,20 @@
 ##   a header offset (negative too) and a NaN bearing. The difference is planned less recorded of
 ##   the same class, `totals` hold the fold of all of them, the classes and the traces in none
 ##   add up to the traces binned, and it is the same on 1, 2, 4 and 8 item threads.
-## - The rule that puts a trace in a class (`classOf`) is the library's: each trace of the
-##   edge-case file lands in the class the library's tensors put it in.
+## - The rule that puts a trace in a class (`offsetClass` or `azimuthSector` of `foldOptions`)
+##   is the library's: each trace of the edge-case file lands in the class the library's tensors
+##   put it in.
 ## - Drawing another class or sector, or all, reads no file again (every file's part holds all
 ##   classes and sectors); other class edges or another sector count read every file once.
 ## - The edges are kept exactly (100000.4, 1234567, 1000.0001) and "-0" is 0.
 ## - Class edges that are not numbers, not ascending, negative, one alone or more than 16 classes
 ##   are refused with a sentence; sectors outside 2 to 36 too.
 ##
-## - The class and sector of fixed traces, edge cases included (`offsetClassOf`, `sectorOf`).
+## - The class and sector of fixed traces, edge cases included (`offsetClass`, `azimuthSector`).
 ##   Seen to fail: without the `>= MinSectors` condition of `foldOptions` a split of 1 sector
 ##   put a trace in sector 0; with the last edge counted in the last class the trace on it got
-##   that class.
+##   that class. Seen to fail: without the `>= MinSectors` conditions of `classes`, `drawn`,
+##   `shownKind` and `specId`, a split of one sector has a class, is drawn, or gets a spec.
 ##
 ## Seen to fail: with the class's upper edge taken as inclusive (`<=`) "the edge traces" found
 ## the class counts off by the edge traces; with the bearing taken from the receiver to the source
@@ -255,7 +257,9 @@ proc splitCase(name: string; sFile, rFile, xFile: string; files: seq[string]; bo
     var keys = newSeq[TraceKeys](f.len)
     f.traceKeysInto(0 ..< f.len, keys)
     f.close()
-    let tail = keys[^14 .. ^1].mapIt(split.classOf(it))
+    let rule = split.foldOptions # as the job makes it
+    let tail = keys[^14 .. ^1].mapIt(if split.shownKind == spOffset: rule.offsetClass(it)
+      else: rule.azimuthSector(it))
     let (want, wantAll) = if kind == spOffset:
         (@[0, 0, 0, 0, 1, 2, -1, 0, -1, 2, 1, 1, 0], 13)
       else: (@[2, 0, 6, 4, 2, 0, 6, 0, 2, -1, -1, -1, 1], 13)
@@ -270,7 +274,8 @@ proc ruleCases() =
       class, sector: int) =
     let split = FoldSplit(edges: edges, sectors: sectors)
     let k = TraceKeys(srcX: sx, srcY: sy, rcvX: rx, rcvY: ry, offset: offset)
-    let got = (split.offsetClassOf(k), split.sectorOf(k))
+    let rule = split.foldOptions
+    let got = (rule.offsetClass(k), rule.azimuthSector(k))
     doAssert got == (class, sector), "edges " & $edges & ", " & $sectors & " sectors, " &
       $(sx, sy, rx, ry, offset) & ": " & $got & ", not " & $(class, sector)
   # four coordinates: the distance counts, not the header's offset
@@ -302,6 +307,12 @@ proc ruleCases() =
   check @[], 2, 0, 0, -1e-9, 1500, 0, -1, 1
   check @[], 36, 0, 0, 1500, 0, 0, -1, 9
   check @[], 36, 0, 0, -1e-9, 1500, 0, -1, 35
+  # one sector is none, as `MinSectors` says: no class, nothing drawn, no kind, no words
+  let one = FoldSplit(kind: spAzimuth, sectors: 1, pick: 0)
+  doAssert one.classes == 0 and not one.drawn and one.shownKind == spAzimuth,
+    "one sector: " & $one
+  let none = FoldSplit(sectors: 1)
+  doAssert none.classes == 0 and none.shownKind == spNone and none.specId == "", $none
 
 proc main*() =
   initLock readsLock

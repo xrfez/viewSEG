@@ -39,7 +39,7 @@ func offsetClasses*(s: FoldSplit): int {.inline.} = max(0, s.edges.len - 1)
 
 func classes*(s: FoldSplit): int {.inline.} =
   ## How many places a part keeps a list for: the offset classes, then the sectors.
-  s.offsetClasses + (if s.sectors >= 2: s.sectors else: 0)
+  s.offsetClasses + (if s.sectors >= MinSectors: s.sectors else: 0)
 
 func active*(s: FoldSplit): bool {.inline.} =
   ## Whether the parts are counted per class or sector.
@@ -50,7 +50,7 @@ func drawn*(s: FoldSplit): bool {.inline.} =
   case s.kind
   of spNone: false
   of spOffset: s.pick in 0 ..< s.offsetClasses
-  of spAzimuth: s.sectors >= 2 and s.pick in 0 ..< s.sectors
+  of spAzimuth: s.sectors >= MinSectors and s.pick in 0 ..< s.sectors
 
 func slot*(s: FoldSplit): int {.inline.} =
   ## Where the class or sector drawn is among the places of a part (offset classes first).
@@ -60,7 +60,7 @@ func shownKind*(s: FoldSplit): SplitKind =
   ## The kind the totals speak of: what is drawn, else the offsets when they are defined.
   if s.kind != spNone: s.kind
   elif s.offsetClasses > 0: spOffset
-  elif s.sectors >= 2: spAzimuth
+  elif s.sectors >= MinSectors: spAzimuth
   else: spNone
 
 func number*(v: float64): string =
@@ -84,7 +84,7 @@ func edgesText*(edges: openArray[float64]): string =
 func specId*(s: FoldSplit): string =
   ## Names what the parts are counted for: the edges and the sectors, whichever is defined.
   if s.offsetClasses > 0: result = "o:" & edgesText(s.edges)
-  if s.sectors >= 2: result.add "|a:" & $s.sectors
+  if s.sectors >= MinSectors: result.add "|a:" & $s.sectors
 
 func pickId*(s: FoldSplit): string =
   ## Names `specId` and the class or sector drawn.
@@ -143,21 +143,6 @@ func foldOptions*(s: FoldSplit): FoldOptions =
   ## are none. Copies the edges: a loop over traces makes them once, before it.
   FoldOptions(offsetBounds: s.edges,
     azimuthSectors: (if s.sectors >= MinSectors: s.sectors else: 0))
-
-func offsetClassOf*(s: FoldSplit; k: TraceKeys): int =
-  ## The offset class of trace `k`, -1 for none. Makes `foldOptions` on each call.
-  s.foldOptions.offsetClass(k)
-
-func sectorOf*(s: FoldSplit; k: TraceKeys): int =
-  ## The azimuth sector of trace `k`, -1 for none. Makes `foldOptions` on each call.
-  s.foldOptions.azimuthSector(k)
-
-func classOf*(s: FoldSplit; k: TraceKeys): int =
-  ## The class or sector of trace `k` of the kind the totals speak of, -1 for none.
-  case s.shownKind
-  of spOffset: s.offsetClassOf(k)
-  of spAzimuth: s.sectorOf(k)
-  of spNone: -1
 
 func classLabel*(s: FoldSplit; k: int; unit: string): string =
   ## Class or sector `k` in words: "1000–2000 ft", "45–90°".

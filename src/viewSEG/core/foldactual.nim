@@ -206,7 +206,7 @@ proc readActual(it: ItemContext; a: ptr ActualItems; k: int): ActualPart {.nimca
                   let cls = rule.offsetClass(keys[j])
                   if cls >= 0: classKeys.add (int64(cls) shl 32) or int64(bin)
                   else: inc result.noClass
-                if split.sectors >= 2:
+                if split.sectors >= MinSectors:
                   let cls = rule.azimuthSector(keys[j])
                   if cls >= 0:
                     classKeys.add (int64(split.offsetClasses + cls) shl 32) or int64(bin)
