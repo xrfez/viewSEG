@@ -1,12 +1,20 @@
 ## Guard test: contrib/devcontainer, the container for people who use this repository, keeps up with
-## CI. It fails when the Dockerfile's Nim differs from a `nim-version` of ci.yml, or its SDL tag
-## from the branch ci.yml builds; when ci.yml installs a system package the Dockerfile lacks (a
-## line that holds `# container: not needed` is left out); when a README no longer names what is
-## there; or when ci.yml no longer builds the image (a comment that tells of it does not count).
-## CI's job `container` builds it and runs the suite in it.
+## CI. It fails when the Dockerfile's Nim (version, release, addresses, checksums) differs from
+## ci.yml's, or its SDL tag from the branch ci.yml builds; when ci.yml installs a system package the
+## Dockerfile lacks (a line that holds `# container: not needed` is left out); when a README no
+## longer names what is there; or when ci.yml no longer builds the image (a comment that tells of it
+## does not count). CI's job `container` builds it and runs the suite in it.
+## Both files name each checksum of Nim (Linux x64, Linux arm64, Windows x64), with the same 64
+## hexadecimal digits, also where only one of them uses it (arm64 the Dockerfile, Windows ci.yml).
+## That it is the checksum of the file at either place, only the download itself proves.
 ##
-## Seen to fail, one file changed at a time: with `nim-version: '2.4.0'` in ci.yml, "ci.yml uses
-## Nim 2.4.0, the Dockerfile 2.4.2"; with `ARG SDL_TAG=release-3.4.0` in the Dockerfile, "ci.yml
+## Seen to fail, one file changed at a time: with `NIM_VERSION: '2.4.0'` in ci.yml, "NIM_VERSION:
+## ci.yml has 2.4.0, the Dockerfile 2.4.4"; with one digit of a checksum or of NIM_NIGHTLY changed,
+## the same message with that name; with a digit added to a checksum in both files, "not a
+## SHA-256"; without an ARG in the Dockerfile and its line in ci.yml, "the Dockerfile has no ARG";
+## without the GitHub address in the Dockerfile, "the Dockerfile does not name two places for Nim";
+## with one address changed in ci.yml, "ci.yml gets Nim from"; with `ARG SDL_TAG=release-3.4.0` in
+## the Dockerfile, "ci.yml
 ## builds SDL release-3.4.18, the Dockerfile release-3.4.0"; with `cmake` out of the Dockerfile,
 ## "CI installs cmake, the Dockerfile does not"; with "Nim 2.4.2" out of the folder's README,
 ## "contrib/devcontainer/README.md does not name Nim 2.4.2"; with the folder out of README.md,
@@ -27,7 +35,7 @@
 ## commented chain was collected. Commenting out the Nim pins and SDL clone, separately, left
 ## each pin check passing.
 
-import std/[assertions, os, parseutils, strutils]
+import std/[assertions, os, parseutils, sequtils, strutils]
 
 const root = currentSourcePath().parentDir.parentDir
 
@@ -122,6 +130,31 @@ proc arg(dockerfile, name: string): string =
   for line in dockerfile.splitLines:
     if line.startsWith(prefix):
       result = line[prefix.len .. ^1].strip
+
+proc setting(ci, name: string): string =
+  ## The value of `name` in ci.yml's top `env:` block, without quotes, or "" without one.
+  result = ""
+  let prefix = "  " & name & ": "
+  for line in ci.splitLines:
+    if line.startsWith(prefix):
+      result = line[prefix.len .. ^1].strip(chars = {' ', '\'', '"'})
+
+proc addresses(text: string): seq[string] =
+  ## The quoted addresses `text` gets an archive of Nim from, in their order, comments left out.
+  result = @[]
+  for line in text.splitLines:
+    for part in line.uncommented.split('"'):
+      if part.startsWith("https://") and "/nim-${NIM_VERSION}" in part:
+        result.add part
+
+proc wrongSize(text: string): seq[string] =
+  ## The lines of `text` that set a `NIM_..SHA256..` value which is not 64 hexadecimal digits.
+  result = @[]
+  for line in text.splitLines:
+    let words = line.strip.multiReplace(("ARG ", ""), (": ", "=")).split('=')
+    if words.len == 2 and words[0].startsWith("NIM_") and "SHA256" in words[0]:
+      if words[1].len != 64 or not words[1].allCharsInSet(HexDigits):
+        result.add line.strip
 
 proc following(line, key: string): string =
   ## The word after `key` in `line`, without quotes or braces, or "" without one.
@@ -221,18 +254,34 @@ proc main*() =
   doAssert nim.len > 0, "the Dockerfile has no ARG NIM_VERSION"
   doAssert sdl.len > 0, "the Dockerfile has no ARG SDL_TAG"
 
-  var nims, sdls = 0
+  block same_nim:
+    for text in [dockerfile, ci]:
+      let wrong = text.wrongSize
+      doAssert wrong.len == 0, "not a SHA-256: " & wrong.join(", ")
+    for name in ["NIM_VERSION", "NIM_NIGHTLY", "NIM_SHA256_LINUX_X64",
+        "NIM_SHA256_LINUX_ARM64", "NIM_SHA256_WINDOWS_X64"]:
+      let
+        here = dockerfile.arg(name)
+        used = ci.setting(name)
+      doAssert here.len > 0, "the Dockerfile has no ARG " & name
+      doAssert used == here, name & ": ci.yml has " & used & ", the Dockerfile " & here
+    # Windows takes its archive from the same two places, under a name of its own at each.
+    let linux = dockerfile.addresses
+    doAssert linux.len == 2, "the Dockerfile does not name two places for Nim"
+    let expected = linux & @[
+      linux[0].replace("-${a}.tar.xz", "_x64.zip"),
+      linux[1].replace("-${a}.tar.xz", "-windows_x64.zip")]
+    # A second job on Linux names the same two again.
+    doAssert ci.addresses.deduplicate == expected,
+      "ci.yml gets Nim from " & $ci.addresses & ", the Dockerfile from " & $linux
+
+  var sdls = 0
   for raw in ci.splitLines:
     let line = raw.uncommented
-    let version = line.following("nim-version:")
-    if version.len > 0:
-      doAssert version == nim, "ci.yml uses Nim " & version & ", the Dockerfile " & nim
-      inc nims
     let tag = line.following("--branch ")
     if tag.startsWith("release-"):
       doAssert tag == sdl, "ci.yml builds SDL " & tag & ", the Dockerfile " & sdl
       inc sdls
-  doAssert nims > 0, "ci.yml names no nim-version"
   doAssert sdls > 0, "ci.yml builds no SDL release"
 
   let there = dockerfile.installed
