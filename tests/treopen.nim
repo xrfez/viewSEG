@@ -1,4 +1,10 @@
 ## The old Reading labels fail the exact label assertion.
+## With no rows for a standard the file was not read as, "the kept choice was dropped on the
+## way back" and "the options need a second reopen". With any kept choice stopping the
+## prepare, "a hidden choice stops the prepare"; with it stopping only `showPath` from taking
+## the prepared file, "the prepared file was not used". With `showPath` taking the prepared
+## file whatever the kept choice, "the file prepared with the defaults was shown in place of
+## its choice".
 ## Passing through either hidden choice fails the assertion on the options used to open.
 ## "Reopen with options": a file opened again with other options goes
 ## through the same open job as any open, in the panel that shows it, at the
@@ -79,8 +85,9 @@ import viewSEG/core/[agentlevels, filejobs, openchoice, reopendocs]
 import viewSEG/core/state {.all.}
 from viewSEG/core/app/reopenchoices import rfTwos, rfDemux
 import viewSEG/core/watch
+from viewSEG/core/viewport import fitAll
 import viewSEG/view/headerviews
-import utils/[faultyfs, fixtures, waiting]
+import utils/[faultyfs, fixtures, reopenfiles, waiting]
 
 func valueOf(lines: openArray[SummaryLine]; label: string): string =
   for l in lines:
@@ -125,6 +132,12 @@ proc pump(st: var AppState; n = 100) =
 proc reopen(st: var AppState; path: string; c: OpenChoice; origin = coWindow) =
   st.apply Command(origin: origin, kind: ckReopen, reopenPath: path, openChoice: c)
 
+proc reopenByDialog(st: var AppState; path: string; c: OpenChoice) =
+  ## The command the dialog gives for `c` on the file shown.
+  let facts = st.shownSession.facts
+  st.apply Command(kind: ckReopen, reopenPath: path, openChoice: c,
+    reopenHidden: hiddenReopenFields(c.standard, facts.opened, facts.twosMantissas))
+
 proc openIds(st: AppState; name: string): seq[JobId] =
   for j in st.jobs.list:
     if j.spec.title == "Open " & name: result.add j.id
@@ -135,6 +148,11 @@ proc postedSince(st: AppState; name: string; known: seq[JobId]): bool =
   for j in st.jobs.list:
     if j.spec.title == "Open " & name and j.id notin known and j.state == jsDone:
       return true
+
+proc preparePosted(st: AppState; name: string): bool =
+  ## Whether a prepare of `name` has posted (done, not yet taken in).
+  for j in st.jobs.list:
+    if j.spec.title == "Prepare " & name and j.state == jsDone: return true
 
 proc baseOf(st: AppState; path: string): int =
   ## The first survey-wide id of the open file `path`; -1 when it is not open.
@@ -177,6 +195,8 @@ proc main*() =
       reopenWords(roUnmapped).label]
     doAssert labels == ["Automatic", "Through memory (fastest)",
       "By reads (network or USB drive; the file can be replaced)"], $labels
+    doAssert "On Windows, close the file before another is renamed over it." in
+      reopenWords(roUnmapped).explain, "the By reads tip does not name the rename"
 
   block optionsForParseSEG:
     doAssert OpenChoice().isDefault and OpenChoice().usesCache
@@ -192,7 +212,10 @@ proc main*() =
     doAssert not OpenChoice(twosComplement: true).usesCache
     doAssert choiceText(OpenChoice()) == "the defaults"
     doAssert choiceWords(OpenChoice(standard: scSeg2, access: acMapped)) ==
-      @["read as SEG-2, not detected", "mapped, wherever it lies"]
+      @["read as SEG-2, not detected", "through memory, wherever it lies"]
+    doAssert choiceWords(OpenChoice(access: acUnmapped)) == @["by reads, wherever it lies"]
+    doAssert choiceMark(OpenChoice(access: acMapped)) == "through memory"
+    doAssert choiceMark(OpenChoice(access: acUnmapped)) == "by reads"
 
   block formatSpecificRows:
     let choice = OpenChoice()
@@ -242,6 +265,113 @@ proc main*() =
       doAssert st.openChoiceOf(path).isDefault, "a later open applies hidden choices"
       st.shutdown()
 
+  block keptChoiceOnTheWayBack:
+    # A SEG-2 file with the mantissa option on is named SEG-Y, then detected again.
+    withFixtures fx:
+      let path = fx.dir / "crossed.seg2"
+      writeSeg2(path, 3, alsoSegy = true)
+      var st = initAppState()
+      st.showIt(path)
+      st.reopenByDialog(path, OpenChoice(standard: scSegy, twosComplement: true))
+      doAssert st.settle(st.shownSession.facts.opened.kind == skSegy), "not read as SEG-Y"
+      doAssert not st.shownSession.facts.opened.choice.twosComplement
+      var back = st.reopenChoiceOf(path)
+      doAssert back.twosComplement, "the choice was lost"
+      back.standard = scDetect
+      st.reopenByDialog(path, back)
+      doAssert st.settle(st.shownSession.facts.opened.kind == skSeg2), "not read as SEG-2"
+      doAssert st.shownSession.facts.opened.choice.twosComplement,
+        "the kept choice was dropped on the way back"
+      st.shutdown()
+
+  block oneReopenIsEnough:
+    # A multiplexed SEG-D file read as SEG-Y takes both SEG-D options with the standard.
+    withFixtures fx:
+      let path = fx.dir / "crossed.sgd"
+      writeMux(path, alsoSegy = true)
+      var st = initAppState()
+      st.reopen(path, OpenChoice(standard: scSegy))
+      doAssert st.settle(not st.shownSession.isNil and st.panel(MainPanel).laidOut)
+      doAssert st.shownSession.facts.opened.kind == skSegy, "not read as SEG-Y"
+      st.reopenByDialog(path, OpenChoice(standard: scSegd, twosComplement: true,
+        demuxDir: fx.dir))
+      doAssert st.settle(st.shownSession.facts.opened.kind == skSegd), "not read as SEG-D"
+      let opened = st.shownSession.facts.opened
+      doAssert opened.demuxed and opened.choice.twosComplement and
+        opened.choice.demuxDir == fx.dir, "the options need a second reopen"
+      st.shutdown()
+
+  block hiddenChoiceIsPrepared:
+    # A file whose only kept choice is hidden opens with the defaults, so it is prepared and
+    # shown from there. One whose choice is applied is not.
+    withFixtures fx:
+      let folder = fx.dir / "next"
+      createDir(folder)
+      let a = canonical(folder / "a.sgy")
+      let b = canonical(folder / "b.sgy")
+      copyFile(fx.surveySegy, a)
+      copyFile(fx.surveySegy, b)
+      var st = initAppState(watchEvery = initDuration(hours = 1))
+      st.apply Command(kind: ckBrowse, paths: @[folder])
+      doAssert st.settle(not st.fileList.scanning), "the folder was not listed"
+      for hidden in [true, false]:
+        st.apply Command(kind: ckReopen, reopenPath: b,
+          openChoice: OpenChoice(twosComplement: true),
+          reopenHidden: (if hidden: {rfTwos, rfDemux} else: {}))
+        doAssert st.settle(not st.shownSession.isNil and st.shownSession.path == b and
+          st.shownSession.facts.opened.choice.twosComplement != hidden and
+          st.panel(MainPanel).laidOut), "b was not opened"
+        st.apply Command(kind: ckShowFile, panel: MainPanel, path: a)
+        doAssert st.settle(st.sessions.len == 1 and st.sessions[0].path == a and
+          st.panel(MainPanel).laidOut), "a was not shown"
+        st.apply Command(kind: ckView, panel: MainPanel,
+          view: fitAll(st.panel(MainPanel).layout, 800, 600))
+        doAssert st.settle(st.tiles(st.findPanel(MainPanel)).len > 0 and
+          st.jobs.active.len == 0), "a has no tile"
+        st.apply Command(kind: ckPrepare, panel: MainPanel, path: b)
+        doAssert st.settle(st.jobs.active.len == 0)
+        doAssert st.hasPrepared(b) == hidden, (if hidden: "a hidden choice stops the prepare"
+          else: "prepared without the choice it opens with")
+        if hidden:
+          let before = st.opens("b.sgy")
+          st.apply Command(kind: ckShowFile, panel: MainPanel, path: b)
+          doAssert st.settle(st.shownSession.path == b and st.panel(MainPanel).laidOut)
+          doAssert st.opens("b.sgy") == before, "the prepared file was not used"
+      st.shutdown()
+
+  block preparedBeforeAReopen:
+    # The next file is prepared with the defaults when a reopen of it starts: the prepared
+    # file arrives first and is kept while the reopen opens. Shown again later, the file
+    # opens with its choice, not from the prepared one.
+    withFixtures fx:
+      let folder = fx.dir / "crossing"
+      createDir(folder)
+      let a = canonical(folder / "a.sgy")
+      let b = canonical(folder / "b.sgy")
+      copyFile(fx.surveySegy, a)
+      copyFile(fx.surveySegy, b)
+      var st = initAppState(watchEvery = initDuration(hours = 1))
+      st.apply Command(kind: ckBrowse, paths: @[folder])
+      doAssert st.settle(not st.fileList.scanning), "the folder was not listed"
+      st.showIt(a)
+      st.apply Command(kind: ckView, panel: MainPanel,
+        view: fitAll(st.panel(MainPanel).layout, 800, 600))
+      doAssert st.settle(st.tiles(st.findPanel(MainPanel)).len > 0 and
+        st.jobs.active.len == 0), "a has no tile"
+      st.apply Command(kind: ckPrepare, panel: MainPanel, path: b)
+      doAssert waitUntil(st.preparePosted("b.sgy")), "b was not prepared"
+      st.reopen(b, OpenChoice(verifyAll: true))
+      doAssert st.settle(not st.shownSession.isNil and st.shownSession.path == b and
+        st.panel(MainPanel).laidOut and st.jobs.active.len == 0), "b was not reopened"
+      doAssert st.shownSession.facts.opened.choice.verifyAll
+      doAssert st.hasPrepared(b), "the prepared file did not outlast the reopen"
+      st.showIt(a)
+      doAssert st.hasPrepared(b), "the prepared file was dropped before b was shown"
+      st.showIt(b)
+      doAssert st.shownSession.facts.opened.choice.verifyAll,
+        "the file prepared with the defaults was shown in place of its choice"
+      st.shutdown()
+
   block everyHeaderChecked:
     withFixtures fx:
       let path = fx.surveySegy()
@@ -256,7 +386,7 @@ proc main*() =
       let first = summaryLines(st.shownSession, 1)
       doAssert first.valueOf("Read as") == "SEG-Y, detected", first.valueOf("Read as")
       doAssert first.valueOf("Options").startsWith("the defaults"), first.valueOf("Options")
-      doAssert first.valueOf("Reading").startsWith("mapped"), first.valueOf("Reading")
+      doAssert first.valueOf("Reading").startsWith("through memory:"), first.valueOf("Reading")
       doAssert fileExists(cache), "the first open wrote no cache"
       let cachedAt = getLastModificationTime(cache)
       sleep 20
@@ -325,7 +455,7 @@ proc main*() =
         "a file not open was not opened"
       let s = st.shownSession
       doAssert s.facts.opened.access == faUnmapped
-      doAssert summaryLines(s, 0).valueOf("Reading").startsWith("unmapped") and
+      doAssert summaryLines(s, 0).valueOf("Reading").startsWith("by reads:") and
         summaryLines(s, 0).valueOf("Reading").endsWith("(as chosen)")
       st.shutdown()
 

@@ -390,10 +390,12 @@ in the background, so the window stays responsive however slow the drive is.
   file reads that one meanwhile.
 - **A drive that goes away** while a file is shown. For reads that can be retried,
   the plot keeps the picture and Messages says once that the drive is not answering.
-  Once the drive is back, **Retry**, or moving the plot, reads an unmapped file again.
-  On Linux and macOS, Retry reopens a mapped file after a failed read. With **Automatic**, files on network
-  shares are read unmapped on all platforms. Windows checks whether the drive or its
-  media can be unplugged before mapping a file. See [Windows file mapping](../windows.md#windows-file-mapping).
+  Once the drive is back, **Retry**, or moving the plot, reads the file again if it was
+  opened by reads.
+  On Linux and macOS, Retry reopens a file opened through memory after a failed read. With
+  **Automatic**, files on network shares are opened by reads on all platforms. Windows checks
+  whether the drive or its media can be unplugged before opening a file through memory.
+  See [Windows file mapping](../windows.md#windows-file-mapping).
   The Headers window identifies any trace or record it
   could not read. If the file opens without its own headers, the Summary says why.
   Output of that file stops, says that it
@@ -419,10 +421,10 @@ in the background, so the window stays responsive however slow the drive is.
   never beside the files, so a second visit to a file reads its index locally.
 - On Windows, choosing **Through memory (fastest)** for a disk that can be unplugged
   can cause viewSEG to close without a message if the disk goes away and a read needs it. On Linux
-  and macOS, a guard catches a failed mapped read so only that read fails. A hung
+  and macOS, a guard catches a failed read through memory so only that read fails. A hung
   read, as on a share that stops answering, holds only the thread that made it.
 - **On Windows, close a file before another program replaces it.** While viewSEG
-  shows a mapped file, Windows lets another program add to it or delete it, but not
+  shows a file opened through memory, Windows lets another program add to it or delete it, but not
   overwrite it, cut it or rename another file over it: close it in viewSEG first and
   replace it once Messages says "Closed <file>" (the file is let go a moment after the
   Close, and the message is the sign; opened again before that, it is not free and no
@@ -2950,9 +2952,10 @@ holds, read-only, in four tabs:
   you confirmed there, and the import: its files, how many traces matched, what it did);
   **How it was opened**: the standard read as (detected, or as you chose, with what
   detection says), whether its index came from the cache, from a sample of 64 headers (a
-  fixed-length SEG-Y file) or from every header, whether it is read mapped or unmapped,
-  and the options it was reopened with. **Automatic** reads files on shares unmapped.
-  Windows checks whether the drive or its media can be unplugged before mapping a file.
+  fixed-length SEG-Y file) or from every header, whether it is read through memory or by
+  reads, and the options it was reopened with. **Automatic** opens files on shares by reads.
+  Windows checks whether the drive or its media can be unplugged before opening a file
+  through memory.
   The Summary also shows a **Precision** line when its samples hold more digits than
   viewSEG shows, then the record shown (what tells it apart: FFID,
   source, receiver) with its counts (traces, seismic, auxiliary, dead, missing: the
@@ -3067,9 +3070,9 @@ action).
 
 When a file shown in Seismic is read wrongly, choose **File > Reopen with options...**
 or use the button at the top of the Headers Summary. Messages reports a file that failed
-to open. The dialog opens the displayed file again with other options: its **Standard** (Detect, SEG-Y, SEG-D, SEG-2), **Check
-every trace header** (slower, and reports headers that disagree with the binary header),
-and how the file is read. Under **Reading**, choose **Automatic** for everyday use,
+to open. The dialog opens the displayed file again with other options: its **Standard**
+(Detect, SEG-Y, SEG-D, SEG-2), **Check every trace header** (slower, and reports headers
+that disagree with the binary header), and how the file is read. Under **Reading**, choose **Automatic** for everyday use,
 **Through memory (fastest)** for a local disk that stays connected, or **By reads (network
 or USB drive; the file can be replaced)**. Automatic uses reads on network shares and FUSE
 mounts such as sshfs. On Windows it also uses reads for drives that can be unplugged or
@@ -3077,7 +3080,10 @@ whose type is unknown.
 
 **Two's-complement mantissas** appears for SEG-D formats 0015 and 8015 and SEG-2 format 3.
 **Folder of a demultiplexed copy** appears for multiplexed SEG-D. The rows follow the
-selected standard and the file's known format. Hidden choices are kept for later use.
+selected standard. When you choose another standard than the one the file was read as, its
+format is not known yet, so the dialog shows both for SEG-D and the mantissas for SEG-2: a
+file detected wrongly needs one reopen. Hidden choices are not applied, and are kept for
+later use.
 Point at each option for what it does. **Reopen** reads the file again
 in the Seismic window at the same record, with the Aux window following it. Kills and polarity
 reversals stay, and so do the selection, the FFT and plot windows of its traces, and the

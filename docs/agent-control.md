@@ -315,9 +315,10 @@ refused when no table part is named, and a non-zero `offset` when more than one 
   when unavailable, and `change` (the `reopen` field that sets it) or `refused` (headings,
   the demultiplexed folder and the Cancel buttons). While the dialog is open, values include choices and text being edited.
   Otherwise, the read uses the options of the file shown in Seismic, with the listing-wide
-  checkbox off. The format-specific rows appear only when the selected standard and
-  the known file format support them. With no file to reopen, the common seismic rows are
-  unavailable. The Standard and Reading headings carry their current-status lines.
+  checkbox off. The format-specific rows follow the selected standard: by the file's format
+  for the one it was read as, else every row that standard can have. With no file to reopen,
+  the common seismic rows are unavailable. The Standard and Reading headings carry their
+  current-status lines.
 - `files`: The open files (each with `firstTrace`, the survey-wide id of its first trace, and, for a vibrator controller's signature file decoded in memory, `signature`: its `kind` (`dat` or `vib`), `samples`, `intervalUs` with `intervalAssumed` (neither kind states it), `complete`, `stopped` (its words, "" when not), `decodedAs`, the `traces` of its layout (`name`, `code`, `unit`), and for a `.dat` its `controller`, `vibrator`, `fileNumber`, `trigger`, `declared`, `forceChannels` and `swapped`, for a `.vib` its `controller` (null: not in the file) and `controllerFrom`, `fileCounter`, `recordingBegan`, `frames`, `trigger` (`source`, `frame`, `sigmaFrames`, `startHz`, `rateHzPerS`, `crossings`), `timeZero`, `primarySet` (always `B`) and `pair`).
 - `seismicOptions`: Use `{"parts":["seismicOptions"]}` for the current Seismic panel's controls,
   including controls in its popovers. The `options` rows carry stable IDs, labels, current values,

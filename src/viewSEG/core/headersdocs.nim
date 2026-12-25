@@ -20,7 +20,7 @@ const
     ## What the Summary's sweep button's tooltip adds to the partner's line
   ReopenTip* = "Open the file the plot window shows again, with other options: its " &
     "standard when it is read as the wrong one, every trace header checked, " &
-    "two's-complement mantissas, mapped or not. Its kills and polarity reversals stay"
+    "two's-complement mantissas, through memory or by reads. Its kills and polarity reversals stay"
     ## The Summary's Reopen with options... button and the File menu's item
 
 type

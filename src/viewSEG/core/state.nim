@@ -2269,8 +2269,8 @@ proc retryPanel(state: var AppState; k: int) =
       # A mapped file whose read failed reads as cut for as long as it is
       # mapped (parseSEG's guard): only a new open reads it again.
       state.log.add(sevInfo, state.sessions[shown].name, "Opening " &
-        state.sessions[shown].name & " again: a read of it failed, and a mapped file " &
-        "stays unread until it is opened again.")
+        state.sessions[shown].name & " again: a read of it failed, and a file read " &
+        "through memory stays unread until it is opened again.")
       state.reopen(shown, now = true)
       return
     if not state.readers[k].isNil and state.readers[k].silentFor >= StallAfter:
@@ -2295,7 +2295,8 @@ proc prepareNext(state: var AppState) =
       not state.prepared.session.isNil:
     return
   if state.sessions.anyIt(it.path == want) or state.opening.anyIt(not it.unwanted) or
-      want in state.openChoices: # (opened as its options say when it is shown)
+      not state.openChoices.getOrDefault(want).applied.isDefault:
+    # (its own options are applied when it is shown; a listing's signature options are prepared)
     return
   let e = state.files.find(want)
   if e < 0 or not state.files.entries[e].kind.isSeismic or

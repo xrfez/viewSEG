@@ -80,7 +80,7 @@
 ## Changing the shortcut filter hint fails the label check for shortcuts.filter.
 
 import std/[assertions, importutils, json, options, os, sequtils, sets, strutils]
-from parseSEG import skSegd
+from parseSEG import skSegd, skSegy, skUnknown
 import viewSEG/core/[agentlevel, command, comparedocs, crsdocs, filesdocs, foldjobs, gendocs,
   headersdocs, leapdocs,
   mapdocs, mapkinds, memorydocs, optiondocs, outputdocs,
@@ -643,6 +643,28 @@ proc main*() =
         let demux = rows.rowOf("reopen.demux")
         doAssert demux.value == "/copy" and demux.available
       doAssert rows.rowOf("reopen.verify").available
+
+  block reopenRowsOfAnotherStandard:
+    # Seen to fail: with `now.kind` in place of `now.detected` under Detect, "Detect takes the
+    # last open's standard"; with no rows for a standard the file was not read as, "SEG-D
+    # after SEG-Y".
+    proc rowsOf(standard: StandardChoice; now: OpenFacts; twos = false): seq[string] =
+      for row in reopenDocs(OpenChoice(standard: standard), now, sgNone, "", false,
+          twosMantissas = twos):
+        if row.id in ["reopen.twos", "reopen.demux"]: result.add row.id
+    const Both = @["reopen.twos", "reopen.demux"]
+    let named = OpenFacts(kind: skSegd, detected: skSegy, demuxed: true)
+    doAssert rowsOf(scSegd, named) == @["reopen.demux"], "the last open's facts are known"
+    doAssert rowsOf(scDetect, named).len == 0, "Detect takes the last open's standard"
+    let segy = OpenFacts(kind: skSegy, detected: skSegy)
+    doAssert rowsOf(scSegd, segy) == Both, "SEG-D after SEG-Y"
+    doAssert rowsOf(scSeg2, segy) == @["reopen.twos"], "SEG-2 after SEG-Y"
+    doAssert rowsOf(scDetect, segy).len == 0 and rowsOf(scSegy, segy).len == 0
+    let segd = OpenFacts(kind: skSegd, detected: skSegd)
+    doAssert rowsOf(scSegy, segd, twos = true).len == 0, "SEG-Y after SEG-D"
+    doAssert rowsOf(scDetect, OpenFacts(kind: skSegy, detected: skSegd)) == Both,
+      "SEG-D detected after SEG-Y"
+    doAssert rowsOf(scDetect, OpenFacts(kind: skSegy, detected: skUnknown)).len == 0
 
   block everyFilterHasADoc:
     var st = initAppState()

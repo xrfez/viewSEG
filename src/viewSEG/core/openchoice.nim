@@ -116,8 +116,8 @@ func choiceWords*(c: OpenChoice): seq[string] =
     result.add "format 8015 (SEG-D) and format 3 (SEG-2) mantissas read as two's complement"
   case c.access
   of acAuto: discard
-  of acMapped: result.add "mapped, wherever it lies"
-  of acUnmapped: result.add "read unmapped, wherever it lies"
+  of acMapped: result.add "through memory, wherever it lies"
+  of acUnmapped: result.add "by reads, wherever it lies"
   if c.demuxDir.len > 0: result.add "its demultiplexed copy written in " & c.demuxDir
   if c.signature.intervalUs > 0:
     result.add "sample interval " & $c.signature.intervalUs & " us"
@@ -133,8 +133,8 @@ func choiceMark*(c: OpenChoice): string =
   if c.twosComplement: parts.add "two's complement"
   case c.access
   of acAuto: discard
-  of acMapped: parts.add "mapped"
-  of acUnmapped: parts.add "unmapped"
+  of acMapped: parts.add "through memory"
+  of acUnmapped: parts.add "by reads"
   if c.demuxDir.len > 0: parts.add "demultiplexed copy"
   if c.signature.intervalUs > 0: parts.add $c.signature.intervalUs & " us"
   if c.signature.swapForces: parts.add "forces swapped"
@@ -149,9 +149,9 @@ func choiceText*(c: OpenChoice): string =
 func accessWords*(a: FileAccess; chosen: AccessChoice): string =
   ## How a file's bytes are reached, and why, in plain words.
   let how = case a
-    of faUnmapped: "unmapped: read into viewSEG's own cache, so a drive that fails " &
+    of faUnmapped: "by reads: into viewSEG's own cache, so a drive that fails " &
       "fails only that read"
-    of faMapped: "mapped: the system pages the file in as it is read"
+    of faMapped: "through memory: the system pages the file in as it is read"
     of faAuto: "chosen by parseSEG"
   const unmappedAuto = " (not on a disk known to stay)"
   result = how & (case chosen

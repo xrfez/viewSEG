@@ -4,7 +4,6 @@
 ## Plans the map's spreads and reads the folder's shots, and runs these follow-ups in order.
 ## Handles commands for the vibrator QC profile, weights and project QC limits.
 
-from ../app/reopenchoices import applied
 import std/[importutils, monotimes, options, sequtils, sets, tables, times]
 import parseSEG
 from processSEG/qc/amplitude import AmplitudeParams
@@ -13,6 +12,7 @@ import ../[agentlevels, appstate, breakmodel, command, edits, firstbreakjobs, fi
   tracerules]
 import ../[filekinds, filelist, openchoice, project, shots, surveycrs, vibprofile]
 import ../app/[surveyrequest, surveystate]
+from ../app/reopenchoices import applied
 from ../filesystem import fs, now
 from ../surveyunit import SurveyUnit, suNotGiven
 import ../qclimits except AmplitudeParams

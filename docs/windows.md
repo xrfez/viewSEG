@@ -360,8 +360,8 @@ and that neither the disk nor its media can be unplugged. It reads without mappi
 on network shares and USB, FireWire, SD and MMC drives. It also reads without mapping
 for cloud placeholders or when a drive query fails. If you choose **Through memory (fastest)** and the
 drive goes away, viewSEG can still close when a read needs the drive. On the next
-start, **Messages** quotes the fault's line if it was saved in a crash file. For an
-unmapped file, **Retry** reads again once the drive is back.
+start, **Messages** quotes the fault's line if it was saved in a crash file. For a
+file opened by reads, **Retry** reads again once the drive is back.
 
 ### A removed disk (`platform/errormode`)
 

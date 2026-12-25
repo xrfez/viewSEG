@@ -1381,7 +1381,7 @@ proc showPath*(state: var AppState; k: int; path: string; gather = 0; follow = f
       if not follow: pending.follow = false # the user's own choice: shown as it is
       if keeps(by): pending.by = by # the user asked for it too
     elif not forced and not state.prepared.session.isNil and state.prepared.session.path == path and
-        state.preparedCurrent() and path notin state.openChoices and
+        state.preparedCurrent() and state.openChoices.getOrDefault(path).applied.isDefault and
         state.preparedAsWanted(path):
       # Opened already, in the background, and not changed since: shown at once.
       let job = state.prepared.job

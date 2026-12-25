@@ -1,9 +1,9 @@
 ## Labels, tooltips and values for Reopen with options. The dialog borrows the
 ## wording from this table. The named `reopenOptions` read adds the current values.
-## The option list follows the selected standard and the file's indexed formats.
+## The option list follows the selected standard and what the last open found in the file.
 
 from std/strutils import removeSuffix
-from parseSEG import faMapped, faUnmapped
+from parseSEG import faMapped, faUnmapped, skSeg2, skSegd, skSegy, skUnknown
 from app/reopenchoices import ReopenField, rfTwos, rfDemux
 import optiondocs, state
 from reads/survey import chosenSignature
@@ -92,7 +92,8 @@ const Words: array[ReopenOption, OptionDoc] = block:
       "next reads the file. On Linux and macOS, Retry opens the file again"),
     roUnmapped: row("access.unmapped", "By reads (network or USB drive; the file can be replaced)",
       "Choose this for a network share, a USB drive, or a file another program will replace. " &
-      "If a read fails, Retry or moving the plot reads again"),
+      "If a read fails, Retry or moving the plot reads again. On Windows, close the file " &
+      "before another is renamed over it."),
     roDemux: row("demux", "Folder of a demultiplexed copy",
       "A multiplexed SEG-D file is read from a demultiplexed copy, written here and " &
       "deleted when the file is closed. Empty: " & ReopenDemuxHint),
@@ -132,13 +133,19 @@ func reopenReadingNow*(now: OpenFacts): string =
 
 func hiddenReopenFields*(standard: StandardChoice; now: OpenFacts;
     twosMantissas: bool): set[ReopenField] =
-  ## Hides options whose formats are absent from the file under the selected standard.
-  ## Format facts come from the last open and apply only to that open's standard.
+  ## The format-specific options to hide while `standard` is selected. The last open's facts
+  ## decide for the standard it read the file as. The file's format under any other standard
+  ## is not known, so every option that standard can have stays shown.
   let selected = if standard == scDetect: now.detected else: kindOf(standard)
   result = {rfTwos, rfDemux}
   if selected == now.kind:
     if twosMantissas: result.excl rfTwos
     if now.demuxed: result.excl rfDemux
+  else:
+    case selected
+    of skSegd: result = {}
+    of skSeg2: result.excl rfTwos
+    of skSegy, skUnknown: discard
 
 func reopenIntervalText*(us: float64): string =
   ## The initial text of the signature interval box, before any edits.
@@ -176,7 +183,8 @@ func reopenCommand(o: ReopenOption): (string, string) =
 proc reopenDocs*(choice: OpenChoice; now: OpenFacts; kind: SignatureKind; interval: string;
     all: bool; unavailable = ""; twosMantissas = false): seq[OptionDoc] =
   ## Lists the file kind's controls in draw order. `interval` is the text in its input box.
-  ## `twosMantissas` describes the indexed formats. `unavailable` applies to the whole layout.
+  ## `twosMantissas`: the last open found a format whose mantissas can be two's complement.
+  ## `unavailable` applies to the whole layout.
   let hidden = hiddenReopenFields(choice.standard, now, twosMantissas)
   result = newSeqOfCap[OptionDoc](Layouts[kind].len)
   for o in Layouts[kind]:

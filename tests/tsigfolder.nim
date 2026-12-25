@@ -746,6 +746,14 @@ proc main*() =
       st.apply Command(kind: ckShowFile, panel: MainPanel, path: vib)
       doAssert st.settle(st.shownPath == vib and st.laidOut)
       doAssert st.session(vib).signature.choice.intervalUs == 500
+      # and one more .dat is prepared with them. Seen to fail: with `prepareNext` asking
+      # `openChoiceOf`, which gives the listing's options too, "it was not prepared".
+      let next = f.pairs[5].dat
+      st.apply Command(kind: ckView, panel: MainPanel,
+        view: fitAll(st.panel(MainPanel).layout, 800, 600))
+      doAssert st.settle(st.tiles(st.findPanel(MainPanel)).len > 0)
+      st.apply Command(kind: ckPrepare, panel: MainPanel, path: next)
+      doAssert st.settle(st.jobs.active.len == 0 and st.hasPrepared(next)), "it was not prepared"
       st.shutdown()
 
   releaseAll()

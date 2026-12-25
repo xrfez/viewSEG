@@ -893,7 +893,7 @@ proc tellUnread(rd: var Reader; failed, shown: int; cut, io: bool) =
     if not rd.toldIo:
       rd.toldIo = true
       let again = if rd.src.file[].readFailed:
-          "A file read through a map stays unread until it is opened again: Retry opens it again."
+          "A file read through memory stays unread until it is opened again: Retry opens it again."
         else: "They are read again with Retry, or when the plot moves, once it answers."
       rd.note(sevWarning, rd.name & ": " & what & " could not be read and are drawn blank: " &
         "its drive is not answering (a read of the file failed). " & again)

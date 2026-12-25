@@ -3895,8 +3895,8 @@ proc main*() =
     doAssert not named.isError, "the named reopenOptions part was refused"
     let opts = named.body["reopenOptions"]["options"]
     const ids = ["standard", "standard.detect", "standard.seg-y", "standard.seg-d",
-      "standard.seg-2", "verify", "twos", "reading", "access.auto", "access.mapped",
-      "access.unmapped", "demux", "reopen", "defaults", "cancel"]
+      "standard.seg-2", "verify", "reading", "access.auto", "access.mapped",
+      "access.unmapped", "reopen", "defaults", "cancel"]
     doAssert opts.mapIt(it["id"].getStr) == ids.mapIt("reopen." & it),
       "the seismic controls are listed in draw order"
     for option in opts:

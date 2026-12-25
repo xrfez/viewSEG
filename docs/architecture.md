@@ -1967,7 +1967,7 @@ for the join (`AppState.joins`). The Summary's lines are made in `core/propertie
 (`summaryLines`), so that agent control's `properties` gives the same words; they include
 how the file was opened (`OpenFacts`, read on the open job: the standard read as and what
 detection says of the first bytes, the index from the cache, a sample or every header,
-mapped or unmapped, `prefersFloat64`).
+through memory or by reads, `prefersFloat64`).
 
 **The trace table** (`core/tracetable`, `ui/imgui/headerstable`). The window says what the
 table shows (`TableView`: its columns, the record or the whole file, the column sorted by,
@@ -2026,8 +2026,9 @@ file and an `OpenChoice` (the standard, `vfFull`, two's-complement mantissas, th
 the demultiplexed copy's folder), kept per file for the run (`AppState.openChoices`) and
 given to every open job of that file (`openFileWork`, `openWork`: `openOptions`).
 `core/app/reopenchoices` retains choices for controls the dialog hides and omits those
-choices from the open request. The dialog and its option read use format facts from the
-open job. The file
+choices from the open request. The dialog and its option read judge the rows by the open
+job's format facts for the standard the file was read as. For any other standard they show
+every option it can have (`hiddenReopenFields`). The file
 is opened again with the choice by an open job while the open one stays shown. Only when
 that open has traces does it take the open one's place (`adoptOpened`). The Seismic
 window returns to its previous record, and the Aux window follows it. The selection,
@@ -2036,8 +2037,8 @@ previous session's exclusive close allows the replacement to be read. A followin
 waits for its panel's trace order. When the open fails or has no traces, the file stays as it was and
 the choice is not kept. The choice is written to `openChoices` only at that swap. A choice
 that changes how the index is made neither reads nor writes the index cache (the cache is
-the default reading's), and a file with a choice is never prepared in the background with
-the defaults.
+the default reading's), and a file reopened with a choice that is applied is never prepared
+in the background with the defaults. One whose kept choices are all hidden is.
 
 **Messages.** The Messages window shows `core/log`; its toggles (auto-scroll, the
 severities hidden) are settings. A line whose location names a trace sends `ckShowTrace`

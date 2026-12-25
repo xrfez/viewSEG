@@ -1,5 +1,7 @@
 ## Drawing either format-specific row unconditionally fails the SEG-Y check.
 ## Suppressing the folder on multiplexed SEG-D fails the SEG-D check.
+## With the rows judged by the last open's format under every standard, "the kept mantissa
+## choice is not shown on the way back" (a SEG-2 file read as SEG-Y, then detected again).
 ## "Reopen with options" and Help > About in the running frontend, headless,
 ## with real clicks and keys.
 ##
@@ -32,15 +34,12 @@
 ## `VIEWSEG_SCREENSHOTS=<dir>` saves reopen-*.png and about.png there.
 
 import std/[assertions, json, math, monotimes, options, os, sequtils, strutils, times]
-from parseSEG/seg2/headers import initSeg2File, Seg2Trace
-from parseSEG/seg2/writer import openSeg2Writer, writeTrace, close
-from parseSEG/segd/headers import SegdGeneralHeader1, SegdChannelSetDescriptor
-from parseSEG/segd/blocks import encoded
+from parseSEG import SeismicKind, skSeg2, skSegd, skSegy
 import viewSEG/core/[geometry, properties, reopendocs, state]
 from viewSEG/remote/tools import stateReport
 import viewSEG/ui/imgui/app
 import viewSEG/ui/imgui/reopendialog
-import utils/[fixtures, sigfiles, waiting]
+import utils/[fixtures, reopenfiles, sigfiles, waiting]
 
 type
   Step = object
@@ -49,30 +48,6 @@ type
     done: proc (f: FrameInfo): bool
 
 func centre(r: Rect): Vec2 = vec2(round(r.pos.x + r.size.x / 2), round(r.pos.y + r.size.y / 2))
-
-proc writeMux(path: string) =
-  # Rev 0, four channels, eight 2 ms scans with 20-bit samples.
-  let gh = SegdGeneralHeader1(fileNumber: 12, formatCode: 15, year: 85, julianDay: 123,
-    baseScanInterval16: 32, unused20: [0'u8, 0, 0x18], recordType: 8, recordLength: 1,
-    scanTypesPerRecord: 1, channelSetsPerScanType: 1, skewBlocks: 1)
-  let cs = SegdChannelSetDescriptor(scanTypeNumber: 1, channelSetNumber: 1,
-    endTime: 8, channelCount: 4, channelType: 1, gainControl: 3)
-  var bytes = @(gh.encoded)
-  bytes.add cs.encoded
-  bytes.setLen(bytes.len + 32)
-  for scan in 0..<8:
-    bytes.add [0xFF'u8, 0xFF, 0xFF, 1, 0, byte(scan * 2), 0, 0]
-    bytes.add [0'u8, 0, 0x10, 0, 0x20, 0, 0x30, 0, 0x40, 0]
-  var data = newString(bytes.len)
-  for i, b in bytes: data[i] = char(b)
-  writeFile(path, data)
-
-proc writeSeg2(path: string; format: uint8) =
-  var header = initSeg2File()
-  header.traceCount = 1
-  var writer = openSeg2Writer(path, header)
-  writer.writeTrace(Seg2Trace(formatCode: format), [0.0, 0.125, -0.25, 0.5])
-  writer.close()
 
 proc main*() =
   block mappedTip:
@@ -91,6 +66,10 @@ proc main*() =
     let seg2Float = fx.dir / "float.seg2"
     writeSeg2(seg2Packed, 3)
     writeSeg2(seg2Float, 4)
+    let seg2Crossed = fx.dir / "crossed.seg2"
+    let muxCrossed = fx.dir / "crossed.sgd"
+    writeSeg2(seg2Crossed, 3, alsoSegy = true)
+    writeMux(muxCrossed, alsoSegy = true)
     var rowFailures: seq[string]
     let before = (readFile(path), getLastModificationTime(path))
     var steps: seq[Step]
@@ -264,6 +243,61 @@ proc main*() =
     checkFormat(demux, false)
     checkFormat(seg2Packed, true)
     checkFormat(seg2Float, false)
+
+    proc shows(f: FrameInfo; key: string): bool =
+      # Whether the row is drawn; the named read must agree.
+      result = f.markOf("reopen." & key).size.x > 0
+      doAssert result == f.options.elems.anyIt(it["id"].getStr == "reopen." & key),
+        "the dialog and the named read differ on the " & key & " row"
+
+    proc readAs(f: FrameInfo; path: string; kind: SeismicKind): bool =
+      f.markOf("reopen").size.x == 0 and f.shown != nil and f.shown.path == path and
+        f.shown.facts.opened.kind == kind and f.panel.laidOut
+
+    step("show the SEG-2 file that also reads as SEG-Y", proc (f: FrameInfo) =
+      f.apply(Command(kind: ckShowFile, panel: MainPanel, path: seg2Crossed)),
+      proc (f: FrameInfo): bool = f.readAs(seg2Crossed, skSeg2))
+    menu("Reopen it as SEG-Y", "File", "Reopen with options...", dialogOpen)
+    clickOn("tick its mantissas", "reopen.twos", proc (f: FrameInfo): bool =
+      wait > 3 and f.option("twos")["value"] == %"on")
+    clickOn("name SEG-Y", "reopen.standard SEG-Y", proc (f: FrameInfo): bool =
+      wait > 3 and not f.shows("twos"))
+    clickOn("read it as SEG-Y", "reopen.reopen", proc (f: FrameInfo): bool =
+      result = f.readAs(seg2Crossed, skSegy)
+      if result: doAssert not f.shown.facts.opened.choice.twosComplement)
+    menu("Reopen it on the way back", "File", "Reopen with options...", dialogOpen)
+    clickOn("detect SEG-2 again", "reopen.standard detect", proc (f: FrameInfo): bool =
+      result = wait > 3
+      if result:
+        doAssert f.shows("twos") and f.option("twos")["value"] == %"on",
+          "the kept mantissa choice is not shown on the way back"
+        doAssert not f.shows("demux"), "SEG-2 has a folder row")
+    clickOn("read it as SEG-2 again", "reopen.reopen", proc (f: FrameInfo): bool =
+      result = f.readAs(seg2Crossed, skSeg2)
+      if result:
+        doAssert f.shown.facts.opened.choice.twosComplement,
+          "the kept mantissa choice was dropped on the way back")
+    step("open a multiplexed SEG-D as SEG-Y", proc (f: FrameInfo) =
+      f.apply(Command(kind: ckReopen, reopenPath: muxCrossed,
+        openChoice: OpenChoice(standard: scSegy))),
+      proc (f: FrameInfo): bool = f.readAs(muxCrossed, skSegy))
+    menu("Reopen it with its own standard", "File", "Reopen with options...", dialogOpen)
+    clickOn("name SEG-D", "reopen.standard SEG-D", proc (f: FrameInfo): bool =
+      result = wait > 3
+      if result:
+        for key in ["twos", "demux"]:
+          doAssert f.shows(key), "SEG-D, not yet read, lacks the " & key & " row")
+    clickOn("tick mantissas at once", "reopen.twos", proc (f: FrameInfo): bool =
+      wait > 3 and f.option("twos")["value"] == %"on")
+    clickOn("focus the folder at once", "reopen.demux", proc (f: FrameInfo): bool = wait > 3)
+    step("type the folder at once", proc (f: FrameInfo) = f.typeText(fx.dir),
+      proc (f: FrameInfo): bool = wait > 3 and f.option("demux")["value"] == %fx.dir)
+    clickOn("read it as SEG-D at once", "reopen.reopen", proc (f: FrameInfo): bool =
+      result = f.readAs(muxCrossed, skSegd)
+      if result:
+        let opened = f.shown.facts.opened
+        doAssert opened.demuxed and opened.choice.twosComplement and
+          opened.choice.demuxDir == fx.dir, "one reopen did not apply both options")
 
     proc checkSignature(path: string; kind: SignatureKind; key, mark: string) =
       step("show " & key, proc (f: FrameInfo) =
