@@ -1258,6 +1258,7 @@ given only when the part is named. When the folder mixes shot and receiver gathe
 `quality.run` gives the window's note (`note`) and no rows. It also gives `taken`,
 `notChecked` and `unread` as the window's sentences, and `unreadFiles` (`path` and `why`)
 for each file or trace the window's Unread list names.
+`missing.run` gives `notChecked` when stacked files were left out: how many and why.
 
 In `quality.run`, the station columns `snrTested` and `lowSnr` count traces with a measured
 SNR tested against the project's minimum and those strictly below it. Both are null when

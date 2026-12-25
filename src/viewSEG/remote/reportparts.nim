@@ -58,10 +58,9 @@ proc missingRun*(run: FolderRun; page: Page): JsonNode =
     return
   let r = addr sink.result.missing
   if r.taken.len > 0 and r.mixed.len == 0: result["taken"] = %r.taken
-  if r.mixed.len == 0:
-    let stacked = stackedNote(r.notChecked,
-      judged = r.sides.shots + r.sides.receivers + r.sides.untold > 0)
-    if stacked.len > 0: result["notChecked"] = %stacked
+  let stacked = stackedNote(r.notChecked,
+    judged = r.sides.shots + r.sides.receivers + r.sides.untold > 0)
+  if stacked.len > 0: result["notChecked"] = %stacked
   if r.mixed.len > 0: result.noRows(r.mixed)
   elif r.shot.stats.records == 0 and r.receiver.stats.records == 0:
     result.noRows("no record was checked")

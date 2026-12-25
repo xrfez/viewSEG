@@ -645,7 +645,7 @@ proc drawScan(ui: var MissingUi; st: AppState; folderTab: bool; marks: var Marks
   else:
     # the folder's figures, and the stacked files they leave out
     let stacked = stackedNote(r.notChecked, judged = true)
-    if folderTab and stacked.len > 0:
+    if stacked.len > 0:
       igPushTextWrapPos(0)
       igTextUnformatted(stacked.cstring, nil)
       igPopTextWrapPos()
