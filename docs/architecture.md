@@ -1112,6 +1112,9 @@ so the wait the user notices is never behind a long job.
   Both gathers use `surveyWait` in `core/flows/geometry` to wait for the survey from the first
   check of the project's stored files through loading, import or update. Their flows
   register the in-memory records and bind source keys to edits and picks through the same code.
+- A SEG-D record written from trace keys has one source. `core/recordsource` gives an auxiliary
+  trace that states a source the one of its record's seismic traces, in the keys handed to the
+  writer. The correlation job and the Output job call it; a slice holds no auxiliary trace.
 - The CMP gather job (`core/cmpgather`) scans joined keys on the item pool and collects one
   survey fold bin in memory, keeping source trace indices and kill marks. On a line or a grid
   it sorts by unsigned distance between the source and receiver after the join and any station

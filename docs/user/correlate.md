@@ -21,6 +21,17 @@ once".
 If the reference cannot be used, or a trace of the file cannot be read, the button goes off,
 the raw record is shown again, and Messages says why.
 
+The copy of a SEG-D file is SEG-D Rev 3, whatever the file's own revision; each trace keeps the
+kind of its channel set (seismic, time break, up hole and so on).
+
+A SEG-D record has one source. A survey import gives the seismic traces the survey's source
+and leaves the auxiliary traces' as the headers have it, so in the copy the auxiliary traces
+take the source of their record's seismic traces. So do those of a SEG-D file that Output
+builds from the trace keys (one made from SEG-Y, or with killed traces left out). A record
+whose seismic traces have different sources cannot be written as SEG-D: Messages says so. A
+SEG-D file that does not state the unit of its coordinates can be correlated too, and the copy
+leaves the unit unknown.
+
 ## Write the correlated data: the Correlated tick
 
 The **Output** window (File > Output...) has a **Correlated** tick among the options on the

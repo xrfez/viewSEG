@@ -40,3 +40,11 @@ shot log, job counts and fold, edits and kills, Treat as choices, station moves,
 rules and first-break picks. Reimport the survey and shot log, then recount the files.
 Read-only opens and incompatible backups leave the old files untouched.
 See [Records database upgrade](docs/project.md#records-database-upgrade).
+
+Correlate makes its copy in memory from a SEG-D Rev 1 or 2 record too: it was refused with
+"channel type 0x01 cannot be written". The copy is SEG-D Rev 3.
+
+Correlate works on a SEG-D record with auxiliary traces after a survey import moved its
+source, and on a SEG-D file that states no unit for its coordinates. A SEG-D file that Output
+builds from the trace keys is written in the first case too. The auxiliary traces take the
+source of the record's seismic traces. See [Correlate](docs/user/correlate.md).

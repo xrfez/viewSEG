@@ -80,8 +80,8 @@ from ./recordtime import moveStart
 from ./unknownstart import readHeaderKeys, prepareKeys
 import correlatejobs, cutfile, edits, filekinds, filesystem, jobs, outputnames, outputnamevalues,
     outputrevision,
-  outputbinary, outputtext, panels, plancache, processing, reader, references, session, signatures, sorting,
-  tracerules, vendorlines, vendormaps, writeest
+  outputbinary, outputtext, panels, plancache, processing, reader, recordsource, references,
+  session, signatures, sorting, tracerules, vendorlines, vendormaps, writeest
 
 export outputrevision
 
@@ -1145,6 +1145,15 @@ proc writeOutput*(ctx: JobContext; file: ptr SeismicFile; source, dest: string;
       let carryPositions = like and opts.writeSessionPositions and positions.any
       let ownPositions = not opts.writeSessionPositions and positions.any
       if like and ownPositions: lines.add PositionsNotWritten
+      proc keysToWrite(trace: int): TraceKeys =
+        ## The keys of `trace` as an output built from the keys takes them.
+        result = file[].traceKeys(trace)
+        if ownPositions:
+          var own: array[1, TraceKeys]
+          file[].readHeaderKeys([trace], own)
+          result = withOwnGeometry(result, own[0])
+      proc leftOut(trace: int): bool = opts.dropKilled and edits.has(teKilled, trace)
+      var sources = initRecordSources(n, keysToWrite, leftOut)
       var samples = newSeq[float32]()
       var plans: TracePlans # one compiled filter per interval, not per trace
       var correlatedOver: seq[HeaderOverride] = @[]
@@ -1397,11 +1406,8 @@ proc writeOutput*(ctx: JobContext; file: ptr SeismicFile; source, dest: string;
             else:
               w.writeTrace(file[], t, samples)
           else:
-            var keys = file[].traceKeys(t)
-            if ownPositions:
-              var own: array[1, TraceKeys]
-              file[].readHeaderKeys([t], own)
-              keys = withOwnGeometry(keys, own[0])
+            var keys = keysToWrite(t)
+            if segdOut: keys = sources.withRecordSource(t, keys)
             let channel = if keys.status == tsAuxiliary: sctOther else: sctSeismic
             if correlating:
               if segdOut: keys.intervalUs = outUs

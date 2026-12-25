@@ -24,11 +24,13 @@
 ## source's, except the correlated flag (byte 125, `trace.correlated`), which
 ## is set to yes (2). The binary header's copy (byte 3249) is left as it was.
 ## SEG-D cannot change a trace's sample
-## count, so it is written from keys: the channel type is the source trace's
-## (0 means seismic), and channel-set descriptors, external headers,
-## general-header blocks and trace-header extensions are not copied. A start
-## time the headers cannot give may read back as 0. SEG-2 cannot be written
-## in memory.
+## count, so it is written from keys as Rev 3: the channel type is the source trace's
+## (a Rev 1 or 2 type in its Rev 3 code; 0 means seismic), and channel-set
+## descriptors, external headers, general-header blocks and trace-header
+## extensions are not copied. A start
+## time the headers cannot give may read back as 0. A record has one source, its
+## seismic traces': an auxiliary trace is written with it (`recordsource`). SEG-2
+## cannot be written in memory.
 ##
 ## `correlatedBytesEstimate` is the byte length that in-memory copy would have.
 ## A SEG-Y writer keeps the source headers and replaces the sample bytes. A
@@ -45,8 +47,8 @@ import parseSEG
 import parseSEG/model/traceindex
 import processSEG
 from ./unknownstart import readTraceKeys
-import cutfile, correlateview, edits, filesystem, jobs, processing, references, session, threads,
-  tracerules
+import cutfile, correlateview, edits, filesystem, jobs, processing, recordsource, references,
+  session, threads, tracerules
 
 const
   BlockTraces = 64
@@ -298,6 +300,9 @@ const
     ## The writer's P1/11 fragment when units are metres and no CRS text is given.
   SegdCrsFeet = "((OGP:P1/11 CRS))\nHC,1,6,1,feet\n"
     ## The writer's P1/11 fragment when units are feet and no CRS text is given.
+  SegdNoUnit = "The source file states no coordinate unit."
+    ## In place of a CRS text when neither the file's headers nor a CRS say the unit: the
+    ## writer refuses coordinates without a text, and this one reads back as no unit.
 
 type
   SegdSetSize = object
@@ -307,6 +312,18 @@ type
 
 func knownStation(line, point: float64): bool {.inline.} =
   not line.isNaN and not point.isNaN and not (line == 0.0 and point == 0.0)
+
+proc rev3TypeCode(file: ptr SeismicFile; trace: int): uint8 =
+  ## The channel type of the trace as a Rev 3 code. Before Rev 3 the headers hold a digit,
+  ## 1 for seismic: 1 to 9 are the Rev 3 groups 0x10 to 0x90, C is the auxiliary data
+  ## trailer, and any other is auxiliary too ("other").
+  let e = file[].traceEntry(trace)
+  result = e.channelType
+  if not file[].index.segdRecords[e.record].isRev3:
+    result = case result
+      of 1 .. 9: result shl 4
+      of 0xC: uint8(sctAuxDataTrailer)
+      else: uint8(sctOther)
 
 func writtenSet(code: uint8): int {.inline.} =
   ## 0 and seismic are one channel set, as the writer maps them.
@@ -318,19 +335,28 @@ proc indexOfSet(sets: var seq[SegdSetSize]; code: int): int =
   sets.add SegdSetSize(code: code)
   sets.high
 
-proc crsBlockCount(file: ptr SeismicFile): int =
-  ## CRS blocks `openOut` asks the writer for: the file's text, or the
-  ## P1/11 fragment for metres or feet. 31 payload bytes per 32-byte block.
+proc anyCoordinates(file: ptr SeismicFile): bool =
+  result = false
+  for i in 0 ..< file[].len:
+    let k = file[].traceKeys(i)
+    if k.hasSourceXY or k.hasReceiverXY: return true
+
+proc crsToWrite(file: ptr SeismicFile): string =
+  ## The CRS text of the SEG-D copy: the file's, or the P1/11 fragment for metres or feet.
+  ## A file that says neither gives `SegdNoUnit` when a trace has coordinates (a survey
+  ## import gives them to a file without), else none.
   let sum = file[].summary
-  var units = sum.coordinateUnits
-  if units notin {cuMeters, cuFeet, cuUnknown}: units = cuUnknown
-  var text = ""
-  if sum.crsFormat != ctNone: text = file[].crsText
-  if text.len == 0:
-    if units == cuMeters: text = SegdCrsMetre
-    elif units == cuFeet: text = SegdCrsFeet
-  if text.len == 0: return 0
-  (text.len + 30) div 31
+  result = if sum.crsFormat != ctNone: file[].crsText else: ""
+  if result.len == 0:
+    case sum.coordinateUnits
+    of cuMeters: result = SegdCrsMetre
+    of cuFeet: result = SegdCrsFeet
+    else:
+      if file.anyCoordinates: result = SegdNoUnit
+
+proc crsBlockCount(file: ptr SeismicFile): int =
+  ## CRS blocks `openOut` asks the writer for: 31 payload bytes per 32-byte block.
+  (crsToWrite(file).len + 30) div 31
 
 proc recordHeaderBytes(sets: openArray[SegdSetSize]; crsBlocks: int;
     srcStation, srcXy: bool): int64 =
@@ -349,6 +375,9 @@ proc recordHeaderBytes(sets: openArray[SegdSetSize]; crsBlocks: int;
     let per = SegdTraceHeaderSize + ext
     result = addSat(result, mulSat(int64(s.traces), int64(per)))
 
+proc recordSources(file: ptr SeismicFile): RecordSources =
+  initRecordSources(file[].len, proc (trace: int): TraceKeys = file[].traceKeys(trace))
+
 proc segdWrittenHeaders(file: ptr SeismicFile): int64 =
   ## Headers the SEG-D job writes. High by at most one header set (general
   ## headers of one record and one channel-set descriptor) if a channel type
@@ -362,8 +391,9 @@ proc segdWrittenHeaders(file: ptr SeismicFile): int64 =
     cur = NaN
     srcStation = false
     srcXy = false
+    sources = recordSources(file)
   for i in 0 ..< file[].len:
-    let k = file[].traceKeys(i)
+    let k = sources.withRecordSource(i, file[].traceKeys(i))
     if not have or k.record != cur:
       if have:
         result = addSat(result, recordHeaderBytes(sets, crsBlocks, srcStation, srcXy))
@@ -372,7 +402,7 @@ proc segdWrittenHeaders(file: ptr SeismicFile): int64 =
       srcXy = false
       cur = k.record
       have = true
-    let at = indexOfSet(sets, writtenSet(file[].traceEntry(i).channelType))
+    let at = indexOfSet(sets, writtenSet(file.rev3TypeCode(i)))
     inc sets[at].traces
     if k.hasReceiverXY: sets[at].receiverXy = true
     if knownStation(k.srcLine, k.srcPoint): srcStation = true
@@ -455,17 +485,14 @@ proc openOut(file: ptr SeismicFile; name: string; listen: int; dtMs, time: float
     result = openSeismicWriterBytes(file[], name, segyFormat = st5)
   of skSegd:
     let us = wholeMicroseconds(dtMs)
-    let sum = file[].summary
-    var units = sum.coordinateUnits
-    if units notin {cuMeters, cuFeet, cuUnknown}: units = cuUnknown
-    var crs = ""
-    if sum.crsFormat != ctNone: crs = file[].crsText
+    # the unit is in the text, so the writer adds none of its own
     result = openSeismicWriterBytes(SegdOutputOptions(sampleIntervalUs: us,
-      numSamples: listen, units: units, crsText: crs, time: time), name)
+      numSamples: listen, units: cuUnknown, crsText: crsToWrite(file), time: time), name)
   of skSeg2, skUnknown:
     refuse("the file cannot be written in memory.")
 
 proc writtenChannelType*(code: uint8): SegdChannelType =
+  ## The writer's name for a Rev 3 channel type code (`rev3TypeCode`).
   ## 0 is seismic: a SEG-Y trace, and an unknown set, has no channel type.
   ## The enum has holes, so it cannot be walked.
   if code == 0: return sctSeismic
@@ -638,11 +665,12 @@ proc unreadWhy*(file: SeismicFile): string =
   if why.len > 0: why else: "a trace could not be read."
 
 proc writeRow(w: var SeismicWriter; file: ptr SeismicFile; trace, row, listen: int;
-    src, dst: Tensor[float32]; keys: TraceKeys; fromSrc, segd: bool; intervalUs: float64) =
+    src, dst: Tensor[float32]; keys: TraceKeys; sources: var RecordSources;
+    fromSrc, segd: bool; intervalUs: float64) =
   if segd:
-    var k = keys
+    var k = sources.withRecordSource(trace, keys)
     k.intervalUs = intervalUs
-    let ct = writtenChannelType(file[].traceEntry(trace).channelType)
+    let ct = writtenChannelType(file.rev3TypeCode(trace))
     let rows = if fromSrc: rowBlock(src) else: rowBlock(dst)
     w.writeTrace(k, rows.row(row, listen), channelType = ct)
   elif fromSrc:
@@ -699,6 +727,7 @@ proc run(ask: CorrelateAsk; slot: ptr CorrelateResult; ctx: JobContext) =
   var counts = newSeq[int](BlockTraces)
   var failed = newSeq[int]()
   let outUs = round(dtMs * 1000.0)
+  var sources = recordSources(file)
   ctx.setPhase("correlating")
   ctx.checkCancelled()
   var start = 0
@@ -727,7 +756,7 @@ proc run(ask: CorrelateAsk; slot: ptr CorrelateResult; ctx: JobContext) =
     for r in 0 ..< n:
       let trace = start + r
       let fromSrc = keys[r].status == tsAuxiliary and trace notin refs and trace notin odd
-      w.writeRow(file, start + r, r, listen, src, dst, keys[r], fromSrc, segd, outUs)
+      w.writeRow(file, trace, r, listen, src, dst, keys[r], sources, fromSrc, segd, outUs)
     let done = start + n
     if not ctx.progress(int64(done), int64(nTraces)):
       raise newException(JobCancelledError, "cancelled")
