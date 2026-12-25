@@ -35,12 +35,17 @@
 ## picks enough for a line, "15 traces: used 9"; with the trim dropping no pick, "45 % noise:
 ## used 82"; with a bend wanting 17 picks beyond it, "16 picks beyond the bend: used 46"; with 10
 ## enough, "14 picks beyond the bend".
+## With the fit pointing into the list the later passes add unreadable traces to: "1 of 200, as
+## recorded, given true, on a view false: another result in run 1", and a heap-use-after-free in
+## `fitBreakLine` under the address sanitizer, there and with the traces lost in the second pass.
 
-import std/[assertions, json, math, os, strutils]
+import std/[algorithm, assertions, json, math, os, strutils]
 import parseSEG
+from parseSEG/model/traceindex import mindex
 import processSEG/core/[types, workspace]
 import processSEG/qc/firstbreak
-import viewSEG/core/[breakmodel, cutfile, displaypresets, firstbreakjobs, firstbreaks, join]
+import viewSEG/core/[breakmodel, correlateread, cutfile, displaypresets, firstbreakjobs,
+  firstbreaks, join, snrwindows, threads]
 import viewSEG/core/state {.all.}
 from viewSEG/core/flows/mapqc import breakKeyFor
 from viewSEG/core/edits import FileEdits
@@ -89,6 +94,35 @@ proc checkFit(b: FirstBreaks; used: int; v1, v2, crossover: float64; what: strin
   doAssert b.hasFit and b.used == used and abs(b.fit.v1 - v1) < 0.01, words
   if v2.isNaN: doAssert b.fit.v2.isNaN and b.fit.crossover == Inf, words
   else: doAssert abs(b.fit.v2 - v2) < 0.01 and abs(b.fit.crossover - crossover) < 0.01, words
+
+proc spoil(f: var SeismicFile; rows: openArray[int]) =
+  ## Makes the traces `rows` undecodable: every read of them fails from now on.
+  if rows.len > 0:
+    f.mindex.codecs.add TraceCodec(kind: skSegy)
+    for t in rows: f.mindex.entries[t].record = uint32(f.index.codecs.high)
+
+proc mixedShot(fx: Fixtures; name: string; traces: int; oneInterval = false): string =
+  ## A bent shot of `traces` traces, no two at one offset; trace 30 has another interval
+  ## unless `oneInterval`.
+  fx.customShot(name, traces, proc (i: int; k: var TraceKeys): float64 =
+    k.offset = 50 + 3000 * float64(i) / float64(traces)
+    if i == 30 and not oneInterval: k.intervalUs = 4000
+    bentMs(k.offset, 1500, 0.2))
+
+proc breaksWith(path: string; killed, spoiled: openArray[int]; guide: BreakModel;
+    pick: PickBasis; onView: bool): FirstBreaks =
+  ## The breaks of the whole file with the traces `spoiled` undecodable and trace 12's offset in
+  ## another unit; `onView`: of the file correlated on demand.
+  var f = openSeismic(path, keys = true)
+  defer: f.close()
+  var view = CorrelateView()
+  if onView:
+    let built = initCorrelateView(addr f, [1.0'f32, -1, 1, -1], Dt, [])
+    doAssert built.refusal == "", built.refusal
+    view = built.view
+  f.spoil(spoiled)
+  result = breaksOfRecord(addr f, path, 0 ..< f.len, killed, guide = guide, pick = pick,
+    view = view, unitOff = [12])
 
 proc main*() =
 
@@ -612,6 +646,56 @@ proc main*() =
         for t in [3, 4, 7, 14, 17, 99]:
           doAssert b.pickOf(t).isNaN and b.modelOf(t).isNaN, "row " & $t & " is in the fit"
       f.close()
+
+  block unreadableTracesAreLeftOutAsKilledOnes:
+    # every pass meets the unreadable traces again: the picks, the line and the words are those
+    # of the record with the same traces killed, whichever passes are made
+    markWorkerThread() # the reads of a view are a worker's
+    withFixtures fx:
+      const Guide = BreakModel(source: bmGiven, v1: 2500, interceptMs: 20)
+      for (traces, count) in [(200, 0), (200, 1), (200, 40), (BreakChunk + 188, 300)]:
+        var bad: seq[int] = @[]
+        for i in 0 ..< count: bad.add 40 + i * (traces - 40) div count
+        # a view of one of the records is enough; a file of two intervals is not correlated
+        for onView in false .. (count == 40):
+          let path = fx.mixedShot("unreadable" & $traces & "_" & $count & "_" & $onView & ".sgy",
+            traces, oneInterval = onView)
+          for (guide, pick) in [(BreakModel(), pbSmoothed), (Guide, pbSmoothed),
+              (Guide, pbAsRecorded)]:
+            let what = $count & " of " & $traces & ", " & $pick & ", given " & $guide.given &
+              ", on a view " & $onView
+            var asKilled = breaksWith(path, sorted(@[5, 6, 31] & bad), [], guide, pick, onView)
+            doAssert asKilled.twoPass and asKilled.hasFit, what & ": " & asKilled.passNote
+            for t in bad: # the reason alone tells the two apart
+              (asKilled.skipped[t], asKilled.snrWhy[t]) = (srUnreadable, snUnreadable)
+            for run in 1 .. 2:
+              let b = breaksWith(path, [5, 6, 31], bad, guide, pick, onView)
+              doAssert $b.fit == $asKilled.fit, what & ": another line in run " & $run
+              doAssert b.statusWords == asKilled.statusWords, what & ": " & b.statusWords
+              doAssert $b == $asKilled, what & ": another result in run " & $run
+
+  block tracesUnreadableOnlyInTheSecondPass:
+    # they have no guided pick, so the first pass's stands, and they keep the model's time:
+    # only the first pass settles the rows the fit leaves out
+    withFixtures fx:
+      let path = fx.mixedShot("late.sgy", 200)
+      var f = openSeismic(path, keys = true)
+      defer: f.close()
+      let file = addr f
+      var late: seq[int] = @[]
+      for i in 0 ..< 40: late.add 40 + 3 * i # within the offsets a break is expected at
+      proc spoilLate(done, total: int): bool =
+        if done == file[].len: file[].spoil(late) # the first pass has ended
+        true
+      let b = breaksOfRecord(file, path, 0 ..< f.len, [5], spoilLate)
+      doAssert b.twoPass and b.pickOf(5).isNaN and b.modelOf(5).isNaN, b.passNote
+      for t in late:
+        let words = "trace " & $t & ": guided " & $b.pickMs[t] & ", pick " & $b.pickOf(t) &
+          ", model " & $b.modelOf(t) & ", " & $b.skipped[t] & ", " & $b.snrWhy[t]
+        doAssert b.pickMs[t].isNaN and b.pickOf(t) == b.geometry.firstMs[t], words
+        doAssert abs(b.pickOf(t) - bentMs(b.offsetAbs[t], 1500, 0.2)) <= 12, words
+        doAssert not b.modelOf(t).isNaN and b.skipped[t] == srNone and
+          b.snrWhy[t] == snUnreadable, words
 
   block picksWithoutAnOffsetCountInTheWords:
     # 8 traces have an offset, 12 a pick and none: 20 confident picks, and no line

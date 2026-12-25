@@ -25,6 +25,9 @@ record.
 **Process > CMP gather...** collects a fold-map bin from the listed seismic files,
 with all components or one sensor kind, and opens the traces in offset order.
 
+First breaks on a record with unreadable traces: the model line no longer takes a good
+trace for an unreadable one, and killed and unreadable traces get no model time.
+
 Two multiplexed SEG-D files opened at the same moment, as a folder job does, no longer read
 each other's samples.
 
