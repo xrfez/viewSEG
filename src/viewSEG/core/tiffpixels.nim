@@ -48,7 +48,9 @@
 ## the block damaged, whatever the frame claims; the decoder is given the block's own size
 ## as its limit, so a small block that claims a huge frame costs nothing. A cut or damaged
 ## stream gives the part that decoded (the rest transparent) and the block counts as
-## damaged with a note; such a block is not kept in the cache. A progressive stream whose
+## damaged with a note; such a block is not kept in the cache. The decoder's guesses behind
+## a bad code are not shown: with restart markers, where good parts after it cannot be told
+## from guesses, such a block is transparent whole. A progressive stream whose
 ## script ends early (whole scans, then the end of image) shows its coarser picture whole,
 ## with a note and no damage, not kept. The horizontal predictor tag is ignored for JPEG.
 ##
@@ -398,6 +400,27 @@ proc jpegTables(bufs: var PieceBuffers; tf: TiffFile; level: int): int =
           bufs.jtabs[level].tables = JpegTables()
           bufs.jtabs[level].problem = "its JPEG tables are not valid (" & describe(st) & ")"
 
+proc clearGuesses(pixels: var openArray[byte]; r: JpegResult) =
+  ## Makes transparent what a damaged sequential block only guesses at: `pixels` is the
+  ## frame's RGBA8, and the MCUs behind a bad code are decoded all the same, as opaque as
+  ## good ones. The good ones are the first `r.mcus`. With restart markers good MCUs may
+  ## follow guesses and cannot be told apart, so the whole frame is cleared.
+  if r.status == jsDamaged and not r.info.progressive and r.mcus < r.mcusTotal:
+    let w = r.info.width
+    let n = r.info.components
+    let mcuW = if n == 1: 8 else: 8 * max(r.info.hSamp.toOpenArray(0, n - 1))
+    let mcuH = if n == 1: 8 else: 8 * max(r.info.vSamp.toOpenArray(0, n - 1))
+    let across = (w + mcuW - 1) div mcuW
+    let good = if r.info.restartInterval > 0: 0 else: r.mcus
+    for y in 0 ..< r.info.height:
+      let row = y div mcuH
+      let first =
+        if row < good div across: w
+        elif row == good div across: min(w, good mod across * mcuW)
+        else: 0
+      if first < w:
+        zeroMem(addr pixels[4 * (y * w + first)], 4 * (w - first))
+
 proc decodeJpegBlock(p: Plan; stored: openArray[byte]; dst: var openArray[byte];
     scratch: var seq[byte]; dec: var JpegDecoder; lev: JpegLevel;
     state: var BlockState): string =
@@ -444,10 +467,12 @@ proc decodeJpegBlock(p: Plan; stored: openArray[byte]; dst: var openArray[byte];
     if scratch.len < need: scratch.setLen(need)
     opts.maxSamples = need
     r = decodeJpeg(dec, stored, lev.tables, scratch.toOpenArray(0, need - 1), opts)
+    clearGuesses(scratch.toOpenArray(0, need - 1), r)
     if r.written == need:
       copyMem(addr dst[0], addr scratch[0], dst.len)
   else:
     r = decodeJpeg(dec, stored, lev.tables, dst, opts)
+    clearGuesses(dst, r)
   if r.status == jsOk:
     if r.info.incomplete:
       state = bsCoarse

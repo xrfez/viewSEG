@@ -23,7 +23,15 @@
 ## photometric 2 given the YCbCr transform (t_rgb_noadobe differed by 255); the Adobe
 ## segment ignored (the RGB stream under photometric 6 was converted as YCbCr).
 
+##
+## A bad code: the decoder's guesses behind it are transparent. Seen to fail by removing
+## each `clearGuesses` call (the guesses showed, opaque), its test of `jsDamaged` (a cut
+## stream with restart markers showed nothing), of `progressive` (a progressive stream with
+## one bad interval showed nothing), of `mcus < mcusTotal` (a stream with a wrong restart
+## marker and every MCU good showed nothing) and of the restart interval (guesses showed).
+
 import std/[strutils, sequtils]
+import nimJPEGio
 import viewSEG/core/[tiffpixels, tiffread]
 import utils/[jpegtiff, tiffwrite]
 
@@ -119,7 +127,141 @@ proc check(c: JpegCase; p: PictureSpec; label: string) =
     doAssert dmg == 0, label
     doAssert maxDiff(rgbOf(rows, c.width * c.height), c.rgb) <= 1, label & ": rows differ"
 
+const Damaged = "block 0: the image data is damaged"
+
+proc encoded(
+    side: int; restart = 0; progressive = false; subsampling = jss444
+): seq[byte] =
+  ## A YCbCr JPEG of a smooth gradient, `side` x `side`.
+  var rgb = newSeq[byte](side * side * 3)
+  for i in 0 ..< side * side:
+    rgb[3 * i] = byte(i mod side * 7)
+    rgb[3 * i + 1] = byte(i div side * 7)
+    rgb[3 * i + 2] = byte((i mod side + i div side) * 3)
+  result = @[]
+  let st = encodeJpeg(
+    rgb,
+    side,
+    side,
+    result,
+    JpegEncodeOptions(
+      quality: 90,
+      subsampling: subsampling,
+      restartInterval: restart,
+      progressive: progressive,
+    ),
+  )
+  doAssert st == jsOk, $st
+
+proc scanStart(stream: openArray[byte]): int =
+  ## The first byte of the first scan's coded data.
+  result = 0
+  while not (stream[result] == 0xFF and stream[result + 1] == 0xDA):
+    inc result
+  result += 2 + int(stream[result + 2]) * 256 + int(stream[result + 3])
+
+proc spoil(stream: var seq[byte]; at: int) =
+  ## Writes sixteen 1 bytes (stuffed) over the coded data at `at`: no Huffman code is
+  ## all ones, so what reads them meets a bad code.
+  for i in 0 ..< 8:
+    stream[at + 2 * i] = 0xFF
+    stream[at + 2 * i + 1] = 0x00
+
+proc markers(stream: openArray[byte]): seq[int] =
+  ## Where the restart markers stand.
+  result = @[]
+  for i in scanStart(stream) ..< stream.len - 1:
+    if stream[i] == 0xFF and stream[i + 1] in 0xD0'u8 .. 0xD7'u8:
+      result.add i
+
+proc tile(stream: seq[byte]; side: int): (PieceResult, seq[byte]) =
+  ## `stream` read as the one tile of a YCbCr picture.
+  var p = tiledPicture(side, side, side, 8, 3, 6)
+  p.compression = 7
+  p.content = @[stream]
+  var tf = openMade(one(p))
+  var bufs: PieceBuffers
+  var rgba = newSeq[byte](side * side * 4)
+  let r = readPiece(tf, 0, 0, 0, side, side, rgba, bufs)
+  (r, rgba)
+
+proc opaque(rgba: openArray[byte]): int =
+  result = 0
+  for i in 0 ..< rgba.len div 4:
+    if rgba[4 * i + 3] == 255:
+      inc result
+    else:
+      doAssert rgba[4 * i .. 4 * i + 3] == @[0'u8, 0, 0, 0]
+
 proc main*() =
+  block a_bad_code_shows_only_the_mcus_before_it:
+    # 4:4:4 in 8 x 8 MCUs and 4:2:0 in 16 x 16: the MCUs before the bad code as the whole
+    # stream gives them, everything from it on transparent, the words of a damaged block.
+    for (side, sub, mcu) in [(32, jss444, 8), (64, jss420, 16)]:
+      let whole = encoded(side, subsampling = sub)
+      let (wr, want) = tile(whole, side)
+      doAssert wr.damaged == 0 and opaque(want) == side * side, wr.note
+      var bad = whole
+      spoil(bad, scanStart(bad) + (bad.len - scanStart(bad)) div 2)
+      let (r, got) = tile(bad, side)
+      doAssert r.damaged == 1 and r.note == Damaged, r.note
+      var res = newSeq[byte](side * side * 3)
+      var dec: JpegDecoder
+      let good = decodeJpeg(dec, bad, res, JpegOptions()).mcus
+      doAssert good > 0 and good < 16, $good
+      doAssert opaque(got) == good * mcu * mcu, $opaque(got)
+      for i in 0 ..< side * side:
+        let n = i div side div mcu * (side div mcu) + i mod side div mcu
+        doAssert (got[4 * i + 3] == 255) == (n < good), "pixel " & $i
+        # beside a guess, 4:2:0 upsampling takes in its chroma: compared in 4:4:4 only
+        if n < good and sub == jss444:
+          doAssert got[4 * i .. 4 * i + 3] == want[4 * i .. 4 * i + 3], "pixel " & $i
+
+  block a_bad_code_in_a_tall_last_strip:
+    let c = jpegCase("s_fulllast")
+    var p = jpegPicture(c)
+    let last = c.blocks.high
+    var bad = c.blocks[last]
+    spoil(bad, scanStart(bad) + 8)
+    p.overrides.add (last, bad)
+    var tf = openMade(one(p))
+    var bufs: PieceBuffers
+    let top = last * c.blockH
+    var rgba = newSeq[byte](c.width * (c.height - top) * 4)
+    let r = readPiece(tf, 0, 0, top, c.width, c.height - top, rgba, bufs)
+    doAssert r.damaged == 1 and "damaged" in r.note, r.note
+    doAssert opaque(rgba) < c.width * (c.height - top) div 2, $opaque(rgba)
+
+  block restart_markers:
+    let whole = encoded(32, restart = 1)
+    let marks = markers(whole)
+    doAssert marks.len == 15, $marks.len
+    # a bad code: good MCUs follow guesses, so nothing of the block is shown
+    var bad = whole
+    spoil(bad, marks[6] + 2)
+    var (r, got) = tile(bad, 32)
+    doAssert r.damaged == 1 and r.note == Damaged, r.note
+    doAssert opaque(got) == 0, $opaque(got)
+    # cut short: nothing is guessed, the decoded part shows
+    var cut = whole
+    cut.setLen(marks[9])
+    (r, got) = tile(cut, 32)
+    doAssert r.damaged == 1 and "ends too soon" in r.note, r.note
+    doAssert opaque(got) > 0 and opaque(got) < 32 * 32, $opaque(got)
+    # a marker with the wrong number and every MCU good: shown whole, marked damaged
+    var renumbered = whole
+    renumbered[marks[6] + 1] = 0xD1
+    (r, got) = tile(renumbered, 32)
+    doAssert r.damaged == 1 and r.note == Damaged, r.note
+    doAssert opaque(got) == 32 * 32, $opaque(got)
+
+  block progressive_bad_code_guesses_nothing:
+    var bad = encoded(32, restart = 1, progressive = true)
+    spoil(bad, markers(bad)[6] + 2)
+    let (r, got) = tile(bad, 32)
+    doAssert r.damaged == 1 and r.note == Damaged, r.note
+    doAssert opaque(got) > 0, $opaque(got)
+
   block every_case_matches_libjpeg:
     template run(nm: static string) =
       let c = jpegCase(nm)
