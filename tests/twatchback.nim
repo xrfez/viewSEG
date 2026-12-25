@@ -45,6 +45,8 @@
 ##   it was closed"; the copy closed with its panel's layer, "not correlated again";
 ## - the failure said each time, "said 2 times"; an open under way not told by
 ##   `reopening`, "the open under way is not told";
+## - in `reopenWith`, the index not renewed: "reopened while shown: the old index
+##   was used";
 ## - the prepared file kept, its prepare job left to run, or its late result taken,
 ##   "prepared: shown as it was, then read again"; the index cache read, "the old
 ##   index was used";
@@ -599,14 +601,20 @@ proc preparedFile(fx: Fixtures; how: Preparation) =
   doAssert st.said("put back or written again") == 0, "prepared: shown as it was, then read again"
   discard st.shutdown()
 
-proc renewedIndex(fx: Fixtures) =
+type Renewal = enum
+  rnWatch = "by the watch"
+  rnDuringOpen = "reopened during the open" ## with options, while the watch's open runs
+  rnStillShown = "reopened while shown"     ## with options, the old file still on show
+
+proc renewedIndex(fx: Fixtures; how: Renewal) =
   ## Trace headers in the middle of the file change: the index cache, which knows a
   ## file by its size, time and ends, would give the old records.
-  createDir(fx.dir / "index")
-  let path = canonical(fx.dir / "index" / "survey.sgy")
+  let dir = fx.dir / ("index " & $how)
+  createDir(dir)
+  let path = canonical(dir / "survey.sgy")
   let whole = readFile(fx.surveySegy)
   put(path, whole)
-  var st = initAppState(indexCache = fx.dir / "cache", watchEvery = Look)
+  var st = initAppState(indexCache = dir / "cache", watchEvery = Look)
   st.showIt(path)
   doAssert st.sessions[0].gathers.len == Shots
   let id = st.sessions[0].id
@@ -618,12 +626,26 @@ proc renewedIndex(fx: Fixtures) =
     other[at + 263] = char(99) # in the extension
   removeFile(path)
   doAssert st.settle(st.said("was removed or renamed") == 1)
-  put(path, other)
-  doAssert st.settle(st.sessions.len == 1 and st.sessions[0].id != id and st.shows(path))
+  case how
+  of rnWatch: put(path, other)
+  of rnDuringOpen:
+    fault(path, fkHang, {foMapped}) # held before it can save the cache
+    put(path, other)
+    doAssert waitUntil((discard st.drainInbox(); hung() > 0)), "no open was held"
+    st.apply Command(kind: ckReopen, reopenPath: path, openChoice: OpenChoice())
+    release(path)
+  of rnStillShown:
+    st.watch.stop() # it has not looked again when the user asks
+    discard st.drainInbox()
+    put(path, other)
+    st.apply Command(kind: ckReopen, reopenPath: path, openChoice: OpenChoice())
+  doAssert st.settle(st.sessions.len == 1 and st.sessions[0].id != id and st.shows(path) and
+    st.jobsIdle)
   var fresh = initAppState(watchEvery = initDuration(hours = 1))       # no index cache
   fresh.showIt(path)
   doAssert fresh.sessions[0].gathers.len > Shots
-  doAssert st.sessions[0].gathers == fresh.sessions[0].gathers, "the old index was used"
+  doAssert st.sessions[0].gathers == fresh.sessions[0].gathers,
+    $how & ": the old index was used"
   discard fresh.shutdown()
   discard st.shutdown()
 
@@ -759,7 +781,7 @@ proc main*() =
     failedLate(fx)
     askedMeanwhile(fx)
     for how in Preparation: preparedFile(fx, how)
-    renewedIndex(fx)
+    for how in Renewal: renewedIndex(fx, how)
     for change in CopyChange: correlatedCopy(fx, change)
     watchReports(fx)
     signature(fx)

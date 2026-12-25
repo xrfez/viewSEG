@@ -1595,7 +1595,8 @@ proc reopenWith*(state: var AppState; path: string; requested: ReopenChoice; by:
   if keeps(by): state.openedBy[path] = by
   let job = state.jobs.submit(JobSpec(title: "Open " & name, lane: jlInteractive,
     reads: @[path]), openFileWork(path, state.inbox.poster, indexCacheFile(state.indexCache, path),
-    whole = false, choice = choice, pair = state.pairArgOf(path)))
+    whole = false, choice = choice, pair = state.pairArgOf(path),
+    renewIndex = state.changedUnread(path)))
   state.opening.add Pending(job: job, path: path, panel: if panel == NoPanel: MainPanel
     else: panel, gather: gather, by: by, reopened: true, tried: requested, replacesOpen: true,
     surveyOpen: state.surveyOpen())
