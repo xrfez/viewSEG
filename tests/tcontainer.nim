@@ -39,7 +39,8 @@
 ## each pin check passing.
 ## With `setup-nim-action` as a job's Nim (the windows job, `nim-version: '2.2.0'`), "a job of
 ## ci.yml gets Nim another way". With one `sha256sum --check --strict` commented out, "a Nim
-## download is not checked". With `|| exit 1` left off the second `get` of ci.yml's Windows step
+## download is not checked". With every `sha256sum --check --strict` line counted, the check of
+## another download in ci.yml gives "a Nim download is not checked". With `|| exit 1` left off the second `get` of ci.yml's Windows step
 ## or of the Dockerfile's RUN, "the second get does not end its step".
 
 import std/[assertions, os, parseutils, sequtils, strutils]
@@ -292,7 +293,8 @@ proc main*() =
         let line = raw.uncommented
         if "get \"https://nim-lang.org/download/" in line:
           inc downloads
-        if "sha256sum --check --strict" in line:
+        # Only the check inside `get`: a step may check another download too.
+        if "sha256sum --check --strict - && return 0" in line:
           inc checks
         if "get \"https://github.com/nim-lang/nightlies/" in line:
           doAssert "|| exit 1" in line, "the second get does not end its step: " & line.strip
