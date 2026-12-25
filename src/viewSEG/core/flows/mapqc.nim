@@ -519,41 +519,63 @@ proc storeQcLimits*(state: var AppState; cmd: Command) =
     state.project.doc.qcLimits = next
     state.projectChanged()
 
-func geometryAskOf(state: AppState; i: int; filters: set[MapFilter];
-    stations: ref SurveyGeometry; surveyUnit: SurveyUnit): GeometryAsk =
-  ## What the position filter of open file `sessions[i]` is given: its units, the stations it
-  ## was joined with (`stations`, from `stationsOf`), the survey's unit (its join's, else
-  ## `surveyUnit`, the map's), the position tolerance in it, the station moves, and whether
-  ## its own header positions are to be read (the filter is on). A gather held in memory is
-  ## given why it is not judged instead: its headers hold the positions in force.
+type PositionSource = object
+  ## Where the header positions of an open file or view come from: a Recorded layer.
+  file: int
+    ## the open file (an index in `sessions`) it is judged as: its keys, join and layer; -1
+    ## for none
+  recorded: ref RecordedPositions ## what that file's layer holds; nil without one
+  waiting: bool ## a job is making that layer
+  stations: ref SurveyGeometry
+    ## the stations that file was joined with (`stationsOf`), or the one shown when `file` is -1
+  why: string ## why there is none, when no job is making it
+
+proc positionSourceOf(state: AppState; i: int): PositionSource =
+  ## The one source of the position check of `sessions[i]`. A correlated view or copy has its
+  ## raw file's, whose traces it holds in the same order, while that file is open with as many
+  ## traces. A gather's headers hold the positions in force, and a signature file has none.
+  let s = state.sessions[i]
+  result = PositionSource(file: -1)
+  case s.openKind
+  of okFile: result.file = i
+  of okCorrelatedView, okCorrelatedCopy:
+    let raw = state.originIndex(s.origin)
+    if raw >= 0:
+      if state.sessions[raw].len == s.len: result.file = raw
+  of okGather, okSignature: discard
+  if result.file < 0: result.why = s.noLayerWords
+  else:
+    let source = state.sessions[result.file]
+    let layer = state.survey.layers.findTraces(source.id)
+    if layer >= 0: result.recorded = state.survey.layers.layers[layer].recorded
+    elif state.readingPositions(source): result.waiting = true
+    else: result.why = source.noLayerWords
+  result.stations = state.stationsOf(if result.file >= 0: result.file else: i)
+
+proc geometryAskOf(state: AppState; shown: int; source: PositionSource;
+    wanted: bool): GeometryAsk =
+  ## What the position check of `sessions[shown]` is given, all of it of the file `source`
+  ## names (of the one shown when it names none): its units, the stations it was joined with, the
+  ## survey's unit (its join's, else the map's), the position tolerance in it, and, while the
+  ## check is `wanted` (its filter is on), the station moves, the file's keys and the
+  ## positions of `source`, or why there are none.
+  let i = if source.file >= 0: source.file else: shown
   let s = state.sessions[i]
   let joined = state.joinedOf(s.id)
   let units = state.geometryUnitsOf(i)
-  let position = mfPositionOff in filters
+  let mapUnits = state.unitSources
   var unit = if joined >= 0: state.survey.joins[joined].units.survey else: suNotGiven
-  if unit == suNotGiven: unit = surveyUnit
+  if unit == suNotGiven and mapUnits.len > 0: unit = mapUnits[0].unit
   if unit == suNotGiven: unit = units.unit
   result = GeometryAsk(units: units, unit: unit,
-    survey: (if stations.isNil: nil else: addr stations[]),
-    projectSurvey: joined < 0 and not stations.isNil,
-    tolerance: positionTolerance(state.positionToleranceSetting, unit), own: position)
-  if position:
-    if s.gathered: result.positionWhy = s.noLayerWords
-    else: result.moves = state.stationMoves
-
-func recordedForCheck(state: AppState; s: Session; wantPositions: bool):
-    tuple[positions: ref RecordedPositions; waiting: bool] =
-  ## What the position check of open file `s` compares: the positions its map layer holds.
-  ## `waiting` while that layer is being made from the keys as the file was opened, a moment.
-  ## A correlated view of a raw file that stays open has the raw file's layer, and its wait.
-  if wantPositions:
-    var source = s
-    if s.isCorrelatedView:
-      let raw = state.originIndex(s.origin)
-      if raw >= 0: source = state.sessions[raw]
-    let layer = state.survey.layers.findTraces(source.id)
-    if layer >= 0: result.positions = state.survey.layers.layers[layer].recorded
-    else: result.waiting = source.keysRevision == 0 and state.readingPositions(source)
+    survey: (if source.stations.isNil: nil else: addr source.stations[]),
+    projectSurvey: joined < 0 and not source.stations.isNil,
+    tolerance: positionTolerance(state.positionToleranceSetting, unit))
+  if wanted:
+    result.positionWhy = source.why
+    if not source.recorded.isNil:
+      (result.file, result.fileKeys) = (s.filePtr, s.keysRevision)
+      (result.recorded, result.moves) = (addr source.recorded[], state.stationMoves)
 
 proc followRecordQc(state: var AppState) =
   # Reads the record shown on a job for the map's filters when one of
@@ -585,7 +607,7 @@ proc followRecordQc(state: var AppState) =
   let domain = state.shownDomain
   let (rel, against) = state.qcRelations(domain)
   let placed = state.shownPlace(s, g.gather, domain)
-  let stations = state.stationsOf(i)
+  let source = state.positionSourceOf(i)
   let samples = filters * SampleFilters != {}
   let tr = s.gathers[g.gather].traces
   var gatherTraces = newSeq[int](tr.len)
@@ -612,10 +634,8 @@ proc followRecordQc(state: var AppState) =
       for b in state.breaks:
         if b.key.sameRecord(work.key):
           share = 2 # failed or stopped: a result too, the job does not ask again
-  let units = state.unitSources
-  let ask = state.geometryAskOf(i, filters, stations,
-    if units.len > 0: units[0].unit else: suNotGiven)
-  let (recorded, waitingRecorded) = state.recordedForCheck(s, ask.own)
+  let ask = state.geometryAskOf(i, source, mfPositionOff in filters)
+  let waitingRecorded = source.waiting and mfPositionOff in filters
   let key = (s.id, g.gather, s.keysRevision, (if rel.isNil: nil else: cast[pointer](rel)),
     domain, state.settings.join.traceMatch, placed, samples,
     ownKeyOf(state.editsAt(s.path), gatherTraces, state.rulesRevision), work.settings, work.key,
@@ -635,15 +655,17 @@ proc followRecordQc(state: var AppState) =
   q.job = NoJob
   inc q.revision
   if waitingRecorded or share == 1: return # wait for the layer or the overlay's first breaks
+  var reads = @[s.path]
+  if not ask.file.isNil and source.file != i: reads.add state.sessions[source.file].path
   q.job = state.jobs.submit(JobSpec(title: "Check the record shown for the map's filters",
-    lane: jlBackground, auto: true, reads: @[s.path]), recordQcWork(s.filePtr, s.path, s.id, s.base,
+    lane: jlBackground, auto: true, reads: reads), recordQcWork(s.filePtr, s.path, s.id, s.base,
     g.gather, tr, domain, (if rel.isNil: nil else: addr rel[]), against,
     state.settings.join.traceMatch, placed, samples, own, reversed, shifts, work,
     state.inbox.poster, s.correlatedView, ask, amplitude = state.amplitudeInEffect,
-    minSnrDb = minSnrDb, recorded = (if recorded.isNil: nil else: addr recorded[])))
+    minSnrDb = minSnrDb))
   if not rel.isNil: state.survey.holdRecordQc(q.job, rel)
-  if not stations.isNil: state.survey.holdRecordQc(q.job, stations)
-  state.holdRef(q.job, recorded)
+  if not source.stations.isNil: state.survey.holdRecordQc(q.job, source.stations)
+  state.holdRef(q.job, source.recorded)
 
 proc takeRecordQc*(state: var AppState; m: sink Msg) =
   ## What the filters' job found in the record it read, while that record,

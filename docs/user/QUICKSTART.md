@@ -1693,8 +1693,8 @@ in another unit instead, converted exactly (1 ft = 0.3048 m, 1 ftUS = 1200/3937 
   sources and receivers (dots);
 - **Recorded** shows rings at the source and receiver positions in each open seismic
   file's trace headers. A join or station move leaves them in place. Missing header
-  positions and in-memory gathers add no rings. For such a gather, or for a file whose headers
-  could not be read for it, the filter **without a position** says "not checked" and why.
+  positions and in-memory gathers add no rings. For such a gather, or for a file whose
+  positions were not taken, the filter **without a position** says "not checked" and why.
 
 Each layer's row has a size control at its right end (**x1** is the automatic size, which
 follows the spacing of the points and the zoom): drag it, or double-click it to type a number
@@ -1885,7 +1885,7 @@ off by more than that counted apart ("26 stations sit about 50 m east of the sur
 shift for all of them: check the survey file or the coordinate frame); 4 more are further
 off."). It says "not checked" and why, never a count of 0, when it could not compare: when no
 record is shown, with no survey joined, where coordinates are angles (degrees, arc seconds),
-with no station or header position to compare, when the open file's headers cannot be read,
+with no station or header position to compare, on a signature file,
 on a receiver or CMP gather ("a gather held in memory has no recorded positions": its traces
 carry the positions in force, not what the headers of their files recorded),
 or where the header positions are the survey's times 3.2808 or
@@ -1894,8 +1894,10 @@ not joined to the project's survey is compared with it by the stations its heade
 the list says so. The positions compared are those of the map's **Recorded** layer, taken when
 the file was opened and kept while it is open. The check can use them without an index cache and
 after the original path is renamed, replaced or removed. They use the vendor map layout selected
-when the file was opened. Reopen the file to use a new layout. Where that layer could not be made,
-the check reads the record's own headers, and if that fails the next check tries again. A trace
+when the file was opened. Reopen the file to use a new layout. With **Correlate** on, the raw
+file's answer is shown: its header positions against the survey it is joined to. When reading the
+positions was cancelled or failed, the list says that they were not taken and that a survey join,
+or opening the file again, takes them. A trace
 whose station the survey does not have is not judged. The list says how many ("12 traces'
 stations are not in the survey: not judged") and leaves them unmarked.
 

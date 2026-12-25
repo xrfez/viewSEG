@@ -74,6 +74,15 @@ type
       ## `parseCrsText`: its projection's parameters, "US survey foot",
       ## "metre"), as written; "" when it names none
 
+  OpenKind* = enum
+    ## What an open session was made as (`openKind`). A reader that must treat each its own
+    ## way takes them in a `case` without an `else`, so a new one is decided there.
+    okFile ## a file on disk
+    okSignature ## a vibrator controller's signature file, decoded in memory
+    okGather ## a receiver or CMP gather, made in memory from other files' traces
+    okCorrelatedView ## a raw file seen correlated, on demand
+    okCorrelatedCopy ## a correlated copy of a raw file, held in memory
+
   Session* {.acyclic.} = ref object
     ## An open seismic file. A `ref`, so that workers can hold a stable
     ## `ptr SeismicFile` into it (docs/architecture.md, "Threads"); only the
@@ -493,6 +502,14 @@ func isCmpGather*(s: Session): bool {.inline.} =
   ## Whether the open session `s` is a CMP gather.
   s.cmpGather
 
+func openKind*(s: Session): OpenKind =
+  ## What the open session `s` was made as.
+  if s.gathered: okGather
+  elif s.isSignature: okSignature
+  elif s.isCorrelatedView: okCorrelatedView
+  elif s.derived: okCorrelatedCopy
+  else: okFile
+
 func gatherSource*(s: Session; trace: int): string =
   ## Source file path for trace `trace` of a receiver or CMP gather.
   ## Empty for another session or an out-of-range trace.
@@ -611,15 +628,19 @@ proc noteLeapRead*(s: Session; gen: int) =
   ## Records the generation `openSession` saw while it read the keys.
   s.leapRead = gen
 
-func keysRevision*(s: Session): int {.inline.} = s.keysRevision
+func keysRevision*(s: Session): int {.inline.} =
   ## The revision of the file's keys (parseSEG's `keysRevision`) when it was
   ## opened, or after the join that changed them last: what a layer or a
   ## check made from the keys is compared with. Kept here, so the UI thread
-  ## never reads the file's own, which a join's step changes on its job.
+  ## never reads the file's own, which a join's step changes on its job. A
+  ## correlated view has its raw file's keys, and so their revision.
+  if s.originSession.isNil: s.keysRevision else: s.originSession.keysRevision
 
 proc setKeysRevision*(s: Session; revision: int) =
-  ## A join changed the file's keys: their revision is now `revision`.
-  s.keysRevision = revision
+  ## A join changed the file's keys: their revision is now `revision`. Those of a
+  ## correlated view are its raw file's.
+  if s.originSession.isNil: s.keysRevision = revision
+  else: s.originSession.keysRevision = revision
 
 proc setChecks*(s: Session; against: string; planned, missing: openArray[int];
     unlisted: openArray[int] = []; duplicates: openArray[int] = []) =

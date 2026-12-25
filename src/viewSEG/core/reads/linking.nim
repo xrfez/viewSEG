@@ -46,10 +46,12 @@ func readingPositions*(state: AppState; s: Session): bool =
 
 func noLayerWords*(s: Session): string =
   ## Why open file `s` has no layer on the map, once no job is making one.
-  if s.gathered: "a gather held in memory has no recorded positions"
-  elif s.derived: "a view held in memory has no recorded positions"
-  elif s.isSignature: "a signature file has no recorded positions"
-  else: "the trace headers of " & s.name & " could not be read for their positions"
+  case s.openKind
+  of okGather: "a gather held in memory has no recorded positions"
+  of okCorrelatedView, okCorrelatedCopy: "a view held in memory has no recorded positions"
+  of okSignature: "a signature file has no recorded positions"
+  of okFile: "the positions in the trace headers of " & s.name & " were not taken; a survey " &
+    "join, or opening the file again, takes them"
 
 func noPointNote*(state: AppState): string =
   ## Why the source or receiver of the trace under the plot's pointer is not

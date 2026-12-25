@@ -71,7 +71,6 @@
 ## Dropping the format check let the same file through without a choice.
 ## Joining station coordinates into Recorded placed points for missing headers.
 ## Dropping the linked station keys broke the Preplot links after a record match.
-
 ## A separate position job left the old station links in the frame the key revision changed.
 
 import std/[assertions, importutils, json, math, options, os, sequtils, strutils, tables, times]

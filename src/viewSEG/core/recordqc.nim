@@ -41,8 +41,8 @@
 ##   station with its index, index 0 any; one component counted once), so
 ##   that the map can place them. Without stations in the headers (traces
 ##   matched by channel) the counts are given and the traces not placed.
-## - **The geometry** (`core/geometryqc`): the traces whose own header receiver position (the
-##   file's, read from its held headers) is not where the survey's station, or its station move,
+## - **The geometry** (`core/geometryqc`): the traces whose own header receiver position (as
+##   the file's Recorded layer holds it) is not where the survey's station, or its station move,
 ##   puts it.
 ##
 ## The job reads the file (it is in its `reads`) and the relation records in
@@ -56,9 +56,8 @@ import parseSEG
 import processSEG/core/[rows, types, workspace]
 import processSEG/pipeline
 import processSEG/qc/[amplitude, exclusion, record]
-import components, correlateread, edits, filejobs, filesystem, firstbreakjobs, firstbreaks, inbox, jobs,
+import components, correlateread, edits, filesystem, firstbreakjobs, firstbreaks, inbox, jobs,
   geometryqc, itempool, mapkinds, noisearea, processing, relationcheck, session, threads
-from survey import RecordedPositions
 from surveyunit import SurveyUnit
 from qualityreport import TemplateUnknown, tuNoStation, tuNoSources, tuNoRecord, tuByChannel
 
@@ -83,7 +82,7 @@ type
       ## what the job, or `hits`, were made from (`breaks` and `share` only when noise or low SNR
       ## needs first breaks: `share` 0 finds the first breaks itself, 1 waits for the
       ## overlay's job to end, 2 takes the overlay's result). `waitingRecorded` means the
-      ## position check waits for the map layer being made from the file's keys.
+      ## position check waits for the Recorded layer a job is making.
     hits*: array[MapFilter, FilterHits] ## of the filters in `TraceFilters`
     record*: int64 = -1
       ## the relation record (X: a shot's; O: the first of a receiver's) the job
@@ -444,8 +443,7 @@ proc recordQcWork*(file: ptr SeismicFile; path: string; session: SessionId; base
     samples: bool; own: seq[FilterEntry]; reversed: seq[int]; shifts: seq[ShiftEntry];
     noise: NoiseWork; to: Poster; view: CorrelateView = CorrelateView();
     geometry = GeometryAsk();
-    amplitude = AmplitudeParams(); minSnrDb = none(float64);
-    recorded: ptr RecordedPositions = nil): JobWork {.jobMaker.} =
+    amplitude = AmplitudeParams(); minSnrDb = none(float64)): JobWork {.jobMaker.} =
   ## The work of a job that reads gather `gather` (`traces`) of open file
   ## `session` (`file`, at `path`; its trace 0 is survey-wide `base`) and
   ## posts what the filters in `TraceFilters` find in it (`mkRecordQc`):
@@ -467,11 +465,10 @@ proc recordQcWork*(file: ptr SeismicFile; path: string; session: SessionId; base
   ## Submit with the file in `reads`; `relations` is read in place, never copied.
   ## When `view` is set, the samples are that view's listen time, not the raw
   ## record, and `path` (the virtual path) is not mapped. `geometry` says what the geometry
-  ## filters are given (`core/geometryqc`): they are found from the keys and from the file's
-  ## own header positions while `geometry.own` is set. `recorded` is what the file's map layer
-  ## holds of them, kept alive by the caller until the job ends. Without that layer the
-  ## record's headers are decoded unless `geometry.positionWhy` rules out the comparison.
-  ## Without `geometry.own` the position check does not judge.
+  ## filters are given (`core/geometryqc`): they are found from the keys and the Recorded
+  ## positions of the file it names, which is another than `file` for a correlated copy (its
+  ## raw file, held in `reads` too). The caller keeps those positions alive until the job
+  ## ends. No header is read for them.
   ## Geometry is posted first (`qcGeometryOnly`), so a record whose samples cannot be read,
   ## or whose read hangs, still has it.
   result = proc (ctx: JobContext) {.gcsafe.} =
@@ -491,12 +488,7 @@ proc recordQcWork*(file: ptr SeismicFile; path: string; session: SessionId; base
     {.cast(gcsafe).}:
       template f: untyped = file[]
       revision = f.keysRevision
-      var ownHeaders = OwnHeaders()
-      if geometry.own and geometry.positionWhy.len == 0 and recorded.isNil:
-        ctx.setPhase "reading the record's own header positions"
-        ownHeaders.why = ownRowsOf(file, path, traces,
-          proc (): bool {.gcsafe, raises: [].} = ctx.cancelled, ownHeaders.rows)
-      var geometrySummary = checkGeometryOf(f, traces, base, geometry, ownHeaders, hits, recorded)
+      var geometrySummary = checkGeometryOf(traces, base, geometry, hits)
       var first: array[MapFilter, FilterHits]
       for m in GeometryFilters: first[m] = hits[m]
       to.post Msg(job: ctx.id, kind: mkRecordQc, qcSession: session, qcGather: gather,

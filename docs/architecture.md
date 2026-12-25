@@ -407,13 +407,17 @@ project QC limits. The profile and weights can also be held for the session.
 The flow uses `base` for refusals and `survey` to mark the project document changed.
 It runs the map's record checks using units from `geometry`, holds the survey inputs
 until the worker returns, and handles geometry replies separately from pick results.
-The position check reads the positions of the file's Recorded layer in place, held by
-`holdRef` until its job ends, and waits while that layer is being made from the keys as the
-file was opened. A correlated view of a raw file that stays open is given the raw file's
-layer. A gather held in memory is not judged: its headers hold the positions in force, so
-the check is given why (`GeometryAsk.positionWhy`, the words of `noLayerWords`), says it in
-the filter, the summary and the Headers window's column, and decodes no header. Another view
-in memory, or a file whose layer could not be made, has the record's own headers decoded.
+The position check has one source, the Recorded layer of an open file, and decodes no header.
+`positionSourceOf` names it with a `case` over what the session was made as
+(`session.openKind`), without an `else`: a file on disk has its own layer; a correlated view
+and a correlated copy have their raw file's, and are judged as that file (its keys, join,
+stations and unit) while it is open with as many traces; a gather held in memory, whose
+headers hold the positions in force, and a signature file have none. The job reads the layer
+in place, held by `holdRef` until it ends, names the raw file in its `reads` beside the copy,
+and waits while a job is making the layer. Where there is no layer (none for this kind, the
+raw file closed, the layer's job cancelled or failed) the check is given why
+(`GeometryAsk.positionWhy`, the words of `noLayerWords`) and says it in the filter, the
+summary and the Headers window's column.
 It plans the map's spreads and reads the folder's shots too, and `followMapWork` runs the
 follow-ups in order: spreads, shots, record checks, first breaks, break filters, units.
 It ends the map's jobs (record checks, the folder's shots and the planned spreads: `endMapWork`).

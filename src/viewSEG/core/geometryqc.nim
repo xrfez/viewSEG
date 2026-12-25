@@ -1,13 +1,12 @@
 ## The geometry check of the record shown, for the map's filter "header position disagrees
-## with the survey" (`mfPositionOff`): the file's own header receiver and source positions
-## (from the map's indexed header positions or read from the held file) against the survey's
-## station the keys name, or the station
-## move that applies to that receiver. Every format. And whether a file's offsets and coordinates
-## are lengths of one unit, for the trace table's computed columns (`geometryUnits`).
+## with the survey" (`mfPositionOff`): the header receiver and source positions a file's
+## Recorded layer holds against the survey's station the keys name, or the station move that
+## applies to that receiver. Every format. And whether a file's offsets and coordinates are
+## lengths of one unit, for the trace table's computed columns (`geometryUnits`).
 ##
 ## What it compares, and when it cannot:
-## - Not judged with no survey joined (or the project's), or where the coordinates are angles,
-##   on an in-memory gather, or when the file's own headers could not be read.
+## - Not judged with no survey joined (or the project's), where the coordinates are angles, or
+##   where there is no Recorded layer to compare (`GeometryAsk.positionWhy` says why).
 ## - A record whose header positions are the survey's times 3.2808 or 0.3048 (feet against
 ##   metres) is not judged, with that said: most of its stations so, or every one of a record
 ##   too small for a share to mean anything (`PatternLeast`).
@@ -31,35 +30,29 @@ type
     why*: string      ## when not judged: the reason, in a sentence
 
   GeometryAsk* = object
-    ## What the geometry check of a record is given.
+    ## What the geometry check of a record is given. Where a correlated view or copy is shown,
+    ## all of it is its raw file's.
     units*: GeometryUnits
+    file*: ptr SeismicFile
+      ## the file whose keys name the traces' stations; set whenever `recorded` is
+    fileKeys*: int
+      ## the revision of its keys: other keys are another check
+    recorded*: ptr RecordedPositions
+      ## the header positions its Recorded layer holds; nil while the check is not wanted, or
+      ## has none to compare (`positionWhy`)
     survey*: ptr SurveyGeometry
       ## the stations the file was joined with; nil when no survey is joined
     projectSurvey*: bool
       ## `survey` is the project's, and this file is not joined to it
     positionWhy*: string
-      ## why the position check cannot judge this view, said in its place (a gather held in
-      ## memory: its headers hold the positions in force); "" for a file with its own headers
-    own*: bool
-      ## the file's own header positions are wanted for the check
+      ## why there is no Recorded layer to judge this view by, said in place of a result; ""
+      ## when there is one, or the check is not wanted
     unit*: SurveyUnit ## the survey's unit: the header positions' and the tolerance's
     tolerance*: float64
       ## how far a header position may be from its position in force, in `unit`
       ## (`positionTolerance`)
     moves*: StationMoves
       ## the project's station moves: a receiver's position in force where one applies
-
-  OwnHeader* = object
-    ## A trace's positions as the held file's headers give them, for the geometry check.
-    rcvX*, rcvY*, srcX*, srcY*: float64
-
-  OwnHeaders* = object
-    ## What a record's own headers give, a row per trace of the record: read for one check
-    ## of a file that has no Recorded layer (`core/filejobs`' `ownRowsOf`), and again for the next.
-    rows*: seq[OwnHeader]
-      ## the file's own positions; empty: not read (`why` says why)
-    why*: string
-      ## why `rows` could not be read; "" when read or not asked
 
   GeometrySummary* = object
     ## What the geometry check found in the record shown.
@@ -229,10 +222,9 @@ func commonShift(facts: openArray[StationFact]; tolerance: float64):
       if hypot(f.hx - f.fx - mx, f.hy - f.fy - my) <= tolerance: inc alike
     if alike.float64 > PatternShare * facts.len.float64: result = (alike, mx, my)
 
-proc checkPositions(f: SeismicFile; traces: Slice[int]; base: int; ask: GeometryAsk;
-    own: OwnHeaders; recorded: ptr RecordedPositions; hits: var array[MapFilter, FilterHits];
-    s: var GeometrySummary) =
-  ## The file's own header positions of `traces` against their positions in force.
+proc checkPositions(traces: Slice[int]; base: int; ask: GeometryAsk;
+    hits: var array[MapFilter, FilterHits]; s: var GeometrySummary) =
+  ## The header positions of `traces` against their positions in force.
   s.positionDistance = newSeq[float64](traces.len)
   for d in s.positionDistance.mitems: d = NaN
   (s.tolerance, s.positionUnit) = (ask.tolerance, ask.unit)
@@ -240,11 +232,9 @@ proc checkPositions(f: SeismicFile; traces: Slice[int]; base: int; ask: Geometry
   if ask.positionWhy.len > 0: s.positionWhy = ask.positionWhy
   elif ask.units.angles: s.positionWhy = ask.units.why
   elif ask.survey.isNil: s.positionWhy = NoSurveyWhy
-  elif recorded.isNil and own.rows.len != traces.len:
-    s.positionWhy = if own.why.len > 0: "the file's own headers could not be read (" &
-        own.why & ")"
-      else: "the position check runs while the map shows its filter \"" &
-        $mfPositionOff & "\""
+  elif ask.recorded.isNil:
+    s.positionWhy = "the position check runs while the map shows its filter \"" &
+      $mfPositionOff & "\""
   if s.positionWhy.len > 0: return
   let tol = ask.tolerance
   var facts: seq[StationFact] = @[]
@@ -253,15 +243,13 @@ proc checkPositions(f: SeismicFile; traces: Slice[int]; base: int; ask: Geometry
   var compared = 0
   for i in 0 ..< traces.len:
     receiverOf[i] = -1
-    let k = f.index.keys[traces.a + i]
+    let k = ask.file[].index.keys[traces.a + i]
     if k.live:
       inc s.traces
       var any, missing = false
       for (role, line, point, index) in [(prReceiver, k.rcvLine, k.rcvPoint, k.rcvIndex),
           (prSource, k.srcLine, k.srcPoint, k.srcIndex)]:
-        let (x, y) = if not recorded.isNil: recorded[].xy(role, traces.a + i)
-                     elif role == prReceiver: (own.rows[i].rcvX, own.rows[i].rcvY)
-                     else: (own.rows[i].srcX, own.rows[i].srcY)
+        let (x, y) = ask.recorded[].xy(role, traces.a + i)
         var c: Coordinates
         let table = if role == prSource: addr ask.survey[].table.sources
                     else: addr ask.survey[].table.receivers
@@ -328,14 +316,13 @@ proc checkPositions(f: SeismicFile; traces: Slice[int]; base: int; ask: Geometry
       if further[receiverOf[i]]: s.furtherTraces.add base + traces.a + i
   s.positionOff = hits[mfPositionOff].traces.len
 
-proc checkGeometryOf*(f: SeismicFile; traces: Slice[int]; base: int; ask: GeometryAsk;
-    own: OwnHeaders; hits: var array[MapFilter, FilterHits];
-    recorded: ptr RecordedPositions = nil): GeometrySummary =
-  ## Compares the positions in force for `traces` of `f` (at survey-wide `base`) with
-  ## `recorded` from that file's map layer, or with the header positions in `own`.
-  ## Fills the position filter of `hits`, including the reason when it cannot be judged.
+proc checkGeometryOf*(traces: Slice[int]; base: int; ask: GeometryAsk;
+    hits: var array[MapFilter, FilterHits]): GeometrySummary =
+  ## Compares the positions in force for `traces` of `ask.file` with those `ask.recorded`
+  ## holds of them. Fills the position filter of `hits`, the traces as survey-wide ids
+  ## (`base` is that of trace 0 in the file shown), or the reason when it cannot be judged.
   result = GeometrySummary(ready: true, span: traces)
-  checkPositions(f, traces, base, ask, own, recorded, hits, result)
+  checkPositions(traces, base, ask, hits, result)
   if result.positionWhy.len > 0:
     (hits[mfPositionOff].state, hits[mfPositionOff].note) = (fsNotChecked, result.positionWhy)
     hits[mfPositionOff].traces.setLen 0

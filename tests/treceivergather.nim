@@ -120,9 +120,8 @@
 ## appeared in the Rev 1 trace's numeric cell.
 ## With a row given the gather's start and its first sample's clock kept, `stampedDelays`
 ## said "[2.0, 6.0]: 1 shot time is 2026-03-01 00:00:00.004".
-
 ## Judging a Replace gather used the survey as its own evidence. Without the gather reason
-## the filter gave a generic view message. Decoding its headers triggered the read hook.
+## the filter gave a generic view message.
 
 import std/[assertions, atomics, locks, math, os, sequtils, sets, strutils]
 import parseSEG

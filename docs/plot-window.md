@@ -1683,7 +1683,9 @@ under the pointer then, as desktop programs do.
   and receivers, what the survey planned. **Recorded** shows the source and receiver
   positions in the open seismic files' trace headers. Joins and station moves leave these
   rings where the headers put them. A trace with a missing header position has no ring for
-  that position. An in-memory gather adds no rings of its own. **Shot log** shows the shots
+  that position. An in-memory gather adds no rings of its own. The filter "header position
+  disagrees with the survey" compares these positions with the survey, and says why when a file
+  has none; a correlated view or copy is judged as its raw file. **Shot log** shows the shots
   of the shot table that have an X and a Y (below). The highlight is listed last.
   Each group has its tick, which hides all of it (its
   layers keep their own ticks, greyed out meanwhile), and each layer its own; a hidden

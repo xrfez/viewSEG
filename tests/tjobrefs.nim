@@ -50,7 +50,8 @@
 ## to the window: their pins are held by the guard below (each `holdRef` removed alone:
 ## "`ui.listNote` is listed on PinnedRefs ...: take it off"; each `{.acyclic.}` removed alone:
 ## "`ListNote`, a pinned sink, is not `{.acyclic.}` on its object type").
-## Without a pin of the Recorded positions, it reported `taken` or `recorded` so.
+## Without a pin of the Recorded positions, it reported `taken` or
+## `source.recorded` so.
 ## Without the CMP job's survey pin, the guard reported `started.source` listed on PinnedRefs.
 ## With the shot-trace pins listed under `core/state.nim`, the guard reported both shot log
 ## flow pins as new on PinnedRefs.
@@ -312,7 +313,7 @@ proc sharedBoxWork(b: Box[int]): JobWork {.jobMaker: shares(b).} =
     ("core/flows/survey.nim", "calls.join", "JoinedSurvey"),
     ("core/flows/geometry.nim", "started.source", "FoldSurvey"),
     ("core/flows/survey.nim", "taken", "RecordedPositions"),
-    ("core/flows/mapqc.nim", "recorded", "RecordedPositions"),
+    ("core/flows/mapqc.nim", "source.recorded", "RecordedPositions"),
     ("core/flows/records.nim", "held.pin",
       "ShotTableSink ShotEditSink StoreSink ShotLogSink ShotInput"),
     ("core/flows/shotlog.nim", "index", "ShotIndex"),

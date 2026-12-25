@@ -27,14 +27,18 @@
 ##   judged with the units sentence, never a source said millions of metres off;
 ## - one receiver 5.5 m off: marked, the trace table's position error says 5.5; moved to its
 ##   header position, not marked, and counted as moved;
-## - an invalid index cache and a renamed file: the held headers still give the record's
-##   own receiver and source positions;
+## - a renamed file is checked by the positions taken when it was opened;
 ## - the position check uses Recorded header positions even when another header read would fail;
 ## - the check reads no header across filter toggles and vendor map reloads;
 ## - the map's Recorded layer takes the header positions once, from the keys in memory: no
 ##   header is read for it at the open, after a join, a second join or two station moves in a
-##   project, and only new stations make it again. The one case that reads them is a join
-##   after the layer's job was cancelled;
+##   project, and only new stations make it again. The one case that reads them is the job
+##   started at a join's end for a file left without a layer after its keys had changed;
+## - on a correlated copy, SEG-D or SEG-Y, and on a view correlated on demand: the raw file's
+##   answer (24 receivers 40 m off), joined before Correlate or after it, in a project or not,
+##   in the filter, the summary and the Headers column; not judged, with the
+##   words, once the raw file is closed or is one of another number of traces;
+## - a signature file and a file whose layer was cancelled: the words, and no header read;
 ## - a record whose samples cannot be read, or whose read hangs, keeps its geometry filter.
 ##
 ## Seen to fail: with the units guard returning `judged` for degrees, every trace of the
@@ -46,14 +50,24 @@
 ## stayed marked; with a source's error put on every trace, the SEG-D record marked 24; with
 ## the old index-cache gate, the invalid index cache stopped the read and the renamed record's
 ## positions were not checked.
+## With a correlated copy checked by its own keys, join and layer, the check said "a view held
+## in memory has no recorded positions"; before that, with its own headers decoded, it judged
+## 24 and found 0 off (SEG-D, whose headers are written from the joined keys) or judged none
+## (SEG-Y). With the raw file asked for without comparing the number of traces, a copy of 24
+## traces was taken for a file of 12 ("no survey is imported"). With the raw file's stations or
+## positions not held for the job, "nothing keeps" them. With a view keeping a keys' revision
+## of its own, "the move changed nothing": its check never ended. With the job not naming the raw file in its reads, "the
+## check does not hold the raw file"; with its keys' revision left out of what the check was
+## asked, "changed raw keys did not ask again".
+## With the words left out where there is no layer, a signature file and a cancelled layer said
+## "the position check runs while the map shows its filter" with the filter on.
 ## With the geometry posted with the samples' result, a hung read left
 ## it computing. With the stations off the shift not counted, "4 more are further off" was
 ## missing; with the scale test only for 5 stations and more, the 3-receiver record said "The
 ## source 1/1001 is 1155306 m from the survey".
 ## With a station counted as further off only when it was also more than the shift away from
 ## the survey, one 50 m west of a record shifted 50 m east was not counted.
-## Without the cancellation check, a cancelled header read succeeded. Without the trace range
-## check, an invalid range gave the wrong reason. With the disk read hook used on held bytes,
+## With the disk read hook used on held bytes,
 ## the own headers in memory could not be read.
 ## Taking the northing median for both axes gave the wrong common shift.
 ## Building Recorded from the joined keys put its receiver on the Preplot point.
@@ -210,19 +224,25 @@ proc lineSurvey(fx: Fixtures; name: string; n: int): SpsPaths =
     doAssert log.len == 0, $log
 
 proc lineShot(fx: Fixtures; name: string; off: openArray[tuple[dx, dy: float64]];
-    scale = 1.0; offsets = true): string =
+    scale = 1.0; offsets = true; segd = false): string =
   ## The shot of `lineSurvey` with `off.len` receivers as a SEG-Y file (its headers name no
   ## station: the join finds them by the field record): receiver i's header position `off[i]`
   ## from the survey's, every coordinate `scale` times; the offsets and midpoints of the header
-  ## positions, or none (0) without `offsets`.
+  ## positions, or none (0) without `offsets`. With `segd` a SEG-D file in metres, whose
+  ## headers name the stations.
   result = fx.dir / name
-  var w = openSeismicWriter(result, SegyOutputOptions(traceSorting: 1, measurementSystem: 1,
-    text: @["C01 viewSEG test fixture: a shot of a line"]))
   var buf = newSeq[float32](16)
+  var w = if segd: openSeismicWriter(result, SegdOutputOptions(
+            sampleIntervalUs: DtMs * 1000, numSamples: buf.len, time: 1_700_000_000.0))
+          else: openSeismicWriter(result, SegyOutputOptions(traceSorting: 1,
+            measurementSystem: 1, text: @["C01 viewSEG test fixture: a shot of a line"]))
   for i in 0 ..< off.len:
     var k = initTraceKeys()
     (k.record, k.channel, k.srcPoint) = (float64(LineFfid), float64(i + 1), FirstSrcPoint)
     (k.t0Ms, k.intervalUs, k.status) = (0.0, DtMs * 1000, tsLive)
+    if segd:
+      (k.srcLine, k.srcIndex, k.time) = (SrcLine, 1'i16, 1_700_000_000.0)
+      (k.rcvLine, k.rcvPoint, k.rcvIndex) = (RcvLine, FirstRcvPoint + float64(i), 1'i16)
     let (x, y) = (lineReceiver(i).x + off[i].dx, lineReceiver(i).y + off[i].dy)
     (k.srcX, k.srcY, k.rcvX, k.rcvY) = (LineSource.x * scale, LineSource.y * scale, x * scale,
       y * scale)
@@ -260,6 +280,28 @@ proc onLine(fx: Fixtures; off: openArray[tuple[dx, dy: float64]]; mode = hcRepla
   result.withGeometry
   result.joinTo(sps, mode)
 
+proc correlated(st: var AppState; limit: int64) =
+  ## Shows the file on show correlated with the first 10 ms of its first trace: a copy held in
+  ## memory, or a view on demand when the copy would be over `limit` bytes. The state keeps its
+  ## archive somewhere (`rememberFilesIn`).
+  st.setCorrelateLimit(limit)
+  doAssert st.settle(st.referencesLoaded), "the archive was not read"
+  st.apply Command(kind: ckStoreReference, refStore: StoredReference(name: "sweep",
+    trace: st.sessions[0].base, fromMs: 0, toMs: 10))
+  doAssert st.settle(st.references.entries.anyIt(it.name == "sweep")), "no sweep was stored"
+  for e in st.references.entries:
+    if e.name == "sweep": st.apply Command(kind: ckSelectReference, refId: e.id)
+  st.apply Command(kind: ckCorrelate, panel: MainPanel, correlate: true)
+  doAssert st.settle(st.sessions.len == 2 and st.jobs.active.len == 0 and st.checked),
+    "no correlated record: " & st.log.mapIt(it.text).join(" / ")
+
+proc notJudged(st: AppState; words: string): bool =
+  ## Whether the filter, the summary and the check itself say `words` and give no count.
+  let (hit, g) = (st.filterHits[mfPositionOff], st.recordQc.geometry)
+  hit.state == fsNotChecked and words in hit.note and hit.traces.len == 0 and
+    g.positionsJudged == 0 and g.geometryLines.anyIt(words in it) and
+    g.positionDistance.allIt(it.isNaN)
+
 proc main*() =
 
   block shiftMedians:
@@ -272,23 +314,28 @@ proc main*() =
     for n in [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 1000]:
       var survey = initSurveyGeometry()
       var f = SeismicFile()
-      var own = OwnHeaders()
+      var layer = initTraceLayerBuilder("shift.sgy", fkSegy, SessionId(1), 0, n, 0)
       var xs, ys: seq[float64] = @[]
       for i in 0..<n:
         let point = float64(i + 1)
         survey.addReceiver(1, point, 1, Origin, Northing)
-        f.mindex.keys.add TraceKeys(rcvLine: 1, rcvPoint: point, rcvIndex: 1, status: tsLive)
+        var k = initTraceKeys()
+        (k.rcvLine, k.rcvPoint, k.rcvIndex, k.status) = (1.0, point, 1'i16, tsLive)
         let dx = float64(rng.rand(48..52))
         let dy = float64(rng.rand(-27 .. -23))
         if n == 7 and i == 0:
-          own.rows.add OwnHeader(rcvX: NaN, rcvY: Northing + dy)
+          (k.rcvX, k.rcvY) = (NaN, Northing + dy)
         else:
-          own.rows.add OwnHeader(rcvX: Origin + dx, rcvY: Northing + dy)
+          (k.rcvX, k.rcvY) = (Origin + dx, Northing + dy)
           xs.add dx
           ys.add dy
+        f.mindex.keys.add k
+      layer.add(f.mindex.keys)
+      let recorded = layer.finish().recorded
       var hits: array[MapFilter, FilterHits]
-      let ask = GeometryAsk(survey: addr survey, tolerance: 6)
-      let g = checkGeometryOf(f, 0..<n, 0, ask, own, hits)
+      let ask = GeometryAsk(survey: addr survey, tolerance: 6, file: addr f,
+        recorded: addr recorded[])
+      let g = checkGeometryOf(0..<n, 0, ask, hits)
       doAssert g.positionsJudged == xs.len
       if xs.len < PatternLeast:
         doAssert g.shift.stations == 0
@@ -302,17 +349,20 @@ proc main*() =
     var survey = initSurveyGeometry()
     survey.addReceiver(1, 1, 1, Origin, Northing)
     var k = TraceKeys(rcvLine: 1, rcvPoint: 1, rcvIndex: 1, status: tsLive, t0Ms: -6,
-      time: float64(ShotUs - 6_000) / 1e6)
+      rcvX: Origin + 40, rcvY: Northing, time: float64(ShotUs - 6_000) / 1e6)
     k.noteRecordedTime(toFirstSample, ShotUs - 6_000)
     var f = SeismicFile()
     f.mindex.keys.add k
-    let own = OwnHeaders(rows: @[OwnHeader(rcvX: Origin + 40, rcvY: Northing)])
+    var layer = initTraceLayerBuilder("moved.sgd", fkSegd, SessionId(1), 0, 1, 0)
+    layer.add(f.mindex.keys)
+    let recorded = layer.finish().recorded
     var moves = StationMoves()
     moves.add StationMove(station: stationKey(1, 1, 1), x: Origin + 40, y: Northing,
       fromTime: some(float64(ShotUs) / 1e6))
     var hits: array[MapFilter, FilterHits]
-    let ask = GeometryAsk(survey: addr survey, tolerance: 6, moves: moves)
-    let g = checkGeometryOf(f, 0 .. 0, 0, ask, own, hits)
+    let ask = GeometryAsk(survey: addr survey, tolerance: 6, moves: moves, file: addr f,
+      recorded: addr recorded[])
+    let g = checkGeometryOf(0 .. 0, 0, ask, hits)
     doAssert g.positionsJudged == 1 and near(g.positionDistance[0], 0),
       "judged against the position before the move: " & $g.positionDistance
 
@@ -655,31 +705,6 @@ proc main*() =
       doAssert "1 station moved to agree with the headers." in lines, $lines
       st.shutdown()
 
-  block invalidIndexCache:
-    withFixtures fx:
-      let path = fx.lineShot("line.sgy", shifted(24, 0, 0))
-      var st = initAppState(indexCache = fx.dir / "cache")
-      defer: st.shutdown()
-      st.shown path
-      let s = st.sessions[0]
-      let cache = indexCacheFile(st.indexCache, s.path)
-      doAssert fileExists(cache), "no index cache written"
-      writeFile(cache, "not an index cache")
-      let running = proc (): bool {.gcsafe, raises: [].} = false
-      var rows: seq[OwnHeader]
-      doAssert ownRowsOf(s.filePtr, s.path, 0..9, running, rows) == "",
-        "an invalid index cache stopped the held header read"
-      doAssert rows.len == 10 and near(rows[1].rcvX, lineReceiver(1).x) and
-        near(rows[1].srcX, LineSource.x), $rows
-      let cancelled = proc (): bool {.gcsafe, raises: [].} = true
-      doAssertRaises JobCancelledError:
-        discard ownRowsOf(s.filePtr, s.path, 0..9, cancelled, rows)
-      doAssert rows.len == 0
-      for span in [-1..0, s.len + 1..s.len, 0..s.len]:
-        doAssert ownRowsOf(s.filePtr, s.path, span, running, rows) ==
-          "the requested traces are outside the open file", "wrong reason for " & $span
-        doAssert rows.len == 0
-
   when not defined(windows):
     block renamedRecordWithoutAnIndexCache:
       withFixtures fx:
@@ -708,11 +733,9 @@ proc main*() =
       defer: file.close()
       fault(path, fkFail, {foHeaders})
       defer: release(path)
-      var rows: seq[OwnHeader]
-      let running = proc (): bool {.gcsafe, raises: [].} = false
-      doAssert ownRowsOf(addr file, path, 0..0, running, rows) == "",
-        "the own headers in memory could not be read"
-      doAssert rows.len == 1 and near(rows[0].rcvX, 1001.0), $rows
+      var keys: array[1, TraceKeys]
+      readOwnKeys(file, path, 0..0, keys) # (raises when it asks the drive)
+      doAssert near(keys[0].rcvX, 1001.0), $keys[0].rcvX
 
   block usesRecordedPositions:
     withFixtures fx:
@@ -829,6 +852,8 @@ proc main*() =
       doAssert st.joinReport.outcome == joJoined and st.sessions[0].keysRevision == 2,
         "a header read failed the join: " & $st.joinReport.words
       doAssert st.survey.layers.findTraces(id) < 0, "a failed read supplied positions"
+      st.withGeometry
+      doAssert st.notJudged("lost.sgy were not taken"), $st.filterHits[mfPositionOff]
       doAssert st.layerJobs == 2, "the join's end asked for no layer"
       release(path)
       st.joinTo(survey, hcReplace)
@@ -838,6 +863,8 @@ proc main*() =
       doAssert layer >= 0, "the next join's end did not ask again"
       let (x, _) = st.survey.layers.layers[layer].recorded[].xy(prReceiver, 0)
       doAssert near(x, lineReceiver(0).x + 40), "the positions are not the headers'"
+      doAssert st.settle(st.checked) and st.recordQc.geometry.receiversOff == 24,
+        "the new layer was not checked: " & $st.filterHits[mfPositionOff]
       doAssert st.survey.layers.layers[layer].stationOf(prReceiver, 0).known
 
   block layerQueuedBehindAJoin:
@@ -869,7 +896,8 @@ proc main*() =
       doAssert st.survey.findTraces(id) >= 0, "the moved job made no layer"
 
   block signatureFileJoined:
-    # a signature file has no layer: a join that changes nothing asks for none
+    # a signature file has no layer: a join that changes nothing asks for none, and the
+    # position check says so and reads no header
     withFixtures fx:
       let survey = fx.lineSurvey("line", 24)
       var st = initAppState()
@@ -884,9 +912,14 @@ proc main*() =
       doAssert not st.jobs.list.anyIt(it.spec.title.startsWith("Read the positions")),
         "a job was asked for the layer of a signature file"
       doAssert st.survey.findTraces(st.sessions[0].id) < 0
+      let reads = calls(foHeaders)
+      st.withGeometry
+      doAssert st.notJudged("a signature file has no recorded positions"),
+        "a signature file's positions: " & $st.filterHits[mfPositionOff]
+      doAssert calls(foHeaders) == reads, "the check read a signature file's headers"
 
   block layerCancelled:
-    # the layer's job is cancelled: that is said, the check reads the record's own headers, and
+    # the layer's job is cancelled: that is said, the check reads no header in its place, and
     # a join's job makes the layer from the keys as they were opened, reading no header
     withFixtures fx:
       let survey = fx.lineSurvey("line", 24)
@@ -905,12 +938,15 @@ proc main*() =
       releaseStep(LayerStep)
       doAssert st.settle(st.jobs.active.len == 0)
       doAssert st.survey.findTraces(st.sessions[0].id) < 0, "a cancelled job made a layer"
-      doAssert "headers of cancelled.sgy could not be read" in st.hoverNote, st.hoverNote
+      const Why = "the positions in the trace headers of cancelled.sgy were not taken; a " &
+        "survey join, or opening the file again, takes them"
+      doAssert Why in st.hoverNote, st.hoverNote
       st.on({mfPositionOff, mfNoPosition})
       doAssert st.settle(st.checked)
       let miss = st.filterHits[mfNoPosition]
-      doAssert miss.state == fsNotChecked and "could not be read" in miss.note, $miss
-      doAssert calls(foHeaders, path) == OpenReads + 1, "the check did not read the record's own headers"
+      doAssert miss.state == fsNotChecked and miss.note == Why, $miss
+      doAssert st.notJudged(Why), "a cancelled layer: " & $st.filterHits[mfPositionOff]
+      doAssert calls(foHeaders, path) == OpenReads, "the check read headers without a layer"
       st.joinTo(survey, hcReplace)
       doAssert st.settle(st.jobs.active.len == 0 and st.checked)
       doAssert st.jobs.list.countIt(it.spec.title.startsWith("Read the positions")) == 1,
@@ -968,6 +1004,102 @@ proc main*() =
           "trace " & $t & "'s position is not its header's: " & $(rx, ry)
       doAssert calls(foHeaders, path) == OpenReads, "headers were read " &
         $(calls(foHeaders, path) - OpenReads) & " times"
+
+  block correlatedAsItsRawFile:
+    # receivers 40 m off: a copy (SEG-D, whose headers are written from the joined keys, or
+    # SEG-Y, whose own keys name no station) and a view on demand say what the raw file says,
+    # joined before or after they were made, and in a project
+    type Way = enum
+      joinedFirst = "joined first"
+      joinedAfter = "joined after"
+      inProject = "in a project"
+    for (segd, limit) in [(true, MaxPrepareBytes), (false, MaxPrepareBytes), (true, 1'i64),
+        (false, 1'i64)]:
+      for way in Way:
+        withFixtures fx:
+          let what = (if segd: "SEG-D " else: "SEG-Y ") & (if limit > 1: "copy" else: "view") &
+            " " & $way
+          let sps = fx.lineSurvey("line", 24)
+          let path = fx.lineShot((if segd: "off.sgd" else: "off.sgy"), shifted(24, 40, 0),
+            segd = segd)
+          var st = initAppState()
+          defer: st.shutdown()
+          st.rememberFilesIn(fx.dir / "home")
+          if way == inProject:
+            st.apply Command(kind: ckNewProject, projectPath: fx.dir / "Copies")
+            doAssert st.settle(st.inProject and st.projectOpening.len == 0)
+          st.shown path
+          st.withGeometry
+          if way != joinedAfter:
+            st.joinTo(sps, hcReplace)
+            doAssert st.recordQc.geometry.receiversOff == 24, "the raw file: " &
+              $st.filterHits[mfPositionOff]
+          let reads = calls(foHeaders, path)
+          st.correlated(limit)
+          if way == joinedAfter: st.joinTo(sps, hcReplace)
+          let s = st.sessions[1]
+          doAssert s.openKind == (if limit > 1: okCorrelatedCopy else: okCorrelatedView) and
+            st.shownFile(st.findPanel(MainPanel)) == 1, what & " is not on show"
+          doAssert st.settle(st.jobs.active.len == 0 and st.checked)
+          let (hit, g) = (st.filterHits[mfPositionOff], st.recordQc.geometry)
+          doAssert g.positionsJudged == 24 and g.receiversOff == 24 and g.shift.stations > 0,
+            what & ": judged " & $g.positionsJudged & ", " & $g.receiversOff & " off: " &
+            $hit.note
+          doAssert not g.projectSurvey and near(g.positionDistance[23], 40), what
+          doAssert hit.traces == toSeq(s.base ..< s.base + 24), what & " marks " & $hit.traces
+          doAssert calls(foHeaders, path) == reads, what & ": the check read headers"
+          let a = st.table(TableView(fields: @[PositionErrorColumn], scope: tsRecord,
+            rows: 0 ..< 24))
+          doAssert a.values.len == 24 and a.values.allIt(near(it[0], 40)), what & " column"
+          st.apply Command(kind: ckStationMove, moveLine: RcvLine, movePoint: FirstRcvPoint,
+            moveIndex: 0, moveX: lineReceiver(0).x + 40, moveY: lineReceiver(0).y)
+          doAssert st.settle(st.jobs.active.len == 0 and st.checked and
+            st.recordQc.geometry.receiversOff == 23), what & ": the move changed nothing"
+
+  block copyWithoutItsRawFile:
+    # the check of a copy holds the raw file and follows its keys; closed, or another file of
+    # another number of traces under its name, the copy is not judged
+    withFixtures fx:
+      const Why = "a view held in memory has no recorded positions"
+      let sps = fx.lineSurvey("line", 24)
+      let path = fx.lineShot("gone.sgy", shifted(24, 40, 0))
+      var st = initAppState()
+      defer: st.shutdown()
+      st.rememberFilesIn(fx.dir / "home")
+      st.shown path
+      st.withGeometry
+      st.joinTo(sps, hcReplace)
+      st.correlated(MaxPrepareBytes)
+      let copy = st.sessions[1].id
+      doAssert st.recordQc.key.file == copy and st.recordQc.geometry.receiversOff == 24
+      let asked = st.jobs.list.filterIt(it.spec.title.startsWith("Check the record shown"))
+      doAssert asked[^1].spec.reads == @[st.sessions[1].path, path],
+        "the check does not hold the raw file: " & $asked[^1].spec.reads
+      let was = st.recordQc.revision
+      st.sessions[0].setKeysRevision(st.sessions[0].keysRevision + 1)
+      st.on({mfPositionOff})
+      doAssert st.recordQc.revision > was, "changed raw keys did not ask again"
+      privateAccess(SurveyState)
+      privateAccess(AppState)
+      let layer = st.survey.layers.findTraces(st.sessions[0].id)
+      let recorded = st.survey.layers.layers[layer].recorded
+      doAssert st.recordQc.job != NoJob and st.survey.batchSurvey.pins.anyIt(
+        it.job == st.recordQc.job and it.pin == RootRef(recorded)),
+        "nothing keeps the positions the check reads"
+      let stations = st.survey.joins[st.joinedOf(st.sessions[0].id)].geometry
+      doAssert st.survey.qcHeld.anyIt(it.job == st.recordQc.job and it.relations == stations),
+        "nothing keeps the raw file's stations"
+      doAssert st.settle(st.checked)
+      st.apply Command(kind: ckClose, file: st.sessions[0].id)
+      doAssert st.settle(st.jobs.active.len == 0 and st.checked and st.sessions.len == 1)
+      doAssert st.notJudged(Why), "the raw file is closed: " & $st.filterHits[mfPositionOff]
+      discard fx.lineShot("gone.sgy", shifted(12, 40, 0))
+      st.apply Command(kind: ckOpen, paths: @[path])
+      doAssert st.settle(st.sessions.len == 2 and st.jobs.active.len == 0)
+      doAssert st.sessions[0].id == copy and st.sessions[1].len == 12
+      doAssert st.settle(st.checked)
+      doAssert st.recordQc.key.file == copy, "the copy is not on show"
+      doAssert st.notJudged(Why), "judged by another file: " & $st.filterHits[mfPositionOff]
 
   block layerHeldWhileItIsRead:
     # the job that renews the station links reads the positions of the layer in place

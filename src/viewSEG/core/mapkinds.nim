@@ -183,7 +183,7 @@ const
     mfLouder, mfNotJudged, mfPositionOff, mfLowSnr}
     ## the filters found by reading the record shown on a job (`core/recordqc`)
   GeometryFilters* = {mfPositionOff}
-    ## those found from the trace keys and the file's own headers (`core/geometryqc`)
+    ## those found from the trace keys and the file's Recorded layer (`core/geometryqc`)
   MinPositionTolerance* = 0.1
     ## the least tolerance of "header position disagrees with the survey" that can be set
   MaxPositionTolerance* = 1000.0 ## the most

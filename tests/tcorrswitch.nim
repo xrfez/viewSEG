@@ -6,9 +6,10 @@
 ##
 ## Seen to fail: with the limit ignored, "a view was not adopted with a small limit"; with
 ## a view for every copy, "the copy that fits was adopted as a view"; with the sentence
-## not said, "the on-demand sentence was logged 0 times".
-
-## Looking up Recorded by the view's ID reread the raw headers for each position check.
+## not said, "the on-demand sentence was logged 0 times". With the position check decoding the
+## headers of a view that has no Recorded layer of its own, "the correlated view reread headers".
+## With a revision of the keys kept by the view itself, "a view and its raw file have other
+## revisions of the same keys".
 
 import std/[assertions, os, sequtils, strutils, times]
 import parseSEG
@@ -120,6 +121,10 @@ proc main*() =
         if mfPositionOff in filters:
           doAssert st.recordQc.geometry.ready
           doAssert calls(foHeaders) == reads, "the correlated view reread headers"
+      let shown = st.sessions.findIt(it.isCorrelatedView)
+      st.sessions[shown].setKeysRevision(3)
+      doAssert st.sessions[shown].keysRevision == 3 and rawSession.keysRevision == 3,
+        "a view and its raw file have other revisions of the same keys"
       st.apply Command(kind: ckCorrelate, panel: MainPanel, correlate: false)
       doAssert st.settle(not st.correlateOn and not st.sessions.anyIt(it.derived) and
         st.shownSession != nil and not st.shownSession.derived), "the raw record was not shown"

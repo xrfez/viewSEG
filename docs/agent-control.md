@@ -225,7 +225,7 @@ refused when no table part is named, and a non-zero `offset` when more than one 
 | `files` | no | The open files, each with the survey-wide id of its first trace. |  |
 | `panels` | no | The Seismic and Aux panels: the file and record shown, view, display, filters, edits and first breaks. | `limit` |
 | `selection` | no | The selected and hovered traces. | `limit` |
-| `map` | no | The map's view, layers, options, filters and selected points. Recorded layers show the open seismic files' trace header positions. | `limit` |
+| `map` | no | The map's view, layers, options, filters and selected points. | `limit` |
 | `jobs` | no | The jobs, with their state, progress and error. |  |
 | `messages` | no | The newest messages. | `messages`, `since` |
 | `survey` | no | The survey's layers and missing datum grids. |  |
@@ -1026,7 +1026,8 @@ statics still in the samples. In `geometry`, the receiver position is shared acr
 of a receiver gather. A CMP gather reports both positions for each row. `positionsFrom` names
 the shot files as the origin of the positions, including positions brought in by the survey
 join. The position check of the map's filter does not run on a gather. `positionError` is null
-and `positionCheck` gives the reason. A correlated view gives picks on its listen-time samples.
+and `positionCheck` gives the reason. A correlated view gives picks on its listen-time samples,
+and the position check's `positionError` is the raw file's.
 
 Each trace's `marks` cell is an array of stored first-break judgments and overrides from
 the project's records database. It has at most one object per `source` (`user` or `agent`).

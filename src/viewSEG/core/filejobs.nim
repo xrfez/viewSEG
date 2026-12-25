@@ -21,7 +21,7 @@ import std/[algorithm, monotimes, os, strutils, times]
 import parseSEG
 from ./headers import traceHeaderRows
 from ./unknownstart import readHeaderKeys, readTraceKeys
-import cutfile, filelist, filesystem, geometryqc, identity, inbox, jobs, leapfile,
+import cutfile, filelist, filesystem, identity, inbox, jobs, leapfile,
   log, recordingprobe, session, sweepinfo, threads, treatas, vendormaps
 import records/[queries, storeprotocol, storethread]
 
@@ -305,26 +305,6 @@ proc readOwnKeys*(file: SeismicFile; path: string; traces: Slice[int];
   ## Reads on a worker with the file held. The path identifies it at the test seam.
   if not file.inMemory: fs.mappedRead(path, headers = true)
   file.readHeaderKeys(traces, keys)
-
-proc ownRowsOf*(file: ptr SeismicFile; path: string; traces: Slice[int];
-    cancelled: proc (): bool {.gcsafe, raises: [].}; rows: var seq[OwnHeader]): string =
-  ## Reads the receiver and source positions of `traces` from the held file's headers into
-  ## `rows`. Returns "" on success or the reason the headers could not be read. Raises
-  ## `JobCancelledError` if cancelled before the read. Worker only, with the file held for
-  ## reading. `path` identifies the file at the file-system test seam.
-  rows.setLen 0
-  if cancelled(): raise newException(JobCancelledError, "cancelled")
-  if traces.a < 0 or traces.a > file[].len or traces.b >= file[].len:
-    return "the requested traces are outside the open file"
-  var keys = newSeq[TraceKeys](traces.len)
-  try:
-    readOwnKeys(file[], path, traces, keys)
-  except CatchableError as e:
-    return readProblem(e)
-  rows = newSeq[OwnHeader](keys.len)
-  for i, k in keys:
-    rows[i] = OwnHeader(rcvX: k.rcvX, rcvY: k.rcvY, srcX: k.srcX, srcY: k.srcY)
-  result = ""
 
 proc ownPositionWork*(file: ptr SeismicFile; path: string; session: SessionId; index: int;
     to: Poster): JobWork {.jobMaker.} =
