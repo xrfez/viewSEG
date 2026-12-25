@@ -1,10 +1,12 @@
 ## The plot window's filters, in its strip: a button one icon wide, lit while
-## they are applied (drawn in the warning colour, not lit, when they are set
-## but reach none of the traces shown: auxiliary traces alone with the Aux
-## box off), whose drop-down says what the traces go through and
-## holds every setting (DC removal, the pass band's corners and the
-## notches, typed in Hz, the Aux traces), and a Raw toggle beside it that shows
-## the traces without the filters (`P`). Every change goes to `core` as it
+## they are applied or a geophone's low end is restored (drawn in the warning
+## colour when filters are set but reach none of the traces shown: auxiliary
+## traces alone with the Aux box off; they do not light it then), whose
+## drop-down says what the traces go through and holds every setting (DC
+## removal, the pass band's corners, the group "Geophone" (`geophonegroup`),
+## the notches, typed in Hz, the Aux traces), and a Raw toggle beside it that
+## shows the traces without the filters and as the geophones recorded them
+## (`P`), with what the low end is restored from beside it. Every change goes to `core` as it
 ## is made (`ckProcessing`): a number typed sends its command when it is taken
 ## (Enter, Tab or a click away), the panel's reader filters the samples it holds again off this thread, and
 ## the plot keeps what it drew until the new tile comes (`core/processing`).
@@ -284,14 +286,16 @@ proc drawFilterControls*(st: AppState; p: Panel; lowEnd: var LowEndView; hasAux:
   ## drop-down (what they are, then their settings), then the Raw toggle.
   ## The button is one icon wide whatever the filters are, so the strip
   ## keeps its lines: what they are is in its tooltip and the drop-down.
-  ## Set but reaching none of the traces shown (`reach`), it is not lit but
-  ## drawn in the warning colour, and both say why.
+  ## Filters set but reaching none of the traces shown (`reach`) do not light it: it is
+  ## drawn in the warning colour, and both say why. A low end lights it while it runs; while
+  ## that is not known (`silent`) it does not, and the strip keeps the room of its words.
   let pr = p.layers[0].processing
   let on = pr.geophone.on
   let text = filterLabel(pr, if on: lowEnd.label else: "")
   let unreached = reach == frNoTrace
   # lit while something is applied: a filter that reaches a trace, or a low end that runs
-  let applied = (pr.hasFilters and not unreached) or (on and lowEnd.why.len == 0)
+  let applied = (pr.hasFilters and not unreached) or (on and lowEnd.why.len == 0 and
+    not lowEnd.silent)
   if unreached: igPushStyleColor_Vec4(ImGui_Col_Text.cint, vec4(t.roles[rlWarning]))
   if toggle(IconFilter & "##filters", applied and not pr.raw, t):
     igOpenPopup_Str(filtersId, 0)
@@ -331,15 +335,20 @@ proc drawFilterControls*(st: AppState; p: Panel; lowEnd: var LowEndView; hasAux:
   igEndDisabled()
   marks.mark("plot.filters raw")
   tip(filterRawTip(pr))
-  if on and lowEnd.why.len == 0 and lowEnd.label.len > 0:
+  let words = lowEnd.stripText
+  let room = lowEnd.roomText
+  if on and words.len > 0:
     igSameLine(0, -1)
     igAlignTextToFramePadding()
-    let words = lowEnd.startText
     if pr.raw: igTextDisabled("%s", words.cstring)
     else: igTextUnformatted(words.cstring, nil)
     marks.mark("plot.filters lowend strip")
     marks.mark("plot.filters lowend strip " & words & (if pr.raw: " (dim)" else: ""))
     tip(text)
+  elif on and room.len > 0:
+    igSameLine(0, -1)
+    igDummy(igCalcTextSize(room.cstring, nil, false, -1))
+    marks.mark("plot.filters lowend room")
 
 const ownId = "##ownfilter"
 

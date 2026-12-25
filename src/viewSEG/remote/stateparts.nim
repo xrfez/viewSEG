@@ -312,23 +312,28 @@ proc plotWasDrawn(fe: Frontend; mark: string): bool =
 proc geophoneJson(state: AppState; p: Panel): JsonNode =
   ## The low-end choice of `p`. While it is on: whether its samples are restored now, with
   ## what, how many of the traces shown are and how many stay as recorded for each reason,
-  ## and why it cannot run (the Seismic options say that while it is off too).
+  ## and why it cannot run (the Seismic options say that while it is off too). Until the
+  ## traces shown are known, `runs`, `traces` and `leftAsRecorded` are null.
   result = %*{"on": p.layers[0].processing.geophone.on}
   if p.layers[0].processing.geophone.on:
     let run = state.geophoneRun(p)
     let tally = state.geophoneTally(p, run)
     let counts = tally.counts
     let runs = state.geophoneShown(p).runs and counts[gfRestored] > 0
-    result["runs"] = %runs
+    result["runs"] = if run.waits: newJNull() else: %runs
     result["lowestHz"] = if run.lowestHz > 0: %run.lowestHz else: newJNull()
     if run.lowestHz > 0:
       result["lowestFrom"] = %(if run.fromReference: "reference" else: "typed")
     result["limitDb"] = %run.limitDb
-    result["traces"] = %(if runs: counts[gfRestored] else: 0)
-    var left = newJObject()
-    for fit in GeophoneFit:
-      if fit != gfRestored and counts[fit] > 0: left[$fit] = %counts[fit]
-    result["leftAsRecorded"] = left
+    if run.waits:
+      result["traces"] = newJNull()
+      result["leftAsRecorded"] = newJNull()
+    else:
+      result["traces"] = %(if runs: counts[gfRestored] else: 0)
+      var left = newJObject()
+      for fit in GeophoneFit:
+        if fit != gfRestored and counts[fit] > 0: left[$fit] = %counts[fit]
+      result["leftAsRecorded"] = left
     let why = run.why(tally)
     if why.len > 0: result["why"] = %why
     if runs:

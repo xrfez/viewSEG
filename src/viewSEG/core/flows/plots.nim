@@ -148,20 +148,33 @@ proc aroundSigOf*(state: var AppState; k: int): int =
     if c.panel == p.id and c.info.mode == amOn: result = c.sig
 
 
-func geophoneRun*(state: AppState; p: Panel): GeophoneRun =
-  ## The low-end choice of `p`'s layer 0 with the constants and the reference in effect,
-  ## whether the plot is shown raw or not; the default, which does not run, without a layer.
+func resolvedGeophone(state: AppState; p: Panel): GeophoneRun =
+  # The low-end choice of `p`'s layer 0 with the layout as it stands, an empty one too.
   if p.layers.len > 0:
     result = p.layers[0].processing.geophone.resolve(state.sensors,
       state.refs.lowestOf(state.chosenReference, state.refsLoaded),
       if p.layout.noInterval: 0.0 else: p.layout.dtMs)
 
 
+func tracesKnown(p: Panel): bool =
+  # Whether the reader has said what traces `p` shows, and in which order.
+  p.laidOut and (p.layout.traces == 0 or p.shown.len > 0)
+
+
+func geophoneRun*(state: AppState; p: Panel): GeophoneRun =
+  ## The low-end choice of `p`'s layer 0 with the constants and the reference in effect,
+  ## whether the plot is shown raw or not; the default, which does not run, without a layer.
+  ## It `waits` until the reader has said what traces `p` shows and in which order.
+  result = state.resolvedGeophone(p)
+  if p.layers.len > 0 and not p.tracesKnown: result = result.pending
+
+
 func geophoneShown*(state: AppState; p: Panel): GeophoneRun =
   ## What `p`'s samples are restored with now: nothing while the choice is off or cannot run,
-  ## or the plot is shown raw.
+  ## the plot is shown raw or its layout is not known. It does not wait for the order of the
+  ## traces: the reader is asked for the view before that comes.
   if p.layers.len > 0 and not p.layers[0].processing.raw:
-    let run = state.geophoneRun(p)
+    let run = state.resolvedGeophone(p)
     if run.runs: result = run
 
 
@@ -185,7 +198,8 @@ func geophoneCounts*(state: AppState; p: Panel; run: GeophoneRun): GeophoneCount
 
 
 func restoredInPlot*(state: AppState; path: string; trace: int): bool =
-  ## Whether a plot of the file at `path` draws trace `trace` (from 1) of it restored.
+  ## Whether a plot of the file at `path` has the choice running, not shown raw, and trace
+  ## `trace` (from 1) of the file fits it, be it among the traces shown now or not.
   result = false
   for p in state.panels:
     if p.layers.len > 0 and p.layers[0].processing.geophone.on:

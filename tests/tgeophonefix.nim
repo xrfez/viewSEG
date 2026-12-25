@@ -14,6 +14,8 @@
 ## - Constants, the reference and the project's choice change it while it is on.
 ## - Receiver and CMP gathers of several components: each trace by its own; the Aux window: none.
 ## - Kept in the project, for the session only by an agent.
+## - While the reader is held (the next record, a new order) an agent reads that it is not
+##   known whether the choice runs, and the reader is still asked for the same restoration.
 ## - The lines of the lift against the formula at a limit of 40 and 20 dB; the constant a
 ##   component lacks is named; Explain, the agent's count and Compare go by what is restored.
 ##
@@ -35,7 +37,13 @@
 ##   the missing constants (`why`): "No trace shown has ... natural frequency typed";
 ##   Explain without the count: "explained as restored with no trace that is"; the agent's
 ##   count not gated: "traces counted as restored"; Compare's note without the trace's fit:
-##   "said of a trace that is not restored".
+##   "said of a trace that is not restored";
+## - `tracesKnown` without the layout, or without the order: "known before the layout",
+##   "known before the order"; `geophoneShown` waiting for the order too: "the order changed
+##   what the reader is asked for"; the agent's nulls: "runs is not null";
+## - the constant a half-typed component lacks (`constantsProblem`): "Type the geophone's
+##   natural frequency and damping first" is said; `lacksConstants`: "no way to Sensors";
+## - the floor of the approximate time: "its first 0 s".
 
 import std/[complex, json, math, options, os, sequtils, strutils]
 import parseSEG
@@ -51,7 +59,7 @@ from viewSEG/core/app/plotchoices import PlotChoices, editProcessing, effectiveP
 from viewSEG/core/foldjobs import surveyFoldGrid
 from viewSEG/core/outputjobs import processingSentence
 import viewSEG/remote/[stateparts, tools]
-import utils/[chosenref, fixtures, records, waiting]
+import utils/[chosenref, faultyfs, fixtures, records, waiting]
 
 const
   DtMs = 2.0
@@ -250,10 +258,33 @@ proc choices() =
     doAssert not GeophoneFix(lowestHz: 2).resolve(sensors, FromTwo, 2).runs, "off, it runs"
     doAssert fix.resolve(sensors, FromTwo, 0).why ==
       "The headers of this file give no sample interval."
-    for none in [SensorTable(), table([(12, 15.0, 0.0)]), table([(12, 0.0, 0.7)])]:
-      let run = fix.resolve(none, FromTwo, 2)
-      doAssert not run.runs and run.why == "Type the geophone's natural frequency and " &
-        "damping first: Project > Project settings... > Sensors.", run.why
+    const Place = "Project > Project settings... > Sensors."
+    for (sensors, said) in [
+        (SensorTable(), "Type the geophone's natural frequency and damping first: "),
+        (table([(12, 15.0, 0.0)]), "Type the damping of Z too: "),
+        (table([(12, 0.0, 0.7)]), "Type the natural frequency of Z too: "),
+        (table([(12, 15.0, 0.0), (14, 10.0, 0.0)]), "Type the damping of Z and X too: "),
+        (table([(12, 15.0, 0.0), (14, 0.0, 0.6)]),
+          "Type the natural frequency of X and the damping of Z too: "),
+        (table([(0, 15.0, 0.0)]), "Type the damping of traces that name no component too: ")]:
+      let run = fix.resolve(sensors, FromTwo, 2)
+      doAssert not run.runs and run.why == said & Place, run.why
+      doAssert run.sensorsHelp(GeophoneTally()), "no way to Sensors: " & run.why
+
+  block notKnownYet:
+    let run = GeophoneFix(on: true).resolve(table([(12, 15.0, 0.7)]), FromTwo, 0)
+    let waiting = run.pending
+    doAssert waiting.waits and not waiting.runs and waiting.why == "", waiting.why
+    doAssert waiting.sameChoice(run) and waiting.lowestHz == 2 and waiting.fromReference
+    doAssert not waiting.sameChoice(GeophoneFix(on: true, lowestHz: 3).resolve(
+      table([(12, 15.0, 0.7)]), FromTwo, 0)), "another frequency is the same choice"
+
+  block firstMoments:
+    for (hz, said) in [(3.0, "0.33 s"), (2.0, "0.5 s"), (1.0, "1 s"), (0.1, "10 s"),
+        (1000.0, "0.01 s")]:
+      let note = GeophoneFix(on: true, lowestHz: hz).resolve(SensorTable(), FromTwo, 2)
+        .firstMomentsNote(correlated = true)
+      doAssert note.endsWith("its first " & said & " are approximate."), note
 
   block fits:
     let run = GeophoneFix(on: true).resolve(
@@ -715,6 +746,57 @@ proc agent(dir, path: string) =
   doAssert "note" notin compared(st)["slotA"], "said while the plot is not restored"
   st.shutdown()
 
+proc held(dir: string) =
+  ## The reader held in a read of the record shown: the next record and a new order wait.
+  let path = dir / "held.sgy"
+  var w = openSeismicWriter(path, SegyOutputOptions(revision: SegyRevision(major: 1, minor: 0),
+    format: st5, measurementSystem: 1, text: @["C01 three records"]))
+  for i in 0 ..< 6:
+    var k = initTraceKeys()
+    (k.record, k.channel, k.t0Ms, k.intervalUs) = (float64(1 + i div 2), float64(1 + i mod 2),
+      0.0, DtMs * 1000)
+    (k.traceCode, k.component, k.status) = (12'i16, 12'u8, tsLive)
+    w.writeTrace(k, newSeq[float32](500))
+  doAssert w.close().len == 0, "the record did not close"
+  var st = start(dir / "held", path)
+  st.constants(12, 15, 0.70)
+  st.filters(restoring(2))
+  discard st.whole
+  doAssert st.report["runs"].getBool, $st.report
+  install()
+  defer:
+    release(path)
+    setFsHook(nil)
+    setIoHook(nil)
+  proc unknown(st: AppState; when0: string) =
+    let r = st.report
+    doAssert st.geophoneRun(st.panel0).waits, "known before the " & when0
+    doAssert r["runs"].kind == JNull and r["traces"].kind == JNull and
+      r["leftAsRecorded"].kind == JNull, "runs is not null: " & $r
+    doAssert "why" notin r and r["lowestHz"].getFloat == 2, $r
+  proc hold(st: var AppState; gather: int) =
+    fault(path, fkHang, {foMapped})
+    st.apply Command(kind: ckGather, panel: MainPanel, gather: gather)
+    doAssert st.settle(hung() > 0 and st.panel0.shown.len == 2), "the reader was not held"
+
+  st.hold(1)
+  st.apply Command(kind: ckGather, panel: MainPanel, gather: 2)
+  st.unknown("layout")
+  release(path)
+  doAssert st.settle(st.answered) and st.report["runs"].getBool, $st.report
+
+  st.hold(1)
+  let asked = st.geophoneShown(st.panel0)
+  doAssert asked.runs
+  st.apply Command(kind: ckSort, panel: MainPanel, order: @[SortKey(field: hfChannel,
+    descending: true)])
+  doAssert st.panel0.laidOut and st.panel0.shown.len == 0
+  st.unknown("order")
+  doAssert st.geophoneShown(st.panel0) == asked, "the order changed what the reader is asked for"
+  release(path)
+  doAssert st.settle(st.answered) and st.report["runs"].getBool, $st.report
+  st.shutdown()
+
 proc projects(dir, path: string) =
   ## Kept with the project, back when it is opened again, and not in another.
   proc run(): AppState =
@@ -761,6 +843,7 @@ proc main*() =
     agent(fx.dir, path)
     projects(fx.dir, path)
     gathers(fx)
+    held(fx.dir)
   echo "tgeophonefix: ok"
 
 when isMainModule:

@@ -12,6 +12,9 @@
 ## hydrophone, an accelerometer, an auxiliary or dead trace, and one whose component has not
 ## both constants typed, stay as recorded. Nothing is guessed: without a typed lowest
 ## frequency only a generated reference gives one.
+##
+## While a plot waits for its reader to say what traces it shows, whether the choice runs on
+## them is not known yet: its run is `pending`, and `waits` says so to all who ask.
 
 import std/[math, strformat, strutils]
 import parseSEG
@@ -74,6 +77,8 @@ type
     lowest, limit: float64
     constants: seq[Constants]
     problem: string
+    lacksConstants: bool ## `problem` is about constants to type
+    waits: bool          ## the traces it is for are not known yet
 
 const
   MinLowestHz* = 0.1         ## the lowest frequency restored from, at least
@@ -83,8 +88,8 @@ const
     ## What a window or an output that does not follow the choice says while it is on.
   PickedAsRecorded* = "picked as recorded"
     ## What the first-break overlay says while the traces it stands on are restored.
-  NoConstantsTyped = "Type the geophone's natural frequency and damping first: " &
-    "Project > Project settings... > Sensors."
+  SensorsPlace = "Project > Project settings... > Sensors."
+  NoConstantsTyped = "Type the geophone's natural frequency and damping first: " & SensorsPlace
   NoTraceFits = "No trace shown has a geophone with a natural frequency typed."
   NoInterval = "The headers of this file give no sample interval."
   TypeLowest = "Type the lowest frequency of the sweep: "
@@ -116,6 +121,24 @@ func referenceProblem(reference: ReferenceLowest): string =
   of lkReading: TypeLowest & "the reference archive is still being read."
   of lkGone: TypeLowest & "the reference is no longer in the archive."
 
+func componentWords(code: uint8): string =
+  # A component inside a sentence: its letter, or what a code without one stands for.
+  if kindOf(code) == ckOther: sensorName(code) else: letterOf(code)
+
+func constantsProblem(sensors: SensorTable): string =
+  # What to type when no component has both constants: the ones missing where a component
+  # has the other.
+  var lacking: array[GeophoneConstant, seq[string]]
+  for row in sensors:
+    if row.incomplete:
+      let missing = if row.naturalHz == 0: gcNaturalHz else: gcDamping
+      lacking[missing].add componentWords(row.component)
+  var parts: seq[string]
+  for c, names in lacking:
+    if names.len > 0: parts.add "the " & $c & " of " & names.join(" and ")
+  if parts.len == 0: result = NoConstantsTyped
+  else: result = "Type " & parts.join(" and ") & " too: " & SensorsPlace
+
 func resolve*(fix: GeophoneFix; sensors: SensorTable; reference: ReferenceLowest;
     dtMs: float64): GeophoneRun =
   ## What `fix` runs with on traces `dtMs` apart (0 when the headers give no interval).
@@ -133,18 +156,34 @@ func resolve*(fix: GeophoneFix; sensors: SensorTable; reference: ReferenceLowest
     if result.problem.len == 0:
       result.lowest = reference.hz
       result.fromReference = true
-  if not complete: result.problem = NoConstantsTyped
+  if not complete:
+    result.problem = sensors.constantsProblem
+    result.lacksConstants = true
   elif not (dtMs > 0 and dtMs < Inf): result.problem = NoInterval
   elif result.problem.len == 0 and result.lowest >= 500 / dtMs:
     result.problem = "The lowest frequency (" & number(result.lowest) &
       " Hz) is not below Nyquist (" & number(500 / dtMs) & " Hz)."
 
+func pending*(run: GeophoneRun): GeophoneRun =
+  ## `run` for traces that are not known yet: it does not run and gives no reason.
+  GeophoneRun(on: run.on, fromReference: run.fromReference, lowest: run.lowest,
+    limit: run.limit, constants: run.constants, waits: true)
+
+func waits*(run: GeophoneRun): bool {.inline.} = run.waits
+  ## Whether it is not known yet if the choice runs: neither `runs` nor `why` says then.
+
+func sameChoice*(a, b: GeophoneRun): bool =
+  ## Whether `a` and `b` are of the same choice, constants and lowest frequency, whatever
+  ## is known of the traces.
+  a.on == b.on and a.fromReference == b.fromReference and a.lowest == b.lowest and
+    a.limit == b.limit and a.constants == b.constants
+
 func runs*(run: GeophoneRun): bool {.inline.} =
   ## Whether the traces that fit are restored.
-  run.on and run.problem.len == 0
+  run.on and not run.waits and run.problem.len == 0
 
 func why*(run: GeophoneRun): lent string {.inline.} =
-  ## Why the choice cannot run, as a sentence; "" when it can.
+  ## Why the choice cannot run, as a sentence; "" when it can, and while it `waits`.
   run.problem
 
 func lowestHz*(run: GeophoneRun): float64 {.inline.} =
@@ -205,7 +244,7 @@ func why*(run: GeophoneRun; tally: GeophoneTally): string =
 
 func sensorsHelp*(run: GeophoneRun; tally: GeophoneTally): bool =
   ## Whether `why` is about constants to type in the project's Sensors.
-  run.problem == NoConstantsTyped or (run.problem.len == 0 and tally.counts[gfRestored] == 0 and
+  run.lacksConstants or (run.problem.len == 0 and tally.counts[gfRestored] == 0 and
     tally.counts[gfNoConstants] + tally.counts[gfIncomplete] > 0)
 
 proc restorePipeline*(run: GeophoneRun; file: SeismicFile; traces: openArray[int]): Pipeline =
@@ -312,8 +351,10 @@ func describe*(run: GeophoneRun): string =
 
 func firstMomentsNote*(run: GeophoneRun; correlated: bool): string =
   ## What is approximate on a record correlated before it is restored: its first moments,
-  ## for a time that goes with the lowest frequency. `correlated`: the program correlated it.
-  let span = number(1 / run.lowest) & " s"
+  ## for one period of the lowest frequency, to 0.01 s. `correlated`: the program correlated it.
+  var span = formatFloat(max(1 / run.lowest, 0.01), ffDecimal, 2)
+  span.trimZeros
+  span.add " s"
   if correlated:
     "This record is restored after it was correlated: its first " & span & " are approximate."
   else:

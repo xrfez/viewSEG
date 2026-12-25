@@ -1039,12 +1039,17 @@ state it), and the most any frequency is raised by, 40 dB unless set (0 to 60).
   5 Hz, +3 dB at 15 Hz.", "not fully restored below ..." where the limit holds; one line for
   each pair of constants) and the traces left as recorded, with the count for each reason.
 - When it cannot run the tick is dim (one that is on can still be turned off) and the reason
-  stands under it; a click on one that constants would solve opens Project settings at
-  Sensors.
+  stands under it, naming the figure to type when a component has only one of the two and none
+  has both ("Type the damping of Z too: ..."); a click on one that constants would solve opens
+  Project settings at Sensors.
 - While it restores traces the strip says "Low end from 2 Hz" beside Raw, dim while Raw is
   on, and the button's tooltip names it with the constants. On and unable to run, the button
   is not lit for it and the tooltip says why. The first-break key says "picked as recorded"
   and the Compare window, whose copies are as recorded, "The low end is not restored here."
+- While the next record of the same file loads, or its traces are sorted anew, the drop-down,
+  the strip and the button keep what they said. For another file, or a choice changed
+  meanwhile, they say nothing until its traces are known: the button is not lit for it, no
+  reason is given, and the strip keeps the room of its words.
 - It goes by each trace's component: the natural frequency and damping typed for it in
   Project > Project settings... > Sensors. A hydrophone, an accelerometer, an auxiliary or
   dead trace, and one whose component has not both figures typed stay as recorded, bit for

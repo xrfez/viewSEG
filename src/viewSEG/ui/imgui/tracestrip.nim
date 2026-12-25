@@ -10,8 +10,8 @@ from ../../core/app/pickstate import markedIn
 from ../../core/records/pickstore import PickMark
 from ../../core/numbertext import toFloatGuarded
 import ../../view/[breakbars, plotink, strip, theme]
-import breakdraw, chrome, dpi, geophonegroup, icons, paneloutput, plotfilters, plotgain, plotgear, plotsort,
-  style, symbols
+import breakdraw, chrome, dpi, geophonegroup, icons, paneloutput, plotfilters, plotgain, plotgear,
+  plotsort, style, symbols
 
 export templateTip, GatherPlace, recordOf
 
