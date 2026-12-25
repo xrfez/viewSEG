@@ -20,7 +20,9 @@
 ## trace is back on the plot" after each. With the view not given to `compareTraceWork`,
 ## "Compare holds 200 samples of the view's trace, not the 149 correlated"; with its
 ## check of the numbers left out, "Compare holds samples that are not numbers"; with its check
-## of the rows not read left out, "a trace that cannot be read gave 90 samples".
+## of the rows not read left out, "a trace that cannot be read gave 90 samples". With the cut
+## compiled for Windows too, the compile for Windows stops at "undeclared identifier:
+## 'ftruncate'".
 
 import std/[assertions, math, os, sequtils, strutils, times]
 import parseSEG
@@ -28,7 +30,7 @@ import viewSEG/core/[comparejobs, correlatejobs, correlateread, filesystem, inbo
   leapfile, references, session, threads]
 import viewSEG/core/state {.all.}
 from viewSEG/core/flows/survey as flowSurvey {.all.} import pauseReaders, resumeReaders
-when not defined(windows): import std/posix
+when defined(posix): import std/posix
 import utils/[faultyfs, fixtures, waiting]
 
 const OnDemand = "Correlated on demand: the correlated copy would be"
@@ -192,10 +194,11 @@ proc compareOf(path: string; cutTo = 0): CompareNews =
     let sweep = toSeq(0 ..< 10).mapIt(wave(it))
     let built = initCorrelateView(addr file, sweep, DtMs, [])
     doAssert built.refusal.len == 0, built.refusal
-    if cutTo > 0:
-      let f = open(path, fmReadWriteExisting)
-      doAssert ftruncate(f.getFileHandle, Off(cutTo)) == 0
-      f.close()
+    when defined(posix):
+      if cutTo > 0:
+        let f = open(path, fmReadWriteExisting)
+        doAssert ftruncate(f.getFileHandle, Off(cutTo)) == 0
+        f.close()
     discard jobs.submit(JobSpec(title: "Copy a trace for compare", lane: jlInteractive),
       compareTraceWork(addr file, path, getFileSize(path), 0, OwnFilter(), false, 0, 1,
         box.poster, built.view))
@@ -215,7 +218,7 @@ proc compareReadsAView(fx: Fixtures) =
   let odd = compareOf(fx.tracesSegy("not-a-number.sgy", [samples]))
   doAssert odd.failure.len == 0 and odd.samples.len == 90, odd.failure
   doAssert odd.samples.allIt(abs(it) < Inf), "Compare holds samples that are not numbers"
-  when not defined(windows): # (it refuses to cut a file that is mapped)
+  when defined(posix): # (Windows refuses to cut a file that is mapped)
     let cut = compareOf(fx.tracesSegy("cut.sgy", [samples]), cutTo = 3700)
     doAssert "the trace could not be read" in cut.failure,
       "a trace that cannot be read gave " & $cut.samples.len & " samples: " & cut.failure
