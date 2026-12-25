@@ -58,7 +58,7 @@ import viewSEG/core/store/db
 import viewSEG/remote/tools
 import viewSEG/ui/imgui/app
 import viewSEG/view/[qualitywords, theme]
-import utils/[fixtures, noisefiles, waiting, jobseed]
+import utils/[fixtures, kindfiles, noisefiles, waiting, jobseed]
 
 type
   Step = object
@@ -141,6 +141,9 @@ proc main*() =
     createDir(both)
     copyFile(currentSourcePath().parentDir.parentDir / "samples" / "impulsive" / "continuous" /
       "10_1001.sgd", both / "continuous.sgd")
+    let stackDir = fx.dir / "stacks"
+    createDir(stackDir)
+    writeStackedSegy(stackDir / "stack.sgy")
     let mixed = fx.dir / "mixed"
     createDir(mixed)
     seismicFile(mixed / "shot.sgd", 1, @[
@@ -490,6 +493,17 @@ proc main*() =
           f.markNames("quality.row ").len == 0, "figures for a mix"
     step("a folder of shot and receiver gathers is not measured, and says so", runMixed,
       mixedSaid)
+
+    proc chooseStack(f: FrameInfo) =
+      answer = @[stackDir]
+      f.click(f.markOf("quality.folderbutton").centre)
+    proc stackChosen(f: FrameInfo): bool = f.core.settings.quality.folder == stackDir
+    step("Folder... chooses a folder of one stacked file", chooseStack, stackChosen)
+    proc runStack(f: FrameInfo) = f.click(f.markOf("quality.run").centre)
+    proc stackSaid(f: FrameInfo): bool =
+      f.has("quality.ready") and f.has("quality.message 1 stacked file was left out: " &
+        "a stacked section has no source or receiver.")
+    step("a stacked file is left out, and the window says so", runStack, stackSaid)
 
     proc chooseUntoldDir(f: FrameInfo) =
       answer = @[untoldDir]

@@ -2,7 +2,7 @@
 ## the frontend; this module holds the sentences.
 
 import std/[sequtils, strutils]
-import ../core/[missingreport, reportdocs, reportside]
+import ../core/[missingjobs, missingreport, reportdocs, reportside]
 export reportdocs.ReceiversOption, reportdocs.SourcesOption, reportdocs.UntoldLabel,
   reportdocs.UntoldTip, reportdocs.UntoldNames, reportside.stackedNote
 
@@ -60,20 +60,24 @@ const
   FilterStations* = rwMissing.optionLabel(roFilter)
   FilterStationsTip* = rwMissing.optionTip(roFilter)
 
-func nothingChecked*(rows: openArray[tuple[path, why: string]]): string =
-  ## What the tab says when no file was checked and some were left out on purpose. The
-  ## advice to set a kind comes only when a file that cannot be told is among them.
-  let files = rows.len
-  let stacked = stackedNote(rows, judged = false)
-  if stacked.len > 0 and rows.allIt(it.why == StackedWhy): return stacked
-  result = $files & (if files == 1: " file was" else: " files were") &
-    " not checked, so there is nothing to show."
-  for r in rows:
-    if r.why.contains(SetKindHint):
+func nothingChecked*(r: MissingJobResult): string =
+  ## What the tab says when no record was checked. Files left out on purpose are counted,
+  ## with the advice to set a kind only when one that cannot be told is among them. Stacked
+  ## files are counted apart, by `stackedNote`, after what is said of the other files; that
+  ## note stands alone when the scan had no other file.
+  let stacked = stackedNote(r.notChecked)
+  let others = r.notChecked.filterIt(it.why != StackedWhy)
+  if others.len > 0:
+    result = $others.len & (if others.len == 1: " file was" else: " files were") &
+      " not checked, so there is nothing to show."
+    if others.anyIt(SetKindHint in it.why):
       result.add " A file of one receiver and one source cannot be told: " &
         SetKindHint & ", or say above what such files are."
-      break
-  if stacked.len > 0: result.add " " & stacked
+  elif stacked.len == 0 or r.sides.shots + r.sides.receivers > 0 or r.skipped.len > 0:
+    result = NoTemplateRecord
+  if stacked.len > 0:
+    if result.len > 0: result.add " "
+    result.add stacked
 
 func columnNames*(side: StationSide): array[3, string] =
   ## The table's headers: the stations are the receivers missing from shot gathers, or the
@@ -84,7 +88,6 @@ func columnNames*(side: StationSide): array[3, string] =
 func fileNotChecked*(why: string): string =
   ## What the File tab says of a file that is not checked.
   if why == ContinuousWhy: Continuous
-  elif why == StackedWhy: "This file is not checked: " & why & ". There is nothing to judge."
   else: "This file is not checked: " & why & "."
 
 func countLabel*(what: string; n: int): string =

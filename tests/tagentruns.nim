@@ -481,17 +481,16 @@ proc main*() =
       let left = st.runQuality(leftDir)
       let leftSink = QualitySink(st.folderRun(frQuality).sink).result
       doAssert leftSink.notChecked.len > 0, $leftSink.notChecked
-      doAssert left["notChecked"].getStr == notCheckedNote(leftSink.notChecked, measured = true), $left
+      doAssert left["notChecked"].getStr == notCheckedNote(leftSink.notChecked), $left
       doAssert "taken" notin left, $left
 
-      # stacked files alone: both reports say that there is nothing to judge
+      # stacked files alone: both reports say how many were left out and why, and no more
       let stackDir = fx.dir / "stacks"
       createDir(stackDir)
       writeStackedSegy(stackDir / "stack.sgy")
-      const Nothing = "1 stacked file was left out: a stacked section has no source or " &
-        "receiver. There is nothing to judge."
+      const LeftOut = "1 stacked file was left out: a stacked section has no source or receiver."
       let stacks = st.runQuality(stackDir)
-      doAssert stacks["notChecked"].getStr == Nothing, $stacks
+      doAssert stacks["notChecked"].getStr == LeftOut, $stacks
       let set = st.command(%*{"kind": "report options", "reportWindow": "missing",
         "reportOptions": {"folder": stackDir}})
       doAssert not set.isError, set
@@ -499,7 +498,7 @@ proc main*() =
       doAssert not ran.isError, ran
       doAssert st.settle(st.ended("missing")), "the missing traces run did not end"
       let gone = st.runOf("missing", %*{"rows": 50})
-      doAssert gone["notChecked"].getStr == Nothing, $gone
+      doAssert gone["notChecked"].getStr == LeftOut, $gone
 
       # below change: refused, and nothing runs
       let serial = st.folderRun(frQuality).serial

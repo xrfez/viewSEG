@@ -25,10 +25,10 @@
 ## first, `one_measuring_phase_for_the_files_in_hand` saw 3 for two files.
 ##
 ## Seen to fail with the amplitude flags cleared after the first block.
+## `amplitude_findings_match_across_sample_blocks` rejected the findings at trace 513.
 ## With a stacked file told by its stations, `stacked_file_is_no_gather` rejected its traces.
 ## With the stacked check of `reportSide` ignoring `forced`,
 ## `stacked_file_set_by_hand_is_not_left_out` listed the stack as left out.
-## `amplitude_findings_match_across_sample_blocks` rejected the findings at trace 513.
 ## With noisy and weak judgments skipped for gathers crossing a sample block boundary,
 ## `noisy_and_weak_totals_span_sample_blocks` found zero tested and zero outliers.
 
@@ -250,8 +250,8 @@ proc main*() =
     let edits = initTable[string, FileEdits]()
     let alone = run(@[stack], edits, kind = none(RecordingKind)).sink.result
     doAssert alone.receivers.totals.traces == 0 and alone.sources.totals.traces == 0
-    doAssert notCheckedNote(alone.notChecked, measured = false) ==
-      "1 stacked file was left out: " & StackedWhy & ". There is nothing to judge."
+    doAssert notCheckedNote(alone.notChecked) == "1 stacked file was left out: " &
+      StackedWhy & ".", notCheckedNote(alone.notChecked)
 
   block stacked_file_set_by_hand_is_not_left_out:
     # a kind set in the Files window wins over the stacked code: the stack is judged as

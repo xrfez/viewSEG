@@ -637,14 +637,14 @@ proc drawScan(ui: var MissingUi; st: AppState; folderTab: bool; marks: var Marks
     discard
   elif r.shot.stats.records == 0 and r.receiver.stats.records == 0:
     if not (r.notChecked.len > 0 and not folderTab):
-      let note = if r.notChecked.len > 0: nothingChecked(r.notChecked) else: NoTemplateRecord
+      let note = nothingChecked(r[])
       igPushTextWrapPos(0)
       igTextUnformatted(note.cstring, nil)
       igPopTextWrapPos()
       marks.mark("missing.message " & note)
   else:
     # the folder's figures, and the stacked files they leave out
-    let stacked = stackedNote(r.notChecked, judged = true)
+    let stacked = stackedNote(r.notChecked)
     if stacked.len > 0:
       igPushTextWrapPos(0)
       igTextUnformatted(stacked.cstring, nil)

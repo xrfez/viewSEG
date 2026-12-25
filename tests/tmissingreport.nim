@@ -13,6 +13,7 @@
 import std/strutils
 import parseSEG
 import processSEG/qc/record
+import viewSEG/core/missingjobs
 import viewSEG/core/missingreport
 import viewSEG/core/reportside
 import viewSEG/view/missingwords
@@ -189,24 +190,30 @@ proc main*() =
     ## Seen to fail: with the advice always added, a folder of continuous recordings was told
     ## to set a kind it cannot be given.
     let continuous = @[(path: "a.sgd", why: ContinuousWhy), (path: "b.sgd", why: ContinuousWhy)]
-    let said = nothingChecked(continuous)
+    let said = nothingChecked(MissingJobResult(notChecked: continuous))
     doAssert said == "2 files were not checked, so there is nothing to show.", said
     let untold = @[(path: "a.sgd", why: ContinuousWhy),
       (path: "b.sgd", why: "one receiver and one source: it may be one slice; " & SetKindHint)]
-    doAssert "cannot be told" in nothingChecked(untold) and "Files window" in nothingChecked(untold)
+    let advice = nothingChecked(MissingJobResult(notChecked: untold))
+    doAssert "cannot be told" in advice and "Files window" in advice, advice
 
   block stacked_files_are_counted_in_words:
-    ## Seen to fail: with `nothingChecked`, `fileNotChecked` or `stackedNote` saying nothing
-    ## of their own for a stack.
+    ## Seen to fail: with "There is nothing to judge." added to the notes; with the stacked
+    ## file counted among the others of `nothingChecked` (2 files for 1).
     let note = "1 stacked file was left out: " & StackedWhy & "."
     doAssert fileNotChecked(StackedWhy) ==
-      "This file is not checked: " & StackedWhy & ". There is nothing to judge."
+      "This file is not checked: " & StackedWhy & "."
     let among = @[(path: "a.sgd", why: ContinuousWhy), (path: "b.sgy", why: StackedWhy)]
-    let said = nothingChecked(among)
-    doAssert said == "2 files were not checked, so there is nothing to show. " & note, said
-    doAssert stackedNote(@[(path: "b.sgy", why: StackedWhy)], judged = true) == note
-    doAssert notCheckedNote(among, measured = true) ==
-      note & " 1 file was not measured: " & ContinuousWhy & "."
+    let said = nothingChecked(MissingJobResult(notChecked: among))
+    doAssert said == "1 file was not checked, so there is nothing to show. " & note, said
+    # a scan of no file at all
+    doAssert nothingChecked(MissingJobResult()) == NoTemplateRecord
+    let two = @[(path: "b.sgy", why: StackedWhy), (path: "c.sgy", why: StackedWhy)]
+    doAssert stackedNote(two[0 .. 0]) == note
+    doAssert stackedNote(two) == "2 stacked files were left out: " & StackedWhy & "."
+    doAssert stackedNote(among[0 .. 0]) == ""
+    doAssert notCheckedNote(two) == stackedNote(two)
+    doAssert notCheckedNote(among) == note & " 1 file was not measured: " & ContinuousWhy & "."
 
   echo "tmissingreport: ok"
 

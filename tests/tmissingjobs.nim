@@ -38,7 +38,10 @@
 ## saw them shared; with `holdRef` left out, the state did not hold them for the job.
 ## With the derived O records made of the spread of each source's lowest record number
 ## alone, `receiver_keeps_a_source_listed_twice` rejected inTemplate 1, found 1. With a
-## stacked file told by its stations, `stacked_file_is_no_gather` rejected a mix.
+## stacked file told by its stations, `stacked_file_is_no_gather` rejected a mix. With the
+## sides or the skipped files left out of `nothingChecked`'s condition,
+## `a_stack_is_not_blamed_for_the_other_files` got the stack's note alone; with the condition
+## always true, a stack alone was said to have no record in the relation records.
 
 import std/[atomics, os, strutils, tables, times]
 when defined(release):
@@ -650,9 +653,41 @@ proc main*() =
     doAssert beside.unmatched.len == 0, $beside.unmatched
     let alone = run(dir, @[stack], spread).sink.result
     doAssert alone.shot.stats.records == 0 and alone.receiver.stats.records == 0
-    doAssert nothingChecked(alone.notChecked) == "1 stacked file was left out: " &
-      StackedWhy & ". There is nothing to judge.", nothingChecked(alone.notChecked)
+    doAssert nothingChecked(alone) == "1 stacked file was left out: " & StackedWhy & ".",
+      nothingChecked(alone)
     for f in [stack, node, shot]: removeFile(f)
+
+  block a_stack_is_not_blamed_for_the_other_files:
+    ## What is said of the other files of a scan that checked no record is what is said of
+    ## them without the stack; the stack's note comes after it.
+    let spread = surveyOf(xRec(1, "1.00", "1.00", 1, 4, 10, 1, 4))
+    let stack = dir / "stack.sgy"
+    let second = dir / "stack2.sgy"
+    for f in [stack, second]: writeStackedSegy(f)
+    let shot = dir / "shot.sgd"
+    shotFile(shot, [(record: 1, src: 9.0, receivers: 1 .. 3)])
+    let node = dir / "node.sgd"
+    receiverFile(node, 1, 99.0, [1.0, 2.0, 3.0, 4.0])
+    let broken = dir / "broken.sgd"
+    writeFile(broken, "not seismic\n")
+    const Note = "1 stacked file was left out: " & StackedWhy & "."
+    for other in [shot, node, broken]:
+      let without = run(dir, @[other], spread).sink.result
+      doAssert nothingChecked(without) == NoTemplateRecord, other
+      let r = run(dir, @[other, stack], spread).sink.result
+      doAssert r.ok and r.shot.stats.records == 0 and r.receiver.stats.records == 0, other
+      doAssert (r.skipped.len, r.unmatched.len) == (if other == broken: (1, 0) else: (0, 1)),
+        other & " " & $r.skipped & " " & $r.unmatched
+      doAssert nothingChecked(r) == NoTemplateRecord & " " & Note, other & ": " & nothingChecked(r)
+    let stacks = run(dir, @[stack, second], spread).sink.result
+    doAssert nothingChecked(stacks) == "2 stacked files were left out: " & StackedWhy & ".",
+      nothingChecked(stacks)
+    # a kind set by hand: the file is no stack left out, and its records go unmatched
+    let asShot = run(dir, @[stack], spread,
+      forced = @[stack].forcing(rkShotGather)).sink.result
+    doAssert asShot.notChecked.len == 0 and nothingChecked(asShot) == NoTemplateRecord,
+      nothingChecked(asShot)
+    for f in [stack, second, shot, node, broken]: removeFile(f)
 
   block stacked_file_set_by_hand_is_judged:
     var xs: seq[string] = @[]

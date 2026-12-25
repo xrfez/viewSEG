@@ -10,7 +10,8 @@
 ## window closes by its tab's button and returns from the View menu. A file of one
 ## receiver and one source is not checked until its kind is set in the Files window (a
 ## receiver gather: its report is of the shots missing, with Source line and point), and a
-## folder of shot and receiver gathers is not calculated: the tab says so.
+## folder of shot and receiver gathers is not calculated: the tab says so. A stacked file
+## beside a gather that is not in the plan is counted after the sentence for the gather.
 ##
 ## Seen to fail: with the Folder tab's job started as soon as a folder is chosen,
 ## "Folder... chooses the folder" found a folder job before Run; with the
@@ -215,6 +216,10 @@ proc main*() =
     createDir(mixed)
     shotFile(mixed / "shot.sgd", 1 .. 2)
     receiverGatherFile(mixed / "receiver.sgd")
+    let strayDir = fx.dir / "stray" # its receiver is not in the plan
+    createDir(strayDir)
+    receiverGatherFile(strayDir / "receiver.sgd")
+    writeStackedSegy(strayDir / "stack.sgy")
     let plan = fx.dir / "plan.x"
     writeFile(plan, "H00 SPS format version number   SPS 2.1;\n" & xRec(1, "1.00", 4, 1, 4) & "\n")
     let outCsv = fx.dir / "out" / "missing.csv"
@@ -792,6 +797,18 @@ proc main*() =
     step("a folder of shot and receiver gathers is not calculated, and says so", runMixed,
       mixedSaid)
 
+    proc chooseStray(f: FrameInfo) =
+      answer = @[strayDir]
+      f.click(f.markOf("missing.folderbutton").centre)
+    proc strayChosen(f: FrameInfo): bool = f.has("missing.folderpath " & strayDir)
+    step("Folder... chooses a gather the plan does not hold and a stack", chooseStray, strayChosen)
+    proc runStray(f: FrameInfo) = f.click(f.markOf("missing.run").centre)
+    proc straySaid(f: FrameInfo): bool =
+      f.has("missing.ready") and f.has("missing.message " & NoTemplateRecord &
+        " 1 stacked file was left out: a stacked section has no source or receiver.")
+    step("the window says both that no record was found and that a stack was left out",
+      runStray, straySaid)
+
     proc chooseUntoldDir(f: FrameInfo) =
       answer = @[untoldDir]
       f.click(f.markOf("missing.folderbutton").centre)
@@ -800,7 +817,7 @@ proc main*() =
       untoldDirChosen)
     proc runUntold(f: FrameInfo) = f.click(f.markOf("missing.run").centre)
     proc nothingChecked(f: FrameInfo): bool =
-      result = f.has("missing.ready") and f.markNames("missing.message 3 files were not " &
+      result = f.has("missing.ready") and f.markNames("missing.message 2 files were not " &
         "checked, so there is nothing to show. A file of one receiver and one source").len == 1
       if result: doAssert not f.has("missing.message " & NoTemplateRecord)
     step("files that cannot be told and no file told: not checked, and it says so",

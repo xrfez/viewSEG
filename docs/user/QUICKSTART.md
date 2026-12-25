@@ -465,8 +465,8 @@ are all auxiliary (there are no seismic traces to miss).
 A stacked SEG-Y file (sorting code 4) has one record for each section: a run of one inline or
 of one crossline, and the whole file when it gives no line numbers. Properties calls it a
 **stacked section**, and its traces are labelled by inline and crossline (else by CDP). Records
-and Properties give it no source or receiver. It is not checked against a relation file, is not
-listed among the shots, and **Let viewSEG choose** gives it no gain.
+and Properties give it no source or receiver. It is not checked against a relation file unless you
+set its kind, is not listed among the shots, and **Let viewSEG choose** gives it no gain.
 
 The record shown is highlighted. Click a column's
 header to sort by it (again for the other way; **#** is the file's order): sorted by
@@ -552,10 +552,10 @@ headers hold no source station (no receiver station, for a receiver gather) is n
 and is listed under **Unmatched**.
 A continuous receiver recording is not checked, and the window says so. A stacked file with no
 kind set is not checked either: it is neither a shot nor a receiver gather, so it does not make a
-folder mixed.
-Set its kind in the Files window if the headers call it stacked by mistake.
-The window says how many were left out, and with stacked files alone that there is nothing to
-judge. Trace quality does the same.
+folder mixed. The window says how many stacked files were left out.
+If you set the kind of such a file in the Files window, it is checked with the files of that kind,
+but its records stay the sections its headers give. Do not trust its figures until the sorting
+code in its binary header is corrected. Trace quality does the same.
 
 A station is one line and point, however many components it has: a station with three
 or four components is one station, and it is present when any of its traces is in the

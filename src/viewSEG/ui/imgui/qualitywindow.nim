@@ -509,8 +509,7 @@ proc drawScan(ui: var QualityUi; st: AppState; folderTab: bool; display: FolderD
     igTextUnformatted(r.taken.cstring, nil)
     igPopTextWrapPos()
     marks.mark("quality.message " & r.taken)
-  let notChecked = notCheckedNote(r.notChecked,
-    measured = r.receivers.totals.traces + r.sources.totals.traces > 0)
+  let notChecked = notCheckedNote(r.notChecked)
   if notChecked.len > 0:
     igPushTextWrapPos(0)
     igTextUnformatted(notChecked.cstring, nil)

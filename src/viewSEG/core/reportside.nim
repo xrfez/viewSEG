@@ -51,22 +51,24 @@ func reportSide*(kind: Option[RecordingKind]; forced: bool; st: Stations;
   ## The side of a file treated as `kind` (`forced`: set by the user), whose traces
   ## have the stations `st`; a stacked file (`stacked`, `isStacked`) with no kind set by
   ## the user is on no side. The one place that turns a file's kind into a side.
-  if stacked and not forced: return (rsStack, StackedWhy)
-  if kind.isSome:
+  if stacked and not forced: (rsStack, StackedWhy)
+  elif kind.isSome:
     case kind.get
-    of rkReceiverContinuous: return (rsNotGather, ContinuousWhy)
-    of rkReceiverSliced: return (rsReceiver, "")
+    of rkReceiverContinuous: (rsNotGather, ContinuousWhy)
+    of rkReceiverSliced: (rsReceiver, "")
     of rkShotGather:
       if forced or st.sideOf((known: false, receiver: false, continuous: false)) != sdOpen:
-        return (rsShot, "")
-      return (rsCannotTell, "one receiver and one source: it may be one slice of a " &
-        "receiver or a shot of one receiver; " & SetKindHint)
-  case st.sideOf((known: false, receiver: false, continuous: false))
-  of sdShot: (rsShot, "")
-  of sdReceiver: (rsReceiver, "")
-  of sdOpen: (rsCannotTell, "one receiver and one source: it may be one slice of a " &
-    "receiver or a shot of one receiver; " & SetKindHint)
-  of sdNeither: (rsCannotTell, neitherWhy(st) & "; " & SetKindHint)
+        (rsShot, "")
+      else:
+        (rsCannotTell, "one receiver and one source: it may be one slice of a " &
+          "receiver or a shot of one receiver; " & SetKindHint)
+  else:
+    case st.sideOf((known: false, receiver: false, continuous: false))
+    of sdShot: (rsShot, "")
+    of sdReceiver: (rsReceiver, "")
+    of sdOpen: (rsCannotTell, "one receiver and one source: it may be one slice of a " &
+      "receiver or a shot of one receiver; " & SetKindHint)
+    of sdNeither: (rsCannotTell, neitherWhy(st) & "; " & SetKindHint)
 
 func note*(c: var SideCounts; side: ReportSide) =
   ## Counts one file of `side`.
@@ -117,22 +119,19 @@ func unreadNote*(rows: openArray[tuple[path, why: string]]): string =
   elif files > 0: filePart & " could not be read."
   else: tracePart & " could not be read."
 
-func stackedNote*(rows: openArray[tuple[path, why: string]]; judged: bool): string =
-  ## How many of the files left out in `rows` are stacked and why, or "" for none. When
-  ## every one is and the report `judged` no other file, it adds that there is nothing to
-  ## judge.
+func stackedNote*(rows: openArray[tuple[path, why: string]]): string =
+  ## How many of the files left out in `rows` are stacked and why, or "" for none.
   let n = rows.countIt(it.why == StackedWhy)
-  if n == 0: return ""
-  result = $n & (if n == 1: " stacked file was" else: " stacked files were") &
-    " left out: " & StackedWhy & "."
-  if n == rows.len and not judged: result.add " There is nothing to judge."
+  if n == 0: ""
+  else:
+    $n & (if n == 1: " stacked file was" else: " stacked files were") & " left out: " &
+      StackedWhy & "."
 
-func notCheckedNote*(rows: openArray[tuple[path, why: string]]; measured: bool): string =
+func notCheckedNote*(rows: openArray[tuple[path, why: string]]): string =
   ## The files the Trace quality window says it left out; "" for none. Stacked files are
-  ## counted by `stackedNote` (`measured`: some trace was measured); the others are files
-  ## whose kind is not told.
+  ## counted by `stackedNote`; the others are files whose kind is not told.
   let others = rows.filterIt(it.why != StackedWhy)
-  result = stackedNote(rows, measured)
+  result = stackedNote(rows)
   if others.len > 0:
     if result.len > 0: result.add " "
     if others.len == 1: result.add "1 file was not measured: " & others[0].why & "."
