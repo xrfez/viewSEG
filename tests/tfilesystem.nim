@@ -83,7 +83,7 @@ const
     ## the std/os (and streams) calls that touch the file system
   MapReaders = ["traceHeaders", "traceHeaderRows", "traceKeys", "traceKeysInto", "readTraces",
     "readTracesInto",
-    "newPrefetcher", "textHeader", "binaryHeader", "copyBytes", "openSeismic",
+    "newPrefetcher", "textHeader", "binaryHeader", "copyBytes", "openSeismic", "openSeismicFile",
     "saveIndex", "crsText", "startTimeMsInto", "maxSamples", "seg2Trace", "sampleIntervalUs",
     "headerKeysInto", "ensureKeys", "readTraceKeys", "readHeaderKeys", "prepareKeys"]
     ## parseSEG's calls that can read a seismic file's map (or the file), and the

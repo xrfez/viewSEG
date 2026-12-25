@@ -719,12 +719,16 @@ proc faults(jobs: Jobs; dir: string) =
       doAssert not fileExists(record), "record left after a failed directory sync"
       releaseAll()
   block shortRead:
-    fault(path, fkHang, {foRead})
+    # The first read is the open's look at the file's start; the header's own comes next.
+    fault(path, fkPermits, {foRead})
     let id = jobs.submit(stampSpec(path), stampWork(path, t, record, false))
     doAssert waitUntil(hung() == 1)
+    grant()
+    doAssert waitUntil(permitsLeft() == 0 and hung() == 1)
     writeFile(path, "short")
-    release(path)
+    grant(10)
     let info = jobs.finished(id)
+    releaseAll()
     doAssert info.state == jsFailed and "whole text header" in info.error, "short read"
     writeFile(path, before)
   block changedDuringSync:

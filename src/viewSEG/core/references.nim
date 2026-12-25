@@ -16,7 +16,7 @@ import parseSEG
 import processSEG/vibroseis/taper
 import processSEG/core/types
 from ./unknownstart import prepareKeys
-import cutfile, filesystem, reffilter, threads
+import cutfile, filesystem, reffilter, seismicopen, threads
 import references/[indexdoc, preview, refmodel, refwords, waveforms]
 export reffilter
 export refmodel.ReferencesFolder, refmodel.ReferenceIndexName, refmodel.ReferenceVersion,
@@ -288,7 +288,7 @@ proc readReferenceFile*(path: string): tuple[samples: seq[float32];
   var rows: seq[float32] = @[]
   var us = 0.0
   {.cast(gcsafe).}:
-    var f = openSeismic(path, keys = true)
+    var f = openSeismicFile(path, keys = true)
     f.prepareKeys()
     if f.len < 1:
       f.close()

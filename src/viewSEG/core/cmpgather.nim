@@ -17,7 +17,7 @@ import parseSEG/model/traceindex
 import processSEG/core/rows
 import processSEG/stack/binning
 import cutfile, filejobs, filesystem, identity, itempool, jobs, join, memoryjobs, receivergather,
-  session, stationmoves, surveyjobs, threads, tracerules, vendormaps
+  seismicopen, session, stationmoves, surveyjobs, threads, tracerules, vendormaps
 import app/gathersources
 import records/storethread
 
@@ -203,7 +203,7 @@ proc readSamples(ctx: JobContext; path, cacheDir: string; scan: FileScan; fit: F
   let cache = indexCacheFile(cacheDir, path)
   let progress: Progress = proc (done, total: int64): bool {.gcsafe, raises: [].} =
     ctx.progress(done, total)
-  var file = openSeismic(path, progress = progress,
+  var file = openSeismicFile(path, progress = progress,
     opts = OpenOptions(cache: cache, vendors: currentVendors()))
   defer: file.close()
   result = (fit.axis, newSeqOfCap[GatherRow](fit.kept.len))

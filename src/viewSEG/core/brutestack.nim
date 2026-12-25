@@ -7,7 +7,8 @@ import parseSEG/model/[indexwalk, traceindex]
 import processSEG/[batch, core/timeshift, stack/binning, stack/nmo, stack/stack,
   velocity/model]
 import cmpgather, cutfile, edits, filejobs, filesystem, itempool, jobs, join, processing,
-  receivergather, recordtime, session, stationmoves, threads, tracerules, vendormaps
+  receivergather, recordtime, seismicopen, session, stationmoves, threads, tracerules,
+  vendormaps
 
 type
   StackLineKind* {.pure.} = enum
@@ -402,7 +403,7 @@ proc readStackKeys(ctx: JobContext; path, cacheDir: string; scan: FileScan; axis
   fs.mappedRead(path, headers = true)
   let progress: Progress = proc (done, total: int64): bool {.gcsafe, raises: [].} =
     ctx.progress(done, total)
-  file = openSeismic(path, keys = true, progress = progress,
+  file = openSeismicFile(path, keys = true, progress = progress,
     opts = OpenOptions(cache: indexCacheFile(cacheDir, path), vendors: currentVendors()))
   if not scan.stamp.sameStamp(fs.getFileInfo(path)):
     raise newException(IOError, "the recording changed after its positions were read")

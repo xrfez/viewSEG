@@ -11,6 +11,7 @@ from ./cutfile import firstLine
 from ./edits import FileEdits
 from ./outputnames import NamePartKind, npSensorSerial
 from ./outputnamevalues import textValuesOf
+from ./seismicopen import openSeismicFile
 from ./sigtypes import SignatureFacts
 from ./vendormaps import currentVendors
 
@@ -85,7 +86,7 @@ proc prepare(ctx: JobContext; f: File; path: string; size: int64; t: OutputText)
   if t.usesParts({low(NamePartKind)..high(NamePartKind)}):
     fs.mappedRead(path)
     let vendors = currentVendors()
-    var file = openSeismic(path, keys = true, opts = OpenOptions(vendors: vendors),
+    var file = openSeismicFile(path, keys = true, opts = OpenOptions(vendors: vendors),
       progress = proc (done, total: int64): bool = ctx.progress(done, total))
     try:
       if file.kind != skSegy:

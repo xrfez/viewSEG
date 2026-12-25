@@ -5,6 +5,9 @@
 **Process > CMP gather...** collects a fold-map bin from the listed seismic files,
 with all components or one sensor kind, and opens the traces in offset order.
 
+Two multiplexed SEG-D files opened at the same moment, as a folder job does, no longer read
+each other's samples.
+
 The Headers window's Trace table shows offsets, distances, elevations and depths as the
 status bar does, with two decimals at most, and coordinates with seven at most. Copy still
 gives the whole number, and Find finds a value as shown or as copied.

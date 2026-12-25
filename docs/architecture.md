@@ -2125,6 +2125,15 @@ changed while it was opened) opens all the same. The folder is kept under a budg
 (4 GiB by default): after a save, the caches used longest ago are deleted; reading a
 cache marks it used.
 
+**Multiplexed SEG-D is opened one file at a time.** parseSEG reads such a file from a
+temporary demultiplexed copy, and two threads that open one at the same moment can give
+their copies the same name. `core/seismicopen` is the only module that calls parseSEG's
+`openSeismic` (`tests/tdemuxopen` checks). It reads the format code of the first General
+Header, and opens a multiplexed file, or one whose code it cannot tell, under one lock of the
+process. Other files take no lock. A cancel is seen while an open waits for the lock. In a file
+whose first record is not multiplexed and a later one is, parseSEG is refused the copy and
+the file is opened again under the lock.
+
 **ORC across threads.** ORC keeps a per-thread list of objects that may be in a cycle, and
 marks each listed object with its place in that list. An object listed by one thread and
 released by another corrupts the second thread's list. So a worker empties its list
@@ -2685,7 +2694,7 @@ only into an owned result. A correlated view reads them from its raw source.
 
 ### From file to pixels
 
-1. **Open** (interactive job). `openSeismic(path, keys = true, progress,
+1. **Open** (interactive job). `openSeismicFile(path, keys = true, progress,
    OpenOptions(cache: path))`, then `saveIndex` if `not f.fromCache`; the job reads the
    gathers and makes the record list's rows (`core/records`: each gather's FFID, CDP,
    source and receiver from its first seismic trace; its seismic, auxiliary and dead

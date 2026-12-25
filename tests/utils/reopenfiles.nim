@@ -22,9 +22,10 @@ proc addSegyFields(bytes: var string) =
     put(trace + 114, 10)
     trace += Stride
 
-proc writeMux*(path: string; alsoSegy = false) =
+proc writeMux*(path: string; alsoSegy = false; lowBits = 0'u8) =
   ## A multiplexed Rev 0 SEG-D file of four channels with 20-bit samples (format 0015),
-  ## 2 ms scans.
+  ## 2 ms scans. `lowBits` is the low byte of every sample's fraction: files that differ in it
+  ## differ in every sample and have the same size.
   let scans = if alsoSegy: 250 else: 8
   let gh = SegdGeneralHeader1(fileNumber: 12, formatCode: 15, year: 85, julianDay: 123,
     baseScanInterval16: 32, unused20: [0'u8, 0, 0x18], recordType: 8, recordLength: 1,
@@ -36,7 +37,7 @@ proc writeMux*(path: string; alsoSegy = false) =
   bytes.setLen(bytes.len + 32)
   for scan in 0 ..< scans:
     bytes.add [0xFF'u8, 0xFF, 0xFF, 1, byte(scan * 2 shr 8), byte(scan * 2 and 0xFF), 0, 0]
-    bytes.add [0'u8, 0, 0x10, 0, 0x20, 0, 0x30, 0, 0x40, 0]
+    bytes.add [0'u8, 0, 0x10, lowBits, 0x20, lowBits, 0x30, lowBits, 0x40, lowBits]
   var data = newString(bytes.len)
   for i, b in bytes: data[i] = char(b)
   if alsoSegy: data.addSegyFields

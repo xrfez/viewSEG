@@ -22,7 +22,7 @@ import parseSEG
 from ./headers import traceHeaderRows
 from ./unknownstart import readHeaderKeys, readTraceKeys
 import cutfile, filelist, filesystem, identity, inbox, jobs, leapfile,
-  log, recordingprobe, session, sweepinfo, threads, treatas, vendormaps
+  log, recordingprobe, seismicopen, session, sweepinfo, threads, treatas, vendormaps
 import records/[queries, storeprotocol, storethread]
 
 const
@@ -100,14 +100,9 @@ proc openIndex(path: string; progress: Progress; cache: string; choice: OpenChoi
   if not fs.fileExists(path):
     raise newException(IOError, "there is no such file")
   fs.mappedRead(path) # the walk of its headers reads the map
-  # parseSEG's record sources are objects with methods, which Nim cannot
-  # prove GC-safe. Opening touches no global GC'd memory: parseSEG's viewer
-  # guide opens files on a job thread, as here.
   let before = leapGenNow()
-  var opened: SeismicFile
-  {.cast(gcsafe).}:
-    opened = openSeismic(path, keys = true, progress = progress,
-      opts = openOptions(choice, cache, currentVendors()))
+  let opened = openSeismicFile(path, keys = true, progress = progress,
+    opts = openOptions(choice, cache, currentVendors()))
   let after = leapGenNow()
   let damaged = damagedSegyWhy(opened)
   if damaged.len > 0: raise newException(IOError, damaged)

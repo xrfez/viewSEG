@@ -13,7 +13,7 @@
 import parseSEG
 import parseSEG/io/memsource
 from ./unknownstart import prepareKeys
-import ./[correlatejobs, filesystem, jobs, recordingkind]
+import ./[correlatejobs, filesystem, jobs, recordingkind, seismicopen]
 
 const
   ProbeHeadBytes* = 256 * 1024 ## the first read: what the file is
@@ -72,7 +72,7 @@ proc wholeKind(path: string; vendors: VendorRegistry; check: proc () {.gcsafe.})
   fs.mappedRead(path, headers = true) # (the seam: a drive that stops answering holds here)
   var f: SeismicFile
   try:
-    f = openSeismic(path, keys = true, progress = cancelledBy(check),
+    f = openSeismicFile(path, keys = true, progress = cancelledBy(check),
       opts = OpenOptions(vendors: vendors))
   except SegCancelledError:
     if check != nil: check() # raises the cancel
