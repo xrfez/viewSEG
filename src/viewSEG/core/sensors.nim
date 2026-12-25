@@ -1,12 +1,15 @@
 ## The sensors a project's traces were recorded with, typed by the user, and the
 ## amplitude readout in physical units built on them.
 ##
-## A sensor's sensitivity comes from a data sheet, so it is typed in: one row per
-## component (the value `componentOf` gives), holding only what the conversion uses:
-## the sensitivity exactly as typed, and the unit it was typed in. The figure is never
-## converted for storage or shown back in another unit: a V/(in/s) row stays V/(in/s)
-## whatever the Units setting says; the SI value is only for the arithmetic. Natural
-## frequency, damping and coil resistance are not kept: nothing here uses them.
+## A sensor's figures come from a data sheet, so they are typed in: one row per
+## component (the value `componentOf` gives; 0 for traces that name no component),
+## holding the sensitivity exactly as typed with the unit it was typed in, and a
+## geophone's natural frequency and damping (a fraction of critical, as wired). Each is
+## optional; a row holds at least one of the three. The sensitivity is never converted
+## for storage or shown back in another unit: a V/(in/s) row stays V/(in/s) whatever the
+## Units setting says; the SI value is only for the arithmetic. The readout uses the
+## sensitivity alone: natural frequency and damping are kept, and nothing here reads
+## them. Coil resistance is not kept.
 ##
 ## The figure is the sensitivity as wired. A data sheet's is usually the open-circuit
 ## one, and a damping shunt lowers it; the user types the figure for their shunt. Only
@@ -20,7 +23,7 @@
 ## component Z", never a number. This module only decides what the readout says; it
 ## reads no file.
 
-import std/[math, options]
+import std/[math, options, strformat]
 import parseSEG
 import processSEG/core/[calibrate, types]
 import processSEG/core/units as physical
@@ -37,15 +40,29 @@ type
     aiPhysical = "physical units"
 
   SensorRow* = object
-    ## One component's sensor, as typed.
-    component*: uint8
-    value*: float64      ## the sensitivity, in `unit`
-    unit*: SensitivityUnit
-    later*: seq[NifNode] ## children of the row this version does not know, written back
+    ## One component's sensor, as typed. A figure of 0 is one not typed.
+    component*: uint8      ## 0: the traces that name no component
+    value*: float64        ## the sensitivity, in `unit`
+    unit*: SensitivityUnit ## not used while `value` is 0
+    naturalHz*: float64    ## the geophone's natural frequency, Hz
+    damping*: float64      ## its damping as wired, a fraction of critical
+    later*: seq[NifNode]   ## children of the row this version does not know, written back
 
   SensorTable* = object
     ## The sensors of a project, one per component, sorted by component.
     list: seq[SensorRow]
+
+  SensorApplied* = enum
+    ## What `apply` did.
+    saSame, saDone, saRefused
+
+  SensorEdit* = object
+    ## What one command does to a row: a figure given is set, a `clear` one is taken
+    ## away, the rest stay as they are.
+    value*: Option[float64]
+    unit*: SensitivityUnit ## the unit of `value`
+    naturalHz*, damping*: Option[float64]
+    clearValue*, clearNaturalHz*, clearDamping*: bool
 
   ScaledKind* = enum
     ## What the readout of one sample says.
@@ -91,6 +108,13 @@ const
     "vPerG", "vPerBar", "vPerPa", "microVPerPa", "", "", "", ""]
     ## A unit's word in the project document (not `$unit`: renaming must not change a
     ## project); "" for a unit the table does not offer.
+  VelocityUnits* = {suVPerMPerS, suVPerInPerS}
+    ## The units of a geophone's sensitivity.
+  MaxNaturalHz* = 1000.0 ## the highest natural frequency a row may hold
+  MaxDamping* = 2.0 ## the highest damping a row may hold
+  NaturalHelp* = "The geophone's natural frequency in Hz, from its data sheet."
+  DampingHelp* = "As wired, with the shunt: a fraction of critical, such as 0.70. " &
+    "A sheet's 70 % is 0.70."
   Inch = 0.0254
 
 func offered*(unit: SensitivityUnit): bool =
@@ -119,9 +143,62 @@ func siSensitivity*(value: float64; unit: SensitivityUnit): Option[float64] =
   except ValueError:
     discard
 
+func takesConstants*(component: uint8; unit: SensitivityUnit): bool =
+  ## Whether a row of `component` whose unit is `unit` is a geophone's, so may hold a
+  ## natural frequency and damping: a velocity unit, and not a hydrophone.
+  unit in VelocityUnits and kindOf(component) != ckHydrophone
+
+func isEmpty*(row: SensorRow): bool =
+  ## Whether `row` holds no figure at all: no such row is kept.
+  row.value == 0 and row.naturalHz == 0 and row.damping == 0
+
+func incomplete*(row: SensorRow): bool =
+  ## Whether `row` has one of natural frequency and damping without the other.
+  (row.naturalHz == 0) != (row.damping == 0)
+
+func problem*(row: SensorRow): string =
+  ## Why the figures of `row` cannot be kept, in words; "" when they can.
+  if row.value != 0 and siSensitivity(row.value, row.unit).isNone:
+    result = "a sensitivity is a finite number above 0 whose value in SI is between " &
+      $MinSensitivity & " and " & $MaxSensitivity & " volts per unit"
+  elif row.naturalHz != 0 and not (row.naturalHz > 0 and row.naturalHz <= MaxNaturalHz):
+    result = "A natural frequency is above 0 and at most 1000 Hz."
+  elif row.damping != 0 and not (row.damping > 0 and row.damping <= MaxDamping):
+    result = "Damping is a fraction of critical: 70 % is 0.70."
+  elif (row.naturalHz != 0 or row.damping != 0) and
+      not takesConstants(row.component, row.unit):
+    result = "A natural frequency and damping are a geophone's: they do not go with a " &
+      "hydrophone or a unit other than velocity."
+
 func sensorOk*(row: SensorRow): bool =
-  ## Whether `row` is one the table may hold.
-  row.component > 0 and siSensitivity(row.value, row.unit).isSome
+  ## Whether `row` is one the table may hold: a figure or more, none with a `problem`.
+  not row.isEmpty and row.problem.len == 0
+
+func changed*(row: SensorRow; edit: SensorEdit): SensorRow =
+  ## `row` after `edit`. It may be empty, or one with a `problem`.
+  result = row
+  if edit.value.isSome: (result.value, result.unit) = (edit.value.get, edit.unit)
+  if edit.naturalHz.isSome: result.naturalHz = edit.naturalHz.get
+  if edit.damping.isSome: result.damping = edit.damping.get
+  if edit.clearValue: result.value = 0
+  if edit.clearNaturalHz: result.naturalHz = 0
+  if edit.clearDamping: result.damping = 0
+  if result.value == 0: result.unit = default(SensitivityUnit)
+
+func sets*(edit: SensorEdit): bool =
+  ## Whether `edit` gives any figure.
+  edit.value.isSome or edit.naturalHz.isSome or edit.damping.isSome
+
+func refusal*(row: SensorRow; edit: SensorEdit): string =
+  ## Why `edit` cannot be made to `row`, in words; "" when it can.
+  if (edit.value.isSome and edit.clearValue) or
+      (edit.naturalHz.isSome and edit.clearNaturalHz) or
+      (edit.damping.isSome and edit.clearDamping):
+    result = "a sensor's figure is typed or taken away, not both"
+  # a figure of 0 is one not typed, so a typed 0 is refused here
+  elif edit.value == some(0.0) or edit.naturalHz == some(0.0) or edit.damping == some(0.0):
+    result = "a sensor's figure is above 0"
+  else: result = row.changed(edit).problem
 
 func len*(t: SensorTable): int {.inline.} = t.list.len
 
@@ -139,6 +216,12 @@ func find*(t: SensorTable; component: uint8): int =
 func get*(t: SensorTable; component: uint8): Option[SensorRow] =
   let i = t.find(component)
   if i >= 0: result = some(t.list[i])
+
+func typedSensitivity*(t: SensorTable; component: uint8): Option[SensorRow] =
+  ## The row of `component` when it has a sensitivity.
+  let i = t.find(component)
+  if i >= 0:
+    if t.list[i].value != 0: result = some(t.list[i])
 
 proc put*(t: var SensorTable; row: SensorRow): bool =
   ## Puts `row` in, in component order; a row of the same component is replaced. False,
@@ -163,17 +246,72 @@ proc remove*(t: var SensorTable; component: uint8): bool =
     t.list.delete i
     result = true
 
+proc apply*(t: var SensorTable; component: uint8; edit: SensorEdit): SensorApplied =
+  ## Makes `edit` to the row of `component`, which it makes when there is none and takes
+  ## out when no figure is left. `saRefused`, and nothing changes, when `put` refuses it.
+  let before = t.get(component).get(SensorRow(component: component))
+  let after = before.changed(edit)
+  if after == before: result = saSame
+  elif after.isEmpty:
+    discard t.remove(component)
+    result = saDone
+  elif t.put(after): result = saDone
+  else: result = saRefused
+
 func componentName*(code: uint8): string =
   ## A component as the app names it: "Z (vertical)", "H (hydrophone)", "component 5".
   if kindOf(code) == ckOther: nameOf(code) else: letterOf(code) & " (" & nameOf(code) & ")"
 
+func incompleteText*(row: SensorRow): string =
+  ## What is missing of a row that is `incomplete`; "" for another.
+  if not row.incomplete: ""
+  elif row.naturalHz == 0: "Incomplete: type the natural frequency too."
+  else: "Incomplete: type the damping too."
+
+func sensorName*(code: uint8): string =
+  ## A sensor row's component, inside a sentence.
+  if code == 0: "traces that name no component" else: componentName(code)
+
+func figure(v: float64): string {.inline.} =
+  ## A typed figure to six significant digits, for a sentence or a box.
+  &"{v:g}"
+
+func constantsWords(row: SensorRow): string =
+  if row.naturalHz != 0: result = "natural frequency " & figure(row.naturalHz) & " Hz"
+  if row.damping != 0:
+    if result.len > 0: result.add ", "
+    result.add "damping " & figure(row.damping)
+
+func keptWords*(old: Option[SensorRow]; row: SensorRow; removed: bool; edit: SensorEdit;
+    keptIn: string): string =
+  ## The Messages line for a row `old` that became `row`, kept where `keptIn` says.
+  let name = sensorName(row.component)
+  if removed:
+    return "The sensor of " & name & " is removed " & keptIn & "."
+  if edit.value.isSome:
+    result = "The sensor of " & name & " is " & figure(row.value) & " " & $row.unit &
+      ", " & keptIn & ", as wired (a shunt lowers a data sheet's open-circuit figure); only " &
+      "the flat band is converted."
+    if old.isSome:
+      let was = old.get
+      if was.value != 0:
+        result.add " It replaces " & figure(was.value) & " " & $was.unit & "."
+  else:
+    result = "The sensor of " & name & " is kept " & keptIn & ": " &
+      (if row.value != 0: figure(row.value) & " " & $row.unit else: "no sensitivity") &
+      "."
+  let constants = row.constantsWords
+  if constants.len > 0: result.add " It has " & constants & "."
+  if row.incomplete: result.add " " & incompleteText(row)
+
 func calibrationOf*(t: SensorTable; target = ctPhysical): Calibration =
-  ## The rules of `t`: one per row, matched by component, giving the sensitivity as typed
-  ## (as wired) and no descale: that comes from the file (`ffFallback`).
+  ## The rules of `t`: one per row with a sensitivity, matched by component, giving it as
+  ## typed (as wired) and no descale: that comes from the file (`ffFallback`).
   result = initCalibration(target = target)
   for r in t:
-    result.rules.add CalibrationRule(match: RuleMatch(component: int(r.component)),
-      sensitivity: sensitivity(r.value, r.unit))
+    if r.value != 0:
+      result.rules.add CalibrationRule(match: RuleMatch(component: int(r.component)),
+        sensitivity: sensitivity(r.value, r.unit))
 
 func descaleWhy*(descale: float64): DescaleWhy =
   ## Why a file's `descale` (volts per count) is not one to use; `dwAbsent` for NaN.

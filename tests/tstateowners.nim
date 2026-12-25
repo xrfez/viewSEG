@@ -260,7 +260,7 @@ const
     ("followInspect", 187),
     ("onFinished", 189),
     ("takeWatched", 62),
-    ("namePattern", 81), ("outputText", 78), ("sensorCommand", 65),
+    ("namePattern", 81), ("outputText", 78),
     ("outputBinary", 78),
     ("applyCommand", 280),
     ("drainInbox", 249)]

@@ -22,7 +22,7 @@
 ## Seen to fail: with the Sensors section drawn without its collapsing header, "the Sensors rows
 ## are drawn before the header is opened" failed.
 
-import std/[monotimes, options, os, strutils]
+import std/[monotimes, options, os, sequtils, strutils]
 import parseSEG
 import viewSEG/core/[components, geometry, readout, sensors, settings, state]
 import viewSEG/ui/imgui/app
@@ -211,7 +211,7 @@ proc main*() =
       rows
     step("the Sensors header is opened", noop, sensorsOpen)
     proc listed(f: FrameInfo): bool =
-      for c in 1 .. 4: doAssert f.markOf("project.sensor.value." & $c).size.x > 0, $c
+      for c in 0 .. 4: doAssert f.markOf("project.sensor.value." & $c).size.x > 0, $c
       doAssert f.core.settings.amplitudeIn == aiCounts
       true
     step("the four components are listed", noop, listed)
@@ -237,6 +237,70 @@ proc main*() =
       doAssert not f.core.inProject
       true
     step("80 V/(m/s) is kept for this run", noop, kept)
+    proc typeInBox(mark, text: string; then: proc (f: FrameInfo): bool) =
+      ## Clicks the box `mark`, types `text` over what it holds ("" empties it), presses
+      ## Enter and waits for `then`.
+      var looks, frames = 0
+      proc hasKeys(f: FrameInfo): bool =
+        inc looks
+        if not f.typing and looks mod 6 == 1: f.clickInWindow(mark)
+        f.typing
+      step("click " & mark, noop, hasKeys)
+      proc entered(f: FrameInfo): bool =
+        inc frames
+        if frames == 4:
+          if text.len > 0: f.typeText(text)
+          else:
+            f.pressKey(skBackspace, true)
+            f.pressKey(skBackspace, false)
+        if frames == 7: f.pressKey(skEnter, true)
+        if frames == 8: f.pressKey(skEnter, false)
+        frames > 8 and not f.typing and then(f)
+      step("type \"" & text & "\" in " & mark, noop, entered)
+    proc rowOf(f: FrameInfo; component: uint8): SensorRow =
+      f.core.sensors.get(component).get(SensorRow())
+    typeInBox("project.sensor.naturalHz.2", "10",
+      proc (f: FrameInfo): bool = f.rowOf(2).naturalHz == 10 and f.rowOf(2).damping == 0)
+    typeInBox("project.sensor.damping.2", "0.7",
+      proc (f: FrameInfo): bool = f.rowOf(2).damping == 0.7 and f.rowOf(2).value == 80)
+    proc refused(mark, text: string) =
+      ## Types `text`, which the box's row cannot take: the window says so, nothing is sent
+      ## (no Messages line about the sensor).
+      var before = 0
+      proc count(f: FrameInfo) =
+        before = f.core.log.countIt("sensor" in it.text)
+      step("count the sensor lines", count, after(3))
+      typeInBox(mark, text,
+        proc (f: FrameInfo): bool = f.markOf("project.sensor.refusal").size.x > 0)
+      proc kept(f: FrameInfo): bool =
+        doAssert f.core.log.countIt("sensor" in it.text) == before,
+          "a command was sent for \"" & text & "\""
+        doAssert f.rowOf(2).damping == 0.7, "\"" & text & "\" changed the damping"
+        true
+      step("\"" & text & "\" is not kept", noop, kept)
+    refused("project.sensor.damping.2", "70")
+    refused("project.sensor.damping.2", "0")
+    refused("project.sensor.damping.2", "0.5x")
+    typeInBox("project.sensor.damping.2", "",
+      proc (f: FrameInfo): bool = f.rowOf(2).damping == 0 and f.rowOf(2).naturalHz == 10)
+    typeInBox("project.sensor.damping.2", "0.7",
+      proc (f: FrameInfo): bool = f.rowOf(2).damping == 0.7)
+    proc boxes(f: FrameInfo): bool =
+      doAssert f.markOf("project.sensor.damping.1").size.x == 0, "a hydrophone has a damping box"
+      doAssert f.markOf("project.sensor.value.0").size.x > 0, "no row for no component"
+      true
+    step("a hydrophone has no constants, and the row for no component is there", noop, boxes)
+    typeInBox("project.sensor.naturalHz.0", "4.5",
+      proc (f: FrameInfo): bool = f.rowOf(0).naturalHz == 4.5)
+    var scrolls = 0
+    proc bottom(f: FrameInfo): bool =
+      inc scrolls
+      let w = f.markOf("project")
+      if scrolls == 2:
+        f.moveMouse(w.centre)
+        f.scrollWheel(w.centre, -2)
+      scrolls > 6
+    step("show the last row", noop, bottom)
     shoot("sensors-table.png")
     proc physical(f: FrameInfo): bool =
       f.core.settings.amplitudeIn == aiPhysical and rfRawAmplitude in f.core.settings.readout
@@ -295,9 +359,9 @@ proc main*() =
     reopenWindow()
     proc removed(f: FrameInfo): bool =
       inc tries
-      if f.core.project.doc.sensors.len > 0 and tries mod 6 == 1:
-        f.clickInWindow("project.sensor.remove.2")
-      f.core.project.doc.sensors.len == 0
+      let there = f.core.project.doc.sensors.find(2) >= 0
+      if there and tries mod 6 == 1: f.clickInWindow("project.sensor.remove.2")
+      not there
     step("Remove the vertical sensor", noop, removed)
     closeWindow()
     proc noVertical(f: FrameInfo): bool =

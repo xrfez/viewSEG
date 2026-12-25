@@ -859,6 +859,17 @@ proc main*() =
       doAssert st.project.doc.sensors.len == 1 and st.project.doc.sensors[0].value == 2.032
       st.agent(%*{"kind": "sensor", "sensorComponent": 2, "sensorForget": true})
       doAssert st.project.doc.sensors.len == 0
+      # a geophone's constants, on the traces that name no component; the read gives the
+      # command's own fields
+      st.agent(%*{"kind": "sensor", "sensorComponent": 0, "sensorNaturalHz": 10.0,
+        "sensorDamping": 0.7})
+      let read = parseJson(parseJson(st.stateReport(fe, """{"parts":["project"]}"""))[
+        "content"][0]["text"].getStr)["project"]
+      doAssert read["sensors"] == %*[{"sensorComponent": 0, "sensorNaturalHz": 10.0,
+        "sensorDamping": 0.7}], $read["sensors"]
+      st.agent(%*{"kind": "sensor", "sensorComponent": 0, "sensorClearNaturalHz": true})
+      st.agent(%*{"kind": "sensor", "sensorComponent": 0, "sensorClearDamping": true})
+      doAssert st.project.doc.sensors.len == 0
       st.agent(%*{"kind": "own position", "ownTrace": 0})
       # a pick verdict is kept in the records database, not the settings: refused here, where
       # the panel shows no record

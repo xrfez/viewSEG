@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+Project settings > Sensors takes a geophone's natural frequency and damping beside the
+sensitivity, and has a row for traces that name no component, which the readout in physical
+units now uses. Nothing on the plot uses the two new figures.
+
 **Process > CMP gather...** collects a fold-map bin from the listed seismic files,
 with all components or one sensor kind, and opens the traces in offset order.
 

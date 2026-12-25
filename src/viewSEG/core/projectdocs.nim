@@ -75,7 +75,7 @@ type
     npCancel = "project.new.cancel"
 
   SensorPart* = enum ## The controls of one sensor row.
-    spValue, spUnit, spRemove
+    spValue, spUnit, spRemove, spNaturalHz, spDamping
 
   FolderPart* = enum ## The controls of one data folder row.
     fpRemove, fpLocate, fpList
@@ -105,8 +105,9 @@ const
     "limits, as project.qcLimits.qcAmplitude has them)." & KeepOnly
   NoiseChange = QcCommand & "qcSetNoise true, qcNoise (as project.qcLimits.qcNoise has it) and " &
     "qcNoiseFields (the fields to keep as the project's)." & KeepOnly
-  SensorChange = "command \"" & $ckSensor & "\": sensorComponent, sensorValue, sensorUnit." &
-    KeepOnly
+  SensorCommand = "command \"" & $ckSensor & "\": sensorComponent, "
+  SensorChange = SensorCommand & "sensorValue, sensorUnit; sensorClearValue true takes the " &
+    "sensitivity away." & KeepOnly
   FolderChange = "command \"" & $ckProjectFolder & "\": folderAction "
   WriteOnly = " Requires write."
   NewProjectChange = "command \"" & $ckNewProject & "\": projectPath (required, the folder " &
@@ -123,14 +124,15 @@ func onOff(on: bool): string {.inline.} =
 
 func presentComponents*(st: AppState): seq[uint8] =
   ## The components of the files shown (the main plot's buttons) and of the sensors typed, in
-  ## order, each once.
+  ## order, each once; then 0, the traces that name no component.
   let k = st.findPanel(MainPanel)
   if k >= 0:
     for c in st.panels[k].componentCodes:
       if c > 0 and c notin result: result.add c
   for r in st.sensors:
-    if r.component notin result: result.add r.component
+    if r.component != 0 and r.component notin result: result.add r.component
   result.sort
+  result.add 0'u8 # the traces that name no component have a row to type in, always
 
 func limitOption(label, explain, value, change: string; unit = ""): OptionDoc =
   OptionDoc(label: label, explain: explain, value: value, unit: unit, change: change)
@@ -295,11 +297,13 @@ func sensorDocs*(st: AppState; component: uint8;
   ## only drawn for a sensor that is kept. A different draft unit changes the combo
   ## label while the row's value still gives the unit in effect.
   let have = st.sensors.get(component)
+  let row = have.get(SensorRow(component: component))
   let units = unitsFor(kindOf(component), st.settings.units == usImperial)
-  let unit = if have.isSome: have.get.unit else: units[0]
+  let unit = if row.value != 0: row.unit else: units[0]
   let id = "project.sensor."
-  result[spValue] = OptionDoc(id: id & "value." & $component, label: componentName(component),
-    value: (if have.isSome: $have.get.value else: ""), unit: $unit, available: true,
+  result[spValue] = OptionDoc(id: id & "value." & $component,
+    label: capitalizeAscii(sensorName(component)),
+    value: (if row.value != 0: $row.value else: ""), unit: $unit, available: true,
     explain: "The sensitivity as wired, in the unit beside it, as typed: it is kept as typed " &
       "and never shown in another unit. Press Enter, or click elsewhere, to keep it.",
     change: SensorChange)
@@ -309,9 +313,24 @@ func sensorDocs*(st: AppState; component: uint8;
     explain: "Changing the unit keeps the number as typed; it is not converted.",
     change: SensorChange)
   result[spRemove] = OptionDoc(id: id & "remove." & $component, label: "Remove", available: true,
-    explain: "Take this sensor away: this component's raw amplitude then has no sensor to " &
-      "convert with", change: "command \"" & $ckSensor & "\": sensorComponent and " &
-      "sensorForget true." & KeepOnly)
+    explain: "Take this sensor away with all its figures: this component's raw amplitude " &
+      "then has no sensor to convert with", change: SensorCommand & "sensorForget true." &
+      KeepOnly)
+  result[spNaturalHz] = OptionDoc(id: id & "naturalHz." & $component,
+    label: "Natural frequency (Hz)",
+    value: (if row.naturalHz != 0: $row.naturalHz else: ""), unit: "Hz", available: true,
+    explain: NaturalHelp, change: SensorCommand & "sensorNaturalHz; " &
+      "sensorClearNaturalHz true takes it away." & KeepOnly)
+  result[spDamping] = OptionDoc(id: id & "damping." & $component, label: "Damping",
+    value: (if row.damping != 0: $row.damping else: ""), available: true,
+    explain: DampingHelp, change: SensorCommand & "sensorDamping; sensorClearDamping " &
+      "true takes it away." & KeepOnly)
+
+func constantsShown*(st: AppState; component: uint8; unit: SensitivityUnit): bool =
+  ## Whether the row of `component`, shown in `unit`, has the natural frequency and damping
+  ## boxes: a geophone's, or a row that holds one already.
+  let row = st.sensors.get(component).get(SensorRow(component: component))
+  takesConstants(component, unit) or row.naturalHz != 0 or row.damping != 0
 
 func folderDocs*(st: AppState; i: int): array[FolderPart, OptionDoc] =
   ## The rows of data folder `i`: Remove, and Locate... when it is missing, else List.
@@ -451,7 +470,15 @@ iterator projectRows*(st: AppState): OptionDoc =
     let rows = st.sensorDocs(c)
     yield rows[spValue]
     yield rows[spUnit]
-    if st.sensors.get(c).isSome: yield rows[spRemove]
+    var unit = unitsFor(kindOf(c), st.settings.units == usImperial)[0]
+    let have = st.sensors.get(c)
+    if have.isSome:
+      let row = have.get
+      if row.value != 0: unit = row.unit
+    if st.constantsShown(c, unit):
+      yield rows[spNaturalHz]
+      yield rows[spDamping]
+    if have.isSome: yield rows[spRemove]
   for option in poUseAmplitude..ProjectOption.high:
     if st.optionDrawn(option): yield fixed[option]
   for row in newProjectDocs(): yield row

@@ -1563,13 +1563,19 @@ raw amplitude (the sample as the file has it) can be read in volts, or in the un
 sensor: m/s for a geophone, m/s² for an accelerometer, Pa for a hydrophone.
 
 - **Type the sensors.** **Project > Project settings...**, under **Sensors** (a section that opens and closes; click its header): one row for each
-  component in the open files (H, Z, X, Y, or the component's number). Type the sensitivity
+  component in the open files (H, Z, X, Y, or the component's number), and one for **Traces
+  that name no component** (a SEG-Y trace with identification code 1, say). Type the sensitivity
   from the data sheet and choose its unit: V/(m/s) or V/(in/s) for a geophone, V/(m/s²) or V/g
   for an accelerometer, V/bar, V/Pa or µV/Pa for a hydrophone. The figure is kept exactly as
   typed, in the unit it was typed in, whatever the Units setting says. If you change the unit
   before typing a sensitivity, the combo marks it `(draft)` until you keep the sensitivity.
-  **Remove** takes a row
-  away. With no project open the table holds for this run only; a project made next keeps it.
+  An empty box takes its figure
+  away, and **Remove** takes the row away. With no project open the table holds for this run only; a project made next keeps it.
+- **Natural frequency and damping.** A geophone's row (a velocity unit) also takes **Natural
+  frequency (Hz)**, above 0 and at most 1000, and **Damping**, a fraction of critical as wired,
+  with the shunt: above 0 and at most 2, so a sheet's 70 % is 0.70. Both are optional, with or
+  without a sensitivity; one without the other is kept and said to be incomplete. They are
+  kept with the project; nothing on the plot or in the readout uses them.
 - **Type the sensitivity as wired.** A data sheet's figure is usually the open-circuit
   sensitivity, and a damping shunt lowers it: use the figure for your shunt.
 - **Only the flat band is converted.** Below the sensor's natural frequency the true motion is

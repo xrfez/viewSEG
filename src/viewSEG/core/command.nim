@@ -906,15 +906,24 @@ type
         ## ckTraceRulesAction, a group edit: the revision of the trace rules when the
         ## selection was made. Undo and redo do not use it.
     of ckSensor:
-      sensorComponent*: int
+      sensorComponent*: int = -1
         ## ckSensor: the component (`componentOf`: 2 vertical geophone, 1 hydrophone, ...) whose
-        ## sensor this is, 1 to 255
+        ## sensor this is, 0 to 255; 0: the traces that name no component. It must be given
       sensorValue*: float64
         ## ckSensor: the sensitivity as wired, in `sensorUnit`: finite, above 0, within 1e-12
-        ## and 1e12 volts per SI unit
+        ## and 1e12 volts per SI unit. Left out (0, with no unit): it stays as it is
       sensorUnit*: string
         ## ckSensor: "V/(m/s)", "V/(in/s)", "V/(m/s²)", "V/g", "V/bar", "V/Pa" or "µV/Pa"
-      sensorForget*: bool ## ckSensor: take away the row of this component; the value is then not used
+      sensorNaturalHz*: float64 = NaN
+        ## ckSensor: the geophone's natural frequency in Hz, above 0 and at most 1000. Left
+        ## out: it stays as it is
+      sensorDamping*: float64 = NaN
+        ## ckSensor: the geophone's damping as wired, a fraction of critical (0.70 for 70 %),
+        ## above 0 and at most 2. Left out: it stays as it is
+      sensorClearValue*: bool ## ckSensor: take the sensitivity away
+      sensorClearNaturalHz*: bool ## ckSensor: take the natural frequency away
+      sensorClearDamping*: bool ## ckSensor: take the damping away
+      sensorForget*: bool ## ckSensor: take away the row of this component; the figures are then not used
     of ckReceiverGather:
       gatherLine*: float64 ## ckReceiverGather: the receiver station's line
       gatherPoint*: float64 ## ckReceiverGather: its point (its index never splits the station)

@@ -10,10 +10,11 @@
 ## Its first-use height aims to show the headers through QC limits and is
 ## capped at 85% of the main viewport's work height.
 
-import std/[math, os, options, strutils, times]
+import std/[math, os, options, strformat, strutils, times]
 import imguin/cimgui
 from explainmenu import TipWidth
-import ../../core/[components, crsdef, noisearea, projectdocs, qclimits, sensors, state]
+import ../../core/[components, crsdef, noisearea, numbertext, projectdocs,
+  qclimits, sensors, state]
 from ../../core/optiondocs import OptionDoc
 import ../../core/underlayrows
 import ../../view/theme
@@ -37,8 +38,9 @@ type
     locating*: string         ## the missing folder a Locate... is for
     wasOffered: bool          ## the project offered an update at the frame before
     earlierSeen: int          ## earlier outputs of the file shown, at the frame before
-    editing: uint8            ## the component whose sensitivity is being typed (0: none)
-    draft: float64            ## ... as typed so far
+    editing: string           ## the sensor box being typed in, its mark ("": none)
+    draft: array[32, char]    ## ... as typed so far
+    sensorRefusal: string     ## why the last sensor figure typed was refused ("": none)
     unitPicked: array[256, int8]
       ## per component, the unit chosen for a row not made yet, as an index into the
       ## units offered it (0 until the user chooses)
@@ -264,6 +266,57 @@ proc drawShownFile(ui: var ProjectUi; st: AppState; t: Theme; marks: var Marks;
       res.commands.add Command(kind: ckForgetFiles, forget: @[c.doc])
     igPopID()
 
+proc figureBox(ui: var ProjectUi; row: OptionDoc; mark: string; value: float64;
+    marks: var Marks): Option[string] =
+  ## One sensor figure's box, blank while `value` is 0. Once the user has finished a change,
+  ## the text typed, stripped.
+  var buf: array[32, char]
+  if ui.editing == mark: buf = ui.draft
+  elif value != 0:
+    let text = &"{value:g}"
+    for i in 0 ..< min(text.len, buf.len - 1): buf[i] = text[i]
+  igSetNextItemWidth(igGetFontSize() * 7)
+  discard igInputText(("##" & mark).cstring, cast[cstring](addr buf[0]), csize_t(buf.len),
+    ImGui_InputTextFlags_AutoSelectAll.cint, nil, nil)
+  if igIsItemDeactivatedAfterEdit(): result = some(($cast[cstring](addr buf[0])).strip)
+  if igIsItemActive(): (ui.editing, ui.draft) = (mark, buf)
+  elif ui.editing == mark: ui.editing = ""
+  marks.mark(mark)
+  tip(row.help, addr marks, mark)
+
+proc sendFigure(ui: var ProjectUi; res: var ProjectOutput; row: SensorRow; part: SensorPart;
+    unit: SensitivityUnit; text: string) =
+  ## The command for `text` typed in the box `part` of `row`, `unit` the combo's: an empty
+  ## box takes the figure away. A text that is no figure, or one the row cannot hold, is
+  ## said under the section and nothing is sent.
+  var cmd = Command(kind: ckSensor, sensorComponent: int(row.component))
+  var edit = SensorEdit()
+  var number = 0.0
+  ui.sensorRefusal = ""
+  if text.len == 0:
+    let had = case part
+      of spNaturalHz: row.naturalHz
+      of spDamping: row.damping
+      else: row.value
+    if had == 0: return
+    case part
+    of spNaturalHz: cmd.sensorClearNaturalHz = true
+    of spDamping: cmd.sensorClearDamping = true
+    else: cmd.sensorClearValue = true
+  elif parseFloatGuarded(text, number) != text.len:
+    ui.sensorRefusal = "\"" & text & "\" is not a number"
+    return
+  else:
+    case part
+    of spNaturalHz: (cmd.sensorNaturalHz, edit.naturalHz) = (number, some(number))
+    of spDamping: (cmd.sensorDamping, edit.damping) = (number, some(number))
+    else:
+      (cmd.sensorValue, cmd.sensorUnit) = (number, $unit)
+      (edit.value, edit.unit) = (some(number), unit)
+    ui.sensorRefusal = row.refusal(edit)
+    if ui.sensorRefusal.len > 0: return
+  res.commands.add cmd
+
 proc drawSensors(ui: var ProjectUi; st: AppState; t: Theme; marks: var Marks;
     res: var ProjectOutput; fixed: array[ProjectOption, OptionDoc]) =
   ## The sensors: one row per component present in the open files or already typed, its
@@ -280,6 +333,8 @@ proc drawSensors(ui: var ProjectUi; st: AppState; t: Theme; marks: var Marks;
     "sensitivity, and a damping shunt lowers it, so use the figure for your shunt.")
   t.dim("Only the flat band is converted: below the sensor's natural frequency the true " &
     "motion is larger than shown.")
+  t.dim("A geophone's natural frequency and damping are kept with its row; the plot and " &
+    "the readout do not use them.")
   t.dim("Physical units divide volts by this one number. That is right in the sensor's flat " &
     "band, above its natural frequency; the sensor's response is not removed.")
   igTextUnformatted("Raw amplitude in:", nil)
@@ -292,26 +347,20 @@ proc drawSensors(ui: var ProjectUi; st: AppState; t: Theme; marks: var Marks;
     marks.mark("project.amplitude." & $a)
     tip(row.help, addr marks, "project.amplitude." & $a)
   let comps = st.presentComponents
-  if comps.len == 0:
+  if comps.len == 1:
     t.dim("Open a seismic file to list its components here.")
   for c in comps:
     igPushID_Int(cint(c))
     let have = st.sensors.get(c)
+    let row = have.get(SensorRow(component: c))
     let units = unitsFor(kindOf(c), imperial)
     var unit = units[0]
-    if have.isSome: unit = have.get.unit
+    if row.value != 0: unit = row.unit
     elif ui.unitPicked[c] in 0'i8 ..< int8(units.len): unit = units[ui.unitPicked[c]]
     let rows = st.sensorDocs(c, some(unit))
     igTextUnformatted(rows[spValue].label.cstring, nil)
-    igSameLine(max(igGetFontSize() * 13, 0), -1)
-    var v = if ui.editing == c: ui.draft elif have.isSome: have.get.value else: 0.0
-    igSetNextItemWidth(igGetFontSize() * 7)
-    if igInputDouble("##value", addr v, 0, 0, "%.6g".cstring, 0): (ui.editing, ui.draft) = (c, v)
-    let typed = igIsItemDeactivatedAfterEdit()
-    if igIsItemActive(): (ui.editing, ui.draft) = (c, v)
-    elif ui.editing == c: ui.editing = 0
-    marks.mark("project.sensor.value." & $c)
-    tip(rows[spValue].help, addr marks, "project.sensor.value." & $c)
+    igSameLine(max(igGetFontSize() * 17, 0), -1)
+    let typed = ui.figureBox(rows[spValue], "project.sensor.value." & $c, row.value, marks)
     igSameLine(0, 6)
     var picked = unit
     let preview = rows[spUnit].label
@@ -328,19 +377,35 @@ proc drawSensors(ui: var ProjectUi; st: AppState; t: Theme; marks: var Marks;
     tip(rows[spUnit].help, addr marks, "project.sensor.unit." & $c)
     if picked != unit:
       ui.unitPicked[c] = int8(units.find(picked))
-      if have.isSome:
-        res.commands.add Command(kind: ckSensor, sensorComponent: int(c),
-          sensorValue: have.get.value, sensorUnit: $picked)
-    elif typed:
-      res.commands.add Command(kind: ckSensor, sensorComponent: int(c), sensorValue: v,
-        sensorUnit: $unit)
+      if row.value != 0:
+        ui.sendFigure(res, row, spValue, picked, &"{row.value}")
+    elif typed.isSome:
+      ui.sendFigure(res, row, spValue, unit, typed.get)
     if have.isSome:
       igSameLine(0, 6)
       if igSmallButton(rows[spRemove].label.cstring):
+        ui.sensorRefusal = ""
         res.commands.add Command(kind: ckSensor, sensorComponent: int(c), sensorForget: true)
       marks.mark("project.sensor.remove." & $c)
       tip(rows[spRemove].help, addr marks, "project.sensor.remove." & $c)
+    if st.constantsShown(c, unit):
+      igIndent(0)
+      for (part, value) in [(spNaturalHz, row.naturalHz), (spDamping, row.damping)]:
+        if part == spDamping: igSameLine(0, 16)
+        igAlignTextToFramePadding()
+        igTextUnformatted(rows[part].label.cstring, nil)
+        igSameLine(0, 6)
+        let mark = if part == spDamping: "project.sensor.damping." & $c
+          else: "project.sensor.naturalHz." & $c
+        let figure = ui.figureBox(rows[part], mark, value, marks)
+        if figure.isSome: ui.sendFigure(res, row, part, unit, figure.get)
+      if row.incomplete: t.dim(row.incompleteText)
+      igUnindent(0)
     igPopID()
+  if ui.sensorRefusal.len > 0:
+    igTextColored(vec4(t.roles[rlWarning]), "%s",
+      ("Not kept: " & ui.sensorRefusal.strip(chars = {'.'}) & ".").cstring)
+    marks.mark("project.sensor.refusal")
 
 proc drawCrs(ui: var ProjectUi; st: AppState; t: Theme; marks: var Marks;
     res: var ProjectOutput) =

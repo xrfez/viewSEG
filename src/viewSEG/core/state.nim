@@ -2721,70 +2721,62 @@ proc setSensors*(state: var AppState; table: SensorTable; origin = coWindow) =
   if state.project.dir.len > 0: state.projectChanged()
 
 proc sensorCommand(state: var AppState; cmd: Command) =
-  ## `ckSensor`: the sensitivity of one component's sensor is typed, or its row taken away.
+  ## `ckSensor`: figures of one component's sensor are typed or taken away, or its row is.
   ## Kept in the project, or for this run when none is open, and said so.
-  if cmd.sensorComponent notin 1 .. 255:
-    state.ignore(cmd, "a component is a number from 1 to 255")
+  if cmd.sensorComponent notin 0 .. 255:
+    state.ignore(cmd, "a component is a number from 0 to 255")
     return
   if state.refuseLook(cmd): return
   let component = uint8(cmd.sensorComponent)
   var table = state.sensors
-  let inLive = table.find(component) >= 0
-  if cmd.sensorForget:
-    if not inLive:
-      state.ignore(cmd, "no sensor of " & componentName(component) & " is kept")
+  let old = table.get(component)
+  var edit = SensorEdit(clearValue: cmd.sensorClearValue,
+    clearNaturalHz: cmd.sensorClearNaturalHz, clearDamping: cmd.sensorClearDamping)
+  if not cmd.sensorNaturalHz.isNaN: edit.naturalHz = some(cmd.sensorNaturalHz)
+  if not cmd.sensorDamping.isNaN: edit.damping = some(cmd.sensorDamping)
+  let clears = edit.clearValue or edit.clearNaturalHz or edit.clearDamping
+  # a command that names no figure and takes none away is read as a sensitivity
+  let typesValue = cmd.sensorUnit.len > 0 or cmd.sensorValue != 0 or
+    not (edit.sets or clears)
+  var row = old.get(SensorRow(component: component))
+  if not cmd.sensorForget:
+    if typesValue:
+      let unit = sensorUnitOf(cmd.sensorUnit)
+      if unit.isNone:
+        state.ignore(cmd, "a sensitivity's unit is one of " & OfferedUnits.mapIt($it).join(", "))
+        return
+      (edit.value, edit.unit) = (some(cmd.sensorValue), unit.get)
+    let why = row.refusal(edit)
+    if why.len > 0:
+      state.ignore(cmd, why)
       return
-  else:
-    let unit = sensorUnitOf(cmd.sensorUnit)
-    if unit.isNone:
-      state.ignore(cmd, "a sensitivity's unit is one of " & OfferedUnits.mapIt($it).join(", "))
-      return
-    let old = table.get(component)
-    var row = SensorRow(component: component, value: cmd.sensorValue, unit: unit.get)
-    if old.isSome: row.later = old.get.later
-    if not row.sensorOk:
-      state.ignore(cmd, "a sensitivity is a finite number above 0 whose value in SI is " &
-        "between " & $MinSensitivity & " and " & $MaxSensitivity & " volts per unit")
-      return
-    if not inLive and not table.put(row):
-      state.ignore(cmd, "at most " & $MaxSensors & " sensors are kept")
-      return
+    row = row.changed(edit)
+  if old.isNone and (cmd.sensorForget or not edit.sets):
+    state.ignore(cmd, "no sensor of " & sensorName(component) & " is kept")
+    return
+  if not cmd.sensorForget and old.isNone and not table.put(row):
+    state.ignore(cmd, "at most " & $MaxSensors & " sensors are kept")
+    return
+  let inLive = old.isSome
   let outcome = state.editOverlay(cmd.origin, knKeep, state.sensorOverlay,
     state.project.doc.sensors, proc(held: var SensorTable): KeptFit =
     if cmd.sensorForget:
       if inLive and held.find(component) < 0: return kfAbsent
       if not held.remove(component): return kfSame
       return kfApplied
-    let unit = sensorUnitOf(cmd.sensorUnit)
-    let old = held.get(component)
-    if inLive and old.isNone: return kfAbsent
-    var row = SensorRow(component: component, value: cmd.sensorValue, unit: unit.get)
-    if old.isSome: row.later = old.get.later
-    if old.isSome and old.get.value == row.value and old.get.unit == row.unit: return kfSame
-    if not held.put(row): return kfAbsent
-    kfApplied)
+    if inLive and held.find(component) < 0: return kfAbsent
+    case held.apply(component, edit)
+    of saSame: kfSame
+    of saDone: kfApplied
+    of saRefused: kfAbsent)
   if outcome.fit == kfSame:
     state.notKept = false
     return
   if outcome.fit == kfApplied: inc state.project.revision
   if outcome.stored and state.project.dir.len > 0:
     state.projectChanged()
-  let keptIn =
-    if outcome.agentEntry: AgentEntryWords
-    elif not stores(cmd.origin, knKeep, state.agentLevel): "for this run only"
-    elif not state.inProject: "for this run only (no project is open)"
-    else: "in the project"
-  if cmd.sensorForget:
-    state.log.add(sevInfo, "project", "The sensor of " & componentName(component) &
-      " is removed " & keptIn & ".")
-  else:
-    let unit = sensorUnitOf(cmd.sensorUnit).get
-    let old = table.get(component)
-    state.log.add(sevInfo, "project", "The sensor of " & componentName(component) & " is " &
-      significant(cmd.sensorValue, 6) & " " & $unit & ", " & keptIn & ", as wired (a shunt " &
-      "lowers a data sheet's open-circuit figure); only the flat band is converted." &
-      (if old.isSome: " It replaces " & significant(old.get.value, 6) & " " & $old.get.unit &
-        "." else: ""))
+  state.log.add(sevInfo, "project", keptWords(old, row,
+    removed = cmd.sensorForget or row.isEmpty, edit, state.keptWhere(cmd.origin, outcome)))
 
 
 func pickWritesOut*(state: AppState): seq[string] {.inline.} =

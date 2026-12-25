@@ -976,8 +976,9 @@ proc projectSettingsJson(state: AppState): JsonNode =
   ## `crsCode` (`project crs`), `qcLimits` (`qc limits`: each part as in effect, and whether
   ## the project stores it), `vibProfile`, `vibWeights` (in effect;
   ## `vibWeightsStored`: the document holds some),
-  ## `sensors` (in effect, a `sensor` row each: `sensorComponent`, `sensorValue`,
-  ## `sensorUnit`, the fields that command reads; `sensorsStored`: the document holds some) and
+  ## `sensors` (in effect, a `sensor` row each: `sensorComponent` and, when typed,
+  ## `sensorValue` with `sensorUnit`, `sensorNaturalHz` and `sensorDamping`, the fields that
+  ## command reads; `sensorsStored`: the document holds some) and
   ## the output's `namePatterns`, `textHeaders` and `binaryHeaders` (`name pattern`, `output
   ## text`, `output binary`: `chosen` and `items` from the catalog in effect, `stored` from
   ## the document).
@@ -985,8 +986,13 @@ proc projectSettingsJson(state: AppState): JsonNode =
   let crs = state.mapCrs
   var sensors = newJArray()
   for row in state.sensors:
-    sensors.add %*{"sensorComponent": int(row.component), "sensorValue": row.value,
-      "sensorUnit": $row.unit}
+    var one = %*{"sensorComponent": int(row.component)}
+    if row.value != 0:
+      one["sensorValue"] = %row.value
+      one["sensorUnit"] = %($row.unit)
+    if row.naturalHz != 0: one["sensorNaturalHz"] = %row.naturalHz
+    if row.damping != 0: one["sensorDamping"] = %row.damping
+    sensors.add one
   result = %*{"crsCode": (if crs.isSome: crs.get.code else: ""),
     "crsName": (if crs.isSome: crs.get.name else: ""),
     "qcLimits": {"amplitudeStored": d.qcLimits.hasAmplitude,

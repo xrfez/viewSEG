@@ -40,6 +40,7 @@
 import std/[math, options, os, sequtils, strutils]
 import parseSEG
 import processSEG/filescales
+import processSEG/filter/geophone
 import viewSEG/core/[components, nif, pick, project, projectnif, readout, sensors, settings,
   state, tiles]
 import utils/[fixtures, waiting]
@@ -68,7 +69,176 @@ proc said(st: AppState; words: string): bool =
 proc sensorCmd(component: int; value: float64; unit: string): Command =
   Command(kind: ckSensor, sensorComponent: component, sensorValue: value, sensorUnit: unit)
 
+proc constants(component: int): Command =
+  Command(kind: ckSensor, sensorComponent: component)
+
+proc row(st: AppState; component: uint8): SensorRow =
+  st.sensors.get(component).get(SensorRow())
+
 proc main*() =
+  # Seen to fail: with `sensorOk` asking a component above 0 and a sensitivity, as before,
+  # "constants without a sensitivity are kept".
+  block constantsRules:
+    var t = SensorTable()
+    doAssert t.put(SensorRow(component: 2, naturalHz: 10, damping: 0.7)),
+      "constants without a sensitivity are kept"
+    doAssert t.put(SensorRow(component: 3, value: 28, unit: suVPerMPerS))
+    doAssert t.put(SensorRow(component: 4, damping: 2)) and t.get(4).get.incomplete
+    doAssert t.put(SensorRow(component: 5, naturalHz: MaxNaturalHz))
+    doAssert t.put(SensorRow(component: 0, naturalHz: 4.5, damping: 0.56))
+    for r in t:
+      if r.naturalHz > 0 and r.damping > 0:
+        discard initGeophone(r.naturalHz, r.damping)
+    for bad in [SensorRow(component: 6), SensorRow(component: 6, naturalHz: -1),
+        SensorRow(component: 6, naturalHz: 1000.5), SensorRow(component: 6, naturalHz: NaN),
+        SensorRow(component: 6, naturalHz: Inf), SensorRow(component: 6, damping: -0.1),
+        SensorRow(component: 6, damping: 2.01), SensorRow(component: 6, damping: NaN),
+        SensorRow(component: 1, naturalHz: 10),
+        SensorRow(component: 6, value: 20, unit: suVPerBar, damping: 0.7)]:
+      doAssert not t.put(bad), $bad
+
+  # Seen to fail: with `calibrationOf` giving a rule for every row, a row of constants
+  # alone raised `ValueError` in `sensitivity`.
+  block readoutOfNoComponent:
+    var p = noPick()
+    (p.inside, p.found, p.raw, p.hasScale) = (true, true, 1000'f32, true)
+    p.keys = keysOf(7)
+    p.keys.traceCode = 1
+    p.scale = fileScale(1e-6)
+    var t = SensorTable()
+    p.convertRaw(t, aiPhysical, false)
+    let nothing = p.rawText
+    doAssert nothing == "no sensor for component 0: Project > Project settings... > Sensors"
+    doAssert t.put(SensorRow(component: 0, naturalHz: 10))
+    p.convertRaw(t, aiPhysical, false)
+    doAssert p.rawText == nothing, p.rawText
+    doAssert t.put(SensorRow(component: 0, value: 80, unit: suVPerMPerS, naturalHz: 10))
+    p.convertRaw(t, aiPhysical, false)
+    doAssert p.rawText == "12.5 µm/s (flat band)", p.rawText
+    doAssert "typed for traces that name no component" in p.rawTip, p.rawTip
+
+  # Seen to fail: with `readout` asking for any row, the file's sensitivity was said
+  # without "none is typed".
+  block constantsDoNotCountAsTyped:
+    var p = noPick()
+    (p.inside, p.found, p.raw, p.hasScale) = (true, true, 1000'f32, true)
+    p.keys = keysOf(2)
+    p.scale = fileScale(1e-6)
+    p.scale.physical = true
+    p.scale.unit = auVelocity
+    var t = SensorTable()
+    doAssert t.put(SensorRow(component: 2, naturalHz: 10, damping: 0.7))
+    p.convertRaw(t, aiPhysical, false)
+    doAssert "none is typed for Z" in p.rawTip, p.rawTip
+    # no rule for the component, so no conflict with the file is said
+    doAssert "differ" notin p.rawTip, p.rawTip
+
+  # Seen to fail: with `writeSensors` writing the value of every row and the reader asking
+  # for it, the rows of constants alone did not come back.
+  block constantsInTheDocument:
+    var doc = ProjectDoc(name: "Constants")
+    doAssert doc.sensors.put(SensorRow(component: 0, naturalHz: 4.5, damping: 0.56))
+    doAssert doc.sensors.put(SensorRow(component: 2, value: 80, unit: suVPerMPerS,
+      naturalHz: 10, damping: 0.7))
+    doAssert doc.sensors.put(SensorRow(component: 3, damping: 0.6))
+    var problems: seq[string]
+    let text = projectDocument(doc)
+    let back = readProject(text, "project.nif", problems)
+    doAssert problems.len == 0, $problems
+    doAssert back.sensors == doc.sensors, text
+    let head = "(project (version 1) (name \"x\") (sensors "
+    let bad = readProject(head &
+      "(sensor (component 2) (value 80.0) (unit vPerMPerS) (naturalHz 0) (damping 0.7)) " &
+      "(sensor (component 3) (naturalHz 2000) (damping 3)) " &
+      "(sensor (component 4) (value 5.0) (unit vPerG) (naturalHz 10)) " &
+      "(sensor (component 5) (unit vPerG) (naturalHz 10)) (sensor (component 6))))", "project.nif", problems)
+    doAssert bad.sensors.len == 2, $bad.sensors.len
+    doAssert bad.sensors[0].naturalHz == 0 and bad.sensors[0].damping == 0.7 and
+      bad.sensors[0].value == 80
+    doAssert bad.sensors[1].naturalHz == 0 and bad.sensors[1].value == 5
+    for words in ["(naturalHz) needs", "(damping) needs", "are a geophone's",
+        "a sensor is left out"]:
+      doAssert problems.anyIt(words in it), words & ": " & $problems
+    doAssert problems.countIt("a sensor is left out" in it) == 3, $problems
+
+  # Seen to fail: with the command reading only the sensitivity, "10 Hz is not kept".
+  block constantsCommand:
+    var st = initAppState()
+    var c = constants(2)
+    c.sensorNaturalHz = 10
+    st.apply c
+    doAssert st.row(2).naturalHz == 10 and st.row(2).value == 0, "10 Hz is not kept"
+    doAssert st.said("Incomplete: type the damping too.")
+    c = constants(2)
+    c.sensorDamping = 0.7
+    st.apply c
+    st.apply sensorCmd(2, 80, "V/(m/s)")
+    doAssert st.row(2) == SensorRow(component: 2, value: 80, unit: suVPerMPerS,
+      naturalHz: 10, damping: 0.7), $st.row(2)
+    for (hz, d, words) in [(0.0, NaN, "above 0"), (NaN, 0.0, "above 0"),
+        (1001.0, NaN, "at most 1000 Hz"),
+        (NaN, 70.0, "Damping is a fraction of critical: 70 % is 0.70.")]:
+      c = constants(2)
+      (c.sensorNaturalHz, c.sensorDamping) = (hz, d)
+      let before = st.log.len
+      st.apply c
+      let last = st.log[st.log.len - 1].text
+      doAssert st.log.len == before + 1 and words in last, last
+    doAssert st.row(2).naturalHz == 10 and st.row(2).damping == 0.7
+    c = constants(2)
+    (c.sensorDamping, c.sensorClearDamping) = (0.6, true)
+    st.apply c
+    doAssert st.said("typed or taken away, not both") and st.row(2).damping == 0.7
+    c = constants(1)
+    c.sensorNaturalHz = 10
+    st.apply c
+    doAssert st.said("are a geophone's") and st.sensors.len == 1
+    st.apply Command(kind: ckSensor, sensorNaturalHz: 10)
+    doAssert st.said("a component is a number") and st.sensors.len == 1,
+      "a command with no component made a row"
+    c = constants(0)
+    c.sensorDamping = 0.6
+    st.apply c
+    doAssert st.row(0).damping == 0.6
+    c = constants(2)
+    c.sensorClearValue = true
+    st.apply c
+    doAssert st.row(2).value == 0 and st.row(2).naturalHz == 10
+    c = constants(2)
+    (c.sensorClearNaturalHz, c.sensorClearDamping) = (true, true)
+    st.apply c
+    doAssert st.sensors.find(2) < 0, "a row with neither stays"
+    doAssert st.said("The sensor of Z (vertical) is removed")
+    c = constants(3)
+    c.sensorClearDamping = true
+    st.apply c
+    doAssert st.said("no sensor of X (inline) is kept") and st.sensors.len == 1
+    st.shutdown()
+
+  # Seen to fail: with the command writing the whole row, the agent's damping was saved by
+  # the window's edit of the frequency.
+  block windowEditKeepsTheAgentsFigureOut:
+    withFixtures fx:
+      var st = initAppState()
+      st.rememberFilesIn(fx.dir / "config")
+      createDir(fx.dir / "field")
+      st.apply Command(kind: ckNewProject, projectPath: fx.dir / "job",
+        dataFolders: @[fx.dir / "field"])
+      doAssert st.settle(st.inProject and st.projectOpening.len == 0)
+      st.apply sensorCmd(2, 80, "V/(m/s)")
+      st.agentLevel = alChange
+      var c = constants(2)
+      (c.origin, c.sensorDamping) = (coAgent, 0.7)
+      st.apply c
+      doAssert st.row(2).damping == 0.7 and st.project.doc.sensors[0].damping == 0
+      c = constants(2)
+      c.sensorNaturalHz = 10
+      st.apply c
+      doAssert st.row(2).naturalHz == 10 and st.row(2).damping == 0.7
+      doAssert st.project.doc.sensors[0].naturalHz == 10
+      doAssert st.project.doc.sensors[0].damping == 0, "the agent's damping was saved"
+      st.shutdown()
+
   block asTyped:
     var t = SensorTable()
     doAssert t.put(SensorRow(component: 2, value: 80, unit: suVPerMPerS))
@@ -179,8 +349,7 @@ proc main*() =
     doAssert t.put(SensorRow(component: 1, value: 20, unit: suVPerBar))
     doAssert t.put(SensorRow(component: 3, value: 29, unit: suVPerMPerS)) # replaces
     doAssert t.len == 2 and t[0].component == 1 and t[1].value == 29
-    for bad in [SensorRow(component: 0, value: 1, unit: suVPerMPerS),
-        SensorRow(component: 2, value: NaN, unit: suVPerMPerS),
+    for bad in [SensorRow(component: 2, value: NaN, unit: suVPerMPerS),
         SensorRow(component: 2, value: Inf, unit: suVPerMPerS),
         SensorRow(component: 2, value: 0, unit: suVPerMPerS),
         SensorRow(component: 2, value: -3, unit: suVPerMPerS),
@@ -229,7 +398,7 @@ proc main*() =
       "(sensor (component 3) (value 1e300) (unit vPerMPerS))",
       "(sensor (component 3) (value 5.0) (unit furlongsPerFortnight))",
       "(sensor (component 3) (value 5.0) (unit dbReVPerMicroPa))",
-      "(sensor (component 0) (value 5.0) (unit vPerG))",
+      "(sensor (component -1) (value 5.0) (unit vPerG))",
       "(sensor (component 999) (value 5.0) (unit vPerG))",
       "(sensor (value 5.0) (unit vPerG))",
       "(sensor (component 4) (unit vPerG))",
@@ -512,7 +681,7 @@ proc main*() =
       doAssert st.project.doc.sensors.len == 1 and st.project.doc.sensors[0].unit == suVPerMPerS
       for bad in [sensorCmd(2, NaN, "V/(m/s)"), sensorCmd(2, 0, "V/(m/s)"),
           sensorCmd(2, 1e300, "V/(m/s)"), sensorCmd(2, 80, "furlongs"),
-          sensorCmd(0, 80, "V/(m/s)"), sensorCmd(300, 80, "V/(m/s)")]:
+          sensorCmd(-1, 80, "V/(m/s)"), sensorCmd(300, 80, "V/(m/s)")]:
         st.apply bad
       doAssert st.project.doc.sensors.len == 1 and st.project.doc.sensors[0].value == 80
       var forget = sensorCmd(2, 0, "")

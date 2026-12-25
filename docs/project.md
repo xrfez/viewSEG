@@ -169,7 +169,7 @@ inside its old `survey/` folder untouched.
   such as `.viewseg`, and there is none.)
 - **`project.nif`** describes the project. It has its name, data folders, survey import
   options and units, fold bin sizes, and the
-  project's filters, display presets, first-break model, output name patterns, text header templates and binary header sets (`core/projectnif`). The sensors typed for the amplitude readout in physical units are a `sensors` entry: one `sensor` for each component, the sensitivity as typed and the unit it was typed in (`vPerMPerS`, `vPerInPerS`, `vPerMPerS2`, `vPerG`, `vPerBar`, `vPerPa`, `microVPerPa`), never converted; a row with a value that is not a finite figure within 1e-12 and 1e12 volts per unit in SI, a unit not in that list or a second row of one component is said and left out. Station moves and trace rules are not in this file: the project's records database keeps them (below). An older file's `stationMoves` or `traceRules` node is discarded on open and is not written back, so those lists are not carried over; the open says how many in Messages ("2 station moves and 1 trace rule in this project's file were not carried over"), at each open until a save has left them out of the file. A station
+  project's filters, display presets, first-break model, output name patterns, text header templates and binary header sets (`core/projectnif`). The sensors typed for the amplitude readout in physical units are a `sensors` entry: one `sensor` for each component (0: traces that name no component), with the sensitivity as typed and the unit it was typed in (`vPerMPerS`, `vPerInPerS`, `vPerMPerS2`, `vPerG`, `vPerBar`, `vPerPa`, `microVPerPa`), never converted, and a geophone's `naturalHz` and `damping`, each of the three optional; a row with no usable component or none of the three, a value that is not a finite figure within 1e-12 and 1e12 volts per unit in SI, a value without a unit of that list or a second row of one component is said and left out, and a natural frequency or damping that cannot be kept is left out of its row and said. Station moves and trace rules are not in this file: the project's records database keeps them (below). An older file's `stationMoves` or `traceRules` node is discarded on open and is not written back, so those lists are not carried over; the open says how many in Messages ("2 station moves and 1 trace rule in this project's file were not carried over"), at each open until a save has left them out of the file. A station
   moved during a deployment is a new receiver position from a time on,
   not written into the seismic file or the survey file. While a file is open that
   position replaces the header's and the survey's for a trace whose record's time zero is at
@@ -1429,6 +1429,13 @@ sentence that names them; Clear survey stays. Update from the original and Impor
 also wait for a job-count commit and need the project's records database.
 In **Sensors**, picking a different unit before typing a sensitivity shows the unit with
 `(draft)` in the combo until the sensitivity is kept.
+Each row has boxes for the sensitivity and, for a geophone (a velocity unit), its
+**Natural frequency (Hz)** (above 0, at most 1000) and **Damping** (a fraction of critical as
+wired, above 0, at most 2: 70 % is 0.70). Each is optional: an empty box takes its figure
+away, one of natural frequency and damping without the other is kept and said to be
+incomplete, and a row with none of the three goes. The last row, **Traces that name no
+component**, is for traces such as a SEG-Y's with trace identification code 1. The readout in
+physical units uses the sensitivity alone; nothing uses the natural frequency and damping.
 
 ## Two programs, one project
 

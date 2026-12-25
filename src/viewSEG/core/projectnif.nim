@@ -140,11 +140,15 @@
 ## is discarded: its entries are counted (`fileMoves`, `fileRules`, said when
 ## the project opens), not read, and not written back.
 ##
-## The sensors are `(sensors (sensor (component 2) (value 80.0) (unit vPerMPerS)))`: one
-## per component, the sensitivity as typed and the unit it was typed in (`vPerMPerS`,
-## `vPerInPerS`, `vPerMPerS2`, `vPerG`, `vPerBar`, `vPerPa`, `microVPerPa`), never
-## converted. A row with no usable component, value or unit, a second row of one
-## component, or one past `MaxSensors` is said and left out. A child this version does
+## The sensors are `(sensors (sensor (component 2) (value 80.0) (unit vPerMPerS)
+## (naturalHz 10.0) (damping 0.7)))`: one per component (0: traces that name none), the
+## sensitivity as typed and the unit it was typed in (`vPerMPerS`, `vPerInPerS`,
+## `vPerMPerS2`, `vPerG`, `vPerBar`, `vPerPa`, `microVPerPa`), never converted, and a
+## geophone's natural frequency (Hz) and damping (a fraction of critical). The
+## sensitivity (value with unit), the frequency and the damping are each optional. A row
+## with no usable component or none of the three, one whose value and unit are not both
+## there and usable, a second row of one component, or one past `MaxSensors` is said and
+## left out; an unusable frequency or damping is said and left out of its row. A child this version does
 ## not know is kept and written back. Absent means no sensors.
 ##
 ## The job's QC limits are `(qcLimits (amplitude (clipRun 3) (clipTolerance 0.0)
@@ -226,10 +230,13 @@ proc writeSensors(w: var NifWriter; d: ProjectDoc) =
   for r in d.sensors:
     w.open "sensor"
     w.value("component", int64(r.component))
-    w.value("value", r.value)
-    w.open "unit"
-    w.ident UnitWords[r.unit]
-    w.close
+    if r.value != 0:
+      w.value("value", r.value)
+      w.open "unit"
+      w.ident UnitWords[r.unit]
+      w.close
+    if r.naturalHz != 0: w.value("naturalHz", r.naturalHz)
+    if r.damping != 0: w.value("damping", r.damping)
     for n in r.later: w.add n
     w.close
   for n in d.sensorsLater: w.add n
@@ -1140,7 +1147,9 @@ proc readUnderlays(r: var Reading; n: NifNode; d: var ProjectDoc) =
 
 proc readSensor(r: var Reading; n: NifNode; d: var ProjectDoc) =
   ## One `(sensor ...)`: left out, and said, when its component, value or unit is not
-  ## usable, when the component has a row already or the table is full.
+  ## usable, when it holds no figure, when the component has a row already or the table
+  ## is full. A natural frequency or damping that cannot be kept is left out alone, and
+  ## said.
   var
     row = SensorRow()
     component = 0'i64
@@ -1150,10 +1159,10 @@ proc readSensor(r: var Reading; n: NifNode; d: var ProjectDoc) =
     else:
       case k.tag
       of "component":
-        if k.kids.len == 1 and k.kids[0].kind == nkInt and k.kids[0].intVal in 1'i64 .. 255:
+        if k.kids.len == 1 and k.kids[0].kind == nkInt and k.kids[0].intVal in 0'i64 .. 255:
           component = k.kids[0].intVal
           hasComponent = true
-        else: r.problem(k, "(component) needs a whole number from 1 to 255")
+        else: r.problem(k, "(component) needs a whole number from 0 to 255")
       of "value":
         if finiteNumber(k, row.value): hasValue = true
         else: r.problem(k, "(value) needs a number")
@@ -1165,11 +1174,25 @@ proc readSensor(r: var Reading; n: NifNode; d: var ProjectDoc) =
               hasUnit = true
         if not hasUnit: r.problem(k, "(unit) needs one of " & OfferedUnits.mapIt(
           UnitWords[it]).join(", "))
+      of "naturalHz":
+        if not finiteNumber(k, row.naturalHz) or row.naturalHz <= 0 or
+            row.naturalHz > MaxNaturalHz:
+          row.naturalHz = 0
+          r.problem(k, "(naturalHz) needs a number above 0 and at most 1000")
+      of "damping":
+        if not finiteNumber(k, row.damping) or row.damping <= 0 or row.damping > MaxDamping:
+          row.damping = 0
+          r.problem(k, "(damping) needs a fraction of critical above 0 and at most 2")
       else: row.later.add k
   row.component = uint8(component)
-  if not (hasComponent and hasValue and hasUnit):
+  if (row.naturalHz != 0 or row.damping != 0) and
+      not takesConstants(row.component, row.unit):
+    (row.naturalHz, row.damping) = (0.0, 0.0)
+    r.problem(n, "a natural frequency and damping are a geophone's; they are left out")
+  let constants = row.naturalHz != 0 or row.damping != 0
+  if not hasComponent or hasValue != hasUnit or not (hasValue or constants):
     r.problem(n, "a sensor is left out")
-  elif not row.sensorOk:
+  elif hasValue and siSensitivity(row.value, row.unit).isNone:
     r.problem(n, "a sensitivity out of range is left out")
   elif d.sensors.find(row.component) >= 0:
     r.problem(n, "a second sensor of one component is left out")
