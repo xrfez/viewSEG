@@ -1077,6 +1077,11 @@ when no map applies to the file.
 | Redo what was undone | Edit > Redo (or right-click: Redo) | Ctrl+Shift+Z or Ctrl+Y when focus is on file edits |
 | See the traces without the filters, or filtered again | the strip's Raw toggle | `P` |
 
+**The low frequencies a geophone lost** below its natural frequency can be restored in the
+plot: type the natural frequency and damping in Project > Project settings... > Sensors, open
+**Filters** and tick **Restore low frequencies**. Raw (`P`) compares with and without; the
+details are in [the plot window](../plot-window.md#filters).
+
 Click the Seismic window to use its plot shortcuts. Undo and redo act on the file
 shown, except when Trace rules, an editable Shot log or a text field has focus. The first
 click that brings a window forward gives it focus. Click again to select a trace or show

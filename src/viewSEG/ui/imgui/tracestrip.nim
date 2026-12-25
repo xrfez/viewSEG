@@ -10,7 +10,7 @@ from ../../core/app/pickstate import markedIn
 from ../../core/records/pickstore import PickMark
 from ../../core/numbertext import toFloatGuarded
 import ../../view/[breakbars, plotink, strip, theme]
-import breakdraw, chrome, dpi, icons, paneloutput, plotfilters, plotgain, plotgear, plotsort,
+import breakdraw, chrome, dpi, geophonegroup, icons, paneloutput, plotfilters, plotgain, plotgear, plotsort,
   style, symbols
 
 export templateTip, GatherPlace, recordOf
@@ -45,6 +45,7 @@ type
     goto: GoToUi
     filterEdits: string                     ## the filter tooltip's edit summary as drawn
     filterReach: FilterReach                ## the filter tooltip's reach as drawn
+    lowEnd: LowEndView                      ## the low-end choice as last tallied
     monitor: MonitorInfo                    ## the monitor of the last draw
     gear: PlotGearUi                        ## the gear popover's own state
     moreSize: ImVec2_c                      ## the gear popover's size, as drawn last
@@ -221,6 +222,7 @@ proc drawControls*(s: var TraceStripUi; st: AppState; p: Panel; t: Theme; marks:
   let rec = recordOf(st, p)
   let u = st.settings.scale
   s.monitor = mon
+  if p.layers.len > 0 and p.layers[0].processing.geophone.on: s.lowEnd.refresh(st, p)
   refreshScaleText(s.traceBox, s.timeBox, view, u, ppi)
   if s.openSort:
     s.openSort = false
@@ -325,7 +327,9 @@ proc drawControls*(s: var TraceStripUi; st: AppState; p: Panel; t: Theme; marks:
                   marked = rows.markedIn(traces)
                   stale = breaks.staleIn(rows, traces, basis)
             let chosen = drawBreakKey(breaks, unit, st.breakUnitFromSurvey(pk), d,
-              plotInk(t, d), t, icon, marks, marked, stale, st.gatherMarksChanged(breaks.key.file))
+              plotInk(t, d), t, icon, marks, marked, stale, st.gatherMarksChanged(breaks.key.file),
+              restored = p.layers[0].processing.geophone.on and
+                not p.layers[0].processing.raw and s.lowEnd.restores)
             if chosen.changed:
               res.commands.add Command(kind: ckDisplay, panel: p.id, display: chosen.display)
     of sgGain:
@@ -347,7 +351,8 @@ proc drawControls*(s: var TraceStripUi; st: AppState; p: Panel; t: Theme; marks:
           named.add shifted
         s.filterEdits = named
         s.filterReach = st.filterReach(p)
-        drawFilterControls(p, seismicHasAux(st, p), s.filterReach, t, marks, res.commands, named)
+        drawFilterControls(st, p, s.lowEnd, seismicHasAux(st, p), s.filterReach, t, marks,
+          res.commands, res.showSensors, named)
     of sgSort:
       s.stripGroup(g, firstEdge, fullRight, 14, lift, started, onFirst):
         s.sortShown = sortLabel(p.layers[0].order, st.settings.sortPresets)

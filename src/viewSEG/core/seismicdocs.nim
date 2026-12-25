@@ -844,12 +844,15 @@ func overlapStep*(now: float64; up: bool): float64 =
     for i in countdown(OverlapSteps.high, 0):
       if OverlapSteps[i] < now - 1e-9: return OverlapSteps[i]
 
-func filterLabel*(pr: Processing): string =
+func filterLabel*(pr: Processing; lowEnd = ""): string =
   ## What the filters' tooltip and drop-down say: "Filters: 4-8-60-80 Hz",
-  ## "Filters: none", and "(raw)" while they are not applied.
+  ## "Filters: none", and "(raw)" while they are not applied. `lowEnd` is how the low end
+  ## is restored (`lowEndLabel`); "" says only that it is asked for.
   if not pr.changesPlot: return "Filters: none"
   result = "Filters: "
-  if pr.geophone.on: result.add "restore low frequencies" & (if pr.hasFilters: ", " else: "")
+  if pr.geophone.on:
+    result.add (if lowEnd.len > 0: lowEnd else: "restore low frequencies") &
+      (if pr.hasFilters: ", " else: "")
   if pr.hasFilters: result.add describe(pr)
   if pr.raw: result.add " (raw)"
 
@@ -995,11 +998,15 @@ func filterAuxTip*(hasAux: bool): string =
   if hasAux: "Off: the auxiliary traces (time breaks, aux references) are shown as recorded"
   else: "This record has no auxiliary traces"
 
-func filtersTip*(pr: Processing; ownLine: string; reach: FilterReach): string =
-  ## The filters button tooltip, including any trace edits and reach warning.
+func filtersTip*(pr: Processing; ownLine: string; reach: FilterReach; lowEnd = "";
+    lowEndWhy = ""): string =
+  ## The filters button tooltip, including any trace edits and reach warning. `lowEnd` as
+  ## `filterLabel`; `lowEndWhy` is why a low end asked for is not restored.
   let why = reachText(reach)
-  filterLabel(pr) & (if ownLine.len > 0: "\n" & ownLine else: "") &
+  filterLabel(pr, lowEnd) & (if ownLine.len > 0: "\n" & ownLine else: "") &
     (if why.len > 0: "\n" & why else: "") &
+    (if pr.geophone.on and lowEndWhy.len > 0: "\nThe low end is not restored: " & lowEndWhy
+      else: "") &
     "\nWhat the traces go through before the gain (DC removal, low-cut, " &
     "high-cut, band-pass, notches): click to set them. The plot follows as you do."
 
@@ -1237,13 +1244,16 @@ proc addFilterSettings(rows: var seq[OptionDoc]; pr: Processing; dtMs: float64) 
 proc addFilters(rows: var seq[OptionDoc]; state: AppState; p: Panel; aux: bool;
     inputs: SeismicInputs) =
   let pr = p.layers[0].processing
-  rows.add(soFilters, filterLabel(pr),
-    explain = filtersTip(pr, inputs.filterEdits, inputs.filterReach))
+  let run = state.geophoneRun(p)
+  let tally = state.geophoneTally(p, run)
+  let why = run.why(tally)
+  let lowEnd = if pr.geophone.on and why.len == 0 and tally.restored != {}:
+                 run.lowEndLabel(tally) else: ""
+  rows.add(soFilters, filterLabel(pr, lowEnd),
+    explain = filtersTip(pr, inputs.filterEdits, inputs.filterReach, lowEnd, why))
   rows.addFilterSettings(pr, p.layout.dtMs)
   let auxTip = filterAuxTip(aux)
   rows.add(soAuxFilter, onOff(pr.aux), if aux: "" else: auxTip, explain = auxTip)
-  let run = state.geophoneRun(p)
-  let why = run.why(state.geophoneCounts(p, run))
   # one that is on can always be turned off: what stops it is then in its explanation
   rows.add(soLowEnd, onOff(pr.geophone.on), if pr.geophone.on: "" else: why,
     explain = seismicWords(soLowEnd).explain &

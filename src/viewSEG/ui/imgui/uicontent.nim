@@ -61,6 +61,11 @@ func pairNameOf(st: AppState): string =
 
 const auxId = "aux" ## the Aux window's ImGui ID: "###aux"
 
+proc showAsked(ui: var Ui; asked: PanelOutput) =
+  ## Brings forward the window a plot window asked for.
+  if asked.showTraceEdits: ui.windows.bringForward(awHeaders)
+  if asked.showSensors: ui.project.openSensors()
+
 proc drawAux(ui: var Ui) =
   ## The Aux window: its open state is kept in step with the core's (`ckAuxWindow`: what the
   ## View > Windows tick, or an agent, changed), then its plot is drawn, with its marks named
@@ -95,7 +100,7 @@ proc drawAux(ui: var Ui) =
     ui.say(n, mlWarning)
   for c in aux.commands.mitems:
     ui.core.apply move c
-  if aux.showTraceEdits: ui.windows.bringForward(awHeaders)
+  ui.showAsked(aux)
 
 proc handOver(ui: var Ui; files: FileListOutput) =
   ## Passes on what is neither a command nor a setting: the survey files a user opened and
@@ -270,7 +275,7 @@ proc drawUi*(ui: var Ui): set[MenuAction] =
     ui.say(n, mlWarning)
   for c in plot.commands.mitems:
     ui.core.apply move c
-  if plot.showTraceEdits: ui.windows.bringForward(awHeaders)
+  ui.showAsked(plot)
   ui.drawAux()
   # Once, whichever panel the pick came from (the Aux window's replaces the plot's).
   ui.pick.convertRaw(ui.core.sensors, ui.core.settings.amplitudeIn,

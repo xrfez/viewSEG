@@ -5,7 +5,7 @@
 
 import std/[math, strutils]
 import imguin/cimgui
-import ../../core/[comparedocs, explain, phasepicture, state]
+import ../../core/[comparedocs, explain, geophonefix, phasepicture, state]
 import ../../view/[compareview, curveplot, theme]
 import curveplot as curves, explainmenu, icons, marks, placement, style
 
@@ -64,6 +64,12 @@ proc drawCompare*(ui: var CompareUi; st: AppState; t: Theme; scale: float32;
     igTextDisabled("%s", ("A, " & st.compareA.shiftWords).cstring)
   if st.compareB.shiftWords.len > 0:
     igTextDisabled("%s", ("B, " & st.compareB.shiftWords).cstring)
+  # the copies are of the traces as recorded, whatever their plot draws
+  template restored(slot: CompareSlot): bool =
+    slot.path.len > 0 and st.restoredInPlot(slot.path, slot.trace)
+  if restored(st.compareA) or restored(st.compareB):
+    igTextDisabled("%s", LowEndNotHere.cstring)
+    marks.mark("compare.lowend")
   if igSmallButton(cpoSwap.compareLabel.cstring):
     result.add Command(kind: ckSwapCompare)
   marks.mark("compare.swap")

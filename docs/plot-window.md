@@ -1022,8 +1022,9 @@ pass band and the notches, set in Hz, are not applied to it, and the log says it
 when the record is shown, as it says any reason the filters cannot run once for the file.
 
 **The low frequencies a geophone lost** (`core/geophonefix`) can be restored before the
-filters. An agent turns it on (`processing.geophone`, [agent-control.md](agent-control.md));
-the drop-down has no control for it yet. Below its natural
+filters, with **Restore low frequencies** in the drop-down's group **Geophone**, between the
+pass band and the notches (an agent: `processing.geophone`,
+[agent-control.md](agent-control.md)). Below its natural
 frequency a geophone answers less and less and turns the phase; the choice raises each
 frequency by what was lost there and puts its phase back (processSEG's `geophoneOp`), so a
 peak moves by a few ms and noise is raised as much as signal. It has two numbers: the
@@ -1031,6 +1032,19 @@ peak moves by a few ms and noise is raised as much as signal. It has two numbers
 lower frequency of a generated reference, a downsweep's too; a recorded reference does not
 state it), and the most any frequency is raised by, 40 dB unless set (0 to 60).
 
+- Under the tick are **from** (Hz; empty while nothing is typed, when it shows the
+  reference's start, said beside it) and **at most** (dB), typed like the filters' corners and
+  refused with a line when out of range; emptying **from** goes back to the reference's. Under
+  them, what each geophone is raised by ("15 Hz, damping 0.70: +35 dB at 2 Hz, +19 dB at
+  5 Hz, +3 dB at 15 Hz.", "not fully restored below ..." where the limit holds; one line for
+  each pair of constants) and the traces left as recorded, with the count for each reason.
+- When it cannot run the tick is dim (one that is on can still be turned off) and the reason
+  stands under it; a click on one that constants would solve opens Project settings at
+  Sensors.
+- While it restores traces the strip says "Low end from 2 Hz" beside Raw, dim while Raw is
+  on, and the button's tooltip names it with the constants. On and unable to run, the button
+  is not lit for it and the tooltip says why. The first-break key says "picked as recorded"
+  and the Compare window, whose copies are as recorded, "The low end is not restored here."
 - It goes by each trace's component: the natural frequency and damping typed for it in
   Project > Project settings... > Sensors. A hydrophone, an accelerometer, an auxiliary or
   dead trace, and one whose component has not both figures typed stay as recorded, bit for

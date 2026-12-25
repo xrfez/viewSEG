@@ -880,7 +880,8 @@ func seismicFacts*(st: AppState; k: int): ExplainFacts =
   result.order = if l.order.len > 0: describe(l.order) else: ""
   result.allReversed = l.reversed
   let restored = st.geophoneShown(p)
-  if restored.runs: result.filters = describe(restored)
+  if restored.runs and st.geophoneCounts(p, restored)[gfRestored] > 0:
+    result.filters = describe(restored)
   if l.processing.filtering:
     if result.filters.len > 0: result.filters.add ", then "
     result.filters.add describe(l.processing)

@@ -40,6 +40,7 @@ type
     earlierSeen: int          ## earlier outputs of the file shown, at the frame before
     editing: string           ## the sensor box being typed in, its mark ("": none)
     draft: array[32, char]    ## ... as typed so far
+    sensorsAsked: int         ## frames left to open the Sensors section and scroll to it
     sensorRefusal: string     ## why the last sensor figure typed was refused ("": none)
     unitPicked: array[256, int8]
       ## per component, the unit chosen for a row not made yet, as an index into the
@@ -65,6 +66,11 @@ proc open*(ui: var ProjectUi) =
   ## Shows the Project window, in front.
   ui.shown = true
   ui.bringUp = true
+
+proc openSensors*(ui: var ProjectUi) =
+  ## Shows the Project window, in front, with its Sensors section open and in view.
+  ui.open()
+  ui.sensorsAsked = 3 # the window is laid out before the scroll can reach the section
 
 proc startNew*(ui: var ProjectUi; place, folder: string) =
   ## Shows the New project window with a place and data folder to start from.
@@ -321,8 +327,12 @@ proc drawSensors(ui: var ProjectUi; st: AppState; t: Theme; marks: var Marks;
     res: var ProjectOutput; fixed: array[ProjectOption, OptionDoc]) =
   ## The sensors: one row per component present in the open files or already typed, its
   ## sensitivity as wired and its unit, and what is converted.
+  if ui.sensorsAsked > 0: igSetNextItemOpen(true, 0)
   let open = igCollapsingHeader_TreeNodeFlags("Sensors##sensors", 0)
   marks.mark("project.sensors")
+  if ui.sensorsAsked > 0:
+    igSetScrollHereY(0)
+    dec ui.sensorsAsked
   if not open: return
   let imperial = st.settings.units == usImperial
   t.dim((if st.inProject: "Sensors are kept in the project" else:

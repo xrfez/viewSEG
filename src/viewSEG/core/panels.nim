@@ -409,6 +409,8 @@ type
       ## per position, the index in its file of the trace shown there (the
       ## gather after the trace filter, in the order shown), from the
       ## reader; empty until it says
+    shownGen*: uint64
+      ## bumped when `shown` is set (`setShown`): what is counted over it is counted again
     componentCodes*: seq[uint8]
       ## distinct components of the gather before the component filter, in
       ## button order; empty until the reader says, and when the gather has none
@@ -469,6 +471,11 @@ const
 
 func `==`*(a, b: PanelId): bool {.borrow.}
 func `$`*(id: PanelId): string = "panel " & $int(id)
+
+proc setShown*(p: var Panel; positions: sink seq[int]) =
+  ## Takes `positions` as the traces shown, in order (`Panel.shown`).
+  p.shown = positions
+  inc p.shownGen
 
 func recordLayer*(file: SessionId; gather: int): Layer =
   ## A layer showing gather `gather` of `file`, with the default filter,

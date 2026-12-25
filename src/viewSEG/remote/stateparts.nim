@@ -316,22 +316,25 @@ proc geophoneJson(state: AppState; p: Panel): JsonNode =
   result = %*{"on": p.layers[0].processing.geophone.on}
   if p.layers[0].processing.geophone.on:
     let run = state.geophoneRun(p)
-    let counts = state.geophoneCounts(p, run)
+    let tally = state.geophoneTally(p, run)
+    let counts = tally.counts
     let runs = state.geophoneShown(p).runs and counts[gfRestored] > 0
     result["runs"] = %runs
     result["lowestHz"] = if run.lowestHz > 0: %run.lowestHz else: newJNull()
     if run.lowestHz > 0:
       result["lowestFrom"] = %(if run.fromReference: "reference" else: "typed")
     result["limitDb"] = %run.limitDb
-    result["traces"] = %counts[gfRestored]
+    result["traces"] = %(if runs: counts[gfRestored] else: 0)
     var left = newJObject()
     for fit in GeophoneFit:
       if fit != gfRestored and counts[fit] > 0: left[$fit] = %counts[fit]
     result["leftAsRecorded"] = left
-    let why = run.why(counts)
+    let why = run.why(tally)
     if why.len > 0: result["why"] = %why
     if runs:
       result["words"] = %run.describe
+      if p.layers[0].display.firstBreaks:
+        result["picks"] = %PickedAsRecorded
       let i = state.findSession(p.layers[0].source.file)
       result["note"] = %run.firstMomentsNote(i >= 0 and
         state.sessions[i].openKind in {okCorrelatedView, okCorrelatedCopy})
@@ -1223,22 +1226,24 @@ proc referencesJson(state: AppState; fe: Frontend): JsonNode =
           view[key] = %*{"explain": explain(kind, facts)}
     result.add view
 
-proc slotJson(slot: CompareSlot): JsonNode =
+proc slotJson(state: AppState; slot: CompareSlot): JsonNode =
   ## One compare slot: what it holds, not every sample.
-  %*{"filled": slot.filled, "waiting": slot.waiting, "problem": slot.problem,
+  result = %*{"filled": slot.filled, "waiting": slot.waiting, "problem": slot.problem,
     "file": slot.fileName, "path": slot.path, "trace": slot.trace,
     "record": slot.recordText, "channel": slot.channelText, "station": slot.stationText,
     "dtMs": toJson(slot.dtMs), "t0Ms": toJson(slot.t0Ms), "fromMs": toJson(slot.fromMs),
     "toMs": toJson(slot.toMs), "samples": slot.samples.len, "reversed": slot.reversed,
     "filtered": slot.filtered,
     "filter": slot.filterWords, "shift": slot.shiftWords}
+  if slot.path.len > 0 and state.restoredInPlot(slot.path, slot.trace):
+    result["note"] = %LowEndNotHere
 
 proc compareJson(state: AppState; fe: Frontend): JsonNode =
   ## Both slots, the correlation table, and what the drawn panes tell you.
   let p {.cursor.} = state.comparePicture
   let t {.cursor.} = p.table
-  result = %*{"open": state.compareOpen, "slotA": slotJson(state.compareA),
-    "slotB": slotJson(state.compareB), "chipA": state.compareChip(cwA),
+  result = %*{"open": state.compareOpen, "slotA": state.slotJson(state.compareA),
+    "slotB": state.slotJson(state.compareB), "chipA": state.compareChip(cwA),
     "chipB": state.compareChip(cwB),
     "table": {"available": t.available, "peak": toJson(t.peak), "shiftMs": toJson(t.shiftMs),
       "polarity": t.polarity, "whyNot": t.whyNot, "match": toJson(t.match.match),

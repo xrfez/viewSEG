@@ -13,7 +13,7 @@
 ## both constants typed, stay as recorded. Nothing is guessed: without a typed lowest
 ## frequency only a generated reference gives one.
 
-import std/[math, strformat]
+import std/[math, strformat, strutils]
 import parseSEG
 import processSEG/pipeline
 import processSEG/filter/geophone
@@ -52,6 +52,18 @@ type
   GeophoneCounts* = array[GeophoneFit, int]
     ## How many traces are restored, and how many are left for each reason.
 
+  GeophoneConstant* = enum
+    ## One of the two constants typed for a component.
+    gcNaturalHz = "natural frequency"
+    gcDamping = "damping"
+
+  GeophoneTally* = object
+    ## What a walk over a plot's traces found: how many are restored or left, the components
+    ## restored, and the constants missing where a component has only one typed.
+    counts*: GeophoneCounts
+    restored*: set[uint8]
+    missing*: set[GeophoneConstant]
+
   Constants = object
     component: uint8
     naturalHz, damping: float64 ## 0 for one not typed
@@ -64,18 +76,24 @@ type
     problem: string
 
 const
-  MinLowestHz* = 0.1 ## the lowest frequency restored from, at least
-  MaxLowestHz* = 1000.0
-  MaxGeophoneLimitDb* = 60.0
+  MinLowestHz* = 0.1         ## the lowest frequency restored from, at least
+  MaxLowestHz* = 1000.0      ## the lowest frequency restored from, at most
+  MaxGeophoneLimitDb* = 60.0 ## the largest limit on the lift, dB
   LowEndNotHere* = "The low end is not restored here."
     ## What a window or an output that does not follow the choice says while it is on.
+  PickedAsRecorded* = "picked as recorded"
+    ## What the first-break overlay says while the traces it stands on are restored.
   NoConstantsTyped = "Type the geophone's natural frequency and damping first: " &
     "Project > Project settings... > Sensors."
   NoTraceFits = "No trace shown has a geophone with a natural frequency typed."
   NoInterval = "The headers of this file give no sample interval."
   TypeLowest = "Type the lowest frequency of the sweep: "
 
-func number(x: float64): string {.inline.} = &"{x:g}"
+func frequencyText*(x: float64): string {.inline.} =
+  ## A frequency or a limit as the choice's words write it: "2", "2.5".
+  &"{x:g}"
+
+func number(x: float64): string {.inline.} = frequencyText(x)
 
 func bounded*(fix: GeophoneFix): GeophoneFix =
   ## `fix` with its numbers within what the restoration takes: a lowest frequency from
@@ -129,13 +147,6 @@ func why*(run: GeophoneRun): lent string {.inline.} =
   ## Why the choice cannot run, as a sentence; "" when it can.
   run.problem
 
-func why*(run: GeophoneRun; counts: GeophoneCounts): string =
-  ## Why the choice changes nothing on the traces counted: `why`, or that none of them fits;
-  ## "" when some do, or none was counted.
-  if run.problem.len > 0: run.problem
-  elif counts[gfRestored] == 0 and sum(counts) > 0: NoTraceFits
-  else: ""
-
 func lowestHz*(run: GeophoneRun): float64 {.inline.} =
   ## The frequency restored from, typed or the reference's; 0 when neither gives one.
   run.lowest
@@ -167,6 +178,36 @@ func fitOf*(run: GeophoneRun; keys: TraceKeys): GeophoneFit =
     elif run.constants[at].complete: gfRestored
     else: gfIncomplete
 
+func add*(tally: var GeophoneTally; run: GeophoneRun; keys: TraceKeys) =
+  ## Counts the trace with `keys` under what `run` does with it (`fitOf`).
+  let fit = run.fitOf(keys)
+  inc tally.counts[fit]
+  if fit == gfRestored:
+    tally.restored.incl componentOf(keys)
+  elif fit == gfIncomplete:
+    let c = run.constants[run.find(componentOf(keys))]
+    if c.naturalHz == 0: tally.missing.incl gcNaturalHz
+    if c.damping == 0: tally.missing.incl gcDamping
+
+func why*(run: GeophoneRun; tally: GeophoneTally): string =
+  ## Why the choice changes nothing on the traces tallied: `why`, or that none of them fits,
+  ## naming the constant a component lacks; "" when some do, or none was tallied.
+  if run.problem.len > 0:
+    result = run.problem
+  elif tally.counts[gfRestored] == 0 and sum(tally.counts) > 0:
+    if tally.missing == {}:
+      result = NoTraceFits
+    else:
+      var names: seq[string]
+      for c in tally.missing: names.add "the " & $c
+      result = "No trace shown has a geophone with both constants typed: " &
+        names.join(" or ") & " is missing."
+
+func sensorsHelp*(run: GeophoneRun; tally: GeophoneTally): bool =
+  ## Whether `why` is about constants to type in the project's Sensors.
+  run.problem == NoConstantsTyped or (run.problem.len == 0 and tally.counts[gfRestored] == 0 and
+    tally.counts[gfNoConstants] + tally.counts[gfIncomplete] > 0)
+
 proc restorePipeline*(run: GeophoneRun; file: SeismicFile; traces: openArray[int]): Pipeline =
   ## The operation that restores those of `traces` (indices in `file`) that fit; empty when
   ## none does or the choice does not run. It is applied to whole traces of
@@ -187,6 +228,83 @@ proc restorePipeline*(run: GeophoneRun; file: SeismicFile; traces: openArray[int
         rules[t] = ruleOf[run.find(componentOf(keys))]
         any = true
     if any: result.add geophoneOp(geophones, rules, run.lowest, run.limit)
+
+func decimals(x: float64): string =
+  # A damping as it is typed: two decimals ("0.70"), more only when it has them.
+  if abs(x * 100 - round(x * 100)) < 1e-9: formatFloat(x, ffDecimal, 2) else: number(x)
+
+func restoredConstants(run: GeophoneRun; tally: GeophoneTally):
+    seq[tuple[names: string; naturalHz, damping: float64]] =
+  # The constants of the components restored, those with the same ones together.
+  result = @[]
+  for c in run.constants:
+    if c.component in tally.restored:
+      var at = -1
+      for i, r in result:
+        if r.naturalHz == c.naturalHz and r.damping == c.damping: at = i
+      if at < 0: result.add (letterOf(c.component), c.naturalHz, c.damping)
+      else: result[at].names.add ", " & letterOf(c.component)
+
+func lowEndLabel*(run: GeophoneRun; tally: GeophoneTally): string =
+  ## A run in the words of the filters' tooltip: "low end from 2 Hz (15 Hz, 0.70, at most
+  ## 40 dB)", with every geophone when the components restored differ.
+  result = "low end from " & number(run.lowest) & " Hz ("
+  for r in run.restoredConstants(tally):
+    result.add number(r.naturalHz) & " Hz, " & decimals(r.damping) & "; "
+  if result.endsWith("; "): result[^2 .. ^1] = ", "
+  result.add "at most " & number(run.limit) & " dB)"
+
+func liftWords(db: float64): string =
+  let v = int(round(db))
+  (if v < 0: "" else: "+") & $v & " dB"
+
+func liftLine(run: GeophoneRun; naturalHz, damping: float64): string =
+  # "15 Hz, damping 0.70: +35 dB at 2 Hz, ...", the lift as the limit leaves it.
+  let g = initGeophone(naturalHz, damping)
+  var at = @[run.lowest]
+  for hz in [5.0, naturalHz]:
+    if hz > at[^1] and hz <= naturalHz: at.add hz
+  var parts: seq[string]
+  for hz in at:
+    parts.add liftWords(g.correctionLiftDb(hz, run.lowest, run.limit)) & " at " &
+      number(hz) & " Hz"
+  result = number(naturalHz) & " Hz, damping " & decimals(damping) & ": " & parts.join(", ")
+  template held(hz: float64): bool = g.correctionLiftDb(hz, run.lowest, Inf) > run.limit
+  if held(run.lowest):
+    var (lo, hi) = (run.lowest, run.lowest)
+    while held(hi) and hi < 100 * naturalHz: hi *= 2
+    if not held(hi):
+      for i in 1 .. 50:
+        let mid = (lo + hi) / 2
+        if held(mid): lo = mid
+        else: hi = mid
+      result.add "; not fully restored below " & formatFloat(hi, ffDecimal, 1) & " Hz"
+  result.add "."
+
+func liftLines*(run: GeophoneRun; tally: GeophoneTally): seq[string] =
+  ## What each geophone restored is raised by, one line for those with the same constants,
+  ## named by component when there is more than one; empty when the choice cannot run.
+  result = @[]
+  if run.problem.len == 0:
+    let all = run.restoredConstants(tally)
+    for r in all:
+      let line = run.liftLine(r.naturalHz, r.damping)
+      result.add(if all.len > 1: r.names & ": " & line else: line)
+
+func leftWords*(tally: GeophoneTally): string =
+  ## The traces left as recorded, in one line with the count for each reason; "" for none.
+  const Reasons: array[GeophoneFit, string] = ["", "hydrophone", "accelerometer",
+    "auxiliary", "dead", "with no natural frequency typed",
+    "with only one of natural frequency and damping typed"]
+  var parts: seq[string]
+  var total = 0
+  for fit in GeophoneFit:
+    if fit != gfRestored and tally.counts[fit] > 0:
+      parts.add $tally.counts[fit] & " " & Reasons[fit]
+      total += tally.counts[fit]
+  if total > 0:
+    result = $total & (if total == 1: " trace is" else: " traces are") &
+      " left as recorded: " & parts.join(", ") & "."
 
 func describe*(run: GeophoneRun): string =
   ## What a run does, in a few words: "low end restored from 2 Hz (at most 40 dB)".

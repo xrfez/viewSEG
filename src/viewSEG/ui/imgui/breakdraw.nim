@@ -13,7 +13,7 @@ import std/[algorithm, math, strutils, tables]
 import imguin/cimgui
 from explainmenu import setWrappedTooltip
 import ../../core/seismicdocs
-import ../../core/[breakmodel, firstbreaks, geometry, join, orientation, panels]
+import ../../core/[breakmodel, firstbreaks, geometry, geophonefix, join, orientation, panels]
 import ../../view/[areabands, breakbars, plotink, theme]
 import icons, marks, style
 
@@ -258,7 +258,7 @@ proc drawModelChoice(b: FirstBreaks; unit: SurveyUnit; m: var BreakModel; t: The
 
 proc drawBreakKey*(b: FirstBreaks; unit: SurveyUnit; fromSurvey: bool; d: DisplaySettings;
     ink: PlotInk; t: Theme; height: float32; marks: var Marks; stored = 0; stale = false;
-    gatherAgain = false):
+    gatherAgain = false; restored = false):
     tuple[changed: bool; display: DisplaySettings] =
   ## The key, in the strip right of the overlay's button (never over the
   ## traces), one width whatever the model: a swatch and a word for each bar ("model",
@@ -272,6 +272,8 @@ proc drawBreakKey*(b: FirstBreaks; unit: SurveyUnit; fromSurvey: bool; d: Displa
   ## (fitted, or the one the user gives), the bars' colours and size. The result says whether
   ## `d` changed. With picks shown and `stored` above zero, the key
   ## adds a swatch in their ink and "marked N", with ", stale" when `stale` is true.
+  ## With `restored` (the plot's traces have their low end restored, and the picks are of the
+  ## traces as recorded) the key ends in `PickedAsRecorded`.
   ## With picks shown, `gatherAgain` draws the changed-source warning in the warning colour.
   result = (false, d)
   let dl = igGetWindowDrawList()
@@ -304,6 +306,8 @@ proc drawBreakKey*(b: FirstBreaks; unit: SurveyUnit; fromSurvey: bool; d: Displa
   let keyWidth = width + givenW + offW + storedW
   width = keyWidth + warningW
   if note.len > 0: width += igCalcTextSize(note.cstring, nil, false, -1).x
+  let recorded = if restored: PickedAsRecorded & "  " else: ""
+  if restored: width += igCalcTextSize(recorded.cstring, nil, false, -1).x + 6 * u
   igSameLine(0, 12 * u)
   let top = igGetCursorScreenPos()
   var what = b.modelWords(unit, fromSurvey)
@@ -411,6 +415,12 @@ proc drawBreakKey*(b: FirstBreaks; unit: SurveyUnit; fromSurvey: bool; d: Displa
   if note.len > 0:
     ImDrawList_AddText_Vec2(dl, ImVec2_c(x: x, y: y),
       u32(t.roles[if scaleWarning: rlWarning else: rlTextDim]), note.cstring, nil)
+    x += igCalcTextSize(note.cstring, nil, false, -1).x + 6 * u
+  if restored:
+    ImDrawList_AddText_Vec2(dl, ImVec2_c(x: x, y: y), u32(t.roles[rlTextDim]),
+      recorded.cstring, nil)
+    marks.markRect("plot.first break key " & PickedAsRecorded, ImVec2_c(x: x, y: top.y),
+      ImVec2_c(x: top.x + width, y: top.y + height))
   if note.len > 0 or warningW > 0:
     marks.markRect(KeyMarks[1], noteLeft,
       ImVec2_c(x: top.x + width, y: top.y + height))

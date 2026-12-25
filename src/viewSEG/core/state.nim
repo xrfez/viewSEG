@@ -374,6 +374,7 @@ export flowProject.askBeforeLeaving, flowProject.keepDefaultProjectIn,
 # the Float gain sample limit.
 import flows/plots as flowPlots
 export flowPlots.geophoneCounts, flowPlots.geophoneRun, flowPlots.geophoneShown,
+  flowPlots.geophoneTally, flowPlots.restoredInPlot,
   flowPlots.panel, flowPlots.session, flowPlots.plots, flowPlots.findPlot,
   flowPlots.selectedIn, flowPlots.traceNames, flowPlots.analysisQueued, flowPlots.plotsWaiting,
   flowPlots.noFileReference, flowPlots.vibRefWords, flowPlots.vibRefNoun, flowPlots.vibTopKey,
@@ -4140,7 +4141,7 @@ proc drainInbox*(state: var AppState): bool =
     of mkOrder:
       let k = state.findPanel(m.orderPanel)
       if k >= 0 and m.orderGen == max(state.panels[k].sourceGen, state.panels[k].orderGen):
-        state.panels[k].shown = move m.positions
+        state.panels[k].setShown(move m.positions)
         inc state.panels[k].revision
     of mkUnread:
       let k = state.findPanel(m.unreadPanel)

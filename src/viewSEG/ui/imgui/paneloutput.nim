@@ -18,6 +18,7 @@ type
     commands*: seq[Command]
     actions*: set[MenuAction]
     showTraceEdits*: bool ## Bring Headers forward for the trace edits requested.
+    showSensors*: bool    ## Show the project's Sensors, for constants to type.
     pick*: Pick           ## what lies under the mouse; `noPick()` when it is not over the plot
     notes*: seq[string]   ## warnings for the log (a scale that is not a number)
     stepFile*: int

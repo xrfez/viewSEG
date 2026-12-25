@@ -15,9 +15,11 @@ sensitivity, and has a row for traces that name no component, which the readout 
 units now uses.
 
 The low frequencies a geophone lost below its natural frequency can be restored in the plot
-and in the Headers window's samples, raw or correlated, before the filters. An agent turns it
-on; the Filters drop-down has no control for it yet. It was tried on synthetic traces, not on
-a field record.
+and in the Headers window's samples, raw or correlated, before the filters. The Filters
+drop-down has a group "Geophone" for it, with the lowest frequency, the limit and what each
+geophone is raised by; the strip says "Low end from 2 Hz" while it runs, the first-break key
+"picked as recorded" and Compare "The low end is not restored here." It was tried on synthetic
+traces, not on a field record.
 
 A file on show that is removed and put back with the size and date it had is now read
 again, and so is one replaced while it was being opened; before, the old samples stayed on

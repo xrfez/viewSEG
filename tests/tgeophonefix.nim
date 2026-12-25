@@ -14,6 +14,8 @@
 ## - Constants, the reference and the project's choice change it while it is on.
 ## - Receiver and CMP gathers of several components: each trace by its own; the Aux window: none.
 ## - Kept in the project, for the session only by an agent.
+## - The lines of the lift against the formula at a limit of 40 and 20 dB; the constant a
+##   component lacks is named; Explain, the agent's count and Compare go by what is restored.
 ##
 ## Seen to fail, each with the one thing named taken out:
 ## - in `fitOf` the test of an auxiliary, a dead, a hydrophone or an accelerometer trace, or of
@@ -28,7 +30,12 @@
 ## - the choice left in a trace's own filter: "a trace's own filter took the plot's choice";
 ## - a document that writes it at its default: "a project that never used it holds it";
 ## - Raw offered for filters alone: "Raw cannot be chosen"; an option that is on refused while
-##   it cannot run: "it cannot be turned off".
+##   it cannot run: "it cannot be turned off";
+## - the limit left out of the line (`liftLine`): the line "is not" the formula's; the names of
+##   the missing constants (`why`): "No trace shown has ... natural frequency typed";
+##   Explain without the count: "explained as restored with no trace that is"; the agent's
+##   count not gated: "traces counted as restored"; Compare's note without the trace's fit:
+##   "said of a trace that is not restored".
 
 import std/[complex, json, math, options, os, sequtils, strutils]
 import parseSEG
@@ -186,6 +193,41 @@ proc table(rows: openArray[(int, float64, float64)]): SensorTable =
 
 const FromTwo = ReferenceLowest(known: lkGenerated, hz: 2)
 
+proc liftsSaid() =
+  ## The drop-down's live line against the design's formula: the lift at a frequency is what
+  ## the response lost there, `-20 log10 |H|`, but no more than the limit.
+  proc expected(hz, limitDb: float64): string =
+    let db = int(round(min(limitDb, -20 * log10(abs(response(hz, 15, 0.70))))))
+    (if db < 0: "" else: "+") & $db & " dB"
+  proc tallyOf(run: GeophoneRun; codes: openArray[int16]): GeophoneTally =
+    for c in codes:
+      var k = keysOf(c)
+      k.component = uint8(c)
+      result.add(run, k)
+  let sensors = table([(12, 15.0, 0.70)])
+  for limit in [40.0, 20.0]:
+    let run = GeophoneFix(on: true, lowestHz: 2, limitDb: limit).resolve(sensors, FromTwo, 2)
+    let lines = run.liftLines(run.tallyOf([12'i16]))
+    doAssert lines.len == 1, $lines
+    let head = "15 Hz, damping 0.70: " & expected(2, limit) & " at 2 Hz, " &
+      expected(5, limit) & " at 5 Hz, " & expected(15, limit) & " at 15 Hz"
+    doAssert lines[0].startsWith(head), lines[0] & " is not " & head
+    let held = "; not fully restored below "
+    doAssert (held in lines[0]) == (-20 * log10(abs(response(2, 15, 0.70))) > limit), lines[0]
+    if held in lines[0]:
+      let hz = parseFloat(lines[0].split(held)[1].split(" ")[0])
+      doAssert abs(-20 * log10(abs(response(hz, 15, 0.70))) - limit) < 0.5, lines[0]
+  # one line a geophone when they differ, one for those alike, named by component
+  let two = GeophoneFix(on: true, lowestHz: 2).resolve(table([(12, 15.0, 0.70),
+    (13, 15.0, 0.70), (14, 10.0, 0.60)]), FromTwo, 2)
+  let tally = two.tallyOf([12'i16, 13, 14, 11])
+  let lines = two.liftLines(tally)
+  doAssert lines.len == 2 and lines[0].startsWith("Z, Y: 15 Hz") and
+    lines[1].startsWith("X: 10 Hz"), $lines
+  doAssert two.lowEndLabel(tally) ==
+    "low end from 2 Hz (15 Hz, 0.70; 10 Hz, 0.60, at most 40 dB)", two.lowEndLabel(tally)
+  doAssert tally.leftWords == "1 trace is left as recorded: 1 hydrophone."
+
 proc choices() =
   block lowest:
     let sensors = table([(12, 15.0, 0.7)])
@@ -230,12 +272,31 @@ proc choices() =
 
   block nothingFits:
     let run = GeophoneFix(on: true).resolve(table([(12, 15.0, 0.7)]), FromTwo, 2)
-    var counts: GeophoneCounts
-    doAssert run.why(counts) == "", "no trace counted: " & run.why(counts)
-    counts[gfHydrophone] = 3
-    doAssert run.why(counts) == "No trace shown has a geophone with a natural frequency typed."
-    inc counts[gfRestored]
-    doAssert run.why(counts) == ""
+    var tally: GeophoneTally
+    doAssert run.why(tally) == "", "no trace counted: " & run.why(tally)
+    tally.counts[gfHydrophone] = 3
+    doAssert run.why(tally) == "No trace shown has a geophone with a natural frequency typed."
+    doAssert not run.sensorsHelp(tally), "constants would not help a hydrophone"
+    inc tally.counts[gfRestored]
+    doAssert run.why(tally) == ""
+
+  block oneConstant:
+    # the sentence names the constant a component lacks
+    let run = GeophoneFix(on: true).resolve(table([(12, 15.0, 0.7), (13, 10.0, 0.0),
+      (14, 0.0, 0.6)]), FromTwo, 2)
+    proc said(codes: openArray[int16]): string =
+      var tally: GeophoneTally
+      for c in codes:
+        var k = keysOf(c)
+        k.component = uint8(c)
+        tally.add(run, k)
+      doAssert run.sensorsHelp(tally)
+      run.why(tally)
+    const Lead = "No trace shown has a geophone with both constants typed: "
+    doAssert said([13'i16]) == Lead & "the damping is missing.", said([13'i16])
+    doAssert said([14'i16]) == Lead & "the natural frequency is missing."
+    doAssert said([13'i16, 14]) == Lead &
+      "the natural frequency or the damping is missing."
 
   block bounds:
     let p = Processing(geophone: GeophoneFix(on: true, lowestHz: -1, limitDb: 99)).bounded
@@ -365,6 +426,7 @@ proc plot(dir, path: string) =
     let r = st.report
     doAssert r["on"].getBool and not r["runs"].getBool and r["lowestHz"].kind == JNull, $r
     doAssert r["why"].getStr == "Type the lowest frequency of the sweep: no reference is chosen."
+    doAssert r["traces"].getInt == 0, "traces counted as restored: " & $r
   doAssert "low end" notin st.explainSeismic(0), "explained as restored"
   st.filters(restoring(2))
   doAssert st.panel0.geophone.runs, "a change of the choice was not asked for at once"
@@ -628,6 +690,29 @@ proc agent(dir, path: string) =
   st.constants(17, 15, 0.70)
   doAssert not st.report["runs"].getBool and st.report["why"].getStr ==
     "No trace shown has a geophone with a natural frequency typed.", $st.report
+  doAssert "low end" notin st.explainSeismic(0), "explained as restored with no trace that is"
+  doAssert st.report["traces"].getInt == 0
+  # Compare's copy is of the trace as recorded: said while its plot is restored
+  st.apply Command(kind: ckSensor, sensorComponent: 17, sensorForget: true)
+  st.constants(12, 15, 0.70)
+  st.apply Command(kind: ckSetCompare, compareSlot: cwA, compareTrace: st.sessions[0].base + Z)
+  st.apply Command(kind: ckSetCompare, compareSlot: cwB, compareTrace: st.sessions[0].base + Y)
+  doAssert st.settle(st.compareA.filled and st.compareB.filled)
+  proc compared(st: AppState): JsonNode =
+    let answer = parseJson(st.stateReport(Frontend(), """{"parts":["compare"]}"""))
+    parseJson(answer["content"][0]["text"].getStr)["compare"]
+  doAssert compared(st)["slotA"]["note"].getStr == LowEndNotHere, $compared(st)
+  doAssert "note" notin compared(st)["slotB"], "said of a trace that is not restored"
+  var d = st.panel0.layers[0].display
+  d.firstBreaks = true
+  st.apply Command(kind: ckDisplay, panel: MainPanel, display: d)
+  doAssert st.report["picks"].getStr == PickedAsRecorded, $st.report
+  var shownRaw = restoring(2)
+  shownRaw.raw = true
+  st.filters(shownRaw)
+  doAssert "note" notin compared(st)["slotA"], "said of a plot shown raw"
+  st.filters(Processing())
+  doAssert "note" notin compared(st)["slotA"], "said while the plot is not restored"
   st.shutdown()
 
 proc projects(dir, path: string) =
@@ -664,6 +749,7 @@ proc projects(dir, path: string) =
   st.shutdown()
 
 proc main*() =
+  liftsSaid()
   choices()
   words()
   withFixtures fx:

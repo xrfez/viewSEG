@@ -13,9 +13,9 @@ import std/[math, strutils]
 import imguin/cimgui
 from explainmenu import TipWidth
 import ../../core/seismicdocs
-import ../../core/[edits, state]
+import ../../core/[edits, geophonefix, state]
 import ../../view/theme
-import chrome, icons, plotsort, shortcutkeys, style
+import chrome, geophonegroup, icons, plotsort, shortcutkeys, style
 
 export reachText
 
@@ -52,25 +52,30 @@ proc hzSay() =
   ## What the last refused number said (a corner or notch that cannot be where it
   ## was typed); "" once a number is taken or the drop-down closes.
 
-proc hertz(id, what: string; value: var float64; lo, hi: float64; width: float32): bool =
+const CornerRule = " (low-cut start <= its end <= high-cut start <= its end <= Nyquist)"
+
+proc hertz(id, what: string; value: var float64; lo, hi: float64; width: float32;
+    unit = "Hz"; rule = CornerRule; orZero = false; flags = 0.cint): bool =
   ## A box for a frequency in Hz that the user types into: it applies on
   ## Enter, Tab or a click away (the digits kept as typed, up to nine
   ## significant ones), true then. A number outside `lo .. hi` is refused
-  ## with a line saying so (`hzNote`) and the value stays.
+  ## with a line saying so (`hzNote`) and the value stays. `unit` is the value's, `rule`
+  ## ends the line; with `orZero`, 0 is taken too (nothing typed).
   var v = cdouble(value)
   igSetNextItemWidth(width)
-  discard igInputDouble(id.cstring, addr v, 0, 0, "%.9g", 0)
+  discard igInputDouble(id.cstring, addr v, 0, 0, "%.9g", flags)
   if igIsItemDeactivatedAfterEdit():
     let hiOk = max(hi, lo)
-    if v.classify in {fcNormal, fcZero, fcSubnormal} and v >= lo and v <= hiOk:
+    if v.classify in {fcNormal, fcZero, fcSubnormal} and
+        ((v >= lo and v <= hiOk) or (orZero and v == 0)):
       value = float64(v)
       hzNote = ""
       result = true
     else:
-      hzNote = what & ": " & formatFloat(float64(v), ffDefault, 9) & " Hz is not possible " &
-        "here, it must be from " & formatFloat(lo, ffDefault, 9) & " to " &
-        formatFloat(hiOk, ffDefault, 9) & " Hz (low-cut start <= its end <= high-cut " &
-        "start <= its end <= Nyquist)"
+      hzNote = what & ": " & formatFloat(float64(v), ffDefault, 9) & " " & unit &
+        " is not possible here, it must be " & (if orZero: "0 or " else: "") & "from " &
+        formatFloat(lo, ffDefault, 9) & " to " & formatFloat(hiOk, ffDefault, 9) & " " & unit &
+        rule
 
 proc harmonicsBox(value: var int; width: float32): bool =
   ## A box for how many multiples of a notch's frequency are notched, typed
@@ -87,8 +92,57 @@ proc harmonicsBox(value: var int; width: float32): bool =
       hzNote = "Notch harmonics: " & $v & " is not possible here, it must be from 1 to " &
         $MaxHarmonics
 
+proc drawLowEnd(p: Panel; pr: Processing; v: LowEndView; correlated: bool; t: Theme;
+    width: float32; marks: var Marks; cmds: var seq[Command]; askSensors: var bool) =
+  ## The group "Geophone": the tick, the lowest frequency and the limit, and under them what
+  ## it does or why it cannot run. One that is on can always be turned off.
+  var n = pr
+  igSeparatorText("Geophone")
+  var on = pr.geophone.on
+  igBeginDisabled(not on and v.why.len > 0)
+  if igCheckbox(seismicWords(soLowEnd).label.cstring, addr on):
+    n.geophone.on = on
+    p.send(n, cmds)
+  igEndDisabled()
+  marks.mark("plot.filters lowend on")
+  tip(seismicWords(soLowEnd).explain)
+  let box = round(igGetFontSize() * 4)
+  igAlignTextToFramePadding()
+  igTextUnformatted(seismicWords(soLowEndHz).label.cstring, nil)
+  igSameLine(0, -1)
+  var lowest = v.shownLowestHz(pr.geophone.lowestHz)
+  # emptied, it is 0: the reference's start again
+  if hertz("##lowfrom", seismicWords(soLowEndHz).label, lowest, MinLowestHz, MaxLowestHz, box,
+      rule = " (0: the reference's start)", orZero = true,
+      flags = (ImGui_InputTextFlags_ParseEmptyRefVal.int or
+        ImGui_InputTextFlags_DisplayEmptyRefVal.int).cint):
+    n.geophone.lowestHz = lowest
+    p.send(n, cmds)
+  marks.mark("plot.filters lowend from")
+  tip(seismicWords(soLowEndHz).explain)
+  igSameLine(0, -1)
+  igTextUnformatted("Hz", nil)
+  if pr.geophone.lowestHz == 0 and v.fromReference:
+    igSameLine(0, -1)
+    igTextDisabled("the reference's start")
+    marks.mark("plot.filters lowend reference")
+  igSameLine(0, -1)
+  igTextUnformatted(seismicWords(soLowEndLimit).label.cstring, nil)
+  igSameLine(0, -1)
+  var limit = pr.geophone.limitDb
+  if hertz("##lowlimit", seismicWords(soLowEndLimit).label, limit, 0, MaxGeophoneLimitDb, box,
+      unit = "dB", rule = ""):
+    n.geophone.limitDb = limit
+    p.send(n, cmds)
+  marks.mark("plot.filters lowend limit")
+  tip(seismicWords(soLowEndLimit).explain)
+  igSameLine(0, -1)
+  igTextUnformatted("dB", nil)
+  v.drawTail(t, width, correlated, on, marks, askSensors)
+
 proc drawSettings(p: Panel; pr: Processing; hasAux: bool; reach: FilterReach;
-    t: Theme; marks: var Marks; cmds: var seq[Command]) =
+    lowEnd: LowEndView; correlated: bool; t: Theme; marks: var Marks; cmds: var seq[Command];
+    askSensors: var bool) =
   ## The settings in the drop-down; each control is marked "plot.filters
   ## <what>" for tests.
   let dt = p.layout.dtMs
@@ -143,6 +197,7 @@ proc drawSettings(p: Panel; pr: Processing; hasAux: bool; reach: FilterReach;
     if hertz("##f4", seismicWords(soF4).label, n.f4, pr.f3 + MinRampHz, nyq, half): p.send(n, cmds)
     marks.mark("plot.filters f4")
     tip(filterF4Tip(nyq))
+  drawLowEnd(p, pr, lowEnd, correlated, t, w * 1.6, marks, cmds, askSensors)
   igSeparatorText("Notches")
   for i, notch in pr.notches:
     igPushID_Int(cint(i))
@@ -222,8 +277,9 @@ proc drawSettings(p: Panel; pr: Processing; hasAux: bool; reach: FilterReach;
 
 const filtersId = "##filterspopup"
 
-proc drawFilterControls*(p: Panel; hasAux: bool; reach: FilterReach; t: Theme;
-    marks: var Marks; cmds: var seq[Command]; ownLine = "") =
+proc drawFilterControls*(st: AppState; p: Panel; lowEnd: var LowEndView; hasAux: bool;
+    reach: FilterReach; t: Theme; marks: var Marks; cmds: var seq[Command];
+    askSensors: var bool; ownLine = "") =
   ## The filters' button, lit while they are applied, which opens their
   ## drop-down (what they are, then their settings), then the Raw toggle.
   ## The button is one icon wide whatever the filters are, so the strip
@@ -231,15 +287,20 @@ proc drawFilterControls*(p: Panel; hasAux: bool; reach: FilterReach; t: Theme;
   ## Set but reaching none of the traces shown (`reach`), it is not lit but
   ## drawn in the warning colour, and both say why.
   let pr = p.layers[0].processing
-  let text = filterLabel(pr)
+  let on = pr.geophone.on
+  let text = filterLabel(pr, if on: lowEnd.label else: "")
   let unreached = reach == frNoTrace
+  # lit while something is applied: a filter that reaches a trace, or a low end that runs
+  let applied = (pr.hasFilters and not unreached) or (on and lowEnd.why.len == 0)
   if unreached: igPushStyleColor_Vec4(ImGui_Col_Text.cint, vec4(t.roles[rlWarning]))
-  if toggle(IconFilter & "##filters", pr.changesPlot and not pr.raw and not unreached, t):
+  if toggle(IconFilter & "##filters", applied and not pr.raw, t):
     igOpenPopup_Str(filtersId, 0)
   if unreached: igPopStyleColor(1)
+  if applied and not pr.raw: marks.mark("plot.filters lit")
   let below = ImVec2_c(x: igGetItemRectMin().x, y: igGetItemRectMax().y)
   marks.mark("plot.filters")
-  tip(filtersTip(pr, ownLine, reach))
+  tip(filtersTip(pr, ownLine, reach, if on: lowEnd.label else: "",
+    if on: lowEnd.why else: ""))
   igSetNextWindowPos(below, ImGui_Cond_Appearing.cint, ImVec2_c(x: 0, y: 0))
   if igBeginPopup(filtersId, 0):
     marks.markWindow("plot.filters popup")
@@ -254,7 +315,11 @@ proc drawFilterControls*(p: Panel; hasAux: bool; reach: FilterReach; t: Theme;
     let raised = vec4(mix(t.roles[rlFrame], t.roles[rlText], 0.12))
     igPushStyleColor_Vec4(ImGui_Col_FrameBg.cint, raised)
     igPushStyleColor_Vec4(ImGui_Col_Button.cint, raised)
-    drawSettings(p, pr, hasAux, reach, t, marks, cmds)
+    lowEnd.refresh(st, p)
+    let file = st.findSession(p.layers[0].source.file)
+    let correlated = file >= 0 and
+      st.sessions[file].openKind in {okCorrelatedView, okCorrelatedCopy}
+    drawSettings(p, pr, hasAux, reach, lowEnd, correlated, t, marks, cmds, askSensors)
     igPopStyleColor(2)
     igEndPopup()
   else:
@@ -266,6 +331,15 @@ proc drawFilterControls*(p: Panel; hasAux: bool; reach: FilterReach; t: Theme;
   igEndDisabled()
   marks.mark("plot.filters raw")
   tip(filterRawTip(pr))
+  if on and lowEnd.why.len == 0 and lowEnd.label.len > 0:
+    igSameLine(0, -1)
+    igAlignTextToFramePadding()
+    let words = lowEnd.startText
+    if pr.raw: igTextDisabled("%s", words.cstring)
+    else: igTextUnformatted(words.cstring, nil)
+    marks.mark("plot.filters lowend strip")
+    marks.mark("plot.filters lowend strip " & words & (if pr.raw: " (dim)" else: ""))
+    tip(text)
 
 const ownId = "##ownfilter"
 

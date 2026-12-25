@@ -10,7 +10,8 @@
 ## (`settleGain`) and reports physical unit conversions (`noteScales`). It holds or releases
 ## the FFT cursor (`holdCursor`) and steps the selection in display order, scrolling the plot
 ## as needed (`stepTrace`). It resolves a panel's choice to restore a geophone's low
-## frequencies (`geophoneRun`, `geophoneShown`, `geophoneCounts`) and asks again when what
+## frequencies (`geophoneRun`, `geophoneShown`, `geophoneTally`,
+## `geophoneCounts`, `restoredInPlot`) and asks again when what
 ## it is made with changes (`followGeophone`).
 ##
 ## The FFT windows are asked of the spectrum reader, a thread started when first needed
@@ -164,17 +165,36 @@ func geophoneShown*(state: AppState; p: Panel): GeophoneRun =
     if run.runs: result = run
 
 
-func geophoneCounts*(state: AppState; p: Panel; run: GeophoneRun): GeophoneCounts =
-  ## How many of the traces `p` shows `run` restores, and how many it leaves for each reason
-  ## (by their headers: a killed trace counts as its headers say). Looks at the keys held of
-  ## every trace shown; none is counted before their order is known.
+func geophoneTally*(state: AppState; p: Panel; run: GeophoneRun): GeophoneTally =
+  ## What `run` does with the traces `p` shows (by their headers: a killed trace counts as
+  ## its headers say). Looks at the keys held of every trace shown; none is counted before
+  ## their order is known.
   if p.layers.len > 0:
     let i = state.findSession(p.layers[0].source.file)
     if i >= 0:
       # the keys held in memory: nothing is read here, on the UI thread
       let f = state.sessions[i].filePtr
       if f[].hasKeys:
-        for t in p.shown: inc result[run.fitOf(f[].index.keys[t])]
+        for t in p.shown: result.add(run, f[].index.keys[t])
+
+
+func geophoneCounts*(state: AppState; p: Panel; run: GeophoneRun): GeophoneCounts =
+  ## How many of the traces `p` shows `run` restores, and how many it leaves for each reason
+  ## (`geophoneTally`).
+  state.geophoneTally(p, run).counts
+
+
+func restoredInPlot*(state: AppState; path: string; trace: int): bool =
+  ## Whether a plot of the file at `path` draws trace `trace` (from 1) of it restored.
+  result = false
+  for p in state.panels:
+    if p.layers.len > 0 and p.layers[0].processing.geophone.on:
+      let i = state.findSession(p.layers[0].source.file)
+      if i >= 0 and state.sessions[i].path == path:
+        let f = state.sessions[i].filePtr
+        let run = state.geophoneShown(p)
+        if f[].hasKeys and trace in 1 .. f[].index.keys.len:
+          if run.fitOf(f[].index.keys[trace - 1]) == gfRestored: result = true
 
 
 proc requestView*(state: var AppState; k: int; readAhead = true) =
@@ -338,7 +358,7 @@ proc reorder*(state: var AppState; k: int) =
   template p: untyped = state.panels[k]
   inc p.requestGen
   p.orderGen = p.requestGen
-  p.shown.setLen 0
+  p.setShown(@[])
   p.pending = ReadRequest()
   inc p.revision
   if not state.readers[k].isNil:
