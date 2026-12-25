@@ -42,6 +42,10 @@
 ##   away) is said once (`watchProblem`), and nothing it lists is taken for
 ##   gone; it is looked at again at each turn. An open file that is not
 ##   there meanwhile is reported gone, and as changed once it is back.
+##   A folder can go after a look has listed it, or before the watch takes its
+##   listing: so a look that misses a file lists the folders once more before
+##   it tells any file gone, and a path that is not there but has files of the
+##   listing below it is a folder.
 ## - **A share that does not answer.** No call on the file system is made
 ##   under the lock the UI thread takes (a `stat` there held every open and
 ##   close while a share did not answer): the thread copies its notes out,
@@ -214,6 +218,18 @@ proc see(w: var Watcher; path: string; listed: bool; news: var seq[WatchedFile];
       w.addReport(path, news)
       news[^1].first = true
 
+func problemText(dir, reason: string): string =
+  dir & " cannot be read" & (if reason.len > 0: " (" & reason & ")" else: "")
+
+proc folderProblem(dir: string): string =
+  ## Why folder `dir` cannot be listed now, in the words of a look that fails to
+  ## list it (so the next look has nothing new to say); "" when it can be.
+  result = ""
+  try:
+    for _ in fs.walkDir(dir, relative = true, checkDir = true): break # opening it is enough
+  except OSError as e:
+    result = problemText(dir, e.msg)
+
 proc look(w: var Watcher): seq[WatchedFile] =
   ## One look at the listed files and the open ones: what changed.
   inc w.turn
@@ -247,13 +263,18 @@ proc look(w: var Watcher): seq[WatchedFile] =
             inc n
             if n mod 256 == 0 and w.p.quitting: return
         except OSError as e:
-          problem = p & " cannot be read" & (if e.msg.len > 0: " (" & e.msg & ")" else: "")
+          problem = problemText(p, e.msg)
   for p in w.open: w.see(p, false, result, pause)
-  # What no look saw this turn is gone, unless the folder could not be read.
+  # What this look did not see is gone, unless a folder could not be read, or cannot
+  # be any more: it may have gone away after it was listed.
+  var gone: seq[string] = @[]
   if problem.len == 0 and not incomplete:
-    var gone: seq[string]
     for path, s in w.seen:
       if s.turn != w.turn: gone.add path
+    if gone.len > 0:
+      for i, p in w.paths:
+        if w.isDir[i] and problem.len == 0: problem = folderProblem(p)
+  if problem.len == 0 and not incomplete:
     for path in gone:
       let s = w.seen[path]
       w.seen.del path
@@ -272,6 +293,13 @@ proc look(w: var Watcher): seq[WatchedFile] =
     w.p.poster.post Msg(job: NoJob, kind: mkWatched, watchGen: w.gen, watched: result,
       watchProblem: problem, problemChanged: true)
     result.setLen 0
+
+func foldersOf(files: seq[WatchedFile]): HashSet[string] =
+  ## Every folder that `files` (normalized paths) lie below.
+  result = initHashSet[string]()
+  for f in files:
+    var dir = f.path.parentDir
+    while dir.len > 0 and not result.containsOrIncl(dir): dir = dir.parentDir
 
 proc take(w: var Watcher) =
   ## Takes the notes the UI thread left: a new listing, new open files. The
@@ -299,7 +327,9 @@ proc take(w: var Watcher) =
     w.p.lookNow = false
   if fresh:
     w.isDir.setLen 0
-    for p in w.paths: w.isDir.add fs.dirExists(p)
+    # A folder that went away since its scan is known by the files found below it.
+    let folders = foldersOf(looked)
+    for p in w.paths: w.isDir.add fs.dirExists(p) or p in folders
     w.seen.clear()
     w.problem = ""
     for f in looked:

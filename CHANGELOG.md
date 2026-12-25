@@ -24,6 +24,9 @@ again, and so is one replaced while it was being opened; before, the old samples
 show. A file left empty or broken for a while comes back to its window, and to the FFT
 window that follows it, once it is whole.
 
+The Files window keeps its rows when a drive goes away just while its folder is being
+looked at; before, some or all of them left the list, and came back marked as new.
+
 **Process > CMP gather...** collects a fold-map bin from the listed seismic files,
 with all components or one sensor kind, and opens the traces in offset order.
 
