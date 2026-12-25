@@ -25,8 +25,10 @@ proc main*() =
 
   block autoStacked:
     let d = shot()
-    doAssert gainBarLabel(d, gkCmp) == "Gain: auto (none)", "auto none"
-    doAssert gainNow(d, gkCmp) == "now: none, stacked data"
+    doAssert gainBarLabel(d, gkCmp) == "Gain: auto (AGC 200 ms)", gainBarLabel(d, gkCmp)
+    doAssert gainNow(d, gkCmp) == "now: AGC 200 ms", gainNow(d, gkCmp)
+    doAssert gainBarLabel(d, gkStack) == "Gain: auto (none)", gainBarLabel(d, gkStack)
+    doAssert gainNow(d, gkStack) == "now: none, stacked data", gainNow(d, gkStack)
     doAssert gainBarLabel(d, gkUnknown) == "Gain: auto (none)"
     doAssert gainNow(d, gkUnknown) == "now: none"
 
@@ -37,7 +39,7 @@ proc main*() =
     doAssert gainBarLabel(shot(gain = dgFloat), gkShot) == "Gain: float"
     # the rule's pick is still said, beside the box, after the user picks
     doAssert gainNow(shot(gain = dgFixed), gkShot) == "now: AGC 200 ms"
-    doAssert gainNow(shot(gain = dgAgc), gkCmp) == "now: none, stacked data"
+    doAssert gainNow(shot(gain = dgNone), gkCmp) == "now: AGC 200 ms"
     var n = shot(gain = dgNormalized)
     n.normScope = perPanel
     doAssert gainBarLabel(n, gkShot) == "Gain: normalized, record"

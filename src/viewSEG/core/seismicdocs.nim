@@ -474,7 +474,7 @@ const
         "Forget this monitor's calibration and use the assumed size",
         "", NoSettingsCommand, ""),
       soGainChoose: row("gain.auto", "Let viewSEG choose",
-        "AGC on shot and receiver records, none on stacked data. Untick to pick the " &
+        "AGC on shot, receiver and CMP records, none on stacked data. Untick to pick the " &
       "type yourself.",
         "command \"display\": display.gain", "", ""),
       soClip: row("gain.clip", "Full scale at the",

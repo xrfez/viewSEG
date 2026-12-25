@@ -1024,7 +1024,7 @@ units do not count in the units judgement.
 An opened file shows its first record in the **Seismic** window (a window is named for
 what it shows): traces across, time down, as
 black wiggles with their positive lobes filled, on white paper, with automatic gain (AGC
-on shot and receiver records). Wiggles stay wiggles at every zoom: zooming out stops
+on shot, receiver and CMP records). Wiggles stay wiggles at every zoom: zooming out stops
 where the traces are one pixel apart, so every trace in view is drawn. A shot of more
 traces than the plot is wide (a few thousand, say) opens at that limit from its first
 trace, with a scroll bar under the plot for the rest. To see a whole large record at
@@ -1308,8 +1308,8 @@ its colours where the accent is too close to the traces); the trace itself keeps
 its line, where it is a line and not a dense band, takes the colour. Nothing is read again for any of this.
 
 **Gain.** The drop-down in the strip shows the gain, and its settings are in the same
-list. The first row is a checkbox, **Let viewSEG choose**, ticked at first: AGC on shot
-and receiver records, none on stacked data. Beside it, dim text says what that picks for
+list. The first row is a checkbox, **Let viewSEG choose**, ticked at first: AGC on shot,
+receiver and CMP records, none on stacked data. Beside it, dim text says what that picks for
 the record shown (**now: AGC 500 ms**, or **now: none, stacked data**). Untick the box
 to pick the type yourself; ticking it again hands the choice back. Under a line, the six
 types are radios, the one in use selected (the one viewSEG picked, while the box is

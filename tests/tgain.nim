@@ -88,12 +88,12 @@ proc main*() =
       a.gain = x
       b.gain = y
       doAssert same(a, b), $x & " to " & $y & " reads again"
-    # Automatic is AGC on shots and none on stacked data
+    # Automatic is AGC on pre-stack gathers and none on stacked data
     a.gain = dgAuto
     b.gain = dgAgc
-    doAssert same(a, b) and not same(a, b, gkCmp)
+    doAssert same(a, b) and same(a, b, gkCmp) and not same(a, b, gkStack)
     b.gain = dgNone
-    doAssert same(a, b, gkCmp) and not same(a, b)
+    doAssert same(a, b, gkStack) and not same(a, b)
     b = a
     b.agcWindowMs = 250
     doAssert not same(a, b)

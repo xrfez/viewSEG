@@ -684,10 +684,10 @@ func describe*(order: openArray[SortKey]): string =
 
 func effectiveGain*(d: DisplaySettings; kind: GatherKind): DisplayGain =
   ## The gain `d` shows a gather of `kind` with: `dgAuto` is AGC for a
-  ## pre-stack gather (shot, receiver, offset, other) and none for stacked
-  ## or unknown data.
+  ## pre-stack gather (shot, receiver, CMP, offset, other) and none for a
+  ## stacked section or a record of unknown kind.
   if d.gain != dgAuto: d.gain
-  elif kind in {gkShot, gkReceiver, gkOffset, gkOther}: dgAgc
+  elif kind in {gkShot, gkReceiver, gkCmp, gkOffset, gkOther}: dgAgc
   else: dgNone
 
 func cpuGain(d: DisplaySettings; kind: GatherKind): DisplayGain =

@@ -218,7 +218,7 @@
 
     | Type | On the samples | Reference (full scale at 0 dB) | Settings |
     |---|---|---|---|
-    | Let viewSEG choose (default; not a type) | AGC on shot and receiver records, nothing on stacked data | as AGC or None | the AGC window |
+    | Let viewSEG choose (default; not a type) | AGC on shot, receiver and CMP records, nothing on stacked data | as AGC or None | the AGC window |
     | None | nothing; 0 dB whatever the amount (greyed) | the record's clip percentile of \|x\| (99 by default), held while panning | |
     | Fixed | nothing | one amplitude, the same for every record and file until changed, so records compare; taken from the record shown when Fixed is chosen | the amplitude; "From this record" |
     | Normalized | each trace to the same level (per trace, or per trace around its expected first break), or nothing (whole record) | that level: RMS, peak or clip percentile, of each trace, of its window around the first break, or of the record | each trace, each trace around the first break (its window), or the whole record; the level |
@@ -239,7 +239,7 @@
 
     | Setting | Default |
     |---|---|
-    | Gain | Let viewSEG choose (AGC on shot and receiver records, none on stacked data) |
+    | Gain | Let viewSEG choose (AGC on shot, receiver and CMP records, none on stacked data) |
     | AGC window | 500 ms |
     | Fixed amplitude | none until Fixed is chosen: then the record's clip percentile |
     | Normalized | each trace, to its clip percentile of the whole trace (zooming does not change the level; the reader decodes whole traces, as it does for filters); the window around the first break, when chosen: 20 ms before to 40 ms after |
