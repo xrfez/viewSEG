@@ -635,7 +635,7 @@ A toggle button on the Seismic window's strip, beside the display modes and fill
 same setting. For each trace of the record shown the plot draws, in the theme's two roles
 `break_model` and `break_pick`, a short thin bar across the trace's column:
 
-- at the time a refraction model expects the first break (processSEG's `fitShot`, fitted to
+- at the time a refraction model expects the first break (processSEG's `fitBreakLine`, fitted to
   the confident picks of the record against the traces' source-receiver offsets; the
   bar is the model's `modelMs`), and
 - at the time the first break was picked (processSEG's first-break picker, its defaults).
@@ -1778,7 +1778,7 @@ under the pointer then, as desktop programs do.
   count that "should not jump to a new line in record", on receiver gathers too, never
   across unrotated components): `core/recordqc` runs `noiseQc` on the record's traces
   with the area `Settings.noise` (`core/noisearea`) chooses, on one pick and one
-  `fitShot` result that the first-break overlay shares (`FirstBreaks.picks`, `.fit`: the
+  first-break fit that the first-break overlay shares (`FirstBreaks.picks`, `.fit`: the
   job that gets there first posts them, the other takes them; a record is picked once,
   off the UI thread). The area is the library's automatic chain (the refraction model,
   else a radius from the offsets, the survey's or the headers', else a number of

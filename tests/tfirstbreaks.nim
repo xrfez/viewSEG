@@ -30,6 +30,11 @@
 ## The axis-only rule measured none of a joined record's nodes of three unnamed components.
 ## With the unnamed-node reason restricted to three rows, the last station with two components
 ## gave "its node is not three components, one on each axis".
+## With the traces without an offset left out of the fit's mask, "used 8 The first pass left too
+## few confident picks"; with the killed rows live for the fit, "row 7 is in the fit"; with 8
+## picks enough for a line, "15 traces: used 9"; with the trim dropping no pick, "45 % noise:
+## used 82"; with a bend wanting 17 picks beyond it, "16 picks beyond the bend: used 46"; with 10
+## enough, "14 picks beyond the bend".
 
 import std/[assertions, json, math, os, strutils]
 import parseSEG
@@ -59,6 +64,31 @@ proc breaksOf(path: string; killed: openArray[int] = []): FirstBreaks =
   var f = openSeismic(path, keys = true)
   result = breaksOfRecord(addr f, path, 0 ..< f.len, killed)
   f.close()
+
+func noiseAt(i: int): int =
+  ## 0 to 99 for trace `i`, from a fixed generator: which picks are noise, and where.
+  int((uint64(i) * 2862933555777941757'u64 + 12345) shr 40 and 0xffff) mod 100
+
+func bentMs(x, crossover, second: float64): float64 =
+  ## A break at 20 ms plus 0.4 ms a metre up to `crossover`, then `second` ms a metre.
+  20 + 0.4 * min(x, crossover) + second * max(0.0, x - crossover)
+
+proc bentShot(fx: Fixtures; traces, noisePercent: int): string =
+  ## A shot over 3000 m that bends at 1500 m to 5000 m/s, with breaks in the wrong place on
+  ## `noisePercent` of its traces.
+  fx.customShot("bent" & $traces & "_" & $noisePercent & ".sgy", traces,
+    proc (i: int; k: var TraceKeys): float64 =
+    k.offset = 50 + 3000 * float64(i) / float64(traces)
+    if noiseAt(i) < noisePercent: float64(noiseAt(i + 7000) * 17)
+    else: bentMs(k.offset, 1500, 0.2))
+
+proc checkFit(b: FirstBreaks; used: int; v1, v2, crossover: float64; what: string) =
+  ## The fit's numbers; `v2` NaN for one part.
+  let words = what & ": used " & $b.used & ", v1 " & $b.fit.v1 & ", v2 " & $b.fit.v2 &
+    ", crossover " & $b.fit.crossover & " " & b.passNote
+  doAssert b.hasFit and b.used == used and abs(b.fit.v1 - v1) < 0.01, words
+  if v2.isNaN: doAssert b.fit.v2.isNaN and b.fit.crossover == Inf, words
+  else: doAssert abs(b.fit.v2 - v2) < 0.01 and abs(b.fit.crossover - crossover) < 0.01, words
 
 proc main*() =
 
@@ -531,6 +561,66 @@ proc main*() =
       let b = breaksOf(path)
       doAssert b.used >= 3 and b.modelled == 0, "used " & $b.used & " modelled " & $b.modelled
       doAssert not b.hasModel and b.modelNote.len > 0 and b.statusWords.len > 0
+
+  block tooFewPicksForALine:
+    withFixtures fx:
+      for (traces, used) in [(1, 1), (2, 2), (15, 8), (16, 9)]:
+        let b = breaksOf(fx.bentShot(traces, 0))
+        doAssert not b.hasFit and b.used == used and b.modelled == 0 and
+          ("(" & $used & ", at least 10 are needed)") in b.passNote,
+          $traces & " traces: used " & $b.used & " " & b.passNote
+      let path = fx.bentShot(2, 0)
+      var f = openSeismic(path, keys = true)
+      let none = breaksOfRecord(addr f, path, 0 ..< 0, [])
+      f.close()
+      doAssert none.state == bkDone and not none.hasFit and none.pickMs.len == 0
+      let quiet = breaksOf(fx.customShot("quiet.sgy", 60,
+        proc (i: int; k: var TraceKeys): float64 = NaN))
+      doAssert not quiet.hasFit and quiet.used == 0 and "(0, at least 10" in quiet.passNote,
+        "no confident pick: used " & $quiet.used & " " & quiet.passNote
+
+  block noisePicksDoNotSetTheLine:
+    withFixtures fx:
+      breaksOf(fx.bentShot(200, 0)).checkFit(200, 2500.11, 5000.87, 1505.03, "no noise")
+      breaksOf(fx.bentShot(200, 20)).checkFit(156, 2500.11, 5000.87, 1505.02, "20 % noise")
+      breaksOf(fx.bentShot(200, 45)).checkFit(102, 2499.93, 4982.56, 1499.74, "45 % noise")
+
+  block aBendNeedsPicksBeyondIt:
+    withFixtures fx:
+      proc shot(beyond: int): FirstBreaks =
+        breaksOf(fx.customShot("beyond" & $beyond & ".sgy", 60,
+          proc (i: int; k: var TraceKeys): float64 =
+          k.offset = 50 + 40 * float64(i)
+          bentMs(k.offset, 50 + 40 * (59.5 - float64(beyond)), 0.15)))
+      shot(14).checkFit(47, 2500.38, NaN, Inf, "14 picks beyond the bend")
+      shot(16).checkFit(60, 2500.14, 6671.86, 1794.03, "16 picks beyond the bend")
+
+  block rowsWithoutAPickOrAnOffsetInTheFit:
+    # dead, auxiliary and killed rows, offsets of both signs and some unset
+    withFixtures fx:
+      let path = fx.customShot("rows.sgy", 200, proc (i: int; k: var TraceKeys): float64 =
+        k.offset = (if i mod 2 == 0: -1.0 else: 1.0) * (50 + 15 * float64(i))
+        result = bentMs(abs(k.offset), 1500, 0.2)
+        if i mod 11 == 3: k.status = tsDead
+        if i mod 13 == 4: (k.traceCode, k.status) = (6'i16, tsAuxiliary)
+        if i mod 17 == 5: k.offset = 0
+        (k.srcLine, k.srcPoint) = (1.0, float64(i)))
+      var f = openSeismic(path, keys = true)
+      for gather in [false, true]:
+        let b = breaksOfRecord(addr f, path, 0 ..< f.len, [5, 6, 7, 99], gather = gather)
+        b.checkFit(154, 2500.20, 5000.72, 1505.02, if gather: "a receiver gather" else: "a record")
+        for t in [3, 4, 7, 14, 17, 99]:
+          doAssert b.pickOf(t).isNaN and b.modelOf(t).isNaN, "row " & $t & " is in the fit"
+      f.close()
+
+  block picksWithoutAnOffsetCountInTheWords:
+    # 8 traces have an offset, 12 a pick and none: 20 confident picks, and no line
+    withFixtures fx:
+      let b = breaksOf(fx.customShot("few.sgy", 20, proc (i: int; k: var TraceKeys): float64 =
+        result = arrivalMs(k.offset)
+        if i >= 8: k.offset = 0))
+      doAssert not b.hasFit and b.used == 20 and "they share one offset" in b.passNote,
+        "used " & $b.used & " " & b.passNote
 
   block unnamedNodeComponents:
     withFixtures fx:

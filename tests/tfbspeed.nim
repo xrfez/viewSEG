@@ -1,6 +1,6 @@
 ## The first-break job gives the same answer as it did before it was made faster
 ## (`tests/utils/fbreference`: one thread, the passes a chunk at a time, whole traces filtered;
-## the trimmed model is processSEG's `qc/breakfit`, which the job calls too): the picks,
+## the fit's rule written out, which the job takes from processSEG's `fitBreakLine`): the picks,
 ## confidences, fit, range, flags and words of synthetic records hash to the same value
 ## (`tests/utils/fbprint`) - a healthy two-layer record at 1, 2 and 4 ms, a given model that
 ## makes a third pass, killed traces and traces with non-finite samples, a record of noise where

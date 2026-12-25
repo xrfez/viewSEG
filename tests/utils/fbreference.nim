@@ -1,7 +1,7 @@
 ## The first-break job as it was before it was made faster, kept for the tests that say the
 ## faster job gives the same answer: the record read and picked a chunk at a time on one
-## thread, whole traces filtered. The trimmed model is processSEG's `qc/breakfit`, the same
-## call the job makes. Not used by the program.
+## thread, whole traces filtered. The rule that joins the pieces of the fit is written out here
+## over processSEG's `qc/breakfit`; the job takes it from `fitBreakLine`. Not used by the program.
 
 import std/[algorithm, math, sequtils]
 import parseSEG

@@ -1,10 +1,10 @@
 ## The job that finds a record's first breaks for the overlay (`core/firstbreaks`):
 ## it reads the record a chunk of traces at a time and picks in two passes with
-## processSEG's `qc/firstbreak`, fitting the model with `qc/shotfit`'s `fitShot`.
+## processSEG's `qc/firstbreak`, fitting the model with `qc/breakline`'s `fitBreakLine`.
 ##
 ## 1. **First pass**: the picker's defaults over each whole trace. A trace with no visible
 ##    break gets a pick on noise, anywhere in the record.
-## 2. **A model without the noise picks** (processSEG's `trimmedModel`, `qc/breakfit`): the fit is
+## 2. **A model without the noise picks** (processSEG's `fitBreakLine`): the fit is
 ##    made again on the picks that stay near it (a robust start, then the picks within 3
 ##    sigmas, at least 12 ms, of the last fit, up to five rounds), at least 10 picks. Its
 ##    segments are one line unless the second has 15 picks and a clearly better fit, or the
@@ -35,7 +35,7 @@
 ##    folder scan) gets it from here.
 ##
 ## When the first pass gives no model to trust, its picks stand, and `passNote` says so.
-## The record is taken as one spread for the line (`fitShot`'s own `suspect` flags, which
+## The record is taken as one spread for the line (the fit's own `suspect` flags, which
 ## are meaningless for a 3D record, are not used); the stations are compared along their
 ## receiver lines by the rule.
 ##
@@ -58,20 +58,20 @@
 ## cores, at most `MaxBreakWorkers`, made for the run and ended with it) filters and picks the
 ## chunk's rows (`pool.apply`, `pool.pickInto`): the picks are the single thread's, bit for bit,
 ## whatever the number of workers. The fits and the trimmed model run on the job's thread; a
-## set of picks the trimmed model has fitted is not fitted again (`trimOf`). Progress and
+## set of picks the trimmed model has fitted is not fitted again (`fitBreakLine`). Progress and
 ## cancellation are as before: the job's thread reports after each chunk, and a stop asked for
 ## ends the run there, the pool's threads joined.
 ##
 ## The job is posted as `mkFirstBreaks`; the state drops an answer whose job
 ## it no longer waits for.
 
-import std/[algorithm, cpuinfo, math, options, os, sequtils, tables]
+import std/[algorithm, cpuinfo, math, options, os, sequtils]
 import parseSEG
 from join import angularOffset, suNotGiven, suMetres, suFeet, suUsFeet
 import processSEG/core/[pool, rows, types, workspace]
 import processSEG/pipeline
 import processSEG/filter/[design, iir]
-import processSEG/qc/[exclusion, firstbreak, shotfit, snr]
+import processSEG/qc/[breakline, exclusion, firstbreak, snr]
 import processSEG/stack/stack
 import breakmodel, correlateread, cutfile, filesystem, firstbreaks, inbox, jobs, relationside, session,
   threads
@@ -79,8 +79,6 @@ import breakmodel, correlateread, cutfile, filesystem, firstbreaks, inbox, jobs,
 const
   BreakChunk* = 512    ## traces read and picked at a time
   MaxBreakWorkers* = 8 ## the most threads the picking uses
-  BendSigmaShare = 1.1
-    ## a second segment kept for its support may leave at most this share of the line's sigma
 
 func onSearchEdge(col: int; offset, t0Ms, dt: float64; n, firstSample, liveA, liveB: int;
     pr: FirstBreakParams): bool =
@@ -586,76 +584,8 @@ proc breaksOfRecord*(file: ptr SeismicFile; path: string; traces: Slice[int];
     result.geometry.lines = lines
   let zeros = newSeq[int](n)
   let meta = initChunkMeta(rowsOf(keys, zeros), dt, 0, dead)
-
-  proc trimOf(src: seq[FirstBreakPick]): tuple[tr: Trimmed; fit: ShotFit] =
-    ## The model of `src`'s picks that noise picks do not set (`trimmedModel`): processSEG's
-    ## fit of the picks still in, whose second segment stays only when it is supported.
-    var pm, cf = newSeq[float64](n)
-    for i in 0 ..< n:
-      pm[i] = src[i].timeMs
-      cf[i] = if mask[i]: src[i].confidence else: 0.0
-    var last: ShotFit
-    # What `fn` gave for each set of picks: a trim asks again for a set it has fitted (the end of
-    # `trimmedModel` fits the first trim's set again), and a fit is the job's slowest step.
-    var fitted = initTable[seq[bool], tuple[model: seq[float64]; fit: ShotFit; ok: bool]]()
-    let fn = proc (use: openArray[bool]): seq[float64] =
-      if @use in fitted:
-        let e = fitted[@use]
-        if e.ok: last = e.fit
-        return e.model
-      var fp = src
-      for i in 0 ..< n:
-        if not use[i]: fp[i].confidence = 0
-      var fit: ShotFit
-      try:
-        fitShot(meta, fp, ShotFitParams(), fit)
-      except ValueError:
-        fitted[@use] = (@[], fit, false)
-        return @[]
-      if fit.used < 3 or not (fit.v1 > 0 and fit.v1 < Inf):
-        fitted[@use] = (@[], fit, false)
-        return @[]
-      let one = lineFit(offs, pm, use)
-      if one.ok:
-        let two = fit.v2 > 0 and fit.v2 < Inf and fit.crossover > 0 and fit.crossover < Inf
-        var keep = false
-        if two:
-          var r1, r2: seq[float64]
-          var beyond = 0
-          for i in 0 ..< n:
-            if use[i] and not offs[i].isNaN and not fit.modelMs[i].isNaN:
-              r1.add pm[i] - (one.interceptMs + one.msPerUnit * offs[i])
-              r2.add pm[i] - fit.modelMs[i]
-              if offs[i] > fit.crossover: inc beyond
-          let (s1, s2) = (robustSigma(r1), robustSigma(r2))
-          keep = keepSecond(beyond, s1, s2)
-          if not keep and beyond >= MinSecondPicks and not (s1.isNaN or s2.isNaN):
-            # the support over ALL confident picks, not only those kept: when most picks lie on
-            # the second segment, the trimming starts there, and the few bent picks it lets back
-            # do not move the kept set's sigma, while the confident picks the two segments hold
-            # show the bend
-            let (cut1, cut2) = (max(TrimFloorMs, TrimSigmas * s1), max(TrimFloorMs,
-              TrimSigmas * s2))
-            var sup1, sup2 = 0
-            for i in 0 ..< n:
-              if cf[i] >= ConfidentPick and not pm[i].isNaN and not offs[i].isNaN and
-                  not fit.modelMs[i].isNaN:
-                if abs(pm[i] - (one.interceptMs + one.msPerUnit * offs[i])) <= cut1: inc sup1
-                if abs(pm[i] - fit.modelMs[i]) <= cut2: inc sup2
-            keep = sup2 >= sup1 + MinSecondPicks and s2 <= BendSigmaShare * s1
-        if not keep:
-          fit.interceptMs = one.interceptMs
-          fit.v1 = 1000 / one.msPerUnit
-          fit.v2 = NaN
-          fit.crossover = Inf
-          for i in 0 ..< n:
-            if not fit.modelMs[i].isNaN:
-              fit.modelMs[i] = one.interceptMs + one.msPerUnit * offs[i]
-      last = fit
-      fitted[@use] = (fit.modelMs, fit, true)
-      fit.modelMs
-    result.tr = trimmedModel(offs, pm, cf, fn)
-    result.fit = last
+  # `fitBreakLine` takes `mask`, not `eligible`: a row that is not live has no pick to count, and
+  # a confident pick without an offset counts in `used`, which the words of an untrusted pass read
 
   proc guidedBy(m: BreakModel; src: seq[FirstBreakPick]; doneBefore: int;
       halfMs: float64): seq[FirstBreakPick] =
@@ -681,22 +611,22 @@ proc breaksOfRecord*(file: ptr SeismicFile; path: string; traces: Slice[int];
   # refit one on the tests' synthetic records (the first pass picks the samples as recorded,
   # later than the guided pass on the smoothed copy), so a 20 ms search reaches only 14 to 16 ms
   # before the refit model; the search is left centred where it is.
-  let firstTrim = trimOf(picks)
-  let firstW = guideWindowMs(firstTrim.tr.sigmaMs)
+  let firstTrim = fitBreakLine(meta, picks, mask)
+  let firstW = guideWindowMs(firstTrim.trimmed.sigmaMs)
   var fitted = picks
   var final = firstTrim
-  if firstTrim.tr.trusted:
+  if firstTrim.trimmed.trusted:
     let again = guidedBy(firstTrim.fit.fitModel, picks, n, firstW)
     stopIfCut()
-    let secondTrim = trimOf(again)
-    if secondTrim.tr.trusted:
+    let secondTrim = fitBreakLine(meta, again, mask)
+    if secondTrim.trimmed.trusted:
       (fitted, final) = (again, secondTrim)
       result.twoPass = true
     else:
-      result.passNote = trustNote("The second, guided pass", secondTrim.tr.used,
+      result.passNote = trustNote("The second, guided pass", secondTrim.trimmed.used,
         "the first-pass picks are shown")
   else:
-    result.passNote = trustNote("The first pass", firstTrim.tr.used,
+    result.passNote = trustNote("The first pass", firstTrim.trimmed.used,
       "no second pass was made: the first-pass picks are shown")
   var shown = fitted
   # a given model guides a third pass; its window is the scatter of the fit in use. Its search
@@ -704,7 +634,7 @@ proc breaksOfRecord*(file: ptr SeismicFile; path: string; traces: Slice[int];
   # model with the same half-width
   var shownW = firstW
   if guide.given:
-    shownW = guideWindowMs(final.tr.sigmaMs)
+    shownW = guideWindowMs(final.trimmed.sigmaMs)
     shown = guidedBy(guide, picks, 2 * n, shownW)
     stopIfCut()
     result.twoPass = true
@@ -717,8 +647,8 @@ proc breaksOfRecord*(file: ptr SeismicFile; path: string; traces: Slice[int];
     result.pickMs[i] = shown[i].timeMs
     result.confidence[i] = shown[i].confidence
     if not shown[i].timeMs.isNaN: inc result.picked
-  result.used = final.tr.used
-  if final.tr.trusted:
+  result.used = final.trimmed.used
+  if final.trimmed.trusted:
     result.fit = final.fit
     result.hasFit = true
     for i in 0 ..< n:
@@ -734,7 +664,7 @@ proc breaksOfRecord*(file: ptr SeismicFile; path: string; traces: Slice[int];
       let m = final.fit.modelMs[i]
       seenNear[i] = isComparable(fitted[i].timeMs, fitted[i].confidence, m, firstW)
       supported[i] = isSupported(picks[i].timeMs, picks[i].confidence, m,
-        final.tr.kept[i], final.tr.sigmaMs)
+        final.trimmed.kept[i], final.trimmed.sigmaMs)
     result.geometry.rangeMax = expectedRange(offs, eligible, seenNear, supported)
     result.geometry.offsetAbs = offs
     result.geometry.firstMs = newSeq[float64](n)
@@ -754,14 +684,14 @@ proc breaksOfRecord*(file: ptr SeismicFile; path: string; traces: Slice[int];
   # The scan uses the default fit. For As recorded, keep the picks and rule above and
   # obtain that same fit for SNR only, with the same fallback to the trusted first pass.
   result.snrWhy = snrStart(why, keys)
-  if final.tr.trusted:
+  if final.trimmed.trusted:
     var reference = final
     if pick == pbAsRecorded and prepareSmoothing().len == 0:
       let smooth = guidedBy(firstTrim.fit.fitModel, picks, total - n, firstW)
       stopIfCut()
-      let refit = trimOf(smooth)
-      reference = if refit.tr.trusted: refit else: firstTrim
-    result.snrGapMs = guideWindowMs(reference.tr.sigmaMs)
+      let refit = fitBreakLine(meta, smooth, mask)
+      reference = if refit.trimmed.trusted: refit else: firstTrim
+    result.snrGapMs = guideWindowMs(reference.trimmed.sigmaMs)
     let rotated = if result.fittedFrom.len > 0: rotatedOf(f, traces, keys) else: @[]
     cutStop = measureSnr(file, path, traces, keys, reference.fit.modelMs, view, viewWs, cols,
       rotated, progress, total, result)
