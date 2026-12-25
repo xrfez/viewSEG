@@ -739,15 +739,15 @@ proc surveyHeadWork*(file: JoinFile; previous: SurveyHead; to: Poster): JobWork 
 
 proc openFileWork*(path: string; to: Poster; cache = "";
     cacheBudget = DefaultIndexCacheBudget; whole = false;
-    choice = OpenChoice(); pair = SignaturePair()): JobWork {.jobMaker.} =
+    choice = OpenChoice(); pair = SignaturePair(); renewIndex = false): JobWork {.jobMaker.} =
   ## The work of a job that opens what the user named: a survey file is
   ## handed back to the UI for admission (`mkOpenSurvey`), a
   ## vibrator controller's signature file decoded in memory (`signatures`:
   ## nothing is written, no cache), anything else opened as a seismic file
-  ## (`openWork`, `mkOpened`) with the options `choice`. A file no kind claims
+  ## (`openWork`, `mkOpened`) with the options `choice` and `renewIndex`. A file no kind claims
   ## that has words of its own (empty, a `.vib` of another kind) is refused
   ## in them.
-  let open = openWork(path, to, cache, cacheBudget, whole, choice)
+  let open = openWork(path, to, cache, cacheBudget, whole, choice, renewIndex)
   let signature = openSignatureWork(path, to, choice.signature, pair)
   result = proc (ctx: JobContext) {.gcsafe.} =
     let kind = sniff(path)

@@ -66,7 +66,8 @@
 ## panel's record): with `showPath` showing gather 0 of a file already
 ## open, "the other panel came back at the first record"; (a cut while a
 ## reopen is kept): with the size read before the open (`openSession`
-## reading it first), "said cut short again"; (the close still having the
+## reading it first), "said cut short again"; with the time taken after the open,
+## "not opened once more"; (the close still having the
 ## file when the new open is shown): with that panel not shown again when
 ## the close ends, "not shown once the close ended". Warning on every refused
 ## hold said the file was busy while its own close was queued. (A carried rematch
@@ -781,9 +782,10 @@ proc main*() =
     # Windows refuses to cut a file that has a mapped view (error 1224): the file this test
     # cuts cannot be cut there.
     block cutDuringKeptReopenIsReadOnce:
-      # The open is held after it has read the file's size, the file is cut, and
-      # the watch sees it. The kept open comes back as the file is now; the watch's
-      # next look must not say that session was cut short and open the file again.
+      # The open is held after it has read the file's time, the file is cut, and
+      # the watch sees it. The kept open comes back with the size the file has now, so
+      # the watch's next look must not say that session was cut short. Its time is from
+      # before the cut, so the file is opened once more, and never a second time.
       install()
       withFixtures fx:
         let path = fx.surveySegy()
@@ -794,7 +796,7 @@ proc main*() =
         st.folderWatch.stop() # the looks below are the test's, not the watch thread's
         fault(path, fkHang, {foMapped})
         st.reopen(path, OpenChoice(verifyAll: true))
-        doAssert waitUntil(hung() > 0), "the reopen was not held after it read the size"
+        doAssert waitUntil(hung() > 0), "the reopen was not held after it read the time"
         let whole = readFile(path)
         writeFile(path, whole[0 ..< whole.len div 2])
         let nowSize = getFileSize(path)
@@ -812,10 +814,14 @@ proc main*() =
         postWatch() # the look once the new session is open
         discard st.drainInbox()
         doAssert st.log.cutShorts == cuts, "said cut short again (" & $st.log.cutShorts & ")"
-        doAssert st.sessions.len == 1 and st.sessions[0].size == nowSize,
-          "not the file as it is now: size " & $(if st.sessions.len == 0: "gone" else:
-          $st.sessions[0].size) & ", the file is " & $nowSize
-        doAssert st.opens(name) == opens, "opened again (" & $st.opens(name) & ")"
+        doAssert st.settle(st.opens(name) == opens + 1 and st.sessions.len == 1 and
+          st.sessions[0].size == nowSize and st.sessions[0].modified == nowTime),
+          "not opened once more, as the file is now"
+        for _ in 1 .. 3:
+          postWatch()
+          doAssert st.settle(st.jobs.active.len == 0)
+        doAssert st.opens(name) == opens + 1, "opened again (" & $st.opens(name) & ")"
+        doAssert st.log.cutShorts == cuts, "said cut short again (" & $st.log.cutShorts & ")"
         doAssert st.sessions[0].facts.opened.choice.verifyAll
         st.shutdown()
       releaseAll()

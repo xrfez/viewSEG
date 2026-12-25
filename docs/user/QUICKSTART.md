@@ -354,9 +354,15 @@ copy is put over it), viewSEG shows it again, as it is now, once it stops changi
 keeping the display, the record and the scales; kills and polarity reversals made on the
 old file are set aside (Messages says so; Edit > Undo, Ctrl+Z, brings them back; they
 stay remembered for the file as it was).
+A file that is **removed, renamed or on a drive that goes away** stays shown as it was read.
+When it is back, it is read again, even if its size and date are what they were.
+viewSEG looks about once a second: a file replaced by another of the same size and date
+between two looks is not noticed.
 If the file was **cut short**, viewSEG stops reading it at once and says so in Messages.
 When the file stops changing, the Seismic window shows it again at the same record
 (or the last one left), unless you choose another file or leave the project.
+If it cannot be opened then (it is still empty, say), Messages says so once, and viewSEG
+tries again each time the file has changed. Cancelling that open in Jobs ends this.
 The Aux window follows the Seismic window, even if you close and reopen Aux or use
 Retry in Seismic.
 On Linux and macOS one case remains: a file cut short by another program *while viewSEG is

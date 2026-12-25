@@ -1558,9 +1558,11 @@ proc drawTracePanel*(tp: var TracePanelUi; id: string; st: AppState; panel: Pane
         drawWaiting(wait, panel, t, marks, result, centred = true)
       elif again.path.len > 0:
         let changed = again.path.extractFilename
-        say(if again.waiting: changed & " is being changed by another program: it " &
-            "is shown again once it stops changing."
-          else: "Opening " & changed & " again...", t.roles[rlTextDim])
+        say(if not again.waiting: "Opening " & changed & " again..."
+          elif st.brokenOnDisk(again.path): changed & " cannot be opened as it is now (see " &
+            "Messages): it is shown again once it has changed and can be."
+          else: changed & " is being changed by another program: it is shown again once it " &
+            "stops changing.", t.roles[rlTextDim])
       elif not p.laidOut:
         say("Reading " & name & "...", t.roles[rlTextDim])
       elif s >= 0 and st.sessions[s].gathers.len == 0:

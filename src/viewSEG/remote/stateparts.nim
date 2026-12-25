@@ -218,7 +218,9 @@ proc pictureOf*(state: AppState; k: int; fe: Frontend): string =
   let tiles = state.tiles(k)
   let (waitingFor, waiting) = state.reopening(p.id)
   if waitingFor.len > 0:
-    result = if waiting: "waiting for its file to stop changing" else: "opening its file"
+    result = if not waiting: "opening its file"
+             elif state.brokenOnDisk(waitingFor): "its file cannot be opened until it changes again"
+             else: "waiting for its file to stop changing"
   elif p.layers.len == 0 or p.layers[0].source.kind != lsRecord or
       state.shownFile(k) < 0:
     result = "nothing shown"

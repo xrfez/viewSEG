@@ -88,7 +88,8 @@ func damagedSegyWhy*(f: SeismicFile): string =
 
 type IndexedFile = object
   file: SeismicFile
-  info: FileInfo
+  size: int64    ## once it was open
+  modified: Time ## from before the open
   leapRead: int
 
 proc openIndex(path: string; progress: Progress; cache: string; choice: OpenChoice): IndexedFile =
@@ -99,6 +100,7 @@ proc openIndex(path: string; progress: Progress; cache: string; choice: OpenChoi
   fs.refuseDbFile(path)
   if not fs.fileExists(path):
     raise newException(IOError, "there is no such file")
+  let modified = fs.getLastModificationTime(path)
   fs.mappedRead(path) # the walk of its headers reads the map
   let before = leapGenNow()
   let opened = openSeismicFile(path, keys = true, progress = progress,
@@ -106,11 +108,11 @@ proc openIndex(path: string; progress: Progress; cache: string; choice: OpenChoi
   let after = leapGenNow()
   let damaged = damagedSegyWhy(opened)
   if damaged.len > 0: raise newException(IOError, damaged)
-  let info = fs.getFileInfo(path)
-  result = IndexedFile(file: opened, info: info, leapRead: if before == after: before else: -1)
+  result = IndexedFile(file: opened, size: fs.getFileSize(path), modified: modified,
+    leapRead: if before == after: before else: -1)
 
 proc adopt(opened: sink IndexedFile; path: string; choice: OpenChoice): Session =
-  result = newSession(path, opened.file, opened.info.size, opened.info.lastWriteTime, choice)
+  result = newSession(path, opened.file, opened.size, opened.modified, choice)
   result.noteLeapRead(opened.leapRead)
 
 proc openSession*(path: string; progress: Progress = nil; cache = "";
@@ -121,12 +123,12 @@ proc openSession*(path: string; progress: Progress = nil; cache = "";
   ## reads the file. Raises `IOError` or `OSError` when the file cannot be
   ## opened or is a damaged SEG-Y file (`damagedSegyWhy`), and parseSEG's
   ## `SegCancelledError` when `progress` returns false; problems with the data are in the file's log instead. The
-  ## session keeps the file's size and time from when the open finishes
-  ## (`Session.size`), not from before it. A file cut while this open reads
-  ## is the file the session holds, so the watch does not open it again for
-  ## that cut. Reading the size at the start and refusing a session that no
-  ## longer matches would not stop while the file keeps changing: each open
-  ## would mismatch and another would start.
+  ## session keeps the file's time from before the open (`Session.modified`)
+  ## and its size from after it (`Session.size`). A file changed while this
+  ## open reads has another time than the session then, so the watch has it
+  ## opened once more; one cut meanwhile is not taken for cut short again.
+  ## That ends: a file is opened again only at a look that finds it as the
+  ## look before did, so not while it keeps changing.
   ## The session remembers unknown start delays and uses zero for them.
   openIndex(path, progress, cache, choice).adopt(path, choice)
 
@@ -179,12 +181,12 @@ proc saveCache(file: SeismicFile; path, cache: string; budget: int64; to: Poster
       "file again.")
 
 proc openCached(path: string; ctx: JobContext; to: Poster; cache: string; budget: int64;
-    whole: bool; choice = OpenChoice()): Session =
+    whole: bool; choice = OpenChoice(); renewIndex = false): Session =
   ## Opens `path` on job `ctx` with `choice`, through the index cache
   ## `cache` (read when current, saved after a walk; see `openWork`), when
-  ## `choice` may use it.
+  ## `choice` may use it. With `renewIndex` the cache is not read, only saved anew.
   let cache = if choice.usesCache: cache else: ""
-  let cached = cache.len > 0 and fs.fileExists(cache)
+  let cached = cache.len > 0 and not renewIndex and fs.fileExists(cache)
   ctx.setPhase(if cached: "reading the index cache" else: "indexing")
   let progress: Progress = proc (done, total: int64): bool {.gcsafe, raises: [].} =
     try:
@@ -210,7 +212,8 @@ proc openCached(path: string; ctx: JobContext; to: Poster; cache: string; budget
   ctx.checkCancelled()
 
 proc openWork*(path: string; to: Poster; cache = "";
-    cacheBudget = DefaultIndexCacheBudget; whole = false; choice = OpenChoice()): JobWork {.jobMaker.} =
+    cacheBudget = DefaultIndexCacheBudget; whole = false; choice = OpenChoice();
+    renewIndex = false): JobWork {.jobMaker.} =
   ## The work of a job that opens `path` and posts its session (`mkOpened`).
   ## With a `cache` file (`indexCacheFile`), a current cache is read instead
   ## of walking the file, and a file that had none gets one. A cancel asked
@@ -219,9 +222,11 @@ proc openWork*(path: string; to: Poster; cache = "";
   ## latest" made, which shows the file only when it is complete), a file
   ## cut short gets no cache: it is still being written. `choice` gives the
   ## options of "Reopen with options" (`core/openchoice`); one that changes
-  ## how the index is made leaves the cache alone.
+  ## how the index is made leaves the cache alone. With `renewIndex` the file
+  ## is walked and its cache written anew: a file put back on disk with the size
+  ## and time it had passes for the one the cache was made from.
   result = proc (ctx: JobContext) {.gcsafe.} =
-    var s = openCached(path, ctx, to, cache, cacheBudget, whole, choice)
+    var s = openCached(path, ctx, to, cache, cacheBudget, whole, choice, renewIndex)
     clearCycleRoots() # the UI thread may release the file's objects at once
     to.post Msg(job: ctx.id, kind: mkOpened, session: move s)
 

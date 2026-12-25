@@ -326,7 +326,8 @@ export readProject.spsRunning, readProject.spsOutcome, readProject.spsOutcomeRev
 export readFiles.recordingFacts, readFiles.replaceCounts
 # What does not answer, and the reads of it: moved to reads/panels, passed on whole.
 export readPanels.WaitKind, readPanels.Waiting, readPanels.tiles, readPanels.sorting,
-  readPanels.windowTitle, readPanels.watchLook, readPanels.reopening, readPanels.waiting,
+  readPanels.windowTitle, readPanels.watchLook, readPanels.reopening, readPanels.brokenOnDisk,
+  readPanels.waiting,
   readPanels.words, readPanels.headersWait, readPanels.listingWait
 export SlowPer64, SlowChunkTraces
 export checkedOpen, defaultProjectDir, leaveRefusal, livePresets, liveProcessing, memoryList,
@@ -2123,45 +2124,6 @@ proc clearSurvey(state: var AppState; cmd: Command) =
       ": " & plural(joined, "open file") & " read again, with its own coordinates" else: "") &
       (if keptInProject: "; the project " & p.doc.name & " keeps no survey now" else: "") & ".")
 
-proc onDisk(state: var AppState; w: WatchedFile) =
-  ## What the watch saw of a file that is open, or that a panel waits for:
-  ## a file another program changed is opened again once it stops changing,
-  ## and one it cut short is let go of at once, so nothing reads past its new
-  ## end (which would end the program); a file removed or renamed stays shown
-  ## as it was read. A cached survey head is checked again when its file settles.
-  if not w.changing:
-    state.crs.refreshSurveyHead(w.path, (if w.exists: w.size else: -1), w.modified,
-      state.jobs, state.inbox)
-  let name = w.path.extractFilename
-  var i = -1
-  for j, s in state.sessions:
-    if not s.derived and s.diskPath == w.path: i = j
-  if i >= 0:
-    let s = state.sessions[i]
-    if not w.exists:
-      if state.onDiskSaid.getOrDefault(w.path) != "gone":
-        state.onDiskSaid[w.path] = "gone"
-        state.log.add(sevWarning, name, name & " was removed or renamed while it was open: " &
-          "it stays shown as it was read.")
-    elif w.size != s.size or w.modified != s.modified:
-      let cut = w.size < s.size
-      if cut:
-        state.log.add(sevWarning, name, name & " was cut short by another program while it " &
-          "was open (" & $s.size & " bytes, now " & $w.size & "), so it is no longer read: " &
-          "reading past its new end would stop viewSEG. It is shown again once it stops " &
-          "changing.")
-        state.reopen(i, now = not w.changing)
-      elif not w.changing:
-        state.log.add(sevInfo, name, name & " changed on disk (" & $s.size & " bytes, now " &
-          $w.size & "): it is shown again as it is now.")
-        state.reopen(i, now = true)
-      elif state.onDiskSaid.getOrDefault(w.path) != "changing":
-        state.onDiskSaid[w.path] = "changing"
-        state.log.add(sevInfo, name, name & " is being changed by another program: it is " &
-          "shown again once it stops changing.")
-  elif w.exists and not w.changing and state.reopens.anyIt(it.path == w.path):
-    state.showAgain(w.path)
-
 proc takeWatched(state: var AppState; m: sink Msg) =
   ## Updates Files and open files, reports settled survey type changes and follows the latest.
   template f: untyped = state.files
@@ -2326,7 +2288,8 @@ proc takePrepared(state: var AppState; s: sink Session; job: JobId) =
   ## The file a prepare job opened: kept unshown while it is still wanted,
   ## else closed (here, on this thread).
   if state.settings.files.prepareNext and s.path == state.prepareWanted and
-      s.file.kind != skUnknown and not state.sessions.anyIt(it.path == s.path):
+      s.file.kind != skUnknown and not state.sessions.anyIt(it.path == s.path) and
+      state.preparing.path == s.path:
     state.prepared = (job, s)
   else:
     state.release(s)
@@ -3144,7 +3107,7 @@ proc applyCmdOpen(state: var AppState; cmd: Command) =
       let job = state.jobs.submit(JobSpec(title: "Open " & name, lane: jlInteractive,
         reads: @[path]), openFileWork(path, state.inbox.poster,
         indexCacheFile(state.indexCache, path), choice = state.openChoiceOf(path),
-        pair = state.pairArgOf(path)))
+        pair = state.pairArgOf(path), renewIndex = state.changedUnread(path)))
       state.opening.add Pending(job: job, path: path, by: cmd.origin, surveyOpen: admission)
   if surveyFiles.len > 0 and state.admitSurveyOpen(admission):
     for path in surveyFiles: state.loadSurvey(path)

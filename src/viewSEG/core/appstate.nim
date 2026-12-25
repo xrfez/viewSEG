@@ -62,6 +62,8 @@ type
       ## said when that thread has let it go (`mkClosed`)
     by: CommandOrigin
       ## an open: who asked for it (the user's goes to the recent files kept)
+    looks: seq[tuple[size: int64, modified: Time]]
+      ## an open: what the watch reported of its file meanwhile; the size is -1 for a file gone
     reopened: bool
       ## an open "Reopen with options" made: its file takes the place of the open
       ## one only when it opened with traces, else the file stays as it was
@@ -78,11 +80,21 @@ type
 
   Reopen* = object
     ## A panel that showed a file another program changed: it shows the
-    ## file again once the file stops changing.
+    ## file again once the file stops changing. Kept until the file is open
+    ## again, the panel shows another file or the user cancels the open: a
+    ## file that cannot be opened yet is tried again when it has changed.
     path: string
     panel: PanelId
     gather: int
     held: bool ## the derived view stays; the file is opened and correlated, not shown raw
+
+  DiskMark* = enum
+    ## What the watch saw of a file since it was read, and what Messages said of it.
+    dmUnread   ## it was gone, replaced or being changed: read again once steady,
+               ## also with the size and time it had
+    dmGone     ## said: it was removed
+    dmChanging ## said: another program is changing it
+    dmBroken   ## said: it cannot be opened as it is now
 
   CorrelateHold* = ref object
     ## One correlation, kept until its job has ended. A ref, not shared memory:
@@ -637,8 +649,8 @@ type
     followedUpTo: int64
       ## the modification time of the file "Follow the latest" showed last:
       ## an older one is never followed after it (it would step back in time)
-    onDiskSaid: Table[string, string]
-      ## per open file: what was said last of its changes
+    onDiskSaid: Table[string, set[DiskMark]]
+      ## per open or awaited file: what was seen and said of its changes since it was read
     records: StoreThread
       ## the store thread (`core/records/storethread`); none until `rememberFilesIn`
     recordsStore: StoreId ## the records database open now (`storeFor`)

@@ -105,7 +105,10 @@ type
     modified*: Time
     changing*: bool   ## it changed since the look before, or was not there then
     sweep*: SweepInfo ## a signature file's facts from its header (`fkDat`, `fkVib`)
-    listed*: bool     ## one of the files the listing names (else an open file elsewhere)
+    first*: bool
+      ## the first look at it, or the first since it was gone or a listing began: `changing`
+      ## without a change having been seen
+    listed*: bool ## one of the files the listing names (else an open file elsewhere)
     unopened*: bool
       ## it could not be opened to tell what it is (no permission): the watch
       ## tries again at each look, as a change of its permissions changes

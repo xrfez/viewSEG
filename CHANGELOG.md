@@ -19,8 +19,10 @@ and in the Headers window's samples, raw or correlated, before the filters. An a
 on; the Filters drop-down has no control for it yet. It was tried on synthetic traces, not on
 a field record.
 
-A correlated record too large to keep in memory is drawn correlated; the plot showed the raw
-record.
+A file on show that is removed and put back with the size and date it had is now read
+again, and so is one replaced while it was being opened; before, the old samples stayed on
+show. A file left empty or broken for a while comes back to its window, and to the FFT
+window that follows it, once it is whole.
 
 **Process > CMP gather...** collects a fold-map bin from the listed seismic files,
 with all components or one sensor kind, and opens the traces in offset order.

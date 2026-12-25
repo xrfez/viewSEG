@@ -899,10 +899,12 @@ proc watchLook*(state: AppState): Duration {.inline.} =
 
 func reopening*(state: AppState; panel: PanelId): tuple[path: string; waiting: bool] =
   ## The file `panel` lets go of because another program changed it, and
-  ## shows again: `waiting` until the file stops changing, then while it
-  ## opens. ("", false) for none.
+  ## shows again: `waiting` until the file stops changing (and, when it
+  ## could not be opened, until it changes again), not while it opens.
+  ## ("", false) for none.
   for r in state.reopens:
-    if r.panel == panel: return (r.path, true)
+    if r.panel == panel:
+      return (r.path, not state.opening.anyIt(it.path == r.path and not it.unwanted))
   let k = state.findPanel(panel)
   if k >= 0 and state.shownFile(k) < 0 and state.panels[k].layers.len > 0 and
       state.panels[k].layers[0].source.kind == lsRecord:
@@ -910,6 +912,11 @@ func reopening*(state: AppState; panel: PanelId): tuple[path: string; waiting: b
       if not o.unwanted and o.panel == panel:
         return (o.path, false)
   ("", false)
+
+func brokenOnDisk*(state: AppState; path: string): bool {.inline.} =
+  ## Whether `path`, which changed on disk while it was open, could not be
+  ## opened again as it is now: it is tried again once it has changed.
+  dmBroken in state.onDiskSaid.getOrDefault(path)
 
 proc waiting*(state: AppState; panelIndex: int; now = fs.now()): Waiting =
   ## What `panels[panelIndex]` waits for that its drive does not answer: the

@@ -98,7 +98,7 @@ type
     records: seq[RecordRow]
     columns: set[RecordColumn]
     size: int64 ## the file's size when it was opened; -1 when not known
-    modified: Time ## its modification time then
+    modified: Time ## its modification time just before it was opened
     checkedAgainst: string ## the relation file its records were checked against; "" none
     checkNote: string ## why its records are not checked ("" when they are, or nothing says)
     crs: FileCrs ## what its headers say of its coordinates
@@ -666,9 +666,10 @@ func len*(s: Session): int {.inline.} =
   ## The number of traces.
   if s.originSession.isNil: s.file.len else: s.originSession.file.len
 func size*(s: Session): int64 {.inline.} = s.size
-  ## The file's size in bytes when it was opened; -1 when not known.
+  ## The file's size in bytes once it was open; -1 when not known.
 func modified*(s: Session): Time {.inline.} = s.modified
-  ## The file's modification time when it was opened.
+  ## The file's modification time just before it was opened: a file changed during
+  ## its open has another.
 
 func traceIds*(s: Session): Slice[int] {.inline.} =
   ## The survey-wide ids of the file's traces.

@@ -454,8 +454,10 @@ proc reopen*(state: var AppState; i: int; now: bool)
   ## is opened again.
 
 proc showAgain*(state: var AppState; path: string)
-  ## Withdraws the Seismic window's wait for `path` and shows it at the previous
-  ## gather. For a held derived view, opens its origin again for correlation.
+  ## Shows `path` in every panel that waits for it, at the gather it showed: at
+  ## once when it is open, which ends their waits, else once an open job opened
+  ## it (`adoptOpened`); an open that fails leaves them waiting. For a held
+  ## derived view, opens its origin again for correlation.
 
 proc showPath*(state: var AppState; k: int; path: string; gather = 0; follow = false;
     by: CommandOrigin; asked = OpenChoice(); forced = false)
@@ -765,6 +767,11 @@ proc startCorrelate*(state: var AppState; originIndex: int; keepView: bool) =
   state.correlate = hold
   state.correlateNote = ""
 
+func changedUnread*(state: AppState; path: string): bool =
+  ## Whether `path` was gone or being changed since it was read: what
+  ## its size and time say of it is not enough.
+  dmUnread in state.onDiskSaid.getOrDefault(path)
+
 proc openHeld(state: var AppState; path: string) =
   ## Opens `path` again without showing it, then correlates it. The derived view stays
   ## until the new one is ready. An origin already open is correlated at once.
@@ -780,7 +787,7 @@ proc openHeld(state: var AppState; path: string) =
   let job = state.jobs.submit(JobSpec(title: "Open " & path.extractFilename,
     lane: jlInteractive, reads: @[path]), openFileWork(path, state.inbox.poster,
     indexCacheFile(state.indexCache, path), choice = state.openChoiceOf(path),
-    pair = state.pairArgOf(path)))
+    pair = state.pairArgOf(path), renewIndex = state.changedUnread(path)))
   state.opening.add Pending(job: job, path: path, panel: NoPanel, hold: true,
     by: state.openedBy.getOrDefault(path), surveyOpen: state.surveyOpen())
 
@@ -794,26 +801,12 @@ proc warnStatedCrs(state: var AppState; s: Session) =
   ## open job read (`Session.crs`); nothing is read or transformed here.
   state.crs.warnStatedCrs(s, state.project.dir, state.project.doc.crs, state.log)
 
-proc dropOpen*(jobs: Jobs; o: var Pending) =
-  ## Marks an open unwanted so any late result is dropped, and cancels its job.
-  o.unwanted = true
-  discard jobs.cancel(o.job) # queued: never runs; running: asked to stop
-
 proc supersedeOpen(state: var AppState; panel: PanelId; path: string) =
   # `path` asked for in `panel` withdraws the panel's wait for a changed file
   # and its open of another file.
   state.reopens.keepItIf(it.panel != panel or it.path == path)
   for o in state.opening.mitems:
     if o.panel == panel and o.path != path and not o.unwanted: dropOpen(state.jobs, o)
-
-proc supersedeReturn(state: var AppState; path: string) =
-  # `path`, opened without a panel of its own and shown in the Seismic window,
-  # takes the place of another file waiting to come back there. Opens the user
-  # asked for in that window keep their order: the later one is shown last.
-  state.reopens.keepItIf(it.panel != MainPanel or it.path == path)
-  for o in state.opening.mitems:
-    if o.returns and o.panel == MainPanel and o.path != path and not o.unwanted:
-      dropOpen(state.jobs, o)
 
 proc sayUnknownStarts*(state: var AppState; s: Session) =
   ## Reports how many traces in the opened file or gather are drawn from zero for lack
@@ -831,6 +824,28 @@ proc sayOpened(state: var AppState; s: Session) =
   state.sayUnknownStarts(s)
   state.warnStatedCrs(s)
 
+proc saysBroken(state: var AppState; path: string; returns: bool): bool =
+  ## Whether Messages says that `path` cannot be opened. Of an open that shows
+  ## a changed file again (`returns`), once until the file is open: it is
+  ## tried again each time the file has changed.
+  result = not (returns and dmBroken in state.onDiskSaid.getOrDefault(path))
+  if returns: state.onDiskSaid.mgetOrPut(path, {}).incl dmBroken
+
+func outdated(o: Pending; s: Session): bool =
+  ## Whether a look during open `o` found its file gone or other than `s`, which the
+  ## open made: `s` may hold what was there before, also when the file is now as
+  ## `s` has it. A look that finds a change from just before the open is no such look.
+  o.looks.anyIt(it != (s.size, s.modified))
+
+proc noteRead(state: var AppState; s: Session; job: JobId) =
+  ## `s` was read by open `job`: what was seen of its file's changes is taken in,
+  ## but for those seen during that open. A correlated copy of what was read
+  ## earlier is not taken for one of this.
+  let path = s.diskPath
+  state.onDiskSaid.del path
+  if state.opening.anyIt(it.job == job and it.outdated(s)): state.onDiskSaid[path] = {dmUnread}
+  if state.sessions.anyIt(it.derived and it.diskPath == path): state.correlateRef = ""
+
 proc adoptOpened*(state: var AppState; s: sink Session; job: JobId) =
   ## Take an opened or prepared file into the session. Show the requested gather,
   ## or keep the original open for correlation. Discard an unwanted result, a failed
@@ -842,6 +857,7 @@ proc adoptOpened*(state: var AppState; s: sink Session; job: JobId) =
   var follow = false
   var by = coWindow
   var holdOpen = false # opened so a correlation can run again: not shown raw
+  var returns = false # shows a changed file again
   var reopened = -1 # `opening[reopened]`: a reopen with options
   for j, p in state.opening:
     if p.job == job:
@@ -849,7 +865,8 @@ proc adoptOpened*(state: var AppState; s: sink Session; job: JobId) =
         state.release(s)
         return
       if p.panel != NoPanel: (panel, replacing) = (p.panel, true)
-      (gather, follow, by, holdOpen) = (p.gather, p.follow, p.by, p.hold)
+      (gather, follow, by, holdOpen, returns) = (p.gather, p.follow, p.by, p.hold,
+        p.returns or p.hold)
       if p.reopened: reopened = j
   var carry = Carry()
   var swap = false
@@ -901,9 +918,10 @@ proc adoptOpened*(state: var AppState; s: sink Session; job: JobId) =
     state.release(s) # nothing else has it
     return
   if s.file.kind == skUnknown:
-    state.log.add(s.file.log, s.name)
-    state.log.add(sevError, s.name, s.name & " is not a SEG-Y, SEG-D or SEG-2 file, " &
-      "so it was not opened.")
+    if state.saysBroken(s.path, returns):
+      state.log.add(s.file.log, s.name)
+      state.log.add(sevError, s.name, s.name & " is not a SEG-Y, SEG-D or SEG-2 file, " &
+        "so it was not opened.")
     if panel == MainPanel:
       state.failed(s.path)
       state.chooseShown()
@@ -932,7 +950,7 @@ proc adoptOpened*(state: var AppState; s: sink Session; job: JobId) =
   state.identify(s)
   let path = s.diskPath
   let short = filejobs.endsEarly(s.file)
-  state.onDiskSaid.del path
+  state.noteRead(s, job)
   state.sessions.add s
   if not state.sessions[^1].isSignature and
       state.sessions[^1].leapRead != state.leapGen:
@@ -946,7 +964,7 @@ proc adoptOpened*(state: var AppState; s: sink Session; job: JobId) =
   if not state.sessions[^1].isSignature: # (a signature file has no place on the map)
     state.readPositions(state.sessions[^1])
   if state.survey.checkLayer >= 0: state.checkRecords(state.sessions[^1], retry = true)
-  state.watchOpen()
+  state.watchOpen(again = path)
   let k = state.findPanel(panel)
   if holdOpen and state.correlateOn:
     state.startCorrelate(state.sessions.high, keepView = true)
@@ -956,9 +974,7 @@ proc adoptOpened*(state: var AppState; s: sink Session; job: JobId) =
     state.choose(path)
     state.mark(path, short, seen = true)
   elif replacing and k >= 0: state.showReplacing(k, id, gather)
-  else:
-    state.supersedeReturn(path)
-    state.show(MainPanel, id, gather)
+  else: state.show(MainPanel, id, gather)
   if not holdOpen and panel == MainPanel and state.correlateOn and
       not state.sessions[^1].isSignature:
     state.startCorrelate(state.sessions.high, keepView = false)
@@ -968,18 +984,18 @@ proc adoptOpened*(state: var AppState; s: sink Session; job: JobId) =
   if state.jump.path == path and k >= 0: # a message's trace, asked for before the file opened
     state.showTrace(k, state.sessions.high, state.jump.trace, state.jump.record)
     state.jump = ("", -1, -1)
-  if swap:
-    state.showAgain(path) # withdraws the window's wait or reopens the held origin
-    state.carryOver(carry, state.sessions.high)
+  state.showAgain(path) # every other panel that waits for it, too; nothing waits now
+  if swap: state.carryOver(carry, state.sessions.high)
 
 proc closeDerivedOf(state: var AppState; path: string) =
   ## The held reopen of `path` failed or was cancelled: the correlated picture
-  ## has no raw session under it, so it is closed.
+  ## has no raw session under it, so it is closed. The Seismic window keeps its
+  ## display and view for when the file can be opened.
   var i = -1
   for j, s in state.sessions:
     if s.derived and s.diskPath == path: i = j
   if i < 0: return
-  state.closeSession(i, quiet = true)
+  state.closeSession(i, quiet = true, keepLayers = true)
   let name = path.extractFilename
   state.log.add(sevWarning, name, name & ": the correlated view was closed because " &
     "the file changed.")
@@ -1001,9 +1017,11 @@ proc endOpening*(state: var AppState; i: int; how: JobState; error = "") =
     if o.reopened and o.revived:
       state.log.add(sevError, name, said & ". It is opened again as it was.")
       state.openAsItWas(o)
-    else:
+    elif state.saysBroken(p, o.returns or o.hold):
       state.log.add(sevError, name, said)
-  of jsCancelled: state.log.add(sevInfo, name, "Opening " & name & " was cancelled.")
+  of jsCancelled:
+    state.reopens.keepItIf(it.path != p) # the user's word: not opened again by itself
+    state.log.add(sevInfo, name, "Opening " & name & " was cancelled.")
   else: discard # done: `adoptOpened` took the file
   if how in {jsFailed, jsCancelled} and (o.panel == MainPanel or o.hold):
     if o.hold: state.closeDerivedOf(p)
@@ -1402,7 +1420,8 @@ proc showPath*(state: var AppState; k: int; path: string; gather = 0; follow = f
       let job = state.jobs.submit(JobSpec(title: "Open " & path.extractFilename,
         lane: jlInteractive, reads: @[path]), openFileWork(path, state.inbox.poster,
         indexCacheFile(state.indexCache, path), whole = follow,
-        choice = if forced: asked else: state.openChoiceOf(path), pair = state.pairArgOf(path)))
+        choice = if forced: asked else: state.openChoiceOf(path), pair = state.pairArgOf(path),
+        renewIndex = state.changedUnread(path)))
       state.opening.add Pending(job: job, path: path, panel: panel, gather: gather,
         follow: follow, by: by, surveyOpen: state.surveyOpen())
 
@@ -1431,16 +1450,27 @@ proc showListedShot*(state: var AppState; cmd: Command): bool =
   false
 
 proc showAgain*(state: var AppState; path: string) =
-  var waiting: seq[Reopen] = @[]
-  var held = false
-  for r in state.reopens:
-    if r.path == path:
-      if r.held: held = true
-      else: waiting.add r
-  state.reopens.keepItIf(it.path != path)
+  let waiting = state.reopens.filterIt(it.path == path)
+  let open = state.originIndex(path) >= 0
+  state.reopens.keepItIf(it.path != path or not open)
   let by = state.openedBy.getOrDefault(path)
-  for r in waiting: state.showReturning(path, r.panel, r.gather, by)
-  if held: state.openHeld(path)
+  for r in waiting:
+    if not r.held: state.showReturning(path, r.panel, r.gather, by)
+  if waiting.anyIt(it.held): state.openHeld(path)
+
+proc waitAgain(state: var AppState; path: string) =
+  ## `path`, which a panel waits for, changes again: an open of it under way
+  ## may fail on what was there before, after the watch's last word on the file,
+  ## so it is dropped, and what it was to show waits too. A reopen with options
+  ## runs on, as its choice is the user's; one that fails opens the file again
+  ## as it was, and `adoptOpened` has the file looked at again after it.
+  state.onDiskSaid.mgetOrPut(path, {}).incl dmUnread
+  for o in state.opening.mitems:
+    if o.path == path and not o.unwanted and not o.reopened:
+      dropOpen(state.jobs, o)
+      let panel = if o.panel == NoPanel: MainPanel else: o.panel
+      if not state.reopens.anyIt(it.path == path and it.panel == panel):
+        state.reopens.add Reopen(path: path, panel: panel, gather: o.gather, held: o.hold)
 
 proc reopen*(state: var AppState; i: int; now: bool) =
   if state.sessions[i].derived:
@@ -1459,9 +1489,74 @@ proc reopen*(state: var AppState; i: int; now: bool) =
       if held and p.id == MainPanel: continue
       state.reopens.add Reopen(path: path, panel: p.id, gather: p.layers[0].source.gather)
   if held:
-    state.reopens.add Reopen(path: path, panel: MainPanel, held: true)
+    let k = state.findPanel(MainPanel)
+    let gather = if k >= 0 and state.panels[k].layers.len > 0:
+      state.panels[k].layers[0].source.gather else: 0
+    state.reopens.add Reopen(path: path, panel: MainPanel, gather: gather, held: true)
   state.closeSession(i, quiet = true, keepLayers = true)
   if now: state.showAgain(path)
+
+proc dropPrepared(state: var AppState; path: string) =
+  ## `path`, prepared unseen or being prepared, changed or went: what was read
+  ## of it is let go of, and it is prepared again once it is steady.
+  if not state.prepared.session.isNil and state.prepared.session.path == path:
+    state.release(move state.prepared.session)
+    state.prepared = (NoJob, nil)
+  if state.preparing.job != NoJob and state.preparing.path == path:
+    discard state.jobs.cancel(state.preparing.job)
+    state.preparing.path = "" # not taken if it still comes
+
+proc onDisk*(state: var AppState; w: WatchedFile) =
+  ## What the watch saw of a file that is open, or that a panel waits for:
+  ## a file another program changed is opened again once it stops changing,
+  ## and one it cut short is let go of at once, so nothing reads past its new
+  ## end (which would end the program); a file removed or renamed stays shown
+  ## as it was read, and one that is back is opened again whatever its size
+  ## and time. A cached survey head is checked again when its file settles.
+  if w.changing or not w.exists: state.dropPrepared(w.path)
+  for o in state.opening.mitems:
+    if o.path == w.path: o.looks.add ((if w.exists: w.size else: -1), w.modified)
+  if not w.changing:
+    state.crs.refreshSurveyHead(w.path, (if w.exists: w.size else: -1), w.modified,
+      state.jobs, state.inbox)
+  let name = w.path.extractFilename
+  let i = state.originIndex(w.path)
+  if i >= 0:
+    let s = state.sessions[i]
+    var marks = state.onDiskSaid.getOrDefault(w.path)
+    if not w.exists:
+      if dmGone notin marks:
+        state.log.add(sevWarning, name, name & " was removed or renamed while it was open: " &
+          "it stays shown as it was read.")
+      state.onDiskSaid[w.path] = {dmGone, dmUnread}
+    else:
+      let differs = w.size != s.size or w.modified != s.modified
+      if w.changing and differs: marks.incl dmUnread
+      let unread = dmUnread in marks
+      let said = dmChanging in marks
+      if w.changing and unread: marks.incl dmChanging
+      marks.excl dmGone
+      if marks != {}: state.onDiskSaid[w.path] = marks
+      if w.size < s.size:
+        state.log.add(sevWarning, name, name & " was cut short by another program while it " &
+          "was open (" & $s.size & " bytes, now " & $w.size & "), so it is no longer read: " &
+          "reading past its new end would stop viewSEG. It is shown again once it stops " &
+          "changing.")
+        state.reopen(i, now = not w.changing)
+      elif not w.changing and differs:
+        state.log.add(sevInfo, name, name & " changed on disk (" & $s.size & " bytes, now " &
+          $w.size & "): it is shown again as it is now.")
+        state.reopen(i, now = true)
+      elif not w.changing and unread:
+        state.log.add(sevInfo, name, name & " was put back or written again on disk, with the " &
+          "size and time it had: it is shown again as it is now.")
+        state.reopen(i, now = true)
+      elif w.changing and unread and not said:
+        state.log.add(sevInfo, name, name & " is being changed by another program: it is " &
+          "shown again once it stops changing.")
+  elif state.reopens.anyIt(it.path == w.path):
+    if not w.exists or (w.changing and not w.first): state.waitAgain(w.path)
+    elif not w.changing: state.showAgain(w.path)
 
 proc reopenWith*(state: var AppState; path: string; requested: ReopenChoice; by: CommandOrigin) =
   ## Opens canonical `path` with the applicable options in `requested`.

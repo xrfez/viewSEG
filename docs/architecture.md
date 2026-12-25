@@ -1337,12 +1337,28 @@ the name filter use it.
 
 **An open file that changes on disk.** The watch also looks at the open files
 (`watchOpen`), and `AppState` compares each with its size and time when it was opened
-(`Session.size`, `modified`). One that grew or was written again is let go of and opened
+(`Session.size`, `modified`: the time is taken before the open and the size after it, so a file
+changed during its open is opened once more when it has settled). One that grew or was written again is let go of and opened
 anew once it stops changing, in the same panels, at the same record and scales, with the
 same layers (`closeSession(keepLayers)`, `Reopen`); one that is shorter is let go of at
 once, since reading the map past the file's new end ends the program (SIGBUS), and shown
-again once it stops changing. The Seismic window keeps its gather through the wait,
-the open and Retry, unless the user chooses another file or leaves the project.
+again once it stops changing. Size and time do not tell everything: a file that was gone at a look
+and is back is opened again at the first look that finds it steady, also with the size and time
+it had (`DiskMark.dmUnread` in `AppState.onDiskSaid`). So is one that a look during its open
+found gone or other than the open has it (`Pending.looks`). That open walks the file and writes
+its index cache anew (`renewIndex`), and a file prepared unseen is let go of when it goes or
+changes. A file replaced or rewritten between two looks by one of the same size and time is not
+noticed.
+An open file in a listed folder that cannot be read for a while (a drive that went) counts as
+gone; its row in the list stays.
+A panel's wait (`AppState.reopens`) lasts until the file is open again
+(`adoptOpened`): an open that fails, of a file left empty say, leaves it, says so in Messages
+once, and the file is tried again each time it has changed and is steady. A change seen while
+that open runs drops the open, which may have read what was there before (`waitAgain`); a
+reopen with options runs on, and the watch reports the file again after it. The wait ends
+without the file when the panel shows another one (`show`, `showPath`), the user cancels the
+open, or leaves the project.
+The Seismic window keeps its gather through the wait, the open and Retry.
 The Aux window follows Seismic through `followAux` and has no wait of its own.
 The panel's reader also `stat`s the file before each read
 from it, and reads nothing of a file shorter than it was opened. What remains (POSIX

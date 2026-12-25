@@ -22,7 +22,11 @@
 ##   them out.
 ## - **Open files.** `watchOpen` names the open files; each is reported at
 ##   the first look after it is named, then whenever it changes, so the UI
-##   can compare it with the file it opened (`Session.size`).
+##   can compare it with the file it opened (`Session.size`, `modified`). One
+##   that was not there at a look is reported gone, then as changed once it is
+##   back, whatever its size and time; one replaced between two looks by a file of
+##   the same size and time is not noticed. All are reported again after a new
+##   listing, which forgets what the looks before it saw.
 ## - **A header that could not be read.** A signature file whose header read
 ##   failed (`"it cannot be read"`) is read again on a later look, not more
 ##   often than `interval`, until that read succeeds. A file that is not a
@@ -35,8 +39,9 @@
 ##   ten times the look when that is longer (a slow network share), so a
 ##   slow folder is looked at less often instead of all the time.
 ## - **A folder that cannot be read** (gone, no permission, a share that went
-##   away) is said once (`watchProblem`), and nothing in it is taken for
-##   gone; it is looked at again at each turn.
+##   away) is said once (`watchProblem`), and nothing it lists is taken for
+##   gone; it is looked at again at each turn. An open file that is not
+##   there meanwhile is reported gone, and as changed once it is back.
 ## - **A share that does not answer.** No call on the file system is made
 ##   under the lock the UI thread takes (a `stat` there held every open and
 ##   close while a share did not answer): the thread copies its notes out,
@@ -69,6 +74,7 @@ type
     fresh: bool              ## a new listing (or none) to take
     open: seq[string]
     openFresh: bool          ## new open files to take
+    again: seq[string]       ## open files to report at the next look, though they were open before
     lookNow: bool
     quit, ended: bool
     gaveUp: bool             ## `stop` waited `StopWait` in vain: the thread is left
@@ -88,9 +94,10 @@ type
     size: int64
     modified: Time
     kind: FileKind
-    wasKnown: bool   ## keep reporting a listed row even when a rewrite is unknown
+    wasKnown: bool   ## keep reporting a listed row, or an open file, even when it is unknown
     changing: bool
     listed: bool
+    away: bool       ## an open file reported gone while a listed folder could not be read
     unopened: bool   ## it could not be opened to tell what it is: tried again each look
     unread: bool     ## its header could not be read: tried again, not more often than the interval
     readAt: MonoTime ## when that read was last tried
@@ -134,8 +141,8 @@ proc addReport(w: var Watcher; path: string; news: var seq[WatchedFile]) =
   ## Reports `path` and, when its header could not be read, remembers to try
   ## again. A read that succeeded is not tried again, even if the library
   ## then refuses the file.
-  let file = w.seen[path].report(path)
   template s: untyped = w.seen[path]
+  let file = s.report(path)
   if s.kind in SignatureFileKinds and file.sweep.problem == "it cannot be read":
     s.unread = true
     s.readAt = getMonoTime()
@@ -159,7 +166,12 @@ proc see(w: var Watcher; path: string; listed: bool; news: var seq[WatchedFile];
       const gone = [2'i32, 3] # ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND
     else:
       const gone = [2'i32, 20] # ENOENT, ENOTDIR
-    if e.errorCode notin gone and path in w.seen: w.seen[path].turn = w.turn
+    if path in w.seen:
+      if e.errorCode notin gone: w.seen[path].turn = w.turn
+    elif e.errorCode in gone and path in w.announce:
+      # An open file that no look has seen yet: nothing below knows it, so it is told here.
+      w.announce.excl path
+      news.add WatchedFile(path: path, exists: false)
     return
   # A named pipe, a socket, a device: never opened, not watched.
   if info.kind notin {pcFile, pcLinkToFile} or info.isSpecial: return
@@ -171,7 +183,8 @@ proc see(w: var Watcher; path: string; listed: bool; news: var seq[WatchedFile];
     if s.turn == w.turn: return # a listed file that is also open
     s.turn = w.turn
     s.listed = s.listed or listed
-    let changed = s.size != info.size or s.modified != info.lastWriteTime
+    let changed = s.size != info.size or s.modified != info.lastWriteTime or s.away
+    s.away = false
     if changed or s.unopened:
       let settling = s.changing
       s.wasKnown = s.known
@@ -193,9 +206,13 @@ proc see(w: var Watcher; path: string; listed: bool; news: var seq[WatchedFile];
       w.addReport(path, news)
   else:
     let kind = sniff(path, opened)
+    let open = path in w.open # back after it was gone: reported whatever it reads as now
     w.seen[path] = Seen(size: info.size, modified: info.lastWriteTime, kind: kind,
-      changing: true, listed: listed, unopened: not opened, turn: w.turn)
-    if kind != fkUnknown or announced: w.addReport(path, news)
+      wasKnown: open, changing: true, listed: listed, unopened: not opened,
+      turn: w.turn)
+    if kind != fkUnknown or announced or open:
+      w.addReport(path, news)
+      news[^1].first = true
 
 proc look(w: var Watcher): seq[WatchedFile] =
   ## One look at the listed files and the open ones: what changed.
@@ -242,6 +259,14 @@ proc look(w: var Watcher): seq[WatchedFile] =
       w.seen.del path
       if s.known or path in w.open:
         result.add WatchedFile(path: path, exists: false, kind: s.kind, listed: s.listed)
+  else:
+    # The rows stay, but an open file that is not there is gone for who has it open.
+    for path in w.open:
+      if path in w.seen:
+        template s: untyped = w.seen[path]
+        if s.turn != w.turn and not s.away:
+          s.away = true
+          result.add WatchedFile(path: path, exists: false, kind: s.kind)
   if problem != w.problem:
     w.problem = problem
     w.p.poster.post Msg(job: NoJob, kind: mkWatched, watchGen: w.gen, watched: result,
@@ -265,8 +290,12 @@ proc take(w: var Watcher) =
     if w.p.openFresh:
       w.p.openFresh = false
       for p in w.p.open:
-        if p notin w.open: w.announce.incl p
+        if p notin w.open:
+          w.announce.incl p
+          if p in w.seen: w.seen[p].wasKnown = true # its changes are told whatever it reads as
       w.open = w.p.open
+      for p in w.p.again: w.announce.incl p
+      w.p.again.setLen 0
     w.p.lookNow = false
   if fresh:
     w.isDir.setLen 0
@@ -277,6 +306,7 @@ proc take(w: var Watcher) =
       let failed = f.kind in SignatureFileKinds and f.sweep.problem == "it cannot be read"
       w.seen[f.path] = Seen(size: f.size, modified: f.modified, kind: f.kind, listed: true,
         unopened: f.unopened, unread: failed, readAt: if failed: getMonoTime() else: MonoTime())
+    for p in w.open: w.announce.incl p # a change under way is forgotten with `seen`
 
 proc run(p: ptr WatchObj) {.thread.} =
   markWorkerThread()
@@ -379,11 +409,14 @@ proc unwatch*(x: FolderWatch) =
       x.p.looked.setLen 0
       x.p.fresh = true
 
-proc watchOpen*(x: FolderWatch; paths: seq[string]) =
+proc watchOpen*(x: FolderWatch; paths: seq[string]; again = "") =
   ## The open files: each is reported at the next look, then when it changes.
+  ## One that was among them already is reported only when it changes, except
+  ## `again`, which has just been opened anew.
   if x.p != nil:
     withLock x.p.lock:
       x.p.open = paths
+      if again.len > 0 and again notin x.p.again: x.p.again.add again
       x.p.openFresh = true
 
 proc lookingFor*(x: FolderWatch; now = fs.now()): Duration =

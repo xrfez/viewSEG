@@ -581,14 +581,31 @@ proc followAux*(state: var AppState) =
       layer.reversed = reversed
       state.newSource(a)
 
+proc dropOpen*(jobs: Jobs; o: var Pending) =
+  ## Marks an open unwanted so any late result is dropped, and cancels its job.
+  o.unwanted = true
+  discard jobs.cancel(o.job) # queued: never runs; running: asked to stop
+
+proc supersedeReturn(state: var AppState; panel: PanelId; path: string) =
+  # `path`, shown in `panel`, takes the place of another file waiting to come
+  # back there. Opens the user asked for in that window keep their order: the
+  # later one is shown last.
+  state.reopens.keepItIf(it.panel != panel or it.path == path)
+  for o in state.opening.mitems:
+    if o.returns and o.panel == panel and o.path != path and not o.unwanted:
+      dropOpen(state.jobs, o)
+
 proc show*(state: var AppState; panel: PanelId; file: SessionId; gather: int) =
   ## Points layer 0 of `panel` at `gather` of `file`. A later record of the
   ## same file keeps the filter, including which components are off. Another file
   ## or a new plot takes the remembered Seismic / Aux choice with all components on.
   ## A file without auxiliary traces shows its seismic traces and leaves the choice intact.
   ## A new plot takes the display, order, filters and first-break model in effect.
+  ## Another file that waits to be shown again in `panel` no longer does.
   let k = state.findPanel(panel)
   if k < 0: return
+  let at = state.findSession(file)
+  if at >= 0: state.supersedeReturn(panel, state.sessions[at].diskPath)
   if state.panels[k].layers.len == 0: # a new plot: as the user last had one
     var layer = recordLayer(file, gather)
     layer.display = state.settings.plot.display
@@ -725,16 +742,17 @@ proc choose*(state: var AppState; path: string) =
     state.files.chosen = path
     inc state.files.revision
 
-proc watchOpen*(state: var AppState) =
+proc watchOpen*(state: var AppState; again = "") =
   ## Tells the folder's watch which files are open now, or are to be shown
-  ## again once they stop changing.
+  ## again once they stop changing. File `again` is reported at the next look
+  ## though it was among them: it may have changed while it was opened.
   var paths: seq[string]
   for s in state.sessions:
     let p = s.diskPath
     if not s.gathered and p notin paths: paths.add p # (a gather is no file in a folder)
   for r in state.reopens:
     if r.path notin paths: paths.add r.path
-  if paths.len > 0 or not state.watch.isNil: state.folderWatch.watchOpen(paths)
+  if paths.len > 0 or not state.watch.isNil: state.folderWatch.watchOpen(paths, again)
 
 proc closeSession*(state: var AppState; i: int; quiet = false; keepLayers = false) =
   ## Takes open file `i` out of every view and asks the jobs that use it to cancel.
@@ -840,5 +858,7 @@ proc closeSession*(state: var AppState; i: int; quiet = false; keepLayers = fals
   # A derived view was never the file the user opened. Deleting by its key
   # would forget who opened the file on disk.
   if not keepLayers and not s.derived: state.openedBy.del s.path
+  if not keepLayers and s.derived: # closed before its file came back: no longer waited for
+    state.reopens.keepItIf(not it.held or it.path != s.diskPath)
   state.closing.add Pending(job: job, path: s.path, session: s, quiet: quiet)
   state.watchOpen()
