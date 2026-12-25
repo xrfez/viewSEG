@@ -269,11 +269,13 @@ proc notePlacement*(window: ptr SDL_Window; core: var AppState) =
     s.window = p
     core.apply Command(kind: ckSettings, settings: s)
 
-proc noteLayout*(core: var AppState) =
-  ## Tells `core` how the windows are arranged when Dear ImGui says it
-  ## changed (it waits `IniSavingRate` after a change).
+proc noteLayout*(core: var AppState; wins: var WindowsUi) =
+  ## Tells `core` how the windows are arranged: at once when a window was shown, hidden or
+  ## docked, so that a project made right after has that window too; otherwise when Dear
+  ## ImGui says the arrangement changed (it waits `IniSavingRate` after a change).
   let io = igGetIO_Nil()
-  if io.WantSaveIniSettings:
+  let shownOrHidden = wins.takeChange()
+  if shownOrHidden or io.WantSaveIniSettings:
     io.WantSaveIniSettings = false
     core.apply Command(kind: ckLayout, arrangement: $igSaveIniSettingsToMemory(nil))
 

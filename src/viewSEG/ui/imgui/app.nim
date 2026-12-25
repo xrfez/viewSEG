@@ -1152,7 +1152,7 @@ proc runWindow(opts: RunOptions; start: SessionStart): int =
       ui.look.followSettings(ui.core)
       ui.followTitle()
       ui.layout.offScreenCheck(ui.window, ui.core)
-      noteLayout(ui.core)
+      noteLayout(ui.core, ui.windows)
       ui.layout.followLayouts(ui.windows, ui.core)
       ui.look.followPreview(ui.core)
       ui.look.applyPicked(ui.core)

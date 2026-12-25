@@ -72,6 +72,7 @@ type
     placeShotLog: bool = true
       # dock the Shot log beside Jobs and Messages the next time it is shown with no
       # dock node (a first open, and after Reset the windows)
+    untold: bool # a window was shown, hidden or docked since `takeChange`
     shortcutsOpen*: bool ## Help > Keyboard shortcuts is open
     dockspace*: ImGuiID ## the main window's dockspace
 
@@ -183,6 +184,16 @@ proc changed() =
   ## moment later, and the layout is saved.
   igMarkIniSettingsDirty_Nil()
 
+proc changed(ws: var WindowsUi) =
+  ## `changed`, by a window shown, hidden or docked: told this frame (`takeChange`).
+  ws.untold = true
+  changed()
+
+proc takeChange*(ws: var WindowsUi): bool =
+  ## Whether a window was shown, hidden or docked since the last call.
+  result = ws.untold
+  ws.untold = false
+
 # ------------------------------------------------------- the windows --
 
 proc windowOf(w: AppWindow): ptr ImGuiWindow =
@@ -220,14 +231,14 @@ proc bringForward*(ws: var WindowsUi; w: AppWindow) =
   ## Shows `w` (when it was hidden) in front, with the focus, next frame.
   if w in ws.hidden:
     ws.hidden.excl w
-    changed()
+    ws.changed()
   ws.front.incl w
 
 proc reveal*(ws: var WindowsUi; w: AppWindow) =
   ## Shows `w` when it was hidden, without the focus: a text box being typed in keeps it.
   if w in ws.hidden:
     ws.hidden.excl w
-    changed()
+    ws.changed()
 
 proc hide*(ws: var WindowsUi; w: AppWindow) =
   ## Stops drawing `w`; its place in the layout is kept for when it is
@@ -235,7 +246,7 @@ proc hide*(ws: var WindowsUi; w: AppWindow) =
   if w notin AlwaysShown and w notin ws.hidden:
     ws.hidden.incl w
     ws.front.excl w
-    changed()
+    ws.changed()
 
 proc closeClicked*(ws: var WindowsUi) =
   ## Once a frame, after the windows are drawn: hides each window whose close button was
@@ -254,7 +265,7 @@ proc picked*(ws: var WindowsUi; w: AppWindow) =
 proc showAll*(ws: var WindowsUi) =
   ## Every window shown but the ones closed at start, none waiting to be placed (Reset the
   ## windows).
-  if ws.hidden != ClosedAtStart: changed()
+  if ws.hidden != ClosedAtStart: ws.changed()
   ws.hidden = ClosedAtStart
   ws.unknown = {}
   ws.placeAux = true
@@ -312,7 +323,7 @@ proc beforeDrawing*(ws: var WindowsUi; w: AppWindow) =
     if id != 0:
       igSetNextWindowDockID(id, ImGui_Cond_Always.cint)
       igSetNextWindowFocus()
-      changed()
+      ws.changed()
   elif w == awMissing and dockIdOf(w) != 0:
     ws.placeMissing = false
   if w == awQuality and ws.placeQuality and dockIdOf(w) == 0:
@@ -324,7 +335,7 @@ proc beforeDrawing*(ws: var WindowsUi; w: AppWindow) =
     if id != 0:
       igSetNextWindowDockID(id, ImGui_Cond_Always.cint)
       igSetNextWindowFocus()
-      changed()
+      ws.changed()
   elif w == awQuality and dockIdOf(w) != 0:
     ws.placeQuality = false
   if w == awVibFolder and ws.placeVibFolder and dockIdOf(w) == 0:
@@ -336,7 +347,7 @@ proc beforeDrawing*(ws: var WindowsUi; w: AppWindow) =
     if id != 0:
       igSetNextWindowDockID(id, ImGui_Cond_Always.cint)
       igSetNextWindowFocus()
-      changed()
+      ws.changed()
   elif w == awVibFolder and dockIdOf(w) != 0:
     ws.placeVibFolder = false
   if w == awOutput and ws.placeOutput and dockIdOf(w) == 0:
@@ -348,7 +359,7 @@ proc beforeDrawing*(ws: var WindowsUi; w: AppWindow) =
     if id != 0:
       igSetNextWindowDockID(id, ImGui_Cond_Always.cint)
       igSetNextWindowFocus()
-      changed()
+      ws.changed()
   elif w == awOutput and dockIdOf(w) != 0:
     ws.placeOutput = false
   if w == awRules and ws.placeRules and dockIdOf(w) == 0:
@@ -360,7 +371,7 @@ proc beforeDrawing*(ws: var WindowsUi; w: AppWindow) =
     if id != 0:
       igSetNextWindowDockID(id, ImGui_Cond_Always.cint)
       igSetNextWindowFocus()
-      changed()
+      ws.changed()
   elif w == awRules and dockIdOf(w) != 0:
     ws.placeRules = false
   if w == awShotLog and ws.placeShotLog and dockIdOf(w) == 0:
@@ -377,7 +388,7 @@ proc beforeDrawing*(ws: var WindowsUi; w: AppWindow) =
     if id != 0:
       igSetNextWindowDockID(id, ImGui_Cond_Always.cint)
       igSetNextWindowFocus()
-      changed()
+      ws.changed()
   elif w == awShotLog and dockIdOf(w) != 0:
     ws.placeShotLog = false
   if w == awAux and dockIdOf(w) == 0 and (windowOf(w) == nil or ws.placeAux):
@@ -391,7 +402,7 @@ proc beforeDrawing*(ws: var WindowsUi; w: AppWindow) =
       var right, left: ImGuiID
       discard igDockBuilderSplitNode(plot, ImGuiDir_Right, 0.3, addr right, addr left)
       igSetNextWindowDockID(right, ImGui_Cond_Always.cint)
-      changed()
+      ws.changed()
   elif w == awAux and dockIdOf(w) != 0:
     ws.placeAux = false
   elif w in ws.unknown:
@@ -404,7 +415,7 @@ proc beforeDrawing*(ws: var WindowsUi; w: AppWindow) =
       if central != nil: id = central.ID
     if id != 0:
       igSetNextWindowDockID(id, ImGui_Cond_Always.cint)
-      changed()
+      ws.changed()
   if w in ws.front:
     let win = windowOf(w)
     if win == nil:

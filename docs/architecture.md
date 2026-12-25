@@ -2576,7 +2576,8 @@ appended to the session log and flushed by the UI thread at once (`ui/imgui/asse
 - **Layouts** (`core/layouts`): the toolkit's own layout text (Dear ImGui's `.ini` form,
   which `core` never reads) in a NIF document. The frontend reports the arrangement when
   Dear ImGui says it changed (`ckLayout`; `io.IniFilename` is nil, so ImGui writes no file
-  itself) and at exit; `persist` saves it as the open project's `layout.nif` a second after a change,
+  itself), in the same frame when a window was shown, hidden or docked (`noteLayout`: a project
+  made right after has that window too), and at exit; `persist` saves it as the open project's `layout.nif` a second after a change,
   its only holder: with no project open nothing is saved (a project close leaves the window book at
   the defaults), and a `<config>/layout.nif` an older version left is neither read nor written. The
   start arranges the windows as the layout of the project it opens says (default docking when it has none),
