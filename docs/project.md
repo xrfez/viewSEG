@@ -887,7 +887,7 @@ before that copy is in place leaves the earlier one. Nothing else writes that co
   for the SEG-Y text header of a file written from the project: `(outputTexts (text "Survey"
   (encoding "ascii") (line "C 1 {stem}") (line "")))` and `(outputText "Survey")`, the name in
   use. A `(line "...")` is one card, cards 1 to 38 in order, a blank one an empty string
-  (cards 39 and 40 are always written by the library and are not part of a template); a line is
+  (cards 39 and 40 are always written by the program and are not part of a template); a line is
   at most 80 characters of Latin-1 text. `(encoding "ebcdic")` is the default and is not
   written; the other is `"ascii"`. A word in braces is filled in from each file when it is
   written (`{stem}`, `{file}`, `{date}`, `{clock}`, `{record}`, `{srcLine}`, `{time}` and the

@@ -6,8 +6,8 @@ from ../core/outputdocs import
 export ColFile, ColOutcome, ColWritten, ColDropped, ColNotes, CorrelatedNeedRef
 
 const
-  OutputTip* = "Write the seismic files of the folder open in the file list, " &
-    "including the folders under it, as SEG-Y or SEG-D."
+  OutputTip* = "Convert the file shown, or the files of the listed folder, to SEG-Y or " &
+    "SEG-D, or copy them with your edits."
   OutputNeedSource* = "Open a file or a folder first."
   OutputNeedDiskFile* = "Show a file on disk or open a folder first."
   OutputFileClosed* = "The source file is closed."

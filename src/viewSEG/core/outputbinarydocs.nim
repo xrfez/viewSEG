@@ -46,7 +46,7 @@ const
       explain: "Hide the fields with no value."),
     boValue: OptionDoc(label: "Value",
       explain: "A number. Empty: the field is not set, and the file keeps the value of " &
-        "its source or the library's."),
+        "its source or the standard's default."),
     boSave: OptionDoc(label: toSave.textLabel,
       explain: "Keep this set in the project under this name, replacing the one of that " &
         "name, and use it."),

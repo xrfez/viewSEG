@@ -7,9 +7,9 @@ binary header of each SEG-Y file it writes, from a **set** of the project. Only 
 the set names change; every other byte of the file is what it would have been without a set.
 
 The right pane of the Output window has a **Binary header** row under **Text header**, shown
-while **Format** is SEG-Y. Its drop-down lists the sets of the project and **From the source or
-library default**, which is the choice when no set is in use: a copy of a SEG-Y file then keeps
-the binary header of its source and a file built from header keys gets the library's own. The
+while **Format** is SEG-Y. Its drop-down lists the sets of the project and **From the source,
+or the standard's defaults**, which is the choice when no set is in use: a copy of a SEG-Y file then keeps
+the binary header of its source and a file built from header keys gets the standard's defaults. The
 result lines of a write say "Binary header: set 'NAME' (N fields)." for each file written with
 one.
 
@@ -25,7 +25,7 @@ project, the row is dim and its tooltip says so.
   Saving with the name of a kept set, whatever the case, replaces it.
 - **The table.** One row for each field that can be set (the table below), in file order: the
   field, the bytes it covers, and a **Value** box. An empty value means the field is not set:
-  the file keeps its source's value or the library's. A value is a number; a whole number must
+  the file keeps its source's value or the standard's default. A value is a number; a whole number must
   fit the field's width. A value that is not one is said in the **Note** column, in the warning
   colour, with the range the field holds.
 - **In the shown file.** When the Seismic window shows a SEG-Y file, a dim column gives that

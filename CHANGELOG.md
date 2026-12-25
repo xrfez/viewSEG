@@ -9,6 +9,9 @@ The Headers window's Trace table shows offsets, distances, elevations and depths
 status bar does, with two decimals at most, and coordinates with seven at most. Copy still
 gives the whole number, and Find finds a value as shown or as copied.
 
+The Output menu tip says that it converts to SEG-Y or SEG-D. The Binary header choice
+reads "From the source, or the standard's defaults".
+
 File > Output... also works with one file open and no folder listed: it converts or
 copies the file shown.
 

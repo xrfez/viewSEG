@@ -43,7 +43,7 @@ in use (or an empty one).
   differs from the template's.
 - **The lines.** At most 38 lines of 80 characters, in a fixed-width font under a column
   ruler; the line under the box counts the lines and the longest line. Cards 39 and 40 are
-  always written by the library. A line holds Latin-1 characters only (no control
+  always written by the program. A line holds Latin-1 characters only (no control
   character, no character past U+00FF); ASCII holds the printable ones.
 - **Insert a token** puts a token at the cursor, or at the end when the cursor was not in
   the lines.

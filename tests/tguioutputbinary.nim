@@ -115,7 +115,7 @@ proc main*() =
     step("Output is open, the row alive", openOutput, outputUp)
 
     proc rowShot(f: FrameInfo): bool =
-      if f.markOf("output.binary From the source or library default").size.x == 0:
+      if f.markOf("output.binary From the source, or the standard's defaults").size.x == 0:
         return false
       f.shot "output-binary-row.png"
       true

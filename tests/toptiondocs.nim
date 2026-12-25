@@ -97,6 +97,7 @@ from viewSEG/core/shortcutdocs import ShortcutOptions
 import viewSEG/remote/[schema, tools]
 from viewSEG/core/geometry import Rgba
 import viewSEG/view/[filetable, vibfolderwords]
+from viewSEG/view/outputwords import OutputTip
 from viewSEG/view/shotlogwords import PatternTip, NameTip, PresetsTip
 import viewSEG/view/maplayers
 import utils/[fixtures, waiting]
@@ -280,6 +281,16 @@ proc main*() =
     doAssert rows.rowOf("output.filter").label == "Filter by file name"
     doAssert rows.rowOf("output.revision").refused.contains("output.segyRevision/segdRevision")
     doAssert rows.rowOf("output.names").value == "As the source file"
+
+  block outputTextsNameNoLibrary:
+    ## Seen to fail: with the Binary header choice left as "... or library default",
+    ## "output.binary says library".
+    var st = initAppState()
+    defer: st.shutdown()
+    for row in st.outputDocs & st.textDocs & st.binaryDocs:
+      for text in [row.label, row.explain, row.value, row.change, row.refused, row.whyNot]:
+        doAssert "library" notin text.toLowerAscii, row.id & " says library"
+    doAssert "library" notin OutputTip.toLowerAscii, "the Output menu tip says library"
 
   block outputTextWindowOptions:
     ## Seen to fail: giving the Only the shown file row BinShownTip fails "says another tip".

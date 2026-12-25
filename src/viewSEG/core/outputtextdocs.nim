@@ -48,7 +48,7 @@ const
     toAscii: OptionDoc(label: "ASCII", explain: CharsetHelp),
     toLines: OptionDoc(label: "Lines",
       explain: "One card a line: at most 38 lines of 80 characters (cards 39 and 40 are " &
-        "always written by the library). A word in braces is filled in for each file."),
+        "always written by the program). A word in braces is filled in for each file."),
     toInsert: OptionDoc(label: "Insert a token",
       explain: "Put a token at the cursor of the lines above, or at the end when the " &
         "cursor was not in them."),

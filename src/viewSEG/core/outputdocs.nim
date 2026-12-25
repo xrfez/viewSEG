@@ -77,7 +77,7 @@ const
     ## The file-name combo's source-name choice.
   TextDefaultName* = "viewSEG default"
     ## The generated provenance header.
-  BinaryAsSource* = "From the source or library default"
+  BinaryAsSource* = "From the source, or the standard's defaults"
     ## The binary header combo's default choice.
   ExampleLabel* = "Example:"
     ## The inline pattern preview's label.
@@ -119,7 +119,7 @@ const
   TextChange = "command \"" & $ckOutputText & "\": textAction \"choose\", " &
     "textTemplate.name (empty for the viewSEG default)."
   BinaryChange = "command \"" & $ckOutputBinary & "\": binaryAction \"choose\", " &
-    "binarySet.name (empty for source or library defaults)."
+    "binarySet.name (empty for the source or the standard's defaults)."
 
   Words: array[OutputOption, OptionDoc] = [
     ooSource: OptionDoc(label: "Source",
@@ -197,7 +197,7 @@ const
     ooBinary: OptionDoc(label: "Binary header",
       explain: "Values for fields of the SEG-Y binary file header of each file written: " &
     "a set of the project. None: a copy of a SEG-Y file keeps its own binary header and a " &
-    "new file gets the library's own."),
+    "new file gets the standard's defaults."),
     ooBinaryEdit: OptionDoc(label: "Edit...",
       explain: "Make or change a binary header set of the project."),
     ooReversals: OptionDoc(label: "Polarity reversals",
