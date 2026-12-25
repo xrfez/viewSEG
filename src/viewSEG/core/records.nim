@@ -120,7 +120,10 @@ proc recordRows*(f: SeismicFile; gathers: openArray[Gather]): seq[RecordRow] =
   for gi, g in gathers:
     var row = RecordRow(kind: g.kind, first: g.traces.a, traces: g.traces.len, record: NaN,
       ensemble: NaN, srcLine: NaN, srcPoint: NaN, rcvLine: NaN, rcvPoint: NaN,
-      side: if g.kind == gkReceiver: sdReceiver else: sdShot)
+      side: case g.kind
+      of gkReceiver: sdReceiver
+      of gkStack: sdNeither # a stacked section is no shot's and no receiver's
+      of gkShot, gkCmp, gkOffset, gkUnknown, gkOther: sdShot)
     if keyed: row.side = sides[gi]
     if keyed and g.traces.len > 0:
       var t = g.traces.a
@@ -144,7 +147,7 @@ proc recordRows*(f: SeismicFile; gathers: openArray[Gather]): seq[RecordRow] =
         (row.srcLine, row.srcPoint) = (k.srcLine, k.srcPoint)
       of gkReceiver: (row.rcvLine, row.rcvPoint) = (k.rcvLine, k.rcvPoint)
       of gkCmp: row.ensemble = k.ensemble
-      of gkOffset: discard
+      of gkOffset, gkStack: discard
       of gkUnknown, gkOther: # what the keys cannot tell apart: as a shot
         row.record = k.record
         (row.srcLine, row.srcPoint) = (k.srcLine, k.srcPoint)
@@ -161,7 +164,8 @@ proc recordRows*(f: SeismicFile; gathers: openArray[Gather]): seq[RecordRow] =
         if r != lastRecord and r in 0 ..< f.index.segdRecords.len:
           lastRecord = r
           row.declared = max(row.declared, 0) + declaredSeismic(f.index.segdRecords[r])
-    if perEnsemble > 0: row.declared = perEnsemble
+    # the file's count is of an ensemble, which a stacked section holds many of
+    if perEnsemble > 0 and g.kind != gkStack: row.declared = perEnsemble
     result.add row
 
 func columnsOf*(rows: openArray[RecordRow]): set[RecordColumn] =

@@ -579,9 +579,9 @@ func defaultFields*(known: set[HeaderField]; kind = gkUnknown): seq[HeaderRef] =
   ## The display header of a gather of `kind` whose traces have values for
   ## `known`, the first group that has any: for a shot gather receiver line
   ## and point, else field record and channel; for a receiver gather source
-  ## line and point, else field record; for stacked or unknown data inline
-  ## and crossline, else the CDP, else receiver line and point. The trace
-  ## number when nothing else is known.
+  ## line and point, else field record; for a stacked section inline and
+  ## crossline, else the CDP; for a CMP gather or unknown data the same, else
+  ## receiver line and point. The trace number when nothing else is known.
   let groups =
     case kind
     of gkReceiver: @[@[hfSrcLine, hfSrcPoint], @[hfRecord], @[hfRcvLine, hfRcvPoint]]
@@ -590,6 +590,7 @@ func defaultFields*(known: set[HeaderField]; kind = gkUnknown): seq[HeaderRef] =
     of gkCmp, gkUnknown:
       @[@[hfInline, hfCrossline], @[hfEnsemble], @[hfRcvLine, hfRcvPoint],
         @[hfRecord, hfChannel]]
+    of gkStack: @[@[hfInline, hfCrossline], @[hfEnsemble]]
   for group in groups:
     for f in group:
       if f in known: result.add headerRef(f)

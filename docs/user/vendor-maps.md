@@ -130,6 +130,10 @@ as a block of its own in the Headers window), and a map can ask for a block to b
 of a module elsewhere in the record (`when` and `group`), and fields can be read as nibbles
 (a 4-bit flag, one BCD digit). `WRITING-A-MAP.md` in a `vendormaps` folder describes each.
 
+Of the maps that come with a release, `mfr50-rev21.nif` is for SEG-D Rev 2.1 files of
+manufacturer code 50 and `mfr50-rev3.nif` for Rev 3.0 files of the same code; each is chosen by
+itself from the file's revision and code.
+
 ## Messages
 
 When a load is reported, Messages shows a summary: "3 vendor header maps loaded: 2 from

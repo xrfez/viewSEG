@@ -100,6 +100,7 @@ func gatherWord(k: GatherKind): string =
   of gkReceiver: "receiver gather"
   of gkCmp: "CMP gather"
   of gkOffset: "common-offset gather"
+  of gkStack: "stacked section"
   of gkUnknown, gkOther: "record"
 
 func storedFormat(sm: FileSummary; rules: HeaderRules): string =

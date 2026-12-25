@@ -29,7 +29,9 @@ trace: a node, a field unit or a digitizer module. It must be in a trace-level b
 header block or a trace header extension); the **Sensor serial** part of an output file name
 (Output window, File names) reads it from the trace's own Sensor Info block of SEG-D Rev 3
 first, then from a `sensorSerial` field of the trace's own vendor blocks, and from nothing
-else: a field in a record-level or file-level block is not used. A controller or recorder
+else: a field in a record-level or file-level block is not used. The `mfr50` maps show the
+serial's high byte apart, as `sensorSerialHighByte`, only when it is 16 (0x10) and so part of
+the number: two units may then differ only there. A controller or recorder
 serial must not use this name: a file name would then carry the serial of the wrong device.
 A map that describes a unit serial under another name has to name that field `sensorSerial`
 for the part to find it (the fields of a map may not overlap, so the bytes have one name). A value that is blank or a sentinel the map declares is no

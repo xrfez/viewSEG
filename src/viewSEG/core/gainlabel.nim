@@ -7,8 +7,8 @@ import panels, readout
 
 func pickedGain*(kind: GatherKind): DisplayGain =
   ## The type Automatic picks for a gather of `kind`: AGC on a shot,
-  ## receiver, offset or other record, none on stacked data (`gkCmp`) and
-  ## on a record whose kind is not known.
+  ## receiver, offset or other record, none on a stacked section (`gkStack`),
+  ## a CMP gather and a record whose kind is not known.
   if kind in {gkShot, gkReceiver, gkOffset, gkOther}: dgAgc else: dgNone
 
 func aroundWindow*(d: DisplaySettings): string =
@@ -74,7 +74,7 @@ func gainNow*(d: DisplaySettings; kind: GatherKind): string =
   ## What Automatic picks for this record, with its main setting: "now: AGC
   ## 200 ms", "now: none, stacked data".
   let g = pickedGain(kind)
-  if g == dgNone and kind == gkCmp: "now: none, stacked data"
+  if g == dgNone and kind in {gkCmp, gkStack}: "now: none, stacked data"
   elif g == dgNone: "now: none"
   else: "now: " & gainSetting(d, g)
 

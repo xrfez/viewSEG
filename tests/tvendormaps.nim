@@ -608,6 +608,17 @@ proc main*() =
                   named = named or f.name == "sensorSerial"
         doAssert named, name & " has no sensorSerial field in a trace-level target"
 
+    block shippedMapsOfCode50ChosenByRevision:
+      let repo = currentSourcePath().parentDir.parentDir / "vendormaps"
+      let load = loadVendorFolders([VendorFolder(dir: repo, origin: voProgram)])
+      for (major, minor, name) in [(2, 1, "mfr50-rev21"), (3, 0, "mfr50-rev3")]:
+        let ctx = VendorContext(format: skSegd, manufacturer: 50, serial: -1,
+          revision: VendorRevision(major: major, minor: minor))
+        var chosen: seq[string]
+        for m in load.registry.maps:
+          if m.name.startsWith("mfr") and m.applies(ctx): chosen.add m.name
+        doAssert chosen == @[name], $(major, minor, chosen)
+
     block shippedMapFindsModulesByTheirBytes:
       # the code-9 map in the repository, on generated Rev 2.0 records: modules found by their bytes, not by
       # position (a made-up module first), one field of each kind, and the trace extensions' version gating

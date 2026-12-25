@@ -15,6 +15,12 @@ reads "From the source, or the standard's defaults".
 File > Output... also works with one file open and no folder listed: it converts or
 copies the file shown.
 
+A stacked SEG-Y file (sorting code 4) opens as one record for each inline or crossline
+section, called a stacked section, where it opened as one record for each trace.
+
+SEG-D Rev 2.1 files of manufacturer code 50 have a vendor header map of their own, and the
+Rev 3.0 map reads more fields.
+
 `contrib/devcontainer` holds a container for building and testing viewSEG, for an
 editor with dev container support or for Docker alone. See its
 [README](contrib/devcontainer/README.md).

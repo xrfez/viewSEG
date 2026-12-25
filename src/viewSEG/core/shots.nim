@@ -104,7 +104,7 @@ proc shotsOf(s: Session): seq[ShotOf] =
     template f: untyped = s.file
     let keyed = f.index.keys.len == f.len
     for i, g in s.gathers:
-      if result.len < MaxShotsPerFile and g.kind notin {gkReceiver, gkCmp, gkOffset} and
+      if result.len < MaxShotsPerFile and g.kind notin {gkReceiver, gkCmp, gkOffset, gkStack} and
           g.traces.len > 0:
         var r = ShotOf(gather: i, record: s.records[i].record, x: NaN, y: NaN)
         if keyed:

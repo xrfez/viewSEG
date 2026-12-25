@@ -78,7 +78,8 @@ proc gatherSides*(keys: openArray[TraceKeys]; spans: openArray[Slice[int]];
   ## `keys`): `sideOf` on its stations, the gather's kind the verdict when it is
   ## a shot or a receiver gather. An open gather (one receiver, one source) takes
   ## the side most of the gathers that were not open took, and with none is a
-  ## slice, a receiver's. A span with no trace is a shot.
+  ## slice, a receiver's. A span with no trace is a shot. A stacked section is
+  ## neither.
   result = newSeq[Side](spans.len)
   var shots, receivers = 0
   for i, sp in spans:
@@ -91,6 +92,7 @@ proc gatherSides*(keys: openArray[TraceKeys]; spans: openArray[Slice[int]];
     # No station in the headers at all (the place decides later): the kind the file's
     # sorting gives, a common-receiver gather being a receiver's.
     if st.receivers == 0 and st.sources == 0 and kind == gkReceiver: result[i] = sdReceiver
+    if kind == gkStack: result[i] = sdNeither # its traces are of many shots and receivers
     case result[i]
     of sdShot: inc shots
     of sdReceiver: inc receivers

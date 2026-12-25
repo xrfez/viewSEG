@@ -47,7 +47,7 @@ proc expectedFiles(os: string): seq[string] =
   if os == "windows":
     result.add "viewSEG.pdb"
   result.add @["vendormaps/README.md", "vendormaps/WRITING-A-MAP.md",
-      "vendormaps/mfr09-rev2.nif", "vendormaps/mfr50-rev3.nif",
+      "vendormaps/mfr09-rev2.nif", "vendormaps/mfr50-rev21.nif", "vendormaps/mfr50-rev3.nif",
       "vendormaps/parseSSDAT-segy-1.nif", "vendormaps/parseSSDAT-segd-1.nif",
       "vendormaps/parseSSVIB-segy-1.nif", "vendormaps/parseSSVIB-segd-1.nif",
           "config/README.md",
