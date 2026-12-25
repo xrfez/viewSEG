@@ -854,9 +854,12 @@ a row to open that file.
 
 ## Output
 
-**File > Output...** writes the seismic files of the folder open in the file list, including
-the folders under it, as SEG-Y or SEG-D. The item stays in the menu. It is inactive until
-a folder is open.
+**File > Output...** converts the listed folder's seismic files, including those in
+subfolders, to SEG-Y or SEG-D. When Files lists no folder, Output opens with the seismic
+file shown as its only source and ticks it for you. If that file closes, Output shows that
+the source is closed. Open Output again to take the currently shown file or listed folder.
+For a receiver or CMP gather or a correlated view, show a file on disk or list a folder
+before opening Output.
 
 The **Output** window stays closed until you ask for it. It opens as a tab beside the
 **Seismic** window, and that tab is the one in front. Closing it and opening it again keeps
@@ -864,12 +867,11 @@ the place you last gave it. When the main window is wide, the source is the left
 the write is the right, sharing the height; drag the splitter between them. Below about
 900 px of the main window's width the panes stack, the source above the write.
 
-The left pane is the source. **Change source...** picks another folder. **All**, **None**
+The left pane is the source. **Change source...** picks a source folder. **All**, **None**
 and **Only the shown file** set the ticks. The filter box narrows the tree by file name.
-The tree lists that folder's seismic files, including a vibrator signature file,
-and fills the pane. A folder shows how
-many of its files are ticked, and the line under the tree is the total and its
-size. Tick the ones to write.
+The tree lists the source files, including vibrator signature files. A folder shows
+how many of its files are ticked. The line under the tree shows the total and its size.
+Tick the files to write.
 **All** and **None** cover every listed file, including ones the name filter hides.
 **Only the shown file** ticks the file the Seismic window shows, and no other. A folder's
 box is mixed when only some of the files under it are ticked; a click then ticks them

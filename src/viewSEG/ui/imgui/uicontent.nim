@@ -8,7 +8,7 @@ import imguin/cimgui
 import ../../core/[agentask, filesystem, state, watchdog]
 from ../../core/editmarks import shiftWords
 import ../../remote/control
-import ../../view/[editwait, jobstatus, outputwords, vibfolderwords]
+import ../../view/[editwait, jobstatus, vibfolderwords]
 import aboutbox, auxmarkmenu, chrome, clearjobcounts, clearshotlog, clearsurvey, cmpgatherui,
   comparewindow, cutgatherdialog, dbfinddialog, dropzone, filelist, headerswindow, icons,
   importdb,
@@ -117,6 +117,7 @@ proc drawUi*(ui: var Ui): set[MenuAction] =
   let shownAt = ui.core.shownFile(ui.core.findPanel(MainPanel))
   template e: untyped = ui.core.editsOf(ui.core.findPanel(MainPanel))
   let gather = shownAt >= 0 and ui.core.sessions[shownAt].gathered # (its steps are its files')
+  let outputWhy = ui.core.outputProblem
   let activeJobs = ui.core.jobs.active
   var menuInput = MenuInput(jobsRunning: activeJobs.len,
     undo: (if gather: ui.core.gatherSteps(ui.core.sessions[shownAt].path).undo else: e.undoText),
@@ -149,8 +150,7 @@ proc drawUi*(ui: var Ui): set[MenuAction] =
     compareShown: ui.core.compareOpen, firstBreaksOn: ui.core.breaksOn(MainPanel),
     templateOnlyOn: ui.core.templateView(ui.core.findPanel(MainPanel)).on,
     templateAvailable: ui.core.templateView(ui.core.findPanel(MainPanel)).available,
-    outputReady: ui.core.fileList.folder.len > 0,
-    outputWhy: if ui.core.fileList.folder.len > 0: "" else: OutputNeedFolder,
+    outputReady: outputWhy.len == 0, outputWhy: outputWhy,
     cutWhy: ui.core.cutMenuProblem(), shotLogsLoaded: ui.core.shotTableListed,
         shotTableSession: ui.core.shotTableState.session, shotLogFocused: ui.shotLog.takesUndo,
     rulesFocused: ui.rules.focused,

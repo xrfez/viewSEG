@@ -295,7 +295,7 @@ proc onActions*(ui: var Ui; actions: set[MenuAction]) =
     of maVibFolder:
       ui.windows.bringForward(awVibFolder)
     of maOutput:
-      ui.output.open($(ui.core.fileList.folder))
+      ui.output.open(ui.core)
       ui.windows.bringForward(awOutput)
     of maNewProject:
       ui.project.startNew(projectsHome(), ui.core.fileList.folder)

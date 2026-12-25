@@ -123,9 +123,9 @@ const
 
   Words: array[OutputOption, OptionDoc] = [
     ooSource: OptionDoc(label: "Source",
-      explain: "The folder whose files the window lists."),
+      explain: "The listed folder or the file shown when the Output window opened."),
     ooChangeSource: OptionDoc(label: "Change source...",
-      explain: "Choose another source folder."),
+      explain: "Choose a folder to use as the source."),
     ooAll: OptionDoc(label: "All",
       explain: "Tick every listed file, including files hidden by the filter."),
     ooNone: OptionDoc(label: "None",

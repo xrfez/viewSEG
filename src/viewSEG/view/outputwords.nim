@@ -8,8 +8,9 @@ export ColFile, ColOutcome, ColWritten, ColDropped, ColNotes, CorrelatedNeedRef
 const
   OutputTip* = "Write the seismic files of the folder open in the file list, " &
     "including the folders under it, as SEG-Y or SEG-D."
-  OutputNeedFolder* = "Open a folder first."
-  NeedFolder* = "Open a folder first."
+  OutputNeedSource* = "Open a file or a folder first."
+  OutputNeedDiskFile* = "Show a file on disk or open a folder first."
+  OutputFileClosed* = "The source file is closed."
   Listing* = "Listing the folder..."
   CannotList* = "The folder could not be listed."
   CappedNote* = "The list stopped at the file limit; later files were not listed."

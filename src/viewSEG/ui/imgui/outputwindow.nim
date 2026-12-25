@@ -1,10 +1,8 @@
-## The Output window: the seismic files of one folder, including a vibrator
-## signature file, ticked in a tree, written as SEG-Y or SEG-D. Wide enough,
-## the source is the left pane and the write is
-## the right; a narrow main window stacks them. Listing the folder and checking
-## the destination run on background jobs. The write is the batch writer
-## (`outputBatchWork`). A file already open is written as it stands, with its
-## live edits.
+## Writes the seismic files ticked in the source tree as SEG-Y or SEG-D.
+## The source is a folder or the open file chosen when the window opens.
+## A wide window puts the source and write panes side by side. A narrow one stacks them.
+## The folder listing and destination checks run in the background. The batch writer
+## (`outputBatchWork`) uses the live edits of an open file.
 ##
 ## Ticks are not saved. All and None cover every listed file, including ones
 ## the name filter hides. A folder tick counts every file under it. A `.vib`
@@ -12,7 +10,7 @@
 
 import std/[algorithm, options, os, strutils, tables, times]
 from std/unicode import cmpRunesIgnoreCase
-from parseSEG import SeismicFile, TextEncoding, teEbcdic, teAscii
+from parseSEG import SeismicFile, TextEncoding, teEbcdic, teAscii, kind
 import sdl3_nim
 import imguin/cimgui
 import ../../core/[edits, filejobs, filekinds, filesystem, jobs, outputbatch,
@@ -73,6 +71,8 @@ type
 
   OutputUi* = object
     source, dest: string
+    sourceFile: SessionId
+    sourceName: string
     book: OutputWindow                         ## the window book's write choices, taken each frame (`consider`)
     segyRevision, segdRevision: OutputRevision ## each format's remembered choice
     revisionKnown: bool                        ## the two were taken from the settings
@@ -147,14 +147,10 @@ type
     kindAnchor: ImVec2_c
     kindWidth: float32
 
-proc open*(ui: var OutputUi; folder: string) =
-  ## File > Output...: the source becomes `folder` and the list starts again.
-  ui.source = folder
-  ui.wantList = true
-  ui.wantRefuse = true
-
 proc setSource*(ui: var OutputUi; folder: string) =
-  ## The source dialog's answer.
+  ## Selects the folder from the source dialog and resets the file selection.
+  ui.sourceFile = NoSession
+  ui.sourceName = ""
   ui.source = folder
   ui.wantList = true
   ui.refusal = ""
@@ -376,7 +372,7 @@ proc exportWork(path: string; added: bool; taken: ProtectedFiles; rec: RunRecord
         except OSError: n = -1
       sizes.add n
     fs.writeTextAtomic(path, logText(rec, res, sizes))
-proc startList(ui: var OutputUi; st: AppState) =
+proc clearList(ui: var OutputUi; st: AppState) =
   cancelJob(st, ui.listJob)
   ui.haveList = false
   ui.listing = false
@@ -384,7 +380,49 @@ proc startList(ui: var OutputUi; st: AppState) =
   ui.capped = false
   ui.listed.setLen 0
   ui.tree = nil
-  ui.ticks = initTable[string, bool]()
+  ui.ticks.clear()
+
+proc outputProblem*(st: AppState): string =
+  ## Gives the reason File > Output... is unavailable, or an empty string.
+  if st.fileList.folder.len > 0:
+    result = ""
+  else:
+    let shown = st.shownFile(st.findPanel(MainPanel))
+    if shown < 0:
+      result = OutputNeedSource
+    else:
+      result = if st.sessions[shown].derived: OutputNeedDiskFile else: ""
+
+proc open*(ui: var OutputUi; st: AppState) =
+  ## Uses the listed folder, or pins the file shown if there is no folder.
+  ## The caller checks `outputProblem` before opening the window.
+  let folder = st.fileList.folder
+  if folder.len > 0:
+    ui.setSource(folder)
+  else:
+    let file = st.sessions[st.shownFile(st.findPanel(MainPanel))]
+    let path = file.path
+    let name = file.name
+    let kind = case file.signature.kind
+      of sgNone: fileKind(file.file.kind)
+      of sgDat: fkDat
+      of sgVib: fkVib
+    ui.clearList(st)
+    ui.sourceFile = file.id
+    ui.sourceName = name
+    ui.source = path.parentDir
+    ui.listed = @[ListedFile(source: path, relative: name, size: max(0'i64, file.size),
+      kind: kind)]
+    ui.tree = buildTree(ui.listed)
+    ui.ticks[name] = true
+    ui.haveList = true
+    ui.status = Ready
+    ui.wantList = false
+    ui.refusal = ""
+    ui.wantRefuse = true
+
+proc startList(ui: var OutputUi; st: AppState) =
+  ui.clearList(st)
   if ui.source.len == 0: return
   inc ui.listGen
   ui.listNote = ListNote(gen: -1)
@@ -561,6 +599,9 @@ proc consider(ui: var OutputUi; st: AppState) =
   if ui.wantList:
     ui.wantList = false
     ui.startList(st)
+  if ui.sourceFile != NoSession and st.findSession(ui.sourceFile) < 0:
+    ui.clearList(st)
+    ui.sourceFile = NoSession
   if ui.wantRefuse:
     ui.wantRefuse = false
     ui.startRefuse(st)
@@ -570,6 +611,9 @@ proc consider(ui: var OutputUi; st: AppState) =
   if ui.wantExport:
     ui.wantExport = false
     ui.startExport(st)
+
+func sourceClosed(ui: OutputUi): bool {.inline.} =
+  ui.sourceName.len > 0 and ui.sourceFile == NoSession
 
 proc canRun(ui: OutputUi): bool =
   ui.source.len > 0 and ui.dest.len > 0 and ui.refusal.len == 0 and not ui.checking and
@@ -870,21 +914,28 @@ proc flagMark(marks: var Marks; name: string) =
   marks.markRect(name, p, ImVec2_c(x: p.x + 1, y: p.y + 1))
 
 proc pathLine(label, path, button, textMark, extra, buttonMark: string;
-    textHelp, buttonHelp: string; marks: var Marks): bool =
+    textHelp, buttonHelp: string; marks: var Marks; whole = false): bool =
   ## "Label: path" with `button` at the row's end. The path keeps its last
   ## name and is cut from the left when the row is short. The text's tooltip is the whole
   ## path, then `textHelp`; the button's is `buttonHelp`.
+  ## With `whole`, the text is not cut: it wraps, and the button goes under it when
+  ## the row has no room for both.
   let gap = igGetStyle().ItemSpacing.x
   let btn = buttonWidth(button)
   let prefix = label & ": "
   let room = igGetContentRegionAvail().x
-  let beside = room >= textWidth(prefix) + igGetFontSize() * 4 + gap + btn
+  let least = if whole: textWidth(path) else: igGetFontSize() * 4
+  let beside = room >= textWidth(prefix) + least + gap + btn
   let textRoom = if beside: room - gap - btn - textWidth(prefix)
                  else: room - textWidth(prefix)
-  let body = if path.len == 0: "—" else: shortenPath(path, max(0'f32, textRoom))
-  igTextUnformatted((prefix & body).cstring, nil)
+  let body = if path.len == 0: "—"
+             elif whole: path
+             else: shortenPath(path, max(0'f32, textRoom))
+  if whole: igTextWrapped("%s", (prefix & body).cstring)
+  else: igTextUnformatted((prefix & body).cstring, nil)
   tip(if path.len > 0: path & "\n" & textHelp else: textHelp)
   marks.mark(textMark)
+  marks.mark(textMark & ".drawn " & body)
   if extra.len > 0: marks.mark(extra)
   if beside: igSameLine(0, -1)
   result = igButton(button.cstring, ImVec2_c(x: 0, y: 0))
@@ -892,10 +943,17 @@ proc pathLine(label, path, button, textMark, extra, buttonMark: string;
   tip(buttonHelp)
 
 proc drawLeft(ui: var OutputUi; st: AppState; marks: var Marks; outp: var OutputOutput) =
-  if pathLine(ooSource.outputLabel, ui.source, ooChangeSource.outputLabel, "output.source", "",
-      "output.changeSource", ooSource.outputTip, ooChangeSource.outputTip, marks):
+  let source =
+    if ui.sourceName.len > 0: ui.sourceName & " (the file shown)"
+    else: ui.source
+  if pathLine(ooSource.outputLabel, source, ooChangeSource.outputLabel, "output.source",
+      "", "output.changeSource", ooSource.outputTip, ooChangeSource.outputTip, marks,
+      whole = ui.sourceName.len > 0):
     ui.askSource = true
     outp.askAt = ui.source
+  if ui.sourceClosed:
+    igTextWrapped("%s", OutputFileClosed.cstring)
+    marks.mark("output.source.missing")
   let right = lineRight()
   if igButton(ooAll.outputLabel.cstring, ImVec2_c(x: 0, y: 0)): ui.setAll(true)
   marks.mark("output.all")
@@ -1025,7 +1083,8 @@ proc drawRun(ui: var OutputUi; st: AppState; phase: string; marks: var Marks;
     igEndDisabled()
     if ui.canRun: marks.mark("output.run")
     else: marks.mark("output.run.disabled")
-    let why = runWhy(ui.tickedCount, ui.dest)
+    let why = if ui.sourceClosed: OutputFileClosed
+              else: runWhy(ui.tickedCount, ui.dest)
     if why.len > 0:
       tip(why)
       marks.mark("output.run.why " & why)

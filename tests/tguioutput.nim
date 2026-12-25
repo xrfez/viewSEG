@@ -1,5 +1,5 @@
-## File > Output... in the running frontend, headless: the item is inactive until
-## a folder is open; the window is a tab beside the Seismic window; a subfolder
+## File > Output... in the running frontend, headless: the item needs a listed
+## folder or an open file. The window is a tab beside the Seismic window; a subfolder
 ## tick, None and All change the ticks; a destination inside the source is
 ## refused; a run writes the ticked files, the open file with a live kill
 ## dropped; Stop leaves the file in progress unfinished and skips the rest.
@@ -11,6 +11,16 @@
 ## stack in a narrow window". State line missing while writing: "no writing
 ## line: @[]". Folder count missing: "no folder count: @[]". Tally missing:
 ## "no tally: @[]". Run with no sentence: "Run says nothing: @[]".
+##
+## With the folder-only menu check, "Output is disabled for one open file with no listed folder".
+## The shown file as the source, each guard removed alone: no "nothing shown" reason,
+## "Output is enabled. Expected Open a file or a folder first."; no derived-session
+## reason, "Output is enabled. Expected Show a file on disk or open a folder first.";
+## no closed-file check or line, "Output did not say the pinned source was closed";
+## Run's reason without it, "Run does not explain that the source file closed"; the
+## shown file taken before the listed folder, "Output did not use the listed folder
+## when the shown file was outside it". With the shown source cut to the row like a
+## folder's path, "Output does not name the shown source".
 ##
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
 ##
@@ -38,7 +48,7 @@
 ## in the open project's archive and checks the same output. Seen to fail:
 ## with the pilot treated as a missing file, "the tick is not enabled".
 
-import std/[json, math, monotimes, options, os, strutils]
+import std/[assertions, json, math, monotimes, options, os, strutils]
 import parseSEG
 import viewSEG/core/[edits, geometry, jobs, outputnamevalues, outputrevision, references, settings,
   sigtypes, state]
@@ -171,7 +181,136 @@ proc comboAct(f: FrameInfo; combo, entry: string; arm, cool: var int): bool =
 proc namePatterns()
 proc correlatedRun(pilot: bool)
 
+proc outputDisabledFor(f: FrameInfo; why: string): bool =
+  let item = f.markOf("menu.Output...")
+  if item.size.x > 0:
+    doAssert f.markOf("menu.Output.disabled").size.x > 0, "Output is enabled. Expected " & why
+    f.moveMouse(item.centre)
+    result = f.markNames("menu.Output....tip:") == @["menu.Output....tip:" & why]
+
+proc shownFileRun() =
+  withFixtures fx:
+    let source = fx.dir / ".input"
+    let dest = fx.dir / "written"
+    let folder = fx.dir / "listed"
+    let name = "shown.sgy"
+    let path = source / name
+    let other = fx.dir / "other.sgy"
+    let gatherSource = fx.twoSetSegd()
+    createDir(source)
+    createDir(folder)
+    copyFile(fx.oneTraceSegy(), path)
+    copyFile(path, other)
+    copyFile(path, folder / "listed.sgy")
+    let permissions = getFilePermissions(path)
+    setFilePermissions(path, {fpUserRead})
+    defer: setFilePermissions(path, permissions)
+    let repo = currentSourcePath().parentDir.parentDir
+    let shot = repo / ".scratch" / "output-shown.png"
+    var location: string
+    let dialog = proc (kind: DialogKind; start: string): seq[string] =
+      location = start
+      @[dest]
+    var stage = 0
+    var since = getMonoTime()
+    var frames = 0
+    var original: SessionId
+    proc onFrame(f: FrameInfo) =
+      let shown = f.core.shownFile(f.core.findPanel(MainPanel))
+      var advance = false
+      case stage
+      of 0:
+        f.keepInMainWindow()
+        f.apply(Command(kind: ckShowFile, panel: MainPanel, path: path))
+        advance = true
+      of 1:
+        if shown >= 0:
+          doAssert f.core.fileList.folder.len == 0, "opening the source listed a folder"
+          original = f.core.sessions[shown].id
+          advance = clickWhen(f, "menu.File")
+      of 2:
+        if f.markOf("menu.Output...").size.x > 0:
+          doAssert f.markOf("menu.Output.disabled").size.x == 0,
+            "Output is disabled for one open file with no listed folder"
+          advance = clickWhen(f, "menu.Output...")
+      of 3:
+        # One file needs no listing: ready on the first frame, before the window docks.
+        if frames > 20 and f.markOf("output.ready").size.x > 0:
+          doAssert f.markOf("output.source.drawn " & name & " (the file shown)").size.x > 0,
+            "Output does not name the shown source"
+          doAssert f.markNames("output.file ") == @["output.file " & name & " on"],
+            "Output must tick only the shown file"
+          doAssert f.savePng(shot), "the shown source screenshot was not written"
+          advance = clickWhen(f, "output.changeDest")
+      of 4:
+        if f.markOf("output.run").size.x > 0:
+          doAssert location == source, "Destination did not start in the source's parent"
+          advance = clickWhen(f, "output.run")
+      of 5:
+        if f.markOf("output.summary 1 0 0").size.x > 0:
+          doAssert fileExists(dest / name), "the shown file was not written"
+          f.apply(Command(kind: ckOpen, paths: @[other]))
+          advance = true
+      of 6:
+        if shown >= 0:
+          if f.core.sessions[shown].path == other:
+            doAssert f.markNames("output.file ") == @["output.file " & name & " on"],
+              "Output switched to the newly shown file"
+            f.apply(Command(kind: ckBrowse, paths: @[folder], showFirst: false))
+            advance = true
+      of 7:
+        if f.core.fileList.folder == folder and not f.core.fileList.scanning:
+          doAssert f.markNames("output.file ") == @["output.file " & name & " on"],
+            "Output switched to the newly listed folder"
+          f.apply(Command(kind: ckClose, file: original))
+          advance = true
+      of 8:
+        if f.core.findSession(original) < 0:
+          doAssert f.markOf("output.source.missing").size.x > 0,
+            "Output did not say the pinned source was closed"
+          doAssert f.markOf("output.run.disabled").size.x > 0 and
+            f.markNames("output.file ").len == 0, "Output kept a closed source writable"
+          doAssert f.markOf("output.run.why The source file is closed.").size.x > 0,
+            "Run does not explain that the source file closed"
+          advance = clickWhen(f, "menu.File")
+      of 9:
+        advance = clickWhen(f, "menu.Output...")
+      of 10:
+        if f.markOf("output.ready").size.x > 0:
+          doAssert f.markNames("output.file ") == @["output.file listed.sgy off"],
+            "Output did not use the listed folder when the shown file was outside it"
+          f.apply(Command(kind: ckBrowse, paths: @[gatherSource, other]))
+          advance = true
+      of 11:
+        if not f.core.fileList.scanning and f.core.fileList.folder.len == 0:
+          f.apply(Command(kind: ckReceiverGather, gatherLine: 100, gatherPoint: 105,
+            gatherComponent: -1))
+          advance = true
+      of 12:
+        if shown >= 0:
+          if f.core.sessions[shown].gathered:
+            advance = clickWhen(f, "menu.File")
+      of 13:
+        if outputDisabledFor(f, "Show a file on disk or open a folder first."):
+          f.stop()
+          advance = true
+      else:
+        doAssert false, "unexpected Output step"
+      if advance:
+        inc stage
+        since = getMonoTime()
+        frames = 0
+      else:
+        inc frames
+        doAssert not overdue(frames, 800, since), "shown-file Output stalled at step " & $stage
+    let code = run(RunOptions(windowSize: (1920, 1080), theme: forceDark,
+      configDir: some(fx.dir / "config"), logDir: some(fx.dir / "logs"),
+      indexCacheDir: some(fx.dir / "cache"), assetDirs: some(@[repo / "assets"]),
+      dialogs: dialog, onFrame: onFrame))
+    doAssert code == 0 and stage == 14, "shown-file Output did not finish"
+
 proc main*() =
+  shownFileRun()
   var wait = 0
   var since = getMonoTime()
   holdFile2.close()
@@ -210,8 +349,8 @@ proc main*() =
           doAssert f.outputOptions.len > 0, "no Output choices before the window was opened")
       proc inactive(f: FrameInfo): bool = clickWhen(f, "menu.File")
       proc inactiveDone(f: FrameInfo): bool =
-        f.markOf("menu.Output...").size.x > 0 and f.markOf("menu.Output.disabled").size.x > 0
-      step("File > Output... is inactive without a folder", inactive, inactiveDone)
+        outputDisabledFor(f, "Open a file or a folder first.")
+      step("File > Output... is inactive without a file or folder", inactive, inactiveDone)
 
       proc browse(f: FrameInfo): bool =
         f.pressKey(skEscape, true)
@@ -937,11 +1076,18 @@ proc correlatedRun(pilot: bool) =
       steps.add Step(name: name, act: act, done: done)
 
     proc browse(f: FrameInfo): bool =
-      f.apply Command(kind: ckBrowse, paths: @[data], showFirst: false)
+      if pilot:
+        f.apply Command(kind: ckBrowse, paths: @[data], showFirst: false)
+      else:
+        f.apply Command(kind: ckShowFile, panel: MainPanel, path: data / "rec.sgy")
       true
     proc listed(f: FrameInfo): bool =
-      not f.core.fileList.scanning and f.core.fileList.folder.len > 0
-    step("the folder is listed", browse, listed)
+      if pilot:
+        result = not f.core.fileList.scanning and f.core.fileList.folder.len > 0
+      else:
+        result = f.core.shownFile(f.core.findPanel(MainPanel)) >= 0 and
+          f.core.fileList.folder.len == 0
+    step("the source is available", browse, listed)
 
     var opened = false
     proc openOutput(f: FrameInfo): bool =
@@ -1007,6 +1153,20 @@ proc correlatedRun(pilot: bool) =
         f.keepInMainWindow()
         doAssert f.savePng(shot), "the shot was not written"
     step("Run writes the correlated file", run, wrote)
+
+    if not pilot:
+      proc correlate(f: FrameInfo): bool =
+        f.apply(Command(kind: ckCorrelate, panel: MainPanel, correlate: true))
+        true
+      proc viewShown(f: FrameInfo): bool =
+        let shown = f.core.shownFile(f.core.findPanel(MainPanel))
+        if shown >= 0:
+          result = f.core.sessions[shown].derived
+      step("the correlated view is shown", correlate, viewShown)
+      step("Output asks for a file on disk when a correlated view is shown",
+        proc (f: FrameInfo): bool = clickWhen(f, "menu.File"),
+        proc (f: FrameInfo): bool =
+        outputDisabledFor(f, "Show a file on disk or open a folder first."))
 
     var at = 0
     var started = false

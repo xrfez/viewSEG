@@ -744,7 +744,7 @@ proc drawFileMenu(input: MenuInput; res: var MenuResult; marks: var Marks) =
   igBeginDisabled(not input.outputReady)
   item(maOutput, res)
   igEndDisabled()
-  tip(if input.outputReady: OutputTip else: input.outputWhy)
+  tip(if input.outputReady: OutputTip else: input.outputWhy, "menu.Output...")
   if not input.outputReady and marked != nil:
     marked[].mark("menu.Output.disabled")
   igBeginDisabled(input.cutWhy.len > 0)
