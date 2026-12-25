@@ -27,7 +27,11 @@
 ## alone: the range and the marks' refusals of `takeLayer`; the marks kept out of
 ## `clearMapLayerChoices`; the no-project guard and the reset of `adoptLoadedMap`; the two
 ## refusals of `mapLayersProblem`; the name checks of `putMap` and of the reader; the
-## writer leaving out the file.
+## writer leaving out the file. The marks' own largest size, not a layer's, in each of
+## `takeLayer` ("x3.1 was taken for the marks"), `setScale`, `mapLayersProblem` and the
+## reader; a layer's kept at x8 ("x8 was refused for a layer"; in the reader "not the marks'
+## x3.1 alone was refused"); the reader's words for marks with a file or as receivers, and
+## its dropping of their tick.
 
 import std/[json, math, options, os, strutils]
 import viewSEG/core/[layouts, optiondocs, project, state]
@@ -157,14 +161,30 @@ proc main*() =
     doAssert "in (map) is not known" in problems[0], $problems
     doAssert "(scale) is not a size" in problems[1], $problems
     doAssert "project-relative" in problems[2], $problems
-    doAssert "(kind) is not survey" in problems[3], $problems
+    doAssert "(kind) is not survey, traces, shotlog or marks" in problems[3], $problems
     problems.setLen 0
     let marked = head & "(windows (map (layer (file (path \"" & Src &
-      "\")) (role source) (kind marks) (scale 4.0)) (layer (role receiver) (kind marks)" &
-      " (scale 4.0)) (layer (role source) (kind marks) (scale 2.0)))))"
+      "\")) (role source) (kind marks) (scale 2.5)) (layer (role receiver) (kind marks)" &
+      " (scale 2.5)) (layer (role source) (kind marks) (scale 2.0) (shown off)))))"
     let marks = readLayout(marked, "marks.nif", problems)
     doAssert marks.windows.mapLayers.len == 1 and marks.windows.mapLayers[0].scaleOf == 2 and
-      problems.len == 2, "marks with a file or as receivers were kept: " & $problems
+      problems.len == 3, "marks with a file or as receivers were kept: " & $problems
+    for i in 0 .. 1:
+      doAssert "the marks name no file and are sources" in problems[i], $problems
+    doAssert "the marks have no tick" in problems[2] and marks.windows.mapLayers[0].shown,
+      "the marks' tick was kept: " & $problems
+    problems.setLen 0
+    # The marks' largest size is less than a layer's, wherever the kind stands.
+    let large = head & "(windows (map (layer (scale 3.1) (role source) (kind marks))" &
+      " (layer (role source) (kind marks) (scale 3.1)) (layer (role source) (kind marks)" &
+      " (scale 3.0)) (layer (scale 8.0) (file (path \"" & Src & "\")) (role source)" &
+      " (kind survey)))))"
+    let sizes = readLayout(large, "large.nif", problems)
+    doAssert problems.len == 2, "not the marks' x3.1 alone was refused: " & $problems
+    for said in problems:
+      doAssert "(scale) is not a size from 0.25 to 3.0" in said, said
+    doAssert sizes.windows.mapLayers.len == 2 and sizes.windows.mapLayers[0].scaleOf == 3 and
+      sizes.windows.mapLayers[1].scaleOf == 8, $sizes.windows.mapLayers
     problems.setLen 0
     let twice = head & "(windows (map (layer (file (path \"" & Src &
       "\")) (role source) (kind survey) (scale 2.0) (shown off)) (layer (file (path \"" &
@@ -669,7 +689,7 @@ proc main*() =
         st.apply Command(kind: ckOpenProject, projectPath: dir)
       doAssert settle(st, st.inProject and st.project.dir == dir), dir & " did not open"
 
-    st.choose(3)
+    st.choose(3) # the marks' largest
     st.setMap(@[layer(Src, mbrSource, mbkSurvey, 2)])
     doAssert st.map.scaleOf(MarksKey) == 3,
       "another layer's change, with no project, reset the marks' size"
@@ -709,14 +729,29 @@ proc main*() =
     for (key, shown) in [(MarksKey, false),
         (MapLayerKey(kind: mlMarks, role: prReceiver), true)]:
       let said = st.log.len
-      st.apply Command(kind: ckMapLayer, mapLayer: key, shown: shown, mapScale: 5)
-      doAssert st.map.scaleOf(key) != 5 and st.map.scaleOf(MarksKey) == 2 and
+      st.apply Command(kind: ckMapLayer, mapLayer: key, shown: shown, mapScale: 2.5)
+      doAssert st.map.scaleOf(key) != 2.5 and st.map.scaleOf(MarksKey) == 2 and
         st.log.len > said and "the marks are" in st.logText, "taken: " & $key & " " & $shown
     let before = st.log.len
-    st.choose(9)
+    st.choose(3.1)
     doAssert st.map.scaleOf(MarksKey) == 2 and st.log.len > before and
-      "size scale is from" in st.logText, "a size out of range was taken"
-    for bad in [layer(Src, mbrSource, mbkMarks, 4), layer("", mbrReceiver, mbkMarks, 4),
+      "the marks' size scale is from 0.25 to 3.0" in st.logText, "x3.1 was taken for the marks"
+    var alone = st.map
+    alone.setScale(MarksKey, 3.1)
+    doAssert alone.scaleOf(MarksKey) == 2, "the map's state took x3.1 for the marks"
+    let above = st.windows.mapLayersProblem(MapPatch(layers: @[layer("", mbrSource, mbkMarks,
+      3.1)]))
+    doAssert "size scale is outside 0.25 to 3.0" in above, "x3.1 kept for the marks: " & above
+    let discs = MapLayerKey(kind: mlSurveyFile, path: field / "large.sps", role: prSource)
+    st.apply Command(kind: ckMapLayer, mapLayer: discs, shown: true, mapScale: 8)
+    doAssert st.map.scaleOf(discs) == 8, "x8 was refused for a layer: " & st.logText
+    doAssert st.windows.mapLayersProblem(MapPatch(layers: @[layer(Src, mbrSource, mbkSurvey,
+      8)])) == "", "x8 was not kept for a layer"
+    st.apply Command(kind: ckMapLayer, mapLayer: discs, shown: true, mapScale: 8.1)
+    doAssert st.map.scaleOf(discs) == 8 and "a layer's size scale is from 0.25 to 8.0" in
+      st.logText, "x8.1 was taken for a layer"
+    for bad in [layer("", mbrSource, mbkMarks, 3.1), layer(Src, mbrSource, mbkMarks, 2.5),
+        layer("", mbrReceiver, mbkMarks, 2.5),
         MapLayerPatch(file: "", role: mbrSource, kind: mbkMarks, shown: some(false))]:
       doAssert st.windows.mapLayersProblem(MapPatch(layers: @[bad])).len > 0, $bad
       st.setMap(@[bad])

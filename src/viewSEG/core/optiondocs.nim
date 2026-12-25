@@ -108,7 +108,8 @@ const
     " state's map layers; the highlight's is {\"kind\": \"highlight\"}; {\"kind\": \"marks\"}" &
     " is the size of all the filters' marks, with mapScale alone), shown (true or false," &
     " true when left out), mapScale (the size of the layer's items" &
-    " from 0.25 to 8, 1 the automatic size; left out, the size stays)"
+    " from " & $MinLayerScale & " to " & $MaxLayerScale & ", the marks' to " & $MaxMarksScale &
+    ", 1 the automatic size; left out, the size stays)"
 
 func slug(s: string): string =
   ## A word for an id: lower case, spaces as dashes.

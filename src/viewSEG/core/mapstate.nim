@@ -24,7 +24,10 @@ export mapkinds, mapview
 const
   MaxMapBack* = 50          ## views kept for back
   MinLayerScale* = 0.25'f32 ## the smallest size scale of a layer's items
-  MaxLayerScale* = 8'f32    ## the largest
+  MaxLayerScale* = 8'f32    ## the largest of a layer's items
+  MaxMarksScale* = 3'f32
+    ## the largest of the filters' marks: every one is drawn, none thinned, so their
+    ## cost grows with their area
 
 type
   MapLayerKind* = enum
@@ -71,9 +74,13 @@ func scaleOf*(m: MapState; key: MapLayerKey): float32 =
   ## The size scale of the items of layer `key`: 1 is the automatic size.
   m.scales.getOrDefault(key, 1'f32)
 
-func validScale*(x: float32): bool =
-  ## Whether `x` is a size scale a layer can have.
-  x >= MinLayerScale and x <= MaxLayerScale
+func maxScale*(kind: MapLayerKind): float32 =
+  ## The largest size scale a layer of `kind` can have.
+  if kind == mlMarks: MaxMarksScale else: MaxLayerScale
+
+func validScale*(x, largest: float32): bool =
+  ## Whether `x` is a size scale from `MinLayerScale` to `largest`.
+  x >= MinLayerScale and x <= largest
 
 func groupOf*(l: SurveyLayer): MapGroup {.inline.} =
   ## The group of the Layers list survey layer `l` is in: a survey file's
@@ -97,7 +104,7 @@ proc show*(m: var MapState; key: MapLayerKey; on: bool) =
 proc setScale*(m: var MapState; key: MapLayerKey; scale: float32) =
   ## Sets the size scale of layer `key`'s items; 1 is the automatic size.
   ## A scale `validScale` refuses is not taken.
-  if validScale(scale):
+  if validScale(scale, maxScale(key.kind)):
     if scale == 1'f32: m.scales.del key else: m.scales[key] = scale
     inc m.revision
 
@@ -105,8 +112,10 @@ proc takeLayer*(m: var MapState; key: MapLayerKey; shown: bool; scale: float32):
   ## Takes a change of layer `key`: its tick and, unless `scale` is 0, its size.
   ## Why it is refused, in words; "" when it is taken. The marks have no tick and
   ## only one key, `MarksKey`.
-  if scale != 0 and not validScale(scale):
-    result = "a layer's size scale is from " & $MinLayerScale & " to " & $MaxLayerScale
+  let largest = maxScale(key.kind)
+  if scale != 0 and not validScale(scale, largest):
+    result = (if key.kind == mlMarks: "the marks'" else: "a layer's") &
+      " size scale is from " & $MinLayerScale & " to " & $largest
   elif key.kind == mlMarks and (key != MarksKey or not shown):
     result = "the marks are {\"kind\": \"marks\"} alone and take a size; " &
       "the map's filters show and hide them"

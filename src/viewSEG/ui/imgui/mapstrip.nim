@@ -129,7 +129,7 @@ proc sizeBox(key: MapLayerKey; now: float32; on: bool; dir, mark, words: string;
   igSetCursorPosX(igGetCursorPosX() + max(0'f32, igGetContentRegionAvail().x - width))
   igSetNextItemWidth(width)
   var scale = cfloat(now)
-  if igDragFloat("##size", addr scale, 0.02, MinLayerScale, MaxLayerScale, "x%.3g",
+  if igDragFloat("##size", addr scale, 0.02, MinLayerScale, maxScale(key.kind), "x%.3g",
       ImGui_SliderFlags_AlwaysClamp.cint) and scale != now:
     res.commands.add Command(kind: ckMapLayer, mapLayer: key, shown: on, mapScale: scale)
     res.postLayerBook(key, dir, on, scale)

@@ -435,9 +435,9 @@ type
       ## window's write choices, the Slice dialog's choices, and a map layer's size scale
       ## and show tick, which only an open project keeps), kept in the layout. A Slice file
       ## name with a folder separator or over 255 bytes is refused in words and the name
-      ## stays. A map layer's scale outside 0.25 to 8, one that is not a number, a layer
-      ## given twice or a list over 64 is refused in words and nothing of that command is
-      ## taken. A file outside the project is not written
+      ## stays. A map layer's scale outside 0.25 to 8 (the marks' outside 0.25 to 3), one
+      ## that is not a number, a layer given twice or a list over 64 is refused in words
+      ## and nothing of that command is taken. A file outside the project is not written
     ckAddJobCounts = "add job counts"
       ## add the selected files of a ready preview to the open project's job counts,
       ## each counted once as it is when pressed. Every add is asked first, an append as
@@ -636,8 +636,8 @@ type
         ## the layer: its kind, file and role; `MarksKey` for the filters' marks
       shown*: bool ## drawn, or hidden; true for the marks
       mapScale*: float32
-        ## the size scale of the layer's items (or the marks), 0.25 to 8 (1: automatic);
-        ## 0 leaves it
+        ## the size scale of the layer's items, 0.25 to 8, or of the marks, 0.25 to 3
+        ## (1: automatic); 0 leaves it
     of ckSelectPoints, ckHoverPoints, ckShowPoints:
       points*: seq[PointRef]
         ## ckSelectPoints: the points; ckHoverPoints: those under the

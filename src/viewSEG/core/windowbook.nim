@@ -6,7 +6,7 @@
 
 import std/options
 import nif
-from mapstate import MinLayerScale, MaxLayerScale, validScale
+from mapstate import MinLayerScale, MaxLayerScale, MaxMarksScale, validScale
 
 const
   WindowsBytes* = 64 * 1024
@@ -312,15 +312,19 @@ func named(file: string; role: MapBookRole; kind: MapBookKind): bool =
   if kind == mbkMarks: file.len == 0 and role == mbrSource
   else: file.isMapToken
 
+func maxScale(kind: MapBookKind): float32 =
+  ## The largest size scale the book keeps for a layer of `kind`.
+  if kind == mbkMarks: MaxMarksScale else: MaxLayerScale
+
 func departs(e: MapLayerPatch): bool =
   (e.scale.isSome and e.scale.get != 1'f32) or (e.shown.isSome and not e.shown.get)
 
 func mapLayersProblem*(book: WindowBook; patch: MapPatch): string =
   ## Why `patch` cannot be taken, in a sentence; "" when it can. A scale outside
-  ## `MinLayerScale` .. `MaxLayerScale`, one that is not a number, a layer given twice,
-  ## an empty file, a path over `MapPathBytes` or a list that would pass `MaxMapLayers`
-  ## refuses the whole command. A path that is not a project-relative token is not an
-  ## error: it is left out, not stored.
+  ## `MinLayerScale` .. `MaxLayerScale` (the marks: `MaxMarksScale`), one that is not a
+  ## number, a layer given twice, an empty file, a path over `MapPathBytes` or a list that
+  ## would pass `MaxMapLayers` refuses the whole command. A path that is not a
+  ## project-relative token is not an error: it is left out, not stored.
   if patch.layers.len > MaxMapLayers:
     return "The map keeps at most " & $MaxMapLayers & " layers"
   var seen: seq[string] = @[]
@@ -329,9 +333,10 @@ func mapLayersProblem*(book: WindowBook; patch: MapPatch): string =
     if e.scale.isSome:
       let s = e.scale.get
       if s != s: return "The map layer's size scale is not a number"
-      if not validScale(s):
-        return "The map layer's size scale is outside " & $MinLayerScale & " to " &
-          $MaxLayerScale
+      let largest = maxScale(e.kind)
+      if not validScale(s, largest):
+        return (if e.kind == mbkMarks: "The map's marks'" else: "The map layer's") &
+          " size scale is outside " & $MinLayerScale & " to " & $largest
     if e.kind == mbkMarks:
       if not named(e.file, e.role, e.kind):
         return "The map's marks name no file and are sources"
@@ -894,7 +899,7 @@ proc readMapPath(n: NifNode; name: string; problems: var seq[string]): string =
 proc readMapWord[E: enum](n: NifNode): string =
   if n.kids.len == 1 and n.kids[0].kind == nkIdent: n.kids[0].text else: ""
 
-proc readMapScale(n: NifNode): tuple[ok: bool; scale: float32] =
+proc readMapScale(n: NifNode; largest: float32): tuple[ok: bool; scale: float32] =
   if n.kids.len != 1: return
   let k = n.kids[0]
   var x = 0.0
@@ -902,13 +907,15 @@ proc readMapScale(n: NifNode): tuple[ok: bool; scale: float32] =
   elif k.kind == nkInt: x = float64(k.intVal)
   else: return
   let s = float32(x)
-  if s != s or not validScale(s): return
+  if s != s or not validScale(s, largest): return
   (true, s)
 
 proc readMap(n: NifNode; name: string; problems: var seq[string]): seq[MapLayerEntry] =
   ## `(map (layer ...))`. A second entry for one layer is refused in words and skipped, and
-  ## so is one past `MaxMapLayers`, a scale out of range, or a path that is not a
-  ## project-relative token. A layer not loaded is kept. An unknown child is said and skipped.
+  ## so is one past `MaxMapLayers`, a scale out of its kind's range, a path that is not a
+  ## project-relative token, or marks with a file or as receivers. Marks said to be hidden
+  ## keep their size and lose the tick, in words. A layer not loaded is kept. An unknown
+  ## child is said and skipped.
   for c in n.kids:
     if not c.isTree("layer"):
       say(problems, name & " line " & $c.line & ": " & describe(c) &
@@ -951,15 +958,9 @@ proc readMap(n: NifNode; name: string; problems: var seq[string]): seq[MapLayerE
           else:
             bad = true
             say(problems, name & " line " & $k.line &
-              ": (kind) is not survey, traces or shotlog; skipped.")
+              ": (kind) is not survey, traces, shotlog or marks; skipped.")
       elif k.isTree("scale"):
-        let got = readMapScale(k)
-        if got.ok: scale = got.scale
-        else:
-          bad = true
-          say(problems, name & " line " & $k.line &
-            ": (scale) is not a size from " & $MinLayerScale & " to " & $MaxLayerScale &
-            "; skipped.")
+        discard # the kind sets its largest: read below
       elif k.isTree("shown"):
         let word = readMapWord[MapBookRole](k)
         if word == "on" or word == "off": on = word == "on"
@@ -970,13 +971,28 @@ proc readMap(n: NifNode; name: string; problems: var seq[string]): seq[MapLayerE
       else:
         say(problems, name & " line " & $k.line & ": " & describe(k) &
           " in (layer) is not known; skipped.")
+    let largest = maxScale(kind)
+    for k in c.kids:
+      if k.isTree("scale"):
+        let got = readMapScale(k, largest)
+        if got.ok: scale = got.scale
+        else:
+          bad = true
+          say(problems, name & " line " & $k.line &
+            ": (scale) is not a size from " & $MinLayerScale & " to " & $largest &
+            "; skipped.")
     if bad: continue
+    if kind == mbkMarks and not on:
+      on = true
+      say(problems, name & " line " & $c.line &
+        ": the marks have no tick, their filters show and hide them; (shown off) is skipped.")
     if not haveRole or not haveKind or not (haveFile or kind == mbkMarks):
       say(problems, name & " line " & $c.line &
         ": (layer) names no file, role and kind; skipped.")
     elif not named(file, role, kind):
       say(problems, name & " line " & $c.line &
-        ": (file) is not a project-relative path; skipped.")
+        (if kind == mbkMarks: ": the marks name no file and are sources; skipped."
+        else: ": (file) is not a project-relative path; skipped."))
     elif scale == 1'f32 and on:
       discard
     elif result.len >= MaxMapLayers:

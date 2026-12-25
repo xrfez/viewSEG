@@ -13,14 +13,16 @@
 ##   size): no entry is kept and the discs are as at first.
 ##
 ## The filters' marks have one such box over the filters: dragged, typed and set back,
-## kept in the project; at x2 the dead mark is 52 pixels at 100 %, of which its square's
-## outline covers about 40 across (the outline and halo keep their widths), and the
-## pointer finds it 20 pixels from its centre.
+## kept in the project (with none open nothing is posted), at most x3; at x2 the dead mark
+## is 52 pixels at 100 %, of which its square's outline covers about 40 across (the outline
+## and halo keep their widths), and the pointer finds it 20 pixels from its centre.
 ##
 ## Seen to fail: with `markStyle` not using the chosen size, "at x2 ... pixels across";
 ## with the pointer's reach not using it, "20 pixels from its centre, at x2 did not happen";
 ## with `postLayerBook` wanting a file of the marks too, "the drag was not kept with the
-## project".
+## project"; with the box going to a layer's largest size, "the box went to x..."; with
+## `postLayerBook` posting with no project open, "a drag with no project posted a
+## window setting".
 ##
 ## Seen to fail: with `scaled` ignoring the scale, "2.0 drew 14 pixels,
 ## automatic 14"; with the right click not handled the step "a right click
@@ -32,7 +34,7 @@
 import std/[math, monotimes, options, os, strutils, tables]
 import viewSEG/core/[geometry, state]
 import viewSEG/ui/imgui/app
-import viewSEG/view/[maplayers, theme]
+import viewSEG/view/maplayers
 import utils/[fixtures, waiting]
 
 type
@@ -358,6 +360,34 @@ proc runMarks() =
       if result:
         doAssert f.markWidth in 6 .. 9, "at x0.5 " & $f.markWidth & " pixels across"
         f.snap("marks-x05.png"))
+    step("the project closed", proc (f: FrameInfo) =
+      f.apply(Command(kind: ckCloseProject)), proc (f: FrameInfo): bool =
+      not f.core.inProject and f.core.jobs.active.len == 0)
+    step("a survey with no project", proc (f: FrameInfo) =
+      f.apply(Command(kind: ckLoadSurvey, paths: @[sps.s, sps.r])), proc (f: FrameInfo): bool =
+      f.core.survey.layers.len == 2 and f.mapWindow.mapShown.isSet and wait > 8 and
+        f.core.jobs.active.len == 0)
+    step("the box, with no project", openBox, boxShown)
+    step("dragged past its largest, with no project", noop, proc (f: FrameInfo): bool =
+      let p = f.markOf("map.layer size marks").centre
+      case phase
+      of 0:
+        f.moveMouse(p)
+        f.pressMouse(p, true)
+        phase = 1
+      of 1:
+        f.moveMouse(vec2(p.x + 200, p.y))
+        phase = 2
+      of 2:
+        f.pressMouse(vec2(p.x + 200, p.y), false)
+        phase = 3
+      else:
+        result = wait > 8
+        if result:
+          doAssert f.size == 3, "the box went to x" & $f.size & ", not to the marks' x3"
+          doAssert f.core.windows.mapLayers.len == 0,
+            "a drag with no project posted a window setting"
+          phase = 0)
 
     proc onFrame(f: FrameInfo) =
       if f.index == 0: f.moveMouse(vec2(4, 4))

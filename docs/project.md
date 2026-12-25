@@ -131,7 +131,7 @@ Backup to include the database when taking the project to another computer.
 ```
 Land 2026/                  the project folder: this is what is opened
   project.nif               the project document (NIF text)
-  layout.nif                the windows' arrangement and job settings (Files: sort, filter, controller, vibrator; Records: sort; Trace rules: sort; Output: format, name filter and write ticks; Slice: alignment, format, trace order, header choices and file name; Map: a layer's size scale and show tick, named by the file the project holds or `shot table`; the last three in a project only)
+  layout.nif                the windows' arrangement and job settings (Files: sort, filter, controller, vibrator; Records: sort; Trace rules: sort; Output: format, name filter and write ticks; Slice: alignment, format, trace order, header choices and file name; Map: a layer's size scale and show tick, named by the file the project holds or `shot table`, and the one size of the filters' marks; the last three in a project only)
   references/               the project's reference traces and their archive index
   grids/                    the project's coordinate transformation grid files
   vendormaps/               the project's vendor header maps (*.nif), with a note and the guide to writing one

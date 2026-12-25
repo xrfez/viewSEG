@@ -1683,12 +1683,13 @@ in another unit instead, converted exactly (1 ft = 0.3048 m, 1 ftUS = 1200/3937 
 
 Each layer's row has a size control at its right end (**x1** is the automatic size, which
 follows the spacing of the points and the zoom): drag it, or double-click it to type a number
-from 0.25 to 8, and right-click it for the automatic size again. The size is kept for the
-session, like the layer's tick. A selected or hovered point is never drawn smaller than the
+from 0.25 to 8, and right-click it for the automatic size again. In a project the
+size and the layer's tick are kept with the project; with none open, and for a file outside the
+project's folder, they last the session. A selected or hovered point is never drawn smaller than the
 items it marks.
 
 **Mark size**, above the filters' ticks, sets the size of all the marks of what the filters
-find, together, in the same way: from **x0.25** to **x8**, right-click for **x1**. A larger
+find, together, in the same way: from **x0.25** to **x3**, right-click for **x1**. A larger
 mark is also found by the pointer over its whole size. In a project the size is kept with the
 project; with none open it lasts the session.
 

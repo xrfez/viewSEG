@@ -1755,7 +1755,7 @@ under the pointer then, as desktop programs do.
   record's receivers, the hovered and selected points, and from each other. A mark keeps
   its size on the screen at every zoom (26, 22, 30 and 18 pixels across at 100 % for the
   four kinds, so marks of two kinds on one station nest; all of them times the one **Mark
-  size** of the Layers list, x0.25 to x8, the outline and the halo staying as they are), and every marked point is drawn
+  size** of the Layers list, x0.25 to x3, the outline and the halo staying as they are), and every marked point is drawn
   however far out the map is (none thinned, unlike the stations), one glyph a place
   however many things a filter marks there (a station with 5 000 dead traces is one mark,
   where it was 5 000 or more, each drawn twice with its halo; with the 63 traces of a shot
