@@ -23,7 +23,7 @@ from ../reads/panels import amplitudeInEffect, gatherKind, geometryUnitsOf, join
   stationsOf, surveyPositionUnit, viewOfPanel, wantsTemplate
 from ../reads/settings import stores
 from ../reads/spectra import ownKeyOf, shiftsOfTraces
-from ../reads/survey import derivedFailed, qcRelations, recordPanel, shownDomain,
+from ../reads/survey import derivedFailed, originIndex, qcRelations, recordPanel, shownDomain,
   shownPlace, stationMoves, stillHangs, surveyXSource, templateAvailable, wantedSpreads
 from base import holdRef, ignore, refuseBelowKeep
 from geometry as flowGeometry import followUnits, unitSources
@@ -524,7 +524,8 @@ func geometryAskOf(state: AppState; i: int; filters: set[MapFilter];
   ## What the position filter of open file `sessions[i]` is given: its units, the stations it
   ## was joined with (`stations`, from `stationsOf`), the survey's unit (its join's, else
   ## `surveyUnit`, the map's), the position tolerance in it, the station moves, and whether
-  ## its own header positions are to be read (the filter is on).
+  ## its own header positions are to be read (the filter is on). A gather held in memory is
+  ## given why it is not judged instead: its headers hold the positions in force.
   let s = state.sessions[i]
   let joined = state.joinedOf(s.id)
   let units = state.geometryUnitsOf(i)
@@ -536,17 +537,23 @@ func geometryAskOf(state: AppState; i: int; filters: set[MapFilter];
     survey: (if stations.isNil: nil else: addr stations[]),
     projectSurvey: joined < 0 and not stations.isNil,
     tolerance: positionTolerance(state.positionToleranceSetting, unit), own: position)
-  if position: result.moves = state.stationMoves
+  if position:
+    if s.gathered: result.positionWhy = s.noLayerWords
+    else: result.moves = state.stationMoves
 
 func recordedForCheck(state: AppState; s: Session; wantPositions: bool):
     tuple[positions: ref RecordedPositions; waiting: bool] =
   ## What the position check of open file `s` compares: the positions its map layer holds.
   ## `waiting` while that layer is being made from the keys as the file was opened, a moment.
-  ## Not for one a join came before: its headers are read again, the whole file's.
+  ## A correlated view of a raw file that stays open has the raw file's layer, and its wait.
   if wantPositions:
-    let layer = state.survey.layers.findTraces(s.id)
+    var source = s
+    if s.isCorrelatedView:
+      let raw = state.originIndex(s.origin)
+      if raw >= 0: source = state.sessions[raw]
+    let layer = state.survey.layers.findTraces(source.id)
     if layer >= 0: result.positions = state.survey.layers.layers[layer].recorded
-    else: result.waiting = s.keysRevision == 0 and state.readingPositions(s)
+    else: result.waiting = source.keysRevision == 0 and state.readingPositions(source)
 
 proc followRecordQc(state: var AppState) =
   # Reads the record shown on a job for the map's filters when one of

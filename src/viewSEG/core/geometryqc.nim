@@ -7,7 +7,7 @@
 ##
 ## What it compares, and when it cannot:
 ## - Not judged with no survey joined (or the project's), or where the coordinates are angles,
-##   or when the file's own headers could not be read.
+##   on an in-memory gather, or when the file's own headers could not be read.
 ## - A record whose header positions are the survey's times 3.2808 or 0.3048 (feet against
 ##   metres) is not judged, with that said: most of its stations so, or every one of a record
 ##   too small for a share to mean anything (`PatternLeast`).
@@ -37,6 +37,9 @@ type
       ## the stations the file was joined with; nil when no survey is joined
     projectSurvey*: bool
       ## `survey` is the project's, and this file is not joined to it
+    positionWhy*: string
+      ## why the position check cannot judge this view, said in its place (a gather held in
+      ## memory: its headers hold the positions in force); "" for a file with its own headers
     own*: bool
       ## the file's own header positions are wanted for the check
     unit*: SurveyUnit ## the survey's unit: the header positions' and the tolerance's
@@ -51,8 +54,8 @@ type
     rcvX*, rcvY*, srcX*, srcY*: float64
 
   OwnHeaders* = object
-    ## What a record's own headers give, read once while the file is open
-    ## (`core/filejobs`' `ownRowsOf`), a row per trace of the record.
+    ## What a record's own headers give, a row per trace of the record: read for one check
+    ## of a file that has no Recorded layer (`core/filejobs`' `ownRowsOf`), and again for the next.
     rows*: seq[OwnHeader]
       ## the file's own positions; empty: not read (`why` says why)
     why*: string
@@ -234,7 +237,8 @@ proc checkPositions(f: SeismicFile; traces: Slice[int]; base: int; ask: Geometry
   for d in s.positionDistance.mitems: d = NaN
   (s.tolerance, s.positionUnit) = (ask.tolerance, ask.unit)
   s.projectSurvey = ask.projectSurvey
-  if ask.units.angles: s.positionWhy = ask.units.why
+  if ask.positionWhy.len > 0: s.positionWhy = ask.positionWhy
+  elif ask.units.angles: s.positionWhy = ask.units.why
   elif ask.survey.isNil: s.positionWhy = NoSurveyWhy
   elif recorded.isNil and own.rows.len != traces.len:
     s.positionWhy = if own.why.len > 0: "the file's own headers could not be read (" &

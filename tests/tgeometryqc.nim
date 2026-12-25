@@ -58,8 +58,7 @@
 ## Taking the northing median for both axes gave the wrong common shift.
 ## Building Recorded from the joined keys put its receiver on the Preplot point.
 ## Without the wait for the layer, the position check started before it was there. Waiting
-## also when no job makes it, or for the one that reads the headers, the check never came or
-## came after the whole file. With the note and the No position filter not asking whether a job
+## also when no job makes it, the check never came. With the note and the No position filter not asking whether a job
 ## makes the layer, both said "being read" for good.
 ## Without the earlier layer's positions given to the job, headers were read after a join.
 ## Made again whatever the stations were, or when the join changed no key, the layer was
@@ -68,6 +67,13 @@
 ## the job reads.
 ## Giving the check no Recorded positions made it fail with the header read blocked.
 ## Refreshing positions after a station move replaced the Recorded layer.
+## With a second job making the layer after the join, "a second position job followed the
+## join". Without the retry at a join's end, "unchanged join left no layer"; asked also while
+## a job makes the layer, "a second job was asked for a layer being made". Without the keys'
+## positions taken before the join, "the join's job made no layer from the keys"; taken also
+## from changed keys, by a read, "a header read failed the join". A stop that ended the
+## committed step during the build: "stop split the join". With the layer of a join that made
+## none put on the map all the same, "move 1 put an empty layer on the map".
 
 import std/[algorithm, assertions, importutils, math, options, os, random, sequtils, strutils]
 import parseSEG
@@ -77,8 +83,8 @@ import processSEG/qc/geometry
 import viewSEG/core/[filejobs, filesystem, geometryqc, state, stationmoves, tracetable]
 from viewSEG/core/appstate import AppState
 from viewSEG/core/app/surveystate import SurveyState
-from viewSEG/core/jobs import setJobHook
-import utils/[farsurvey, faultyfs, fixtures, steps, waiting]
+from viewSEG/core/jobs import JobInfo, jsQueued, reorder, setJobHook
+import utils/[farsurvey, faultyfs, fixtures, sigfiles, steps, waiting]
 
 func near(a, b: float64): bool =
   abs(a - b) <= 0.01
@@ -755,9 +761,133 @@ proc main*() =
       doAssert st.filterHits[mfNoPosition].state == fsDone, $st.filterHits[mfNoPosition]
       doAssert calls(foHeaders, path) == OpenReads, "a header was read for the layer or the check"
 
+  block missingLayer:
+    # the first layer's job was cancelled: a join that changes the keys makes the layer in its
+    # own job, from the keys as they were (no header is read: the drive fails here); a join
+    # that changes nothing has the layer's job started again
+    for changing in [false, true]:
+      withFixtures fx:
+        let survey = fx.lineSurvey("line", 24)
+        let path = fx.lineShot("retry.sgy", shifted(24, 40, 0))
+        var st = initAppState()
+        defer: st.shutdown()
+        installSteps()
+        defer: setJobHook(nil)
+        holdStep(LayerStep)
+        defer: releaseStep(LayerStep)
+        st.shown path
+        let id = st.sessions[0].id
+        doAssert st.settle(inStep(LayerStep).len == 1)
+        st.apply Command(kind: ckCancelJob, job: inStep(LayerStep)[0])
+        releaseStep(LayerStep)
+        doAssert st.settle(st.jobs.active.len == 0)
+        doAssert st.survey.findTraces(id) < 0
+        if changing:
+          fault(path, fkFail, {foHeaders})
+          st.joinTo(survey, hcReplace)
+        else:
+          # No station in the headers and no relation file to name one.
+          st.apply Command(kind: ckJoin, joinFile: id,
+            joinFiles: @[JoinFile(path: survey.r, kind: jkSps)])
+        defer: release(path)
+        doAssert st.settle(st.joinUnderWay.job == NoJob and st.jobs.active.len == 0)
+        doAssert st.sessions[0].keysRevision == ord(changing)
+        doAssert st.joinReport.heldAtJoin == (if changing: 0 else: -1), "the join's job ran?"
+        let layer = st.survey.findTraces(id)
+        doAssert layer >= 0, (if changing: "the join's job made no layer from the keys"
+          else: "unchanged join left no layer")
+        let (x, _) = st.survey.layers[layer].recorded[].xy(prReceiver, 0)
+        doAssert near(x, lineReceiver(0).x + 40)
+        doAssert st.survey.layers[layer].stationOf(prReceiver, 0).known == changing
+        doAssert st.jobs.list.countIt(it.spec.title.startsWith("Read the positions")) ==
+          2 - ord(changing), "the jobs asked for the layer"
+
+  block changedKeysWithoutLayer:
+    # a file left without a layer after its keys changed (taken off by hand here): the join's
+    # job reads no header for it, so a failing drive does not fail the join; the job started
+    # at the join's end reads them, says when it cannot, and the next join's end asks again
+    privateAccess(SurveyState)
+    privateAccess(AppState)
+    withFixtures fx:
+      let survey = fx.lineSurvey("line", 24)
+      let path = fx.lineShot("lost.sgy", shifted(24, 40, 0))
+      var st = initAppState()
+      defer: st.shutdown()
+      st.shown path
+      doAssert st.settle(st.jobs.active.len == 0)
+      let id = st.sessions[0].id
+      st.joinTo(survey, hcFill)
+      doAssert st.settle(st.jobs.active.len == 0) and st.sessions[0].keysRevision == 1
+      let had = st.survey.layers.findTraces(id)
+      doAssert had >= 0 and st.survey.layers.remove(st.survey.layers.layers[had].id)
+      proc layerJobs(st: AppState): int =
+        st.jobs.list.countIt(it.spec.title.startsWith("Read the positions"))
+      fault(path, fkFail, {foHeaders})
+      defer: release(path)
+      st.joinTo(survey, hcReplace)
+      doAssert st.settle(st.jobs.active.len == 0)
+      doAssert st.joinReport.outcome == joJoined and st.sessions[0].keysRevision == 2,
+        "a header read failed the join: " & $st.joinReport.words
+      doAssert st.survey.layers.findTraces(id) < 0, "a failed read supplied positions"
+      doAssert st.layerJobs == 2, "the join's end asked for no layer"
+      release(path)
+      st.joinTo(survey, hcReplace)
+      doAssert st.settle(st.jobs.active.len == 0)
+      doAssert st.sessions[0].keysRevision == 2 and st.layerJobs == 3
+      let layer = st.survey.layers.findTraces(id)
+      doAssert layer >= 0, "the next join's end did not ask again"
+      let (x, _) = st.survey.layers.layers[layer].recorded[].xy(prReceiver, 0)
+      doAssert near(x, lineReceiver(0).x + 40), "the positions are not the headers'"
+      doAssert st.survey.layers.layers[layer].stationOf(prReceiver, 0).known
+
+  block layerQueuedBehindAJoin:
+    # the first layer's job, moved behind a join in the queue, still waits when that join ends
+    # without having changed a key: no second job is asked for
+    withFixtures fx:
+      let survey = fx.lineSurvey("line", 24)
+      let first = fx.lineShot("first.sgy", shifted(24, 0, 0))
+      let path = fx.lineShot("queued.sgy", shifted(24, 40, 0))
+      var st = initAppState()
+      defer: st.shutdown()
+      installSteps()
+      defer: setJobHook(nil)
+      holdStep(LayerStep)
+      defer: releaseStep(LayerStep)
+      # two files opened in one step: the second's layer job waits behind the first's, held
+      st.apply Command(kind: ckOpen, paths: @[first, path])
+      doAssert st.settle(st.sessions.len == 2 and inStep(LayerStep).len == 1)
+      let id = st.sessions.filterIt(it.name == "queued.sgy")[0].id
+      proc layerJobs(st: AppState): seq[JobInfo] =
+        st.jobs.list.filterIt(it.spec.title == "Read the positions in queued.sgy")
+      doAssert st.layerJobs.len == 1 and st.layerJobs[0].state == jsQueued
+      st.apply Command(kind: ckJoin, joinFile: id,
+        joinFiles: @[JoinFile(path: survey.r, kind: jkSps)])
+      doAssert st.jobs.reorder(st.layerJobs[0].id, int.high), "the layer's job was not moved"
+      releaseStep(LayerStep)
+      doAssert st.settle(st.joinUnderWay.job == NoJob and st.jobs.active.len == 0)
+      doAssert st.layerJobs.len == 1, "a second job was asked for a layer being made"
+      doAssert st.survey.findTraces(id) >= 0, "the moved job made no layer"
+
+  block signatureFileJoined:
+    # a signature file has no layer: a join that changes nothing asks for none
+    withFixtures fx:
+      let survey = fx.lineSurvey("line", 24)
+      var st = initAppState()
+      defer: st.shutdown()
+      st.shown datFile(fx.dir, "sweep.dat")
+      doAssert st.sessions[0].isSignature and st.settle(st.jobs.active.len == 0)
+      let before = st.joinReport.serial
+      st.apply Command(kind: ckJoin, joinFile: st.sessions[0].id,
+        joinFiles: @[JoinFile(path: survey.r, kind: jkSps)])
+      doAssert st.settle(st.joinReport.serial > before and st.joinUnderWay.job == NoJob and
+        st.jobs.active.len == 0)
+      doAssert not st.jobs.list.anyIt(it.spec.title.startsWith("Read the positions")),
+        "a job was asked for the layer of a signature file"
+      doAssert st.survey.findTraces(st.sessions[0].id) < 0
+
   block layerCancelled:
     # the layer's job is cancelled: that is said, the check reads the record's own headers, and
-    # a join, which changed the keys, has the layer made from the headers
+    # a join's job makes the layer from the keys as they were opened, reading no header
     withFixtures fx:
       let survey = fx.lineSurvey("line", 24)
       let path = fx.lineShot("cancelled.sgy", shifted(24, 40, 0))
@@ -781,19 +911,10 @@ proc main*() =
       let miss = st.filterHits[mfNoPosition]
       doAssert miss.state == fsNotChecked and "could not be read" in miss.note, $miss
       doAssert calls(foHeaders, path) == OpenReads + 1, "the check did not read the record's own headers"
-      # the whole file's headers are to be read, held here: the check of the record does not wait
-      holdStep(LayerStep)
-      let before = st.joinReport.serial
-      st.apply Command(kind: ckJoin, joinFile: st.sessions[0].id,
-        joinFiles: @[JoinFile(path: survey.s, kind: jkSps), JoinFile(path: survey.r, kind: jkSps),
-          JoinFile(path: survey.x, kind: jkSps)], joinOptions: JoinOptions(coordinates: hcReplace),
-        joinUnits: JoinUnits(survey: suMetres))
-      doAssert st.settle(st.joinReport.serial > before and st.joinUnderWay.job == NoJob and
-        inStep(LayerStep).len == 1 and st.checked and
-        st.recordQc.geometry.positionDistance.len == 24),
-        "the record's check waits for the headers of the whole file"
-      releaseStep(LayerStep)
+      st.joinTo(survey, hcReplace)
       doAssert st.settle(st.jobs.active.len == 0 and st.checked)
+      doAssert st.jobs.list.countIt(it.spec.title.startsWith("Read the positions")) == 1,
+        "a second position job followed the join"
       let layer = st.survey.findTraces(st.sessions[0].id)
       doAssert layer >= 0, "the join did not have the layer made"
       let (x, _) = st.survey.layers[layer].recorded[].xy(prReceiver, 0)
@@ -827,13 +948,20 @@ proc main*() =
       doAssert st.settle(st.jobs.active.len == 0)
       doAssert layer.recorded == joined, "a join that changed no station made the layer again"
       let (x, y) = lineReceiver(0)
+      let layers = st.survey.layers.len
       for (n, dx) in [(1, 10.0), (2, 15.0)]:
         st.apply Command(kind: ckStationMove, moveLine: RcvLine, movePoint: FirstRcvPoint,
           moveIndex: 0, moveX: x + dx, moveY: y)
         doAssert st.settle(st.jobs.active.len == 0 and st.checked and
           near(st.sessions[0].file.index.keys[0].rcvX, x + dx) and
           near(st.recordQc.geometry.positionDistance[0], 40 - dx)), "move " & $n & " not applied"
+        doAssert st.survey.layers.len == layers, "move " & $n & " put an empty layer on the map"
         doAssert layer.recorded == joined, "move " & $n & " made the layer again"
+      for dx in [10.0, 0.0]:
+        doAssert st.undoKeptEdit()
+        doAssert st.settle(st.jobs.active.len == 0 and st.checked and
+          near(st.recordQc.geometry.positionDistance[0], 40 - dx)), "undo lost the header error"
+        doAssert layer.recorded == joined, "undo replaced Recorded"
       for t in 0 ..< 24:
         let (rx, ry) = layer.recorded[].xy(prReceiver, t)
         doAssert near(rx, lineReceiver(t).x + 40) and near(ry, lineReceiver(t).y),
@@ -864,8 +992,13 @@ proc main*() =
       privateAccess(AppState)
       doAssert st.survey.batchSurvey.pins.anyIt(it.job == job and it.pin == RootRef(recorded)),
         "nothing keeps the positions the job reads"
+      doAssert st.joinUnderWay.job == job, "the layer runs outside the join"
+      st.jobs.askStop()
       releaseStep(LayerStep)
       doAssert st.settle(st.jobs.active.len == 0)
+      let at = st.survey.layers.findTraces(st.sessions[0].id)
+      doAssert at >= 0
+      doAssert st.survey.layers.layers[at].stationOf(prReceiver, 0).known, "stop split the join"
       doAssert st.survey.batchSurvey.pins.len == 0, "the positions stay held"
 
   block noHeadersReadByTheCheck:

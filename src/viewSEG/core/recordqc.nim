@@ -469,8 +469,8 @@ proc recordQcWork*(file: ptr SeismicFile; path: string; session: SessionId; base
   ## record, and `path` (the virtual path) is not mapped. `geometry` says what the geometry
   ## filters are given (`core/geometryqc`): they are found from the keys and from the file's
   ## own header positions while `geometry.own` is set. `recorded` is what the file's map layer
-  ## holds of them, kept alive by the caller until the job ends. A file without a layer (a
-  ## view in memory, a layer that could not be made) has the record's own headers decoded.
+  ## holds of them, kept alive by the caller until the job ends. Without that layer the
+  ## record's headers are decoded unless `geometry.positionWhy` rules out the comparison.
   ## Without `geometry.own` the position check does not judge.
   ## Geometry is posted first (`qcGeometryOnly`), so a record whose samples cannot be read,
   ## or whose read hangs, still has it.
@@ -492,7 +492,7 @@ proc recordQcWork*(file: ptr SeismicFile; path: string; session: SessionId; base
       template f: untyped = file[]
       revision = f.keysRevision
       var ownHeaders = OwnHeaders()
-      if geometry.own and recorded.isNil:
+      if geometry.own and geometry.positionWhy.len == 0 and recorded.isNil:
         ctx.setPhase "reading the record's own header positions"
         ownHeaders.why = ownRowsOf(file, path, traces,
           proc (): bool {.gcsafe, raises: [].} = ctx.cancelled, ownHeaders.rows)

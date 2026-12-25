@@ -408,8 +408,12 @@ The flow uses `base` for refusals and `survey` to mark the project document chan
 It runs the map's record checks using units from `geometry`, holds the survey inputs
 until the worker returns, and handles geometry replies separately from pick results.
 The position check reads the positions of the file's Recorded layer in place, held by
-`holdRef` until its job ends, and waits while that layer is being made. A view in memory, or a
-file whose layer could not be made, has the record's own headers decoded instead.
+`holdRef` until its job ends, and waits while that layer is being made from the keys as the
+file was opened. A correlated view of a raw file that stays open is given the raw file's
+layer. A gather held in memory is not judged: its headers hold the positions in force, so
+the check is given why (`GeometryAsk.positionWhy`, the words of `noLayerWords`), says it in
+the filter, the summary and the Headers window's column, and decodes no header. Another view
+in memory, or a file whose layer could not be made, has the record's own headers decoded.
 It plans the map's spreads and reads the folder's shots too, and `followMapWork` runs the
 follow-ups in order: spreads, shots, record checks, first breaks, break filters, units.
 It ends the map's jobs (record checks, the folder's shots and the planned spreads: `endMapWork`).
@@ -1467,9 +1471,12 @@ receivers are, for the map and for linking traces to the places they were record
 model, two sources of positions, each a `SurveyLayer`:
 
 - **an open file's traces:** when a file is opened, a job on the interactive lane
-  (`positionsWork`, the file in its `reads`, so a close cancels it and waits for it) copies
-  its keys (`readTraceKeys`: source and receiver coordinates with the SEG-Y scalar
-  applied) a chunk at a time into a layer, which goes when the file closes;
+  (`positionsWork`, the file in its `reads`, so a close cancels it and waits for it) takes
+  the keys in memory (`index.keys`: source and receiver coordinates with the SEG-Y scalar
+  applied) a chunk at a time into a layer (`traceLayer`), which goes when the file closes.
+  A join's job makes it again with the positions the layer holds and the stations of the
+  joined keys (`addLinks`). Only for a file left without a layer whose keys a join or a
+  station move has changed are the headers read for the positions (`readOwnKeys`);
 - **survey files** loaded on their own, with or without a seismic file: SPS source,
   receiver and relation files and SEG P1 files (`ckLoadSurvey`). Survey files named on
   the command line or by an agent can load directly. File → Open and window drops open
@@ -1799,15 +1806,22 @@ active.
    keys). An exclusive job abandoned before that keeps readers out until its work is back
    (`hold` refuses the file of an abandoned exclusive job). The protocol is modelled in `docs/models/joinreaders.nif`
    (a reader near the file while its keys change is never reached; without that refusal,
-   it is).
+   it is). The file's Recorded layer changes in the same step: when the join changed which
+   stations the traces name, or the file has no layer, the job makes the layer after the
+   keys (`traceLayer`) and posts it with the keys' revision (`mkJoined`), and `endJoin`
+   takes both in together. No job follows a join for the layer of a file that has one.
 
 A joined file keeps what it was joined with (`AppState.joins`: the files, options, units,
 the plan, the geometry and the relation records when they are apart). The map's Recorded
 positions are taken once, from the keys in memory as the file was opened, and stay with the
-layer. The join's job posts a number made from the stations of the joined keys
-(`stationLinks`): only when it is another than the layer's is the layer made again, with the
-positions it holds and the new stations. The headers are read for it only when the first
-layer's job was cancelled or failed before a join changed the keys.
+layer. The join's job compares a number made from the stations of the keys before and after
+it joins (`stationLinks`): only when the two differ, or the file has no layer, does it make
+the layer again, with the positions the layer holds and the new stations. For a file
+without a layer (its first layer's job was cancelled or failed) it takes the positions
+from the keys before it joins, while nothing has changed them since the open. It reads no
+file. A file still without a layer when the join ends, with no job making one, has the
+layer's job started by `endJoin` (`readPositions`): that one reads the headers of a file
+whose keys have changed. A station move leaves the layer alone.
 Its records are checked against the joined relation records (`checkWork` with the join's
 `TraceMatch`, every relation file of the join merged, as a loaded layer
 cannot), the map and status bar label coordinates with the axis unit of the map's coordinate
@@ -2933,7 +2947,7 @@ ones in its next `ckView`; zoomed in, nothing new is read.
 | `openSeismic`, `saveIndex`, `summary`, `channelSets`, `gathers`, `crsText` | interactive job | A move-only `SeismicFile`, kept in the `Session`; owned copies |
 | `close` | UI, once a job holding the file exclusively has ended | Unmaps the file |
 | `ensureKeys`, `applySurvey` | job, exclusive | Bump `keysRevision` |
-| `parseSps` (a chunk at a time), `addSps` (its relations), `parseP1`; `readTraceKeys` (an open file's positions, while the job reads the file) | interactive job | A `SurveyLayer`, moved to the UI thread (`mkSurvey`) |
+| `parseSps` (a chunk at a time), `addSps` (its relations), `parseP1`; the index's keys in memory (an open file's positions, `traceLayer`; `readOwnKeys` only for a file left without a layer after its keys changed) | interactive job | A `SurveyLayer`, moved to the UI thread (`mkSurvey`; from a join's job with its revision, `mkJoined`) |
 | `addSps` (a chunk at a time), `parseP1` and `addP1`; `readTraceKeys`, then `joinStations` and `applySurvey` on copies of the keys (`planJoin`) | interactive job (a join's first) | A `SurveyGeometry` and a `JoinPlan`, moved to the UI thread (`mkJoining`) |
 | `joinStations` (a copy of a hovered trace's keys) | UI | Fills the copy's stations from a loaded relation file |
 | `newPrefetcher`, `seek`, `nextInto`, `tryNextInto`, `recycle`, `close` | panel reader (the thread that made it) | `PrefetchChunk.samples` is the caller's until recycled |
@@ -3116,7 +3130,8 @@ type
     of mkChecked: checkedSession, against, againstLayer, keysRevision, planned,
       plannedMissing, unlisted, duplicates # an open file's records against relation records
     of mkJoining: planSession, geometry, plan, joinSurvey # survey files read for a join, its plan
-    of mkJoined: joinedSession, stats, changed, joinedRevision, heldAtJoin # a join done
+    of mkJoined: joinedSession, stats, changed, joinedRevision, joinedLayer, heldAtJoin # a join
+      # done, with the file's Recorded layer when the join made it again; moved
     of mkInspected: inspected: Inspected # the Headers reader's answer: a SEG-D record's
                                  # headers, the chosen traces' fields and samples; moved
     # to come: mkResult (FoldMap, QC rows ...)

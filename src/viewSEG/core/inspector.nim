@@ -149,6 +149,8 @@ type
       ## the revision of the record check `positionErrors` come from; 0 for none
     positionTraces*: Slice[int] = 0 .. -1
       ## the traces (indices in the file) the record check judged
+    positionWhy*: string
+      ## why that check judged none of them (`GeometryAsk.positionWhy`), said with the answer
     positionErrors*: seq[float64]
       ## each of those traces' position error (`GeometrySummary.positionDistance`), NaN where
       ## not judged: the column `PositionErrorColumn`, so the table reads no header again
@@ -443,6 +445,7 @@ proc serveTable(p: ptr InspectorObj; f: InspectFile; ask: TableAsk; why: string;
   if why.len > 0:
     answer.problems.add why
     return
+  if ask.positionWhy.len > 0: answer.problems.add "Position error: " & ask.positionWhy & "."
   let view = ask.view
   let n = ask.traces.len
   template cache: untyped = p.table

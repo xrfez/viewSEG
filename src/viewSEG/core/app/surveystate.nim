@@ -87,7 +87,7 @@ type
     survey*: JoinSurvey ## what the survey files gave (the project's, for an automatic match)
     joined*: bool ## the join's job said it was done (`mkJoined`)
     revision: int ## the file's keys' revision after the join (`mkJoined`)
-    links: uint64 ## `stationLinks` of the file's keys after the join (`mkJoined`)
+    layer: SurveyLayer ## Replacement Recorded layer from `mkJoined`, pending the job's end.
     movesCount: int ## traces whose receiver fields those moves changed
     held: int = -1 ## the holds on the file its job found: none (-1: it never ran)
     paused*: seq[PanelId] ## the panels whose readers let go of the file for it

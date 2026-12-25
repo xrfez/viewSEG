@@ -269,8 +269,8 @@ type
         ## traces whose keys changed
       joinedRevision*: int
         ## the file's `keysRevision` after the join
-      joinedLinks*: uint64
-        ## `stationLinks` of the file's keys after the join
+      joinedLayer*: SurveyLayer
+        ## Replacement Recorded layer, empty when the file keeps its existing layer.
       heldAtJoin*: int
         ## holds on the file when the join ran: none, as no reader may run
       joinedBases*: seq[ReceiverBase]

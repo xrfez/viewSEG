@@ -143,7 +143,6 @@ type
     base*: int                              ## traces: the survey-wide id of the file's trace 0
     keysRevision*: int                      ## traces: the revision of the keys that gave its stations
     traces*: int                            ## traces: the file's traces
-    links*: uint64                          ## traces: `stationLinks` of those keys
     auxiliary*: int                         ## traces: of those, not seismic (no position taken)
     projectHeld: bool                       ## rebuilt from the project's held records
     positions: SurveyPoints = SurveyPoints()
@@ -399,12 +398,12 @@ func stationLinks*(keys: openArray[TraceKeys]): uint64 =
       uint64(cast[uint16](k.rcvIndex)))
 
 proc initTraceLayerBuilder*(path: string; kind: FileKind; session: SessionId;
-    base, traces, keysRevision: int; links: uint64): TraceLayerBuilder =
+    base, traces, keysRevision: int): TraceLayerBuilder =
   ## A builder for the `traces` traces of open file `session` (at `path`), whose trace 0 is
-  ## survey-wide trace `base`. `links` is `stationLinks` of all its keys.
+  ## survey-wide trace `base`.
   result = TraceLayerBuilder(layer: SurveyLayer(origin: loTraces, kind: kind, path: path,
     name: path.extractFilename, session: session, base: base, traces: traces,
-    keysRevision: keysRevision, links: links, recorded: new RecordedPositions))
+    keysRevision: keysRevision, recorded: new RecordedPositions))
   for r in PointRole:
     result.layer.recorded.pointOf[r] = newSeq[int32](traces)
     result.layer.stationOf[r] = newSeq[int32](traces)
@@ -477,19 +476,22 @@ proc add*(b: var TraceLayerBuilder; keys: openArray[TraceKeys]) =
       if hasCoordinates(k): inc b.layer.recorded.auxLocated
       b.skip(t)
 
-func taken(b: var TraceLayerBuilder; p: RecordedPositions; r: PointRole; t: int):
-    tuple[x, y, z: float64] =
+type HeaderPosition = object
+  x, y, z: float64
+
+func taken(b: var TraceLayerBuilder; p: RecordedPositions; r: PointRole; t: int): HeaderPosition =
   ## The position `p` holds for trace `t`, asked in trace order.
   let at = p.pointOf[r][t]
   if at >= 0:
-    result = (p.points[r].index.x(at), p.points[r].index.y(at), p.points[r].z[at])
+    result = HeaderPosition(x: p.points[r].index.x(at), y: p.points[r].index.y(at),
+      z: p.points[r].z[at])
     if b.zAt[r] < p.otherZ[r].len:
       let other = p.otherZ[r][b.zAt[r]]
       if other.trace == t:
         result.z = other.z
         inc b.zAt[r]
-  elif at == Zero: result = (0.0, 0.0, NaN)
-  else: result = (NaN, NaN, NaN)
+  elif at == Zero: result = HeaderPosition(z: NaN)
+  else: result = HeaderPosition(x: NaN, y: NaN, z: NaN)
 
 proc addLinks*(b: var TraceLayerBuilder; keys: openArray[TraceKeys]; p: RecordedPositions) =
   ## Takes the next `keys.len` traces: their stations from `keys` and their positions from `p`,

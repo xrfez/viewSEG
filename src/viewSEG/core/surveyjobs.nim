@@ -846,43 +846,52 @@ proc deriveReceiversWork*(relations: ptr SurveyGeometry; to: Poster): JobWork {.
     clearCycleRoots()
     to.post Msg(job: ctx.id, kind: mkDerived, derived: made)
 
+proc traceLayer(file: ptr SeismicFile; path: string; kind: FileKind; session: SessionId;
+    base: int; taken: ptr RecordedPositions; ctx: JobContext; committed: bool): SurveyLayer =
+  ## The traces layer of open file `session` (`file`, at `path`), whose trace 0 is survey-wide
+  ## trace `base`: the stations its keys name and the positions its trace headers give. The
+  ## positions are `taken`'s when given (an earlier layer's); else the keys', while no join or
+  ## station move has changed them; else the file's headers are read again. `committed`: the
+  ## job is in a step that must finish, so a stop asked for meanwhile does not end it (only
+  ## with `taken`, which reads no file).
+  ctx.setPhase "reading the positions"
+  let n = file[].len
+  let reread = taken.isNil and file[].index.joined
+  var b = initTraceLayerBuilder(path, kind, session, base, n, file[].keysRevision)
+  var own = newSeq[TraceKeys](if reread: min(n, KeysChunk) else: 0)
+  var t = 0
+  while t < n:
+    let last = min(t + KeysChunk, n) - 1
+    if not taken.isNil: b.addLinks(toOpenArray(file[].index.keys, t, last), taken[])
+    elif reread:
+      {.cast(gcsafe).}:
+        readOwnKeys(file[], path, t..last, own.toOpenArray(0, last - t))
+      for i in 0 .. last - t:
+        template linked: untyped = file[].index.keys[t + i]
+        (own[i].srcLine, own[i].srcPoint, own[i].srcIndex) =
+          (linked.srcLine, linked.srcPoint, linked.srcIndex)
+        (own[i].rcvLine, own[i].rcvPoint, own[i].rcvIndex) =
+          (linked.rcvLine, linked.rcvPoint, linked.rcvIndex)
+      b.add(own.toOpenArray(0, last - t))
+    else: b.add(toOpenArray(file[].index.keys, t, last))
+    t = last + 1
+    if not ctx.progress(t, n) and not committed:
+      raise newException(JobCancelledError, "cancelled")
+  ctx.setPhase "indexing the positions"
+  result = b.finish()
+  ctx.setPhase "preparing the map"
+  result.withLevels()
+  discard ctx.progress(1, 1)
+
 proc positionsWork*(file: ptr SeismicFile; path: string; kind: FileKind; session: SessionId;
-    base: int; to: Poster; taken: ptr RecordedPositions = nil): JobWork {.jobMaker.} =
+    base: int; to: Poster): JobWork {.jobMaker.} =
   ## The work of a job that makes the traces layer (`mkSurvey`) of open file `session` (`file`,
-  ## at `path`): the positions its trace headers give, and the stations its keys name. Both come
-  ## from the keys in memory. Once a join or a station move has changed those, `taken` gives the
-  ## positions: the file's earlier layer's, held by the caller until the job ends. Only without
-  ## it are the headers of a changed file read again.
+  ## at `path`): the positions its trace headers give and the stations its keys name, both
+  ## from the keys in memory as the file is opened. For a file left without a layer whose keys
+  ## a join or a station move has changed since, the headers are read for the positions.
   ## Submitted with the file in `reads`, so the file stays open while it runs.
   result = proc (ctx: JobContext) {.gcsafe.} =
-    ctx.setPhase "reading the positions"
-    let n = file[].len
-    let reread = taken.isNil and file[].index.joined
-    var b = initTraceLayerBuilder(path, kind, session, base, n, file[].keysRevision,
-      stationLinks(file[].index.keys))
-    var own = newSeq[TraceKeys](if reread: min(n, KeysChunk) else: 0)
-    var t = 0
-    while t < n:
-      let last = min(t + KeysChunk, n) - 1
-      if not taken.isNil: b.addLinks(toOpenArray(file[].index.keys, t, last), taken[])
-      elif reread:
-        {.cast(gcsafe).}:
-          readOwnKeys(file[], path, t..last, own.toOpenArray(0, last - t))
-        for i in 0..last - t:
-          template linked: untyped = file[].index.keys[t + i]
-          (own[i].srcLine, own[i].srcPoint, own[i].srcIndex) =
-            (linked.srcLine, linked.srcPoint, linked.srcIndex)
-          (own[i].rcvLine, own[i].rcvPoint, own[i].rcvIndex) =
-            (linked.rcvLine, linked.rcvPoint, linked.rcvIndex)
-        b.add(own.toOpenArray(0, last - t))
-      else: b.add(toOpenArray(file[].index.keys, t, last))
-      t = last + 1
-      if not ctx.progress(t, n): raise newException(JobCancelledError, "cancelled")
-    ctx.setPhase "indexing the positions"
-    var layer = b.finish()
-    ctx.setPhase "preparing the map"
-    layer.withLevels()
-    discard ctx.progress(1, 1)
+    var layer = traceLayer(file, path, kind, session, base, nil, ctx, committed = false)
     clearCycleRoots()
     to.post Msg(job: ctx.id, kind: mkSurvey, layer: move layer)
 
@@ -1583,7 +1592,8 @@ proc joinOwnFile*(file: ptr SeismicFile; g: ptr SurveyGeometry; opts: JoinOption
 proc joinApplyWork*(file: ptr SeismicFile; path: string; session: SessionId;
     g: ptr SurveyGeometry; replace: bool; holds: HoldRelease; to: Poster;
     relations: ptr SurveyGeometry = nil; moves: StationMoves = StationMoves();
-    bases: seq[ReceiverBase] = @[]): JobWork {.jobMaker.} =
+    bases: seq[ReceiverBase] = @[]; base: int; kind: FileKind;
+    taken: ptr RecordedPositions): JobWork {.jobMaker.} =
   ## The work of the second job of a join: joins `g` (its relation records
   ## those of `relations` when given: `SharedRelations`) to open file
   ## `session` (`file`, at `path`) in memory with parseSEG's `applySurvey`,
@@ -1595,31 +1605,43 @@ proc joinApplyWork*(file: ptr SeismicFile; path: string; session: SessionId;
   ## `exclusive`, so it starts only once no job reads the file and no reader
   ## holds it; it says how many holds it found (none), and refuses to join
   ## when there are any. A cancel that comes before it joins stops it; the
-  ## join itself is one step, which no cancel stops (`commit`): it reads no
-  ## file, and a join abandoned halfway would be said cancelled while it
-  ## still changed the keys.
+  ## join itself is one step, which no cancel stops (`commit`): a join
+  ## abandoned halfway would be said cancelled while it still changed the keys.
+  ## The file's traces layer (of kind `kind`, its trace 0 survey-wide trace `base`) changes in
+  ## that step too and rides in `mkJoined`: made again when the join changed which stations
+  ## the traces name (`stationLinks`), with the header positions of `taken`, the layer the
+  ## file has, kept alive by the caller until the job ends. Without `taken` (the file has no
+  ## layer) the positions are those of the keys before the join, while nothing has changed
+  ## them since the open. The step reads no file: a file without a layer whose keys were
+  ## changed before is posted none.
   result = proc (ctx: JobContext) {.gcsafe.} =
     ctx.checkCancelled()
     let held = holds.held(path)
     if held > 0:
       raise newException(IOError, "a reader still reads the file, so its traces were not " &
         "matched")
+    var first = SurveyLayer() # of a file without a layer, for the positions its keys still hold
+    if taken.isNil and not file[].index.joined:
+      first = traceLayer(file, path, kind, session, base, nil, ctx, committed = false)
     if not ctx.commit(): raise newException(JobCancelledError, "cancelled")
     ctx.setPhase "matching" # the step: `g` and the file's keys are read and changed from here
     var stats: JoinStats
     var (changed, revision) = (0, 0)
     var moveChanged = 0
-    var links = 0'u64
+    let before = stationLinks(file[].index.keys)
     var postedBases: seq[ReceiverBase] = @[]
     {.cast(gcsafe).}:
       (changed, moveChanged) = file.applyJoin(g, relations, replace, moves, bases,
         stats, postedBases)
       revision = file[].keysRevision
-      links = stationLinks(file[].index.keys)
+    let positions = if first.recorded.isNil: taken else: addr first.recorded[]
+    var layer = SurveyLayer()
+    if not positions.isNil and (taken.isNil or before != stationLinks(file[].index.keys)):
+      layer = traceLayer(file, path, kind, session, base, positions, ctx, committed = true)
     discard ctx.progress(1, 1)
     clearCycleRoots()
     to.post Msg(job: ctx.id, kind: mkJoined, joinedSession: session, stats: stats,
-      changed: changed, joinedRevision: revision, joinedLinks: links, heldAtJoin: held,
+      changed: changed, joinedRevision: revision, joinedLayer: move layer, heldAtJoin: held,
       joinedBases: postedBases,
       joinedMoves: moveChanged)
 

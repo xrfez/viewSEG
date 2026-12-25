@@ -30,6 +30,7 @@ from ../projectjobs/surveyimport import importSurveyWork
 from ../reads/files import canonical, heldSurveyAt, readAs, recordsAccess, recordsOn,
   recordsWanted
 from ../reads/helpers import onTheMap, plural
+from ../reads/linking import readingPositions
 from ../reads/panels import joinedOf, joinedRelations, keptJoin, surveyLoading
 from ../reads/project import surveyNotice
 from ../reads/settings import holdsO, isMadeO, isMadePath, mapFileToken, stores
@@ -86,23 +87,13 @@ proc adoptMapFile*(state: var AppState; origin: LayerOrigin; path: string;
 
 proc readPositions*(state: var AppState; s: Session) =
   ## Makes open file `s`'s layer of the survey on a job: the positions its trace headers give
-  ## and the stations its keys name. A layer it has already gives the positions again: a join
-  ## has changed the keys since. A view held in memory has no layer of its own.
-  if s.derived: return
-  let own = state.survey.layers.findTraces(s.id)
-  let taken = if own < 0: nil else: state.survey.layers.layers[own].recorded
-  let job = state.jobs.submit(JobSpec(title: "Read the positions in " & s.name,
-    lane: jlInteractive, reads: @[s.path]), positionsWork(s.filePtr, s.path,
-    fileKind(s.file.kind), s.id, s.base, state.inbox.poster,
-    (if taken.isNil: nil else: addr taken[])))
-  state.holdRef(job, taken)
-  state.survey.loading.add Loading(job: job, path: s.path, session: s.id)
-
-proc renewLinks(state: var AppState; s: Session; links: uint64) =
-  ## A join left open file `s`'s traces with the stations of `links` (`stationLinks`): its
-  ## layer is made again unless it has those.
-  let own = state.survey.layers.findTraces(s.id)
-  if own < 0 or state.survey.layers.layers[own].links != links: state.readPositions(s)
+  ## and the stations its keys name. At the open, and again at the end of a join for a file
+  ## still without one (`endJoin`). A view held in memory and a signature file have no layer.
+  if not (s.derived or s.isSignature):
+    let job = state.jobs.submit(JobSpec(title: "Read the positions in " & s.name,
+      lane: jlInteractive, reads: @[s.path]), positionsWork(s.filePtr, s.path,
+      fileKind(s.file.kind), s.id, s.base, state.inbox.poster))
+    state.survey.loading.add Loading(job: job, path: s.path, session: s.id)
 
 proc resetDerived*(state: var AppState) =
   ## The derived O records dropped and their jobs cancelled (the survey went); the count
@@ -349,9 +340,47 @@ proc loadSurvey*(state: var AppState; path: string; quiet = false;
   else:
     discard state.submitSurveyLoad(path, lines, place, ordered, userWrite)
 
+proc putRecorded(state: var AppState; layer: sink SurveyLayer) =
+  ## Puts an open file's traces layer on the map, in place of the one the file had, and says
+  ## once a folder what the headers lack. The caller has checked that it is of the file's keys.
+  let (name, path) = (layer.name, layer.path)
+  let problems = layer.problems
+  let placed = layer.points[prSource].len + layer.points[prReceiver].len
+  let stations = layer.stationCount(prSource) + layer.stationCount(prReceiver)
+  let located = layer.auxLocated
+  discard state.survey.layers.add(layer)
+  state.adoptMapFile(loTraces, path)
+  if placed == 0:
+    # Field records often carry stations only: said once a folder, and not
+    # once survey files are loaded.
+    let folder = (if located > 0: "only auxiliary coordinates: " else: "no coordinates: ") &
+      path.parentDir
+    var surveyFiles = false # by index: `anyIt` would copy every layer
+    for i in 0 ..< state.survey.layers.layers.len:
+      if state.survey.layers.layers[i].origin == loSurveyFile: surveyFiles = true
+    if folder notin state.survey.saidPositions and (located > 0 or not surveyFiles):
+      state.survey.saidPositions.incl folder
+      if located > 0:
+        # the headers do give coordinates, on traces that are not seismic
+        state.log.add(sevInfo, name, "Only auxiliary traces of " & name & " carry " &
+          "coordinates (" & plural(located, "trace") & "), and auxiliary traces " &
+          "are not placed on the map.")
+      else:
+        state.log.add(sevInfo, name, name & " carries no source or receiver coordinates" &
+          (if stations > 0: " (its traces name their stations): load its survey files " &
+            "(SPS, P1) to place it on the map." else: "."))
+  elif problems.len > 0:
+    # the same words for the same folder once: a folder of files of one kind does not
+    # say them again at every file
+    let said = "unplaced: " & path.parentDir & ": " & problems.join("; ")
+    if said notin state.survey.saidPositions:
+      state.survey.saidPositions.incl said
+      state.log.add(sevInfo, name, name & ": " & problems.join("; ") & ". They are left " &
+        "off the map.")
+
 proc takeSurvey*(state: var AppState; layer: sink SurveyLayer; job: JobId) =
   ## A layer a job made: an open file's positions, kept while the file is
-  ## open and its keys are as they were read; or a survey file, in place of
+  ## open (a join's job gives it the joined stations: `endJoin`); or a survey file, in place of
   ## its layer from before; the project's held records for a replaced file may supply
   ## the kinds it lacks. A second map load supplying X records fails the import
   ## before the new layer can replace another.
@@ -379,38 +408,7 @@ proc takeSurvey*(state: var AppState; layer: sink SurveyLayer; job: JobId) =
   of loTraces:
     let i = state.findSession(layer.session)
     if i < 0 or state.sessions[i].keysRevision != layer.keysRevision: return
-    let placed = layer.points[prSource].len + layer.points[prReceiver].len
-    let stations = layer.stationCount(prSource) + layer.stationCount(prReceiver)
-    let located = layer.auxLocated
-    discard state.survey.layers.add(layer)
-    state.adoptMapFile(origin, path)
-    if placed == 0:
-      # Field records often carry stations only: said once a folder, and not
-      # once survey files are loaded.
-      let folder = (if located > 0: "only auxiliary coordinates: " else: "no coordinates: ") &
-        path.parentDir
-      var surveyFiles = false # by index: `anyIt` would copy every layer
-      for i in 0 ..< state.survey.layers.layers.len:
-        if state.survey.layers.layers[i].origin == loSurveyFile: surveyFiles = true
-      if folder notin state.survey.saidPositions and (located > 0 or not surveyFiles):
-        state.survey.saidPositions.incl folder
-        if located > 0:
-          # the headers do give coordinates, on traces that are not seismic
-          state.log.add(sevInfo, name, "Only auxiliary traces of " & name & " carry " &
-            "coordinates (" & plural(located, "trace") & "), and auxiliary traces " &
-            "are not placed on the map.")
-        else:
-          state.log.add(sevInfo, name, name & " carries no source or receiver coordinates" &
-            (if stations > 0: " (its traces name their stations): load its survey files " &
-              "(SPS, P1) to place it on the map." else: "."))
-    elif problems.len > 0:
-      # the same words for the same folder once: a folder of files of one kind does not
-      # say them again at every file
-      let said = "unplaced: " & path.parentDir & ": " & problems.join("; ")
-      if said notin state.survey.saidPositions:
-        state.survey.saidPositions.incl said
-        state.log.add(sevInfo, name, name & ": " & problems.join("; ") & ". They are left " &
-          "off the map.")
+    state.putRecorded(layer)
   of loShotLog: discard # made with its log's job (`setShotLayer`), never posted as a layer
   of loSurveyFile:
     let dropped = state.survey.droppedLoads.find(job)
@@ -1068,9 +1066,12 @@ proc endJoin*(state: var AppState; outcome: JoinOutcome; error = ""; refused = f
   ## The match ends: the panels it paused read their file again, and what it
   ## did, or why it did nothing, is kept for the import's end (once its files
   ## are on the map: `finishImport`). A file joined keeps what it was joined
-  ## with (its records are checked against that survey). Its map layer is made again only
-  ## when the join changed which stations its traces name. A cancelled or failed import
-  ## takes off the map what it put there, and stops the loads it started.
+  ## with (its records are checked against that survey). The keys' revision and the map
+  ## layer the join's job made for them are taken in together, so the layer never names other
+  ## stations than the keys. A file that then has no layer and no job making one (its first
+  ## was cancelled or failed, and the join ran no job or had no positions to make it from)
+  ## has it made now (`readPositions`). A cancelled or failed import takes off the map what
+  ## it put there, and stops the loads it started.
   template j: untyped = state.survey.joining
   state.resumeReaders()
   let i = state.findSession(j.session)
@@ -1088,12 +1089,15 @@ proc endJoin*(state: var AppState; outcome: JoinOutcome; error = ""; refused = f
       let s = state.sessions[i]
       let before = state.joinedOf(s.id)
       if before >= 0: state.survey.joins.delete(before)
+      if j.joined:
+        s.setKeysRevision(j.revision) # before the jobs below read the keys
+        if not j.layer.recorded.isNil: state.putRecorded(move j.layer)
+      if state.survey.layers.findTraces(s.id) < 0 and not state.readingPositions(s):
+        state.readPositions(s)
       if outcome == joJoined:
-        if j.joined: s.setKeysRevision(j.revision) # before the jobs below read the keys
         state.survey.joins.add Joined(session: s.id, files: j.files, options: j.options,
           units: j.units, plan: j.plan, survey: j.survey, words: words, geometry: j.geometry,
           relations: j.relations)
-        if j.joined: state.renewLinks(s, j.links)
         if j.movesCount > 0:
           state.log.add(sevInfo, s.name, "Station moves applied to " & plural(j.movesCount,
               "trace") &
@@ -1120,6 +1124,7 @@ proc endJoin*(state: var AppState; outcome: JoinOutcome; error = ""; refused = f
       words.add j.words
   of joNone, joMapOnly: discard
   (j.job, j.outcome, j.words, j.waits) = (NoJob, outcome, words, true)
+  j.layer = SurveyLayer() # (of a file closed meanwhile: not kept until the next join)
   if outcome in {joCancelled, joFailed}:
     for job in j.loads:
       discard state.jobs.cancel(job, force = true)
@@ -1204,12 +1209,16 @@ proc takeJoinPlan*(state: var AppState; m: sink Msg) =
     state.moveQueue.keepItIf(it != j.session)
     state.pauseReaders(s.path)
     let relations = if j.relations.isNil: nil else: addr j.relations[]
+    let own = state.survey.layers.findTraces(s.id)
+    let taken = if own < 0: nil else: state.survey.layers.layers[own].recorded
     j.job = state.jobs.submit(JobSpec(title: "Import the survey for " & s.name,
       lane: jlInteractive, exclusive: @[s.path], ordered: state.inProject and not (j.auto or
           j.carried), cancellable: j.auto or j.carried or not state.inProject,
           userWrite: not (j.auto or j.carried)),
       joinApplyWork(s.filePtr, s.path, s.id, addr j.geometry[], j.plan.replace,
-        state.jobs.holdRelease, state.inbox.poster, relations, moves, bases))
+        state.jobs.holdRelease, state.inbox.poster, relations, moves, bases, s.base,
+        fileKind(s.file.kind), (if taken.isNil: nil else: addr taken[])))
+    state.holdRef(j.job, taken)
     j.step = jpJoining
 
 proc takeUnread*(state: var AppState; m: Msg) =
@@ -1220,14 +1229,15 @@ proc takeUnread*(state: var AppState; m: Msg) =
   if m.job == j.job:
     state.omitUnread(m.unreadSurvey.path, m.unreadSurvey.reason)
 
-proc takeJoined*(state: var AppState; m: Msg) =
-  ## The join's second job did it (its end, `onFinished`, ends the join).
+proc takeJoined*(state: var AppState; m: sink Msg) =
+  ## The join's second job did it (its end, `onFinished`, ends the join): what it posted is
+  ## kept until then, the file's new map layer with it.
   template j: untyped = state.survey.joining
   if m.job == j.job and j.step == jpJoining and m.joinedSession == j.session:
     j.joined = true
     j.held = m.heldAtJoin
     j.revision = m.joinedRevision
-    j.links = m.joinedLinks
+    j.layer = move m.joinedLayer
     j.movesCount = m.joinedMoves
     if state.findSession(m.joinedSession) >= 0:
       state.putMoveBases(m.joinedSession, m.joinedBases)

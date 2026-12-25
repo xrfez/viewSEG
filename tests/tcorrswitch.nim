@@ -8,11 +8,13 @@
 ## a view for every copy, "the copy that fits was adopted as a view"; with the sentence
 ## not said, "the on-demand sentence was logged 0 times".
 
-import std/[os, sequtils, strutils, times]
+## Looking up Recorded by the view's ID reread the raw headers for each position check.
+
+import std/[assertions, os, sequtils, strutils, times]
 import parseSEG
-import viewSEG/core/[correlatejobs, correlateread, jobs, references, session, threads]
+import viewSEG/core/[correlatejobs, correlateread, filesystem, jobs, references, session, threads]
 import viewSEG/core/state {.all.}
-import utils/[fixtures, waiting]
+import utils/[faultyfs, fixtures, waiting]
 
 const OnDemand = "Correlated on demand: the correlated copy would be"
 
@@ -91,6 +93,7 @@ proc main*() =
       discard st.shutdown()
 
     block tooLarge:
+      install()
       var st = initAppState(watchEvery = initDuration(hours = 1))
       st.correlating(raw, 100, 1)
       doAssert st.settle(st.shownSession != nil and st.shownSession.derived and
@@ -107,6 +110,16 @@ proc main*() =
       st.apply Command(kind: ckCorrelate, panel: MainPanel, correlate: true)
       doAssert st.said(OnDemand) == 1, "the on-demand sentence was logged again"
       let rawSession = st.sessions[st.originIndex(raw)]
+      doAssert st.survey.findTraces(rawSession.id) >= 0
+      let reads = calls(foHeaders)
+      for filters in [{mfPositionOff}, {mfNoPosition}, {mfPositionOff}]:
+        var settings = st.settings
+        settings.map.filters = filters
+        st.apply Command(kind: ckSettings, settings: settings)
+        doAssert st.settle(st.jobs.active.len == 0)
+        if mfPositionOff in filters:
+          doAssert st.recordQc.geometry.ready
+          doAssert calls(foHeaders) == reads, "the correlated view reread headers"
       st.apply Command(kind: ckCorrelate, panel: MainPanel, correlate: false)
       doAssert st.settle(not st.correlateOn and not st.sessions.anyIt(it.derived) and
         st.shownSession != nil and not st.shownSession.derived), "the raw record was not shown"

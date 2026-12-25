@@ -85,11 +85,11 @@
 ## the next tile set the panel's level again, as the level leaves killed
 ## traces out.
 ##
-## **The survey** (`core/survey`): where sources and receivers are, for the
-## map. A job takes each open file's trace header positions from its keys once it is open
-## (`surveyjobs.positionsWork`). These positions leave the map with the file. Survey files (SPS,
-## SEG P1) named in a single File > Open go to Import survey. A direct load puts
-## the file on the map. The file list or the open job tells the file's kind.
+## **The survey** (`core/survey`): where sources and receivers are, for the map. A job takes
+## each open file's trace header positions from its keys once it is open; a join's job makes
+## that layer again with the stations it joined. Survey files (SPS, SEG P1) named in a single
+## File > Open go to Import survey. A direct load puts the file on the map. The file list or
+## the open job tells the file's kind.
 ##
 ## **No undo history.** Each change to the edits is its own inverse, so
 ## `ckUndoEdit` reverts a file's last one and `ckClearEdits` takes every
@@ -1314,6 +1314,7 @@ proc followInspect(state: var AppState) =
     let g = state.recordQc.geometry
     if want.positions != 0 and state.recordQc.key.file == want.tableOf[0] and g.ready:
       (req.table.positionTraces, req.table.positionErrors) = (g.span, g.positionDistance)
+      req.table.positionWhy = state.recordQc.key.geometry.positionWhy
   for n, t in want.traces:
     let i = state.findTrace(t)
     if i >= 0:
@@ -4114,7 +4115,7 @@ proc drainInbox*(state: var AppState): bool =
     of mkJoining: state.takeJoinPlan(move m)
     of mkUnreadSurvey: state.takeUnread(m)
     of mkWantsCrs: state.crs.wantCrs(m.wantsCrs)
-    of mkJoined: state.takeJoined(m)
+    of mkJoined: state.takeJoined(move m)
     of mkMoves: state.takeMoves(m)
     of mkLeap: state.takeLeap(m)
     of mkInspected: state.takeInspected(move m)

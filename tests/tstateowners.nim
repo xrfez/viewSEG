@@ -257,7 +257,7 @@ const
   # The routines of core/state.nim of `MaxLines` lines or more, each with its length.
   LongRoutines = [
     ("shutdown", 109),
-    ("followInspect", 186),
+    ("followInspect", 187),
     ("onFinished", 189),
     ("takeWatched", 62),
     ("namePattern", 81), ("outputText", 78), ("sensorCommand", 65),
@@ -282,10 +282,11 @@ const
     ("core/flows/base.nim", "newSource", 65),
     ("core/flows/base.nim", "show", 79),
     ("core/flows/base.nim", "closeSession", 103),
-    ("core/flows/survey.nim", "takeSurvey", 146),
+    ("core/flows/survey.nim", "takeSurvey", 115),
     ("core/flows/survey.nim", "finishImport", 75),
     ("core/flows/survey.nim", "startJoin", 100),
-    ("core/flows/survey.nim", "endJoin", 90),
+    ("core/flows/survey.nim", "endJoin", 97),
+    ("core/flows/survey.nim", "takeJoinPlan", 60),
     ("core/flows/plots.nim", "requestView", 102),
     ("core/flows/plots.nim", "openSpectrum", 70),
     ("core/flows/plots.nim", "refreshAround", 61),

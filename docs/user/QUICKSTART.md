@@ -1886,6 +1886,8 @@ shift for all of them: check the survey file or the coordinate frame); 4 more ar
 off."). It says "not checked" and why, never a count of 0, when it could not compare: when no
 record is shown, with no survey joined, where coordinates are angles (degrees, arc seconds),
 with no station or header position to compare, when the open file's headers cannot be read,
+on a receiver or CMP gather ("a gather held in memory has no recorded positions": its traces
+carry the positions in force, not what the headers of their files recorded),
 or where the header positions are the survey's times 3.2808 or
 0.3048 (feet against metres: most stations so, or every station of a small record). A file
 not joined to the project's survey is compared with it by the stations its headers name, and

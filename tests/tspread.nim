@@ -244,7 +244,7 @@ proc main*() =
       file.addPoint(prReceiver, 10, point, 1, 10, y, 0)
     var k = initTraceKeys()
     k.status = tsLive
-    var traces = initTraceLayerBuilder("shot.sgy", fkSegy, SessionId(1), 0, 1, 1, stationLinks([k]))
+    var traces = initTraceLayerBuilder("shot.sgy", fkSegy, SessionId(1), 0, 1, 1)
     traces.add([k])
     var survey = Survey()
     discard survey.add(traces.finish())

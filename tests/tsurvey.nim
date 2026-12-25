@@ -52,8 +52,7 @@ proc landKeys(shot, channel: int): TraceKeys =
   (result.rcvX, result.rcvY, result.rcvZ) = (rcvX(channel), OriginY, Elevation)
 
 proc tracesLayer(keys: openArray[TraceKeys]; base = 0; session = SessionId(1)): SurveyLayer =
-  var b = initTraceLayerBuilder("/data/test.sgd", fkSegd, session, base, keys.len, 0,
-    stationLinks(keys))
+  var b = initTraceLayerBuilder("/data/test.sgd", fkSegd, session, base, keys.len, 0)
   b.add(keys)
   b.finish()
 
@@ -80,8 +79,7 @@ proc measured(keys: openArray[TraceKeys]): (SurveyLayer, float64) =
   ## The layer of `keys`, and the seconds it took this thread (`ownTime`:
   ## not the time it waited for a core on a loaded machine).
   let start = ownTime()
-  var b = initTraceLayerBuilder("/data/big.sgy", fkSegy, SessionId(1), 0, keys.len, 0,
-    stationLinks(keys))
+  var b = initTraceLayerBuilder("/data/big.sgy", fkSegy, SessionId(1), 0, keys.len, 0)
   for i in countup(0, keys.high, 65_536):
     b.add(keys.toOpenArray(i, min(i + 65_535, keys.high)))
   let layer = b.finish()
@@ -116,13 +114,12 @@ proc main*() =
         (joined[i].rcvX, joined[i].rcvY, joined[i].rcvZ) = (9.0, 9.0, 9.0)
         (joined[i].srcX, joined[i].srcY, joined[i].srcZ) = (8.0, 8.0, 8.0)
       let first = tracesLayer(opened)
-      var b = initTraceLayerBuilder("/data/test.sgd", fkSegd, SessionId(1), 0, joined.len, 1,
-        stationLinks(joined))
+      var b = initTraceLayerBuilder("/data/test.sgd", fkSegd, SessionId(1), 0, joined.len, 1)
       let half = joined.len div 2
       b.addLinks(joined.toOpenArray(0, half - 1), first.recorded[])
       b.addLinks(joined.toOpenArray(half, joined.high), first.recorded[])
       let (got, right) = (b.finish(), tracesLayer(want))
-      doAssert got.links == right.links and got.counts == right.counts and
+      doAssert got.counts == right.counts and
         got.auxiliary == right.auxiliary and got.auxLocated == right.auxLocated, $trial
       for role in PointRole:
         doAssert got.points[role].len == right.points[role].len, $trial
@@ -143,7 +140,7 @@ proc main*() =
     let l = tracesLayer(keys)
     doAssert l.pointOf(prSource, 0) == -1 and l.counts[prSource].zero == 1, "(0, 0) is no point"
     doAssert l.recorded.otherZ[prReceiver].len == 0, "an elevation not given takes memory"
-    var b = initTraceLayerBuilder("/data/test.sgd", fkSegd, SessionId(1), 0, 1, 1, 0)
+    var b = initTraceLayerBuilder("/data/test.sgd", fkSegd, SessionId(1), 0, 1, 1)
     doAssertRaises(ValueError): b.addLinks(keys, l.recorded[])
 
   block linksToldApart:

@@ -121,6 +121,9 @@
 ## With a row given the gather's start and its first sample's clock kept, `stampedDelays`
 ## said "[2.0, 6.0]: 1 shot time is 2026-03-01 00:00:00.004".
 
+## Judging a Replace gather used the survey as its own evidence. Without the gather reason
+## the filter gave a generic view message. Decoding its headers triggered the read hook.
+
 import std/[assertions, atomics, locks, math, os, sequtils, sets, strutils]
 import parseSEG
 import processSEG/synth
@@ -132,7 +135,7 @@ import viewSEG/core/records/schema
 import viewSEG/core/store/db
 from viewSEG/core/coords import HaveCoords
 import viewSEG/view/[displayheader, headerviews]
-import utils/[fixtures, shotclocks, steps, waiting]
+import utils/[fixtures, gatherpositions, shotclocks, steps, waiting]
 
 const
   Samples = 16
@@ -1161,7 +1164,7 @@ proc main*() =
       let joins = mv.joinReport.serial
       mv.apply Command(kind: ckJoin, joinFile: mv.sessions[0].id, joinFiles: @[
         JoinFile(path: sps.s, kind: jkSps), JoinFile(path: sps.r, kind: jkSps),
-        JoinFile(path: xps, kind: jkSps)])
+        JoinFile(path: xps, kind: jkSps)], joinOptions: JoinOptions(coordinates: hcReplace))
       doAssert mv.settle(mv.joinReport.serial > joins and not mv.importing)
       doAssert mv.settle(mv.project.survey == srLoaded and mv.project.surveyHeld and
         mv.project.doc.survey.len == 4 and mv.jobs.active.len == 0)
@@ -1260,9 +1263,7 @@ proc main*() =
         doAssert mv.settle(mv.jobs.active.len == 0 and
           mv.sessions[mv.gatherAt].receivers == was), "the move was not taken back"
       # what the No position filter and a trace that lacks a point say of it
-      var options = mv.settings
-      options.map.filters = {mfNoPosition}
-      mv.apply Command(kind: ckSettings, settings: options)
+      mv.checkGatherPositions()
       let none = mv.filterHits[mfNoPosition]
       doAssert none.state == fsNotChecked and
         none.note == "a gather held in memory has no recorded positions", $none

@@ -13,7 +13,7 @@
 ## - a record whose headers name stations but give (0, 0) coordinates,
 ##   joined with the survey's S, R and X files: the coordinates are in the
 ##   keys, the traces the survey has no receiver for are unmatched and
-##   selected on request, the file's positions are read again (the map), the
+##   selected on request, the file's header positions stay on the map, the
 ##   panel shows the joined keys, and **no reader holds the file while its
 ##   keys change** (the join's own count of holds, and the readers' holds
 ##   back after it);
@@ -71,6 +71,8 @@
 ## Dropping the format check let the same file through without a choice.
 ## Joining station coordinates into Recorded placed points for missing headers.
 ## Dropping the linked station keys broke the Preplot links after a record match.
+
+## A separate position job left the old station links in the frame the key revision changed.
 
 import std/[assertions, importutils, json, math, options, os, sequtils, strutils, tables, times]
 import parseSEG
@@ -470,7 +472,8 @@ proc main*() =
         "the join put survey positions in Recorded even though the trace headers were empty"
       doAssert own.pointOf(prReceiver, -1) == -1, "a trace outside the file has no Recorded point"
       let preplot = st.survey.findFile(survey.r)
-      doAssert preplot >= 0 and st.survey.layers[preplot].pointOf(prReceiver, 0) == -1,
+      doAssert preplot >= 0
+      doAssert st.survey.layers[preplot].pointOf(prReceiver, 0) == -1,
         "a Preplot layer has no Recorded trace lookup"
       let (x, y) = own.recorded[].xy(prReceiver, 1)
       doAssert x.isNaN and y.isNaN, "missing Recorded coordinates must stay missing"
@@ -509,7 +512,18 @@ proc main*() =
           i].stationPoint(prReceiver, Station(line: RcvLine, point: point, index: 1)))
       let base = st.sessions[0].base
       doAssert st.survey.tracesAt(st.receiver(FirstRcvPoint)).len == 0
-      st.join(sps(survey.s, survey.r, fx.segdRelation()))
+      st.apply Command(kind: ckJoin, joinFile: st.sessions[0].id,
+        joinFiles: sps(survey.s, survey.r, fx.segdRelation()))
+      doAssert waitUntil(block:
+        discard st.drainInbox()
+        st.sessions[0].keysRevision == 1), "no joined keys"
+      doAssert st.jobs.list.countIt(it.spec.title.startsWith("Read the positions")) == 1,
+        "a second position job followed the join"
+      let at = st.survey.findTraces(st.sessions[0].id)
+      doAssert at >= 0
+      doAssert st.survey.layers[at].stationOf(prReceiver, 5).point == st.keysOf(5).rcvPoint,
+        "station links lag the keys"
+      doAssert st.settle(st.joinUnderWay.job == NoJob)
       doAssert st.joinReport.outcome == joJoined, st.words
       doAssert st.joinReport.heldAtJoin == 0
       let plan = st.joins[0].plan
@@ -521,8 +535,6 @@ proc main*() =
         doAssert k.srcLine == SrcLine and k.srcPoint == FirstSrcPoint
         doAssert near(k.rcvX, rcvX(t)) and near(k.srcX, srcX(0))
       # The R file's receivers and the traces are linked both ways now.
-      doAssert st.settle(st.survey.layers[st.survey.findTraces(st.sessions[0].id)].keysRevision == 1),
-        "the Recorded layer did not rebuild its station links after the join"
       template layer: untyped = st.survey.layers[st.survey.findTraces(st.sessions[0].id)]
       let source = layer.stationOf(prSource, 5)
       doAssert source.line == SrcLine and source.point == FirstSrcPoint, "the source station link is missing"

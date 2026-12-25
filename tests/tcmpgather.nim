@@ -18,6 +18,7 @@
 ## Skipping the final source identity check accepted a replacement with the same size and time.
 ## With a row given the gather's start and its first sample's clock kept, `stampedDelays`
 ## said "CMP [2.0, 6.0]: 1 shot time is 2026-03-01 00:00:00.004".
+## Without the gather exclusion the position filter tried to judge synthetic headers.
 
 import std/[assertions, atomics, importutils, math, options, os, sequtils, strutils,
   tempfiles, times]
@@ -25,8 +26,8 @@ import parseSEG
 import processSEG/[qc/fold, stack/binning]
 import viewSEG/core/[cmpgather, components, foldactual, jobs, join, receivergather, session,
   state, stationmoves, tracerules]
-from viewSEG/core/flows/files import showReplacing
-import utils/[shotclocks, steps, waiting]
+from viewSEG/core/flows/files import adoptDerived, showReplacing
+import utils/[gatherpositions, shotclocks, steps, waiting]
 
 type
   Row = tuple[path: string; trace: int; offset: float64]
@@ -305,6 +306,12 @@ proc joinedOffsets(jobs: Jobs; base: CmpGatherAsk; dir: string) =
   let replaced = jobs.collect(ask).answer
   doAssert replaced.session.rows == rows and replaced.said == fill.said and
     replaced.session.samples == fill.session.samples, "Fill and Replace disagree"
+
+  block positionCheck:
+    var st = initAppState()
+    defer: st.shutdown()
+    st.adoptDerived(replaced.session)
+    st.checkGatherPositions()
 
   ask.options = base.options
   ask.projectUnit = suNotGiven
