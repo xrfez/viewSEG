@@ -19,9 +19,9 @@ import viewSEG/view/theme
 import utils/[fixtures, menunav, waiting]
 
 type FakeFrame = ref object
-  item: Rect       ## where the item is drawn; empty while it is not
+  item: Rect ## where the item is drawn; empty while it is not
   presses: int
-  row: bool        ## the submenu's row is drawn
+  row: bool  ## the submenu's row is drawn
 
 func markOf(f: FakeFrame; name: string): Rect =
   case name
@@ -76,24 +76,24 @@ proc main*() =
     let code = run(RunOptions(persist: false, logDir: some(fx.dir / "logs"),
       windowSize: (1600, 1000), theme: forceDark, userThemeDir: some(fx.dir / "no-user-themes"),
       indexCacheDir: some(fx.dir / "cache"), onFrame: proc (f: FrameInfo) =
-        case stage
-        of 0:
-          if f.markOf("menu.Project").size.x > 0 and f.index mod 8 == 0 and f.index > 8:
-            let bar = f.markOf("statusbar")
-            doAssert bar.size.x > 0
-            for n in 1..5: f.click(bar.centre)
-            f.click(f.markOf("menu.Project").centre)
-            stage = 1
-        of 1:
-          let shown = f.markOf("menu.Survey").size.x > 0 or
-            f.markOf("menu-submenu.Survey").size.x > 0
-          if f.chooseProjectItem("Survey", "Import survey...", frames): stage = 2
-          elif shown: opened = true
-          elif opened: problem = "the Project menu closed before its item was clicked"
-        else: discard
-        if stage == 2 or problem.len > 0 or overdue(f.index, 400, since):
-          if stage != 2 and problem.len == 0: problem = "the item was never clicked"
-          f.stop()))
+      case stage
+      of 0:
+        if f.markOf("menu.Project").size.x > 0 and f.index mod 8 == 0 and f.index > 8:
+          let bar = f.markOf("statusbar")
+          doAssert bar.size.x > 0
+          for n in 1..5: f.click(bar.centre)
+          f.click(f.markOf("menu.Project").centre)
+          stage = 1
+      of 1:
+        let shown = f.markOf("menu.Survey").size.x > 0 or
+          f.markOf("menu-submenu.Survey").size.x > 0
+        if f.chooseProjectItem("Survey", "Import survey...", frames): stage = 2
+        elif shown: opened = true
+        elif opened: problem = "the Project menu closed before its item was clicked"
+      else: discard
+      if stage == 2 or problem.len > 0 or overdue(f.index, 400, since):
+        if stage != 2 and problem.len == 0: problem = "the item was never clicked"
+        f.stop()))
     doAssert code == 0, "run() exit code " & $code
     doAssert problem.len == 0, problem
   echo "tguimenuclicks: a placed item, a lost click, a waiting queue"

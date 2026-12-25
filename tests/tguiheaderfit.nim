@@ -56,51 +56,51 @@ proc main*() =
     let code = run(RunOptions(persist: false, logDir: some(fx.dir / "logs"), openPaths: @[file],
       windowSize: (1600, 1000), theme: forceDark, userThemeDir: some(fx.dir / "no-user-themes"),
       indexCacheDir: some(fx.dir / "cache"), onFrame: proc (f: FrameInfo) =
-        if f.index == 0: f.keepInMainWindow
-        inc wait
-        case stage
-        of 0:
-          if f.markOf(Value).size.x > 0: next 1
-          elif f.markOf("headers.tab file").size.x > 0 and not f.inputWaiting and wait mod 20 == 0:
-            let at = f.markOf("headers.tab file").centre
-            f.moveMouse(at)
-            f.pressMouse(at, true)
-            f.pressMouse(at, false)
-        of 1:
-          if wait == 2: # (the first frame has no widths yet)
-            let window = f.windowPlace("headers").rect
-            var values = 0
-            for name in f.markNames(Table & " gh"):
-              # (a value wider than its column is cut there: its rectangle is the text's)
-              if name.endsWith(" 0") and f.markOf(name).size.x < 100:
-                inc values
-                if f.markOf(name).right > window.right:
-                  problem = "a short value is drawn outside the Headers window: " & name & " " &
-                    $f.markOf(name) & " window " & $window
-            if values < 3: problem = "too few short values are drawn: " & $values
-            grip = f.markOf(Grip).centre
-            pane = f.windowPlace("headers").rect
-            width = f.columnWidth
-            next 2
-        of 2: # the user drags the pane's left edge: the cut column gets the room
-          let edge = vec2(pane.pos.x - 2, pane.pos.y + pane.size.y / 2)
-          f.drag(wait, edge, vec2(edge.x - 80, edge.y))
-          if wait > 20 and not f.inputWaiting:
-            let wider = f.windowPlace("headers").rect.size.x - pane.size.x
-            if wider < 40: problem = "the pane was not made wider: " & $wider
-            elif f.columnWidth < width + 20:
-              problem = "a cut column did not follow the pane: " & $f.columnWidth & " was " & $width
-            width = f.columnWidth
-            next 3
-        of 3: # and then the column's own edge
-          f.drag(wait, grip, vec2(grip.x + 60, grip.y))
-          if wait > 30 and not f.inputWaiting:
-            if f.columnWidth < width + 20:
-              problem = "a widened column was fitted again: " & $f.columnWidth & " was " & $width
-            next 4
-        else: discard
-        if problem.len == 0 and overdue(wait, 400, since): problem = "stopped at " & $stage
-        if stage == 4 or problem.len > 0: f.stop()))
+      if f.index == 0: f.keepInMainWindow
+      inc wait
+      case stage
+      of 0:
+        if f.markOf(Value).size.x > 0: next 1
+        elif f.markOf("headers.tab file").size.x > 0 and not f.inputWaiting and wait mod 20 == 0:
+          let at = f.markOf("headers.tab file").centre
+          f.moveMouse(at)
+          f.pressMouse(at, true)
+          f.pressMouse(at, false)
+      of 1:
+        if wait == 2: # (the first frame has no widths yet)
+          let window = f.windowPlace("headers").rect
+          var values = 0
+          for name in f.markNames(Table & " gh"):
+            # (a value wider than its column is cut there: its rectangle is the text's)
+            if name.endsWith(" 0") and f.markOf(name).size.x < 100:
+              inc values
+              if f.markOf(name).right > window.right:
+                problem = "a short value is drawn outside the Headers window: " & name & " " &
+                  $f.markOf(name) & " window " & $window
+          if values < 3: problem = "too few short values are drawn: " & $values
+          grip = f.markOf(Grip).centre
+          pane = f.windowPlace("headers").rect
+          width = f.columnWidth
+          next 2
+      of 2: # the user drags the pane's left edge: the cut column gets the room
+        let edge = vec2(pane.pos.x - 2, pane.pos.y + pane.size.y / 2)
+        f.drag(wait, edge, vec2(edge.x - 80, edge.y))
+        if wait > 20 and not f.inputWaiting:
+          let wider = f.windowPlace("headers").rect.size.x - pane.size.x
+          if wider < 40: problem = "the pane was not made wider: " & $wider
+          elif f.columnWidth < width + 20:
+            problem = "a cut column did not follow the pane: " & $f.columnWidth & " was " & $width
+          width = f.columnWidth
+          next 3
+      of 3: # and then the column's own edge
+        f.drag(wait, grip, vec2(grip.x + 60, grip.y))
+        if wait > 30 and not f.inputWaiting:
+          if f.columnWidth < width + 20:
+            problem = "a widened column was fitted again: " & $f.columnWidth & " was " & $width
+          next 4
+      else: discard
+      if problem.len == 0 and overdue(wait, 400, since): problem = "stopped at " & $stage
+      if stage == 4 or problem.len > 0: f.stop()))
     doAssert code == 0, "run() exit code " & $code
     doAssert problem.len == 0, problem
   echo "tguiheaderfit: every value in sight, a resized column kept"

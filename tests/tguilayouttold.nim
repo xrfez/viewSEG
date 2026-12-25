@@ -40,36 +40,36 @@ proc main*() =
       logDir: some(fx.dir / "logs"), windowSize: (1600, 1000), theme: forceDark,
       userThemeDir: some(fx.dir / "no-user-themes"), indexCacheDir: some(fx.dir / "cache"),
       onFrame: proc (f: FrameInfo) =
-        inc wait
-        case stage
-        of 0: # the default project is open and its own arrangement told
-          if f.core.inProject and f.core.projectOpening.len == 0 and
-              "rules" in f.core.arrangement.hiddenLine and wait > 5: next 1
-        of 1:
-          if f.rulesDrawn: next 2
-          else:
-            let item = f.viewItem(opening, "Grids", "menu.window.rules")
-            if item.size.x > 0 and not f.inputWaiting:
-              let at = vec2(item.pos.x + item.size.x / 2, item.pos.y + item.size.y / 2)
-              f.moveMouse(at)
-              f.pressMouse(at, true)
-              f.pressMouse(at, false)
-        of 2:
-          let told = f.core.arrangement
-          if "rules" in told.hiddenLine or not told.docked("rules"):
-            problem = "the core was not told of the window shown: " & told.hiddenLine
-          else:
-            f.apply Command(kind: ckNewProject, projectPath: job)
-            next 3
-        of 3:
-          if f.core.project.dir == job and f.core.projectOpening.len == 0: next 4
-        of 4:
-          if wait == 10:
-            if not f.rulesDrawn: problem = "the new project closed the window"
-            next 5
-        else: discard
-        if problem.len == 0 and overdue(wait, 400, since): problem = "stopped at " & $stage
-        if stage == 5 or problem.len > 0: f.stop()))
+      inc wait
+      case stage
+      of 0: # the default project is open and its own arrangement told
+        if f.core.inProject and f.core.projectOpening.len == 0 and
+            "rules" in f.core.arrangement.hiddenLine and wait > 5: next 1
+      of 1:
+        if f.rulesDrawn: next 2
+        else:
+          let item = f.viewItem(opening, "Grids", "menu.window.rules")
+          if item.size.x > 0 and not f.inputWaiting:
+            let at = vec2(item.pos.x + item.size.x / 2, item.pos.y + item.size.y / 2)
+            f.moveMouse(at)
+            f.pressMouse(at, true)
+            f.pressMouse(at, false)
+      of 2:
+        let told = f.core.arrangement
+        if "rules" in told.hiddenLine or not told.docked("rules"):
+          problem = "the core was not told of the window shown: " & told.hiddenLine
+        else:
+          f.apply Command(kind: ckNewProject, projectPath: job)
+          next 3
+      of 3:
+        if f.core.project.dir == job and f.core.projectOpening.len == 0: next 4
+      of 4:
+        if wait == 10:
+          if not f.rulesDrawn: problem = "the new project closed the window"
+          next 5
+      else: discard
+      if problem.len == 0 and overdue(wait, 400, since): problem = "stopped at " & $stage
+      if stage == 5 or problem.len > 0: f.stop()))
     doAssert code == 0, "run() exit code " & $code
     doAssert problem.len == 0, problem
   echo "tguilayouttold: a window shown is told at once"
