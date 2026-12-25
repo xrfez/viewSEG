@@ -40,6 +40,7 @@
 
 import std/[algorithm, hashes, json, math, options, strutils, times]
 import parseSEG
+from processSEG/qc/breakfit import median, robustSigma
 import ../core/[edits, firstbreaks, geometryqc, mapkinds, recordqc, recordtime, rulewords, session,
   shotlog, state, stationmoves, tracerules]
 import ../core/app/[jobcountpoll, listsync, shottable]
@@ -50,8 +51,8 @@ import ../core/records/jobcountread
 from ../core/records/pickstore import PickMark
 
 const
-  DefaultRows* = 200   ## the rows a page has unless asked
-  MaxRows* = 2000      ## the most rows a page may have
+  DefaultRows* = 200 ## the rows a page has unless asked
+  MaxRows* = 2000    ## the most rows a page may have
   PickColumns* = ["trace", "position", "srcLine", "srcPoint", "rcvLine", "rcvPoint",
     "sourceFile", "sourceTrace", "shotTime", "offset", "pickMs", "modelMs", "residualMs", "alignMs",
     "editShiftMs", "drawnPickMs", "drawnModelMs",
@@ -63,7 +64,6 @@ const
   PickRows* = ["all", "picked", "unpicked", "skipped", "offModel", "offNeighbours", "flagged",
     "marked"]
   GeometryRows* = ["all", "disagree", "noPosition", "notJudged"]
-  SpreadOfMad = 1.4826 ## a normal distribution's standard deviation over its MAD
 
 type
   Page* = object
@@ -128,24 +128,6 @@ func at(s: openArray[bool]; i: int): bool {.inline.} = i < s.len and s[i]
 
 func unavailable(why: string): JsonNode =
   %*{"available": false, "why": why}
-
-func median(sorted: openArray[float64]): float64 =
-  let n = sorted.len
-  if n == 0: NaN
-  elif n mod 2 == 1: sorted[n div 2]
-  else: (sorted[n div 2 - 1] + sorted[n div 2]) / 2
-
-func medianSpread(xs: openArray[float64]): tuple[median, spread: float64] =
-  ## The median of `xs` and 1.4826 times their median absolute deviation (a standard
-  ## deviation that outliers do not move); NaN for none.
-  if xs.len == 0: return (NaN, NaN)
-  var s = @xs
-  s.sort()
-  let m = median(s)
-  var dev = newSeq[float64](s.len)
-  for i, x in s: dev[i] = abs(x - m)
-  dev.sort()
-  (m, SpreadOfMad * median(dev))
 
 func pageOf*(total: int; page: Page): Slice[int] =
   ## The rows (0-based among the `total`) a page holds.
@@ -468,7 +450,6 @@ func picksSummary(b: FirstBreaks; skips: openArray[Skip]): JsonNode =
     if not b.modelOf(t).isNaN: inc modelled
     let r = b.differenceMs(t)
     if not r.isNaN: residuals.add r
-  let (med, spread) = medianSpread(residuals)
   result = %*{"traces": n, "picked": picked, "unpicked": unpicked, "skipped": countSkips(skips),
     "skippedTotal": skipped, "modelled": modelled, "comparableTraces": b.rule.nComparable,
     "noBreakFoundTraces": b.rule.nNoBreak, "beyondRangeTraces": b.rule.nBeyond,
@@ -478,8 +459,8 @@ func picksSummary(b: FirstBreaks; skips: openArray[Skip]): JsonNode =
     "neighbourLimitMs": num(b.rule.stationLimitMs),
     "medianPickMinusModelMs": num(b.rule.medianMs),
     "medianPickMinusModelCovers": "the comparable traces (`comparableTraces`): the program's",
-    "residualRows": residuals.len, "residualMedianAllMs": num(med),
-    "residualSpreadAllMs": num(spread),
+    "residualRows": residuals.len, "residualMedianAllMs": num(median(residuals)),
+    "residualSpreadAllMs": num(robustSigma(residuals)),
     "residualAllCovers": "every trace that has both a pick and a model time; the spread is " &
       "1.4826 times the median absolute deviation of pick less model",
     "offModelRows": b.rule.nOffModel + b.rule.nFarOff,

@@ -2050,6 +2050,41 @@ proc gatherPickRows() =
       "shot-02.sgy (nothing is remembered in this run)" in it.getStr),
       "the session-only source lost its reason"
 
+proc medianSpreadParity() =
+  ## The median and spread an agent reads of the pick residuals and of the position errors,
+  ## to the last bit: an odd count, an even one, one value, none and all equal.
+  const Unjudged = @[NaN, NaN, NaN]
+  for (name, values, median, spread, largest) in [
+      ("odd", @[9.0, 1.0, 4.0, 2.0, 7.0], 4.0, 1.4826 * 3.0, 9.0),
+      ("even", @[8.0, 1.0, 2.0, 4.0], 3.0, 1.4826 * 1.5, 8.0),
+      ("one value", @[5.5], 5.5, 0.0, 5.5),
+      ("none", newSeq[float64](), NaN, NaN, NaN),
+      ("all equal", @[3.0, 3.0, 3.0, 3.0], 3.0, 0.0, 3.0)]:
+    # traces without a value stand beside the others: they are not counted
+    let all = values & Unjudged
+    var b = FirstBreaks(state: bkDone, first: 0, modelled: all.len)
+    b.pickMs = newSeq[float64](all.len)
+    b.modelMs = newSeq[float64](all.len)
+    for i, v in all: (b.pickMs[i], b.modelMs[i]) = (100.0 + v, 100.0)
+    b.confidence = newSeqWith(all.len, 1.0)
+    b.offsetAbs = newSeqWith(all.len, 100.0)
+    let page = Page(offset: 0, limit: 100)
+    let picks = picksTable(b, keysOf(all.len), FileEdits(), context(0), "", page)["summary"]
+    let facts = PositionFacts(checked: true, tolerance: 100.0, unit: "metres", distance: all)
+    let ctx = GeometryContext(file: RecordFile(id: 1), coordinateUnit: "metres",
+      offsetUnit: "metres")
+    let geometry = geometryTable(keysOf(all.len), 0 ..< all.len, ctx, facts, "", page)["summary"]
+    doAssert picks["residualRows"].getInt == values.len and
+      geometry["positionErrors"].getInt == values.len, name
+    for (key, got, want) in [
+        ("residualMedianAllMs", picks["residualMedianAllMs"], median),
+        ("residualSpreadAllMs", picks["residualSpreadAllMs"], spread),
+        ("positionErrorMedian", geometry["positionErrorMedian"], median),
+        ("positionErrorMax", geometry["positionErrorMax"], largest)]:
+      let same = if want.isNaN: got.kind == JNull
+                 else: got.kind == JFloat and got.getFloat == want
+      doAssert same, name & ": " & key & " is " & $got & ", not " & $want
+
 proc main*() =
   sliceOptionsNamed()
   generateOptionsNamed()
@@ -5037,6 +5072,7 @@ proc main*() =
   heldCatalogs()
   storedBesideHeld()
   jobCountTables()
+  medianSpreadParity()
   echo "tagenttables: ok"
 
 when isMainModule:
