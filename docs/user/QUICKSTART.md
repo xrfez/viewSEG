@@ -464,9 +464,9 @@ are all auxiliary (there are no seismic traces to miss).
 
 A stacked SEG-Y file (sorting code 4) has one record for each section: a run of one inline or
 of one crossline, and the whole file when it gives no line numbers. Properties calls it a
-**stacked section**, and its traces are labelled by inline and crossline (else by CDP). It has
-no source or receiver, is not checked against a relation file, is not listed among the shots,
-and **Let viewSEG choose** gives it no gain.
+**stacked section**, and its traces are labelled by inline and crossline (else by CDP). Records
+and Properties give it no source or receiver. It is not checked against a relation file, is not
+listed among the shots, and **Let viewSEG choose** gives it no gain.
 
 The record shown is highlighted. Click a column's
 header to sort by it (again for the other way; **#** is the file's order): sorted by

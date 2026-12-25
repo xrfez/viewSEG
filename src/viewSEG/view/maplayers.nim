@@ -219,7 +219,8 @@ func recordKind(st: AppState; trace: int): (bool, GatherKind) =
 func opensRecord*(st: AppState; p: PointRef): bool =
   ## Whether a click on map point `p` shows its record (`ckShowPoints`)
   ## rather than selecting it: a source whose traces are in a record of an
-  ## open file that is not a receiver gather (its shot record), or a
+  ## open file that is not a receiver gather (its shot record; for a stacked
+  ## file whose headers hold source positions, the section with the trace), or a
   ## receiver whose traces form a receiver gather; a survey file's source
   ## no open file's trace was recorded at whose record a file of the folder
   ## listed holds.
