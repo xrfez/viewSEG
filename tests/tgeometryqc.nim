@@ -59,8 +59,7 @@
 ## With a correlated copy checked by its own keys, join and layer, the check said "a view held
 ## in memory has no recorded positions"; before that, with its own headers decoded, it judged
 ## 24 and found 0 off (SEG-D, whose headers are written from the joined keys) or judged none
-## (SEG-Y). With the raw file asked for without comparing the number of traces, a copy of 24
-## traces was taken for a file of 12 ("no survey is imported"). With the raw file's stations or
+## (SEG-Y). With the raw file's stations or
 ## positions not held for the job, "nothing keeps" them. With a view keeping a keys' revision
 ## of its own, "the move changed nothing": its check never ended. With the job not naming the raw file in its reads, "the
 ## check does not hold the raw file"; with its keys' revision left out of what the check was
@@ -1256,7 +1255,10 @@ proc main*() =
 
   block copyWithoutItsRawFile:
     # the check of a copy holds the raw file and follows its keys; closed, or another file of
-    # another number of traces under its name, the copy is not judged
+    # another number of traces under its name, the copy is not judged; reopened under that
+    # name, the old copy is closed and the new copy is not judged, with "no survey is imported".
+    # Taking out the trace-count check of `positionSourceOf` fails no test: a close and a reopen
+    # both drop the copy before it is read.
     withFixtures fx:
       const Why = "a view held in memory has no recorded positions"
       let sps = fx.lineSurvey("line", 24)
@@ -1294,10 +1296,11 @@ proc main*() =
       discard fx.lineShot("gone.sgy", shifted(12, 40, 0))
       st.apply Command(kind: ckOpen, paths: @[path])
       doAssert st.settle(st.sessions.len == 2 and st.jobs.active.len == 0)
-      doAssert st.sessions[0].id == copy and st.sessions[1].len == 12
+      doAssert st.sessions.allIt(it.id != copy and it.len == 12),
+        "the old copy is not closed: " & $st.sessions.mapIt((it.id, it.len))
       doAssert st.settle(st.checked)
-      doAssert st.recordQc.key.file == copy, "the copy is not on show"
-      doAssert st.notJudged(Why), "judged by another file: " & $st.filterHits[mfPositionOff]
+      doAssert st.recordQc.key.file == st.sessions[1].id, "the copy is not on show"
+      doAssert st.notJudged(NoSurveyWhy), "the copy is judged: " & $st.filterHits[mfPositionOff]
 
   block layerHeldWhileItIsRead:
     # the job that renews the station links reads the positions of the layer in place
