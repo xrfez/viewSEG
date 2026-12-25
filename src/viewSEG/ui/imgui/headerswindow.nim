@@ -84,9 +84,6 @@ type
     setsPage: int ## the page of the Channel sets tab's columns shown
     widths: Table[string, float32]
       ## per table, the window's width its description was last fitted to
-    rooms: Table[string, tuple[avail, room: float32]]
-      ## per table and number of columns, the window's width its value columns were last
-      ## fitted to and the room they had
     sets: int ## how many channel sets the record shown has
     table: TableUi ## the Trace table tab's
     fieldFind: array[64, char] ## the header tables' Find, being typed
@@ -334,31 +331,28 @@ proc shortened(text: string; width: float32): string =
         result = cut
         n = 0
 
-proc fitValues(ui: var HeadersUi; id: string; values: int; avail: float32) =
-  ## Before the table's first row: no value column is wider than the room beside the
-  ## description, when the table is first shown and again when the window's width changed.
-  ## A value ends at its column's right edge, so one long value would push every short one
-  ## out of view. A long value is cut (its tooltip says it whole), and the user can widen
-  ## the column.
+proc fitValues(values: int) =
+  ## Before the table's first row: in a new table, where Dear ImGui fits each value column
+  ## to its longest value, none is made wider than the room beside the description. A value
+  ## ends at its column's right edge, so one long value would push every short one out of
+  ## view; a long value is cut (its tooltip says it whole). Only that first fit is capped: a
+  ## saved width, one set by hand and "Size all columns to fit" stay as they are.
   let table = igGetCurrentTable()
-  let before = ui.rooms.getOrDefault(id)
-  if table.MinColumnWidth > 0 and before.avail != avail:
-    let columns = cast[ptr UncheckedArray[ImGuiTableColumn]](table.Columns.Data)
-    # (a column's width is that of its content: the padding lies outside it, and the
-    # border dragged to widen it stays clear of the scrollbar)
-    let padding = columns[0].MaxX - columns[0].MinX - columns[0].WidthGiven +
-      igGetStyle().ItemInnerSpacing.x
-    let room = max(table.InnerClipRect.Max.x - columns[0].MaxX - padding, 8 * igGetFontSize())
-    var fitting = false # Dear ImGui fits a new table's columns for its first frames
-    for c in 1 .. values:
-      let given = columns[c].WidthGiven
-      # (a column cut to the room before follows the window's width)
-      if given > room or abs(given - before.room) < 1:
-        columns[c].AutoFitQueue = 0 # or it is fitted to its longest value again
-        igTableSetColumnWidth(cint(c), min(columns[c].WidthAuto, room))
-      elif columns[c].AutoFitQueue != 0:
-        fitting = true
-    if not fitting: ui.rooms[id] = (avail: avail, room: room)
+  let columns = cast[ptr UncheckedArray[ImGuiTableColumn]](table.Columns.Data)
+  # (a column's width is that of its content: the padding lies outside it, and the
+  # border dragged to widen it stays clear of the scrollbar. The description's width is
+  # the one asked for: it may have been fitted anew just now.)
+  let description = columns[0].MaxX - columns[0].WidthGiven + columns[0].WidthRequest
+  let padding = columns[0].MaxX - columns[0].MinX - columns[0].WidthGiven +
+    igGetStyle().ItemInnerSpacing.x
+  # (in a pane with next to no room, a column that can still be seen and dragged)
+  let room = max(table.InnerClipRect.Max.x - description - padding, 3 * igGetFontSize())
+  for c in 1..values:
+    # (the last of the three frames of a new table's fit, the rows measured: a fit asked
+    # for from the header's menu has nothing left to skip by then)
+    if columns[c].AutoFitQueue == 1 and columns[c].CannotSkipItemsQueue == 1:
+      columns[c].AutoFitQueue = 0 # or it is fitted to its longest value again
+      igTableSetColumnWidth(cint(c), min(columns[c].WidthAuto, room))
 
 proc drawFieldTable(ui: var HeadersUi; id: string; whole: FieldTable; st: AppState;
     fonts: Fonts; t: Theme; marks: var Marks; output: var HeadersOutput; height = 0'f32) =
@@ -406,8 +400,7 @@ proc drawFieldTable(ui: var HeadersUi; id: string; whole: FieldTable; st: AppSta
   # is set up, and before Dear ImGui has laid it out once.)
   if igGetCurrentTable().MinColumnWidth > 0 and ui.widths.getOrDefault(id, avail) != avail:
     igTableSetColumnWidth(0, describe)
-  else:
-    ui.fitValues(id & "." & $n, values, avail)
+  fitValues(values)
   ui.widths[id] = avail
   # The header row: Find in the description's place, the columns' names
   # (right-click one to show or hide columns).

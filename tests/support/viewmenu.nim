@@ -6,7 +6,7 @@ from viewSEG/ui/imgui/app import FrameInfo, markOf, moveMouse, pressMouse
 
 type ViewOpening* = object
   ## Polling state for one attempt to open View.
-  clicked: bool
+  clicks*: int    ## the clicks on View so far
   since: MonoTime ## the last click on View
   quiet: int      ## polls since that click with nothing of the menu drawn
   last: Rect      ## where the item was drawn at the poll before
@@ -37,11 +37,13 @@ proc viewItem*(f: auto; opening: var ViewOpening; submenu, item: string): Rect =
         let at = vec2(title.pos.x + title.size.x / 2, title.pos.y + title.size.y / 2)
         inc opening.quiet
         f.moveMouse(at)
-        if not opening.clicked or
+        if opening.clicks == 0 or
             (QuietPolls < opening.quiet and QuietTime < getMonoTime() - opening.since):
           f.pressMouse(at, true)
           f.pressMouse(at, false)
-          opening.clicked = true
+          inc opening.clicks
+          if opening.clicks > 1:
+            echo "viewItem: nothing followed the click on View, clicked it again"
           opening.quiet = 0
           opening.since = getMonoTime()
 

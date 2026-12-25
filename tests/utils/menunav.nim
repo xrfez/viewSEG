@@ -15,20 +15,20 @@ proc chooseProjectItem*(f: FrameInfo; submenu, item: string; drawnFrames: var in
   ## Clicks once after the submenu's layout settles. Returns true on the click frame.
   ## Nothing is done while earlier input waits for the window (`inputWaiting`): a second
   ## click on Project queued behind the first would close the menu that one opened.
-  if f.inputWaiting: return false
-  let row = f.markOf("menu." & item)
-  if row.size.x > 0:
-    inc drawnFrames
-    if drawnFrames == 3:
-      let at = row.centre
-      f.moveMouse(at)
-      f.pressMouse(at, true)
-      f.pressMouse(at, false)
-      result = true
-  else:
-    drawnFrames = 0
-    if not f.hoverMenu(submenu) and f.index mod 8 == 0:
-      let at = f.markOf("menu.Project").centre
-      f.moveMouse(at)
-      f.pressMouse(at, true)
-      f.pressMouse(at, false)
+  if not f.inputWaiting:
+    let row = f.markOf("menu." & item)
+    if row.size.x > 0:
+      inc drawnFrames
+      if drawnFrames == 3:
+        let at = row.centre
+        f.moveMouse(at)
+        f.pressMouse(at, true)
+        f.pressMouse(at, false)
+        result = true
+    else:
+      drawnFrames = 0
+      if not f.hoverMenu(submenu) and f.index mod 8 == 0:
+        let at = f.markOf("menu.Project").centre
+        f.moveMouse(at)
+        f.pressMouse(at, true)
+        f.pressMouse(at, false)

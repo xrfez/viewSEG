@@ -9,7 +9,8 @@
 ## Seen to fail: with the item given at its first poll, "the item was given before it was
 ## placed"; with View clicked once only, "View was not clicked again"; with the time left out
 ## of that, "View was clicked again at once"; with `chooseProjectItem` clicking while input
-## waits, "the Project menu closed before its item was clicked".
+## waits, "the Project menu closed before its item was clicked"; with every second press on View
+## swallowed by `viewItem`, "View took 2 clicks".
 
 import support/viewmenu
 import std/[assertions, monotimes, options, os, times]
@@ -67,6 +68,21 @@ proc main*() =
     doAssert f.presses >= 2, "View was not clicked again"
 
   withFixtures fx:
+    block oneClick: # in a window that answers, one click opens View
+      var opening = ViewOpening()
+      var done = false
+      var since = getMonoTime()
+      let code = run(RunOptions(persist: false, logDir: some(fx.dir / "logs"),
+        windowSize: (1600, 1000), theme: forceDark,
+        userThemeDir: some(fx.dir / "no-user-themes"), indexCacheDir: some(fx.dir / "cache"),
+        onFrame: proc (f: FrameInfo) =
+        if f.index > 8:
+          done = f.viewItem(opening, "Grids", "menu.window.rules").size.x > 0
+        if done or overdue(f.index, 400, since): f.stop()))
+      doAssert code == 0, "run() exit code " & $code
+      doAssert done, "the View menu never opened"
+      doAssert opening.clicks == 1, "View took " & $opening.clicks & " clicks"
+
     # Clicks on the status bar hold the queue for some frames, as a slow window does.
     var stage = 0
     var frames = 0
