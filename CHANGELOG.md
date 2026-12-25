@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+A record too large for a correlated copy in memory, shown correlated on demand, is drawn
+from its correlation. The plot drew the raw record under the correlated one's name.
+
+Killed traces that are hidden, and traces left out by "Only traces in the template", stay off
+the plot after a survey import, a station move or a leap-second change. They came back until
+the record was shown again.
+
 Project settings > Sensors takes a geophone's natural frequency and damping beside the
 sensitivity, and has a row for traces that name no component, which the readout in physical
 units now uses. Nothing on the plot uses the two new figures.

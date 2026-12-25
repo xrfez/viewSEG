@@ -4,17 +4,26 @@
 ## A refusal adopts nothing under either limit, and a sweep of one sample is refused by the
 ## view's build in the words the copy's job gives.
 ##
+## The plot of a view draws what the plot of the copy draws, when it is first shown and after
+## each pause of its reader (a leap-second change, a station move, a join); a plot of the raw
+## file beside it draws the raw file. A hidden trace stays hidden after each pause.
+##
 ## Seen to fail: with the limit ignored, "a view was not adopted with a small limit"; with
 ## a view for every copy, "the copy that fits was adopted as a view"; with the sentence
 ## not said, "the on-demand sentence was logged 0 times". With the position check decoding the
 ## headers of a view that has no Recorded layer of its own, "the correlated view reread headers".
 ## With a revision of the keys kept by the view itself, "a view and its raw file have other
-## revisions of the same keys".
+## revisions of the same keys". With the view left out of `gatherSource`, "the plot of the view
+## does not show the copy's samples"; left out in one of the three resumes, the same after a
+## "leap-second change", a "station move" or a "join"; with `hidden` left out there, "the hidden
+## trace is back on the plot" after each.
 
 import std/[assertions, os, sequtils, strutils, times]
 import parseSEG
-import viewSEG/core/[correlatejobs, correlateread, filesystem, jobs, references, session, threads]
+import viewSEG/core/[correlatejobs, correlateread, filesystem, jobs, leapfile, references,
+  session, threads]
 import viewSEG/core/state {.all.}
+from viewSEG/core/flows/survey as flowSurvey {.all.} import pauseReaders, resumeReaders
 import utils/[faultyfs, fixtures, waiting]
 
 const OnDemand = "Correlated on demand: the correlated copy would be"
@@ -59,6 +68,74 @@ proc listenOf(s: Session): seq[float32] =
     let x = s.filePtr[].readTraces(0 .. 0)
     for j in 0 ..< x.shape[1]: result.add x[0, j]
 
+proc asked(st: var AppState; id: PanelId; view: Viewport): Tile =
+  ## The tile `view` of panel `id` is drawn from.
+  st.apply Command(kind: ckView, panel: id, view: view)
+  let k = st.findPanel(id)
+  template p: untyped = st.panels[k]
+  doAssert st.settle(p.laidOut and p.pending.gen == p.requestGen and st.tiles(k).len > 0 and
+    st.tiles(k)[^1].request == p.pending), "the view was not answered"
+  st.tiles(k)[^1]
+
+proc drawn(st: var AppState; id: PanelId): seq[seq[float32]] =
+  ## What panel `id` draws of a file of one trace, with no gain: every sample; those of a
+  ## tenth of the time, zoomed in; the whole at a few samples a pixel; and the whole as wiggles
+  ## (the values and their extremes).
+  doAssert st.settle(st.panel(id).laidOut), "the plot was not laid out"
+  var display = st.panel(id).layers[0].display
+  (display.gain, display.mode) = (dgNone, dmDensity)
+  st.apply Command(kind: ckDisplay, panel: id, display: display)
+  let layout = st.panel(id).layout
+  let whole = layout.fitAll(640, 2 * layout.samples)
+  let every = st.asked(id, whole)
+  doAssert every.request.decimation == 1 and every.columns == layout.samples
+  let (first, count) = (layout.samples div 2, layout.samples div 10)
+  var part = whole
+  part.timeMs.lo = layout.t0Ms + float64(first) * layout.dtMs
+  part.timeMs.hi = part.timeMs.lo + float64(count) * layout.dtMs
+  let few = layout.fitAll(640, layout.samples div 4)
+  let resampled = st.asked(id, few)
+  doAssert resampled.request.decimation > 1, "the plot was not resampled"
+  let zoomed = st.asked(id, part) # after the resampled one, so that it is read anew
+  doAssert zoomed.request.decimation == 1, "not zoomed in"
+  # (how far a request reads ahead of the view follows the drive's speed: the view alone)
+  let at = first - zoomed.request.firstSample
+  result = @[every.data, zoomed.data[at ..< at + count], resampled.data]
+  display.mode = dmWiggle
+  st.apply Command(kind: ckDisplay, panel: id, display: display)
+  let wiggles = st.asked(id, few)
+  doAssert wiggles.envelope.len > 0, "no wiggles were asked for"
+  result.add wiggles.data
+  result.add wiggles.envelope
+
+type Resume = enum
+  ## What pauses a plot's reader and has it take its file again.
+  reLeap = "leap-second change"
+  reMove = "station move"
+  reJoin = "join"
+
+proc pausedBy(st: var AppState; what: Resume) =
+  ## The reader of every plot lets go of its file for `what`, and takes it again.
+  let before = st.panels.mapIt((it.sourceGen, it.jumps))
+  case what
+  of reLeap: st.apply Command(kind: ckAddLeap, leapYear: 2028, leapMonth: 1, leapStep: 1)
+  of reMove: st.apply Command(kind: ckStationMove, moveLine: RcvLine, movePoint: FirstRcvPoint,
+    moveIndex: 1, moveX: OriginX + 7, moveY: OriginY)
+  of reJoin:
+    # Called as a join calls them: which of the open files a join takes is not looked at here.
+    for k in 0 ..< st.panels.len: st.pauseReaders(st.sessions[st.shownFile(k)].path)
+    st.resumeReaders()
+  for k in 0 ..< st.panels.len:
+    doAssert st.settle(st.panels[k].sourceGen != before[k][0] and
+      st.panels[k].jumps != before[k][1] and st.jobs.active.len == 0),
+      "a plot was not paused and laid out again by a " & $what
+
+proc leapsAsShipped() =
+  ## The leap table and its count of changes, one of each for the process, as at the start: a
+  ## file opened after a change has its times read again before it is shown.
+  useLeapTable(defaultLeapTable())
+  publishLeapGen(0)
+
 proc refusedBy(raw: string; limit: int64): CorrelateResult =
   ## The job on a pilot of one sample, finished: `limit` picks the copy or the view.
   var file = openSeismic(raw, keys = true)
@@ -77,10 +154,34 @@ proc refusedBy(raw: string; limit: int64): CorrelateResult =
     jobs.stop()
   file.close()
 
+proc hiddenStaysHidden(fx: Fixtures) =
+  ## A killed trace left out of the plot stays out when the reader takes its file again.
+  const Killed = 3
+  var st = initAppState(watchEvery = initDuration(hours = 1))
+  st.apply Command(kind: ckShowFile, panel: MainPanel, path: fx.longRecordSegy())
+  doAssert st.settle(st.sessions.len == 1 and st.panel(MainPanel).laidOut)
+  var settings = st.settings
+  settings.hideKilled = true
+  st.apply Command(kind: ckSettings, settings: settings)
+  st.apply Command(kind: ckEdit, panel: MainPanel, edit: teKilled,
+    edited: @[st.sessions[0].base + Killed], on: true)
+  template left(): seq[int] = toSeq(0 ..< Channels).filterIt(it != Killed)
+  doAssert st.settle(st.panel(MainPanel).shown == left), "the killed trace was not hidden"
+  for what in Resume:
+    st.pausedBy(what)
+    doAssert st.panel(MainPanel).shown == left and
+      st.panel(MainPanel).layout.traces == Channels - 1,
+      "the hidden trace is back on the plot after a " & $what
+  discard st.shutdown()
+  leapsAsShipped()
+
 proc main*() =
   withFixtures fx:
+    fx.hiddenStaysHidden()
     let raw = fx.oneTraceSegy()
     var inMemory: seq[float32] = @[]
+    var copyDrawn: seq[seq[float32]] = @[] # what the plot of the copy in memory draws
+    var rawDrawn: seq[seq[float32]] = @[]
 
     block fits:
       var st = initAppState(watchEvery = initDuration(hours = 1))
@@ -91,6 +192,12 @@ proc main*() =
         "the copy that fits was adopted as a view"
       doAssert st.said(OnDemand) == 0, "the on-demand sentence was said for a copy that fits"
       inMemory = listenOf(st.shownSession)
+      copyDrawn = st.drawn(MainPanel)
+      doAssert copyDrawn[0] == inMemory, "the copy's plot does not show the copy's samples"
+      st.apply Command(kind: ckCorrelate, panel: MainPanel, correlate: false)
+      doAssert st.settle(not st.shownSession.derived and st.jobs.active.len == 0)
+      rawDrawn = st.drawn(MainPanel)
+      doAssert rawDrawn[0].len == LongSamples and rawDrawn[0] != copyDrawn[0]
       discard st.shutdown()
 
     block tooLarge:
@@ -130,6 +237,31 @@ proc main*() =
         st.shownSession != nil and not st.shownSession.derived), "the raw record was not shown"
       doAssert st.settle(close(rawSession)), "a view still holds the raw file"
       discard st.shutdown()
+
+    block drawnFromTheView:
+      var st = initAppState(watchEvery = initDuration(hours = 1))
+      st.correlating(raw, 100, 1)
+      doAssert st.settle(st.shownSession.isCorrelatedView and st.jobs.active.len == 0)
+      doAssert st.drawn(MainPanel) == copyDrawn,
+        "the plot of the view does not show the copy's samples"
+      let beside = st.addPanel()
+      st.apply Command(kind: ckShowFile, panel: beside, path: raw)
+      doAssert st.settle(st.panel(beside).laidOut and st.jobs.active.len == 0)
+      doAssert not st.sessions[st.shownFile(st.findPanel(beside))].derived
+      doAssert st.drawn(beside) == rawDrawn, "the raw file beside the view does not show its own"
+      for what in Resume:
+        st.pausedBy(what)
+        doAssert st.shownSession.isCorrelatedView, "a " & $what & " took the view off the plot"
+        doAssert st.drawn(MainPanel) == copyDrawn,
+          "after a " & $what & ", the plot of the view does not show the copy's samples"
+        doAssert st.drawn(beside) == rawDrawn,
+          "after a " & $what & ", the raw file does not show its own samples"
+      st.apply Command(kind: ckCorrelate, panel: MainPanel, correlate: false)
+      doAssert st.settle(st.shownSession != nil and not st.shownSession.derived and
+        st.jobs.active.len == 0), "the raw record was not shown"
+      doAssert st.drawn(MainPanel) == rawDrawn, "with Correlate off, the plot is not the raw file's"
+      discard st.shutdown()
+      leapsAsShipped()
 
     for limit in [MaxPrepareBytes, 1'i64]:
       # a sweep as long as the record: refused the same way under either limit

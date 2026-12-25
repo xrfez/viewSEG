@@ -5,8 +5,8 @@
 ## keep what a job was given alive; and the edits a remembered file may have that nothing
 ## proves are its own, said once in the log and refreshed in the list (`offer`). And a record
 ## shown: a panel pointed at a gather of an open file (`show`), its reader told what to read now
-## (`newSource`; the reader, a thread, started when first needed by `reader`), the Aux
-## window's panel following the Seismic window's record (`followAux`), and whether a panel
+## (`newSource`, by `gatherSource`; the reader, a thread, started when first needed by `reader`),
+## the Aux window's panel following the Seismic window's record (`followAux`), and whether a panel
 ## waits for the template check before it is read (`templatePending`). And three writers the
 ## survey's join shares with the code above it: the map's limits following what is drawn
 ## (`followMap`), an open file queued to take the project's station moves (`enqueueMoves`),
@@ -442,6 +442,15 @@ proc warnIfBusy(state: var AppState; name: string; blockers: seq[JobId]) =
     state.log.add(sevWarning, name, name & " is busy (a job needs it to itself), " &
       "so it is not shown.")
 
+func gatherSource*(p: Panel; s: Session): ReaderSource =
+  ## What the reader of `p` is told to read: the gather of `s` that its first layer names,
+  ## with the layer's filter and order, without the traces `p.hidden` lists. For a correlated
+  ## view it carries the view, without which the reader reads the raw record. `s` is the file
+  ## the layer names, held for the reader, and the gather is one of its own.
+  ReaderSource(gen: p.sourceGen, file: s.filePtr, session: s.id, path: s.path, size: s.size,
+    traces: s.gathers[p.layers[0].source.gather].traces, filter: p.layers[0].filter,
+    order: p.layers[0].order, hidden: p.hidden, traceNames: s.traceNames, view: s.correlatedView)
+
 proc newSource*(state: var AppState; k: int) =
   ## Resets the panel's traces and tells its reader what to show. A panel waiting
   ## only for a previous open of the file to close waits without a warning.
@@ -491,9 +500,7 @@ proc newSource*(state: var AppState; k: int) =
       else:
         let blockers = state.jobs.holdWithBlockers(s.path)
         if blockers.len == 0:
-          src = ReaderSource(gen: p.sourceGen, file: s.filePtr, session: s.id, path: s.path,
-            size: s.size, traces: s.gathers[g].traces, filter: p.layers[0].filter,
-            order: p.layers[0].order, hidden: p.hidden, traceNames: s.traceNames)
+          src = p.gatherSource(s)
           state.heldBack.keepItIf(it != p.id)
         elif s.path == state.survey.joining.path and state.survey.joining.step == jpJoining:
           busy = true # shown once the join is done

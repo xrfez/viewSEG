@@ -214,7 +214,8 @@ could not be shown; the pins that keep a job's survey and refs alive; and the ed
 remembered file may have that nothing proves are its own, said and listed once (`offer`,
 which the file memory and the survey flow both call). It also holds a record shown: `show`
 points a panel at a gather of an open file, `newSource` tells the panel's reader what to read
-now (`reader` starts it when first needed), `followAux` keeps the Aux window's panel on the
+now (`reader` starts it when first needed), `gatherSource` makes what it is told, there and
+where a paused reader takes its file again, `followAux` keeps the Aux window's panel on the
 Seismic window's record, and `templatePending` says whether a panel waits for the template
 check before it is read. That one is a read, here because it reads both the template's
 traces (`core/reads/files`) and whether a template is there (`core/reads/survey`), and a read

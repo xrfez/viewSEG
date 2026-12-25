@@ -38,8 +38,8 @@ from ../reads/survey import joinOptions, copyKept, crsLocked, differingUnits, fi
     gridFolders,
   importing, keptPatched, mapCrs, moveBasesOf,
   stationMoves, storesKept, underlayPaths
-from base import enqueueMoves, followMap, holdGeometry, holdRef, ignore, newSource, putMoveBases,
-    refuseBelowKeep,
+from base import enqueueMoves, followMap, gatherSource, holdGeometry, holdRef, ignore, newSource,
+    putMoveBases, refuseBelowKeep,
   release, show, watchOpen
 from files import gatherWords, indexCache, mirrorGather, noteSessionFiles, refuseSurveyWork,
   sayUnknownStarts, showListedShot, showReplacing
@@ -87,9 +87,7 @@ proc resumeMoveReaders(state: var AppState) =
         p.samplesGen = p.requestGen # the first new tile replaces those from before
         p.pending = ReadRequest()
         inc p.revision
-        state.readers[k].show(ReaderSource(gen: p.sourceGen, file: s.filePtr, session: s.id,
-          path: s.path, size: s.size, traces: s.gathers[g].traces, filter: p.layers[0].filter,
-          order: p.layers[0].order))
+        state.readers[k].show(p.gatherSource(s))
       else:
         state.newSource(k)
   state.movesPaused.setLen 0

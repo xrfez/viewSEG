@@ -1055,9 +1055,7 @@ proc resumeReaders(state: var AppState) =
         p.samplesGen = p.requestGen # the first new tile replaces those from before
         p.pending = ReadRequest()
         inc p.revision
-        state.readers[k].show(ReaderSource(gen: p.sourceGen, file: s.filePtr, session: s.id,
-          path: s.path, size: s.size, traces: s.gathers[g].traces, filter: p.layers[0].filter,
-          order: p.layers[0].order))
+        state.readers[k].show(p.gatherSource(s))
       else:
         state.newSource(k)
   state.survey.joining.paused.setLen 0

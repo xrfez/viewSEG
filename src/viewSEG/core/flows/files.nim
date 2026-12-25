@@ -1258,9 +1258,7 @@ proc resumeLeapReaders(state: var AppState) =
         p.samplesGen = p.requestGen
         p.pending = ReadRequest()
         inc p.revision
-        state.readers[k].show(ReaderSource(gen: p.sourceGen, file: s.filePtr, session: s.id,
-          path: s.path, size: s.size, traces: s.gathers[g].traces, filter: p.layers[0].filter,
-          order: p.layers[0].order))
+        state.readers[k].show(p.gatherSource(s))
       else:
         state.newSource(k)
   state.leapPaused.setLen 0
