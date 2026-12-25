@@ -25,6 +25,9 @@
 ## Seen to fail (export row): with the busy tooltip left off the File tab's CSV button, its PDF
 ## button or the Database tab's export, "the busy ... button says why it is dim" did not happen;
 ## with the statistics tick drawn after Export PDF, "the export row does not read ..." failed.
+## Seen to fail (held export): with a held step's button clicked once only (no click again
+## every 20 frames until the export is asked for), "a Folder PDF starts before switching to
+## the Database tab" did not happen.
 ## Under heavy machine load the File tab steps can time out before these checks (seen 2026-12-24).
 ##
 ## The File tab is quiet and sparing: stepping through three files leaves no "is done" line and
@@ -291,7 +294,14 @@ proc main*() =
         answer = @[path]
         f.click(f.markOf(mark).centre)
 
-    proc reachedDisk(f: FrameInfo): bool = exportReached.load()
+    proc reachedDisk(mark: string): proc (f: FrameInfo): bool =
+      ## Done when the held export reaches the disk. Until it is asked for a path, the
+      ## button is clicked again every 20 frames: a click can land beside the button while
+      ## the frame that shows "Wrote the PDF." moves it down.
+      result = proc (f: FrameInfo): bool =
+        if asked.len == 0 and wait mod 20 == 4 and not exportReached.load():
+          f.click(f.markOf(mark).centre)
+        result = exportReached.load()
 
     proc missingOptions(f: FrameInfo): JsonNode =
       let reply = parseJson(f.core.stateReport(f.frontend, """{"parts":["missingOptions"]}"""))
@@ -535,7 +545,8 @@ proc main*() =
     let heldPdf = fx.dir / "out" / "held-pdf.pdf"
     let busyPdf = fx.dir / "out" / "busy.pdf"
     let busyCsv = fx.dir / "out" / "busy.csv"
-    step("the CSV job is writing", startHeld("missing.export", heldCsv), reachedDisk)
+    step("the CSV job is writing", startHeld("missing.export", heldCsv),
+      reachedDisk("missing.export"))
     step("the busy CSV button says why it is dim", proc (f: FrameInfo) =
       f.moveMouse(f.markOf("missing.export").centre),
       proc (f: FrameInfo): bool = f.tipOf("missing.export") == ExportBusyText)
@@ -547,7 +558,7 @@ proc main*() =
       exportGate.open()
       doAssert asked == @[dkExportMissing], "PDF was offered while CSV was writing"
       result = f.has("missing.exported " & Written))
-    step("the PDF job is writing", startHeld("missing.pdf", heldPdf), reachedDisk)
+    step("the PDF job is writing", startHeld("missing.pdf", heldPdf), reachedDisk("missing.pdf"))
     step("CSV waits while the PDF job is writing", exportTo("missing.export", busyCsv),
       proc (f: FrameInfo): bool =
       doAssert asked == @[dkExportMissingPdf], "CSV was offered while PDF was writing"
@@ -676,7 +687,7 @@ proc main*() =
         doAssert folderSettings.len == 3 and afterClose == folderSettings,
           "closing Missing traces changed the saved settings"
     step("a File PDF starts before the window closes", startHeld("missing.pdf", heldPdf),
-      reachedDisk)
+      reachedDisk("missing.pdf"))
     step("the window's close button hides it", closeIt, closedDone)
     step("the File PDF finishes with the window closed",
       proc (f: FrameInfo) = exportGate.open(),
@@ -846,7 +857,7 @@ proc main*() =
     proc dbHas(f: FrameInfo; text: string): bool = f.has("missing.db." & text)
     proc dbRows(f: FrameInfo): seq[string] = f.markNames("missing.db.row|")
     step("a Folder PDF starts before switching to the Database tab",
-      startHeld("missing.pdf", heldPdf), reachedDisk)
+      startHeld("missing.pdf", heldPdf), reachedDisk("missing.pdf"))
     step("the Database tab with nothing stored says so", press("missing.tab Database"),
       proc (f: FrameInfo): bool =
       if not f.dbHas("receivers") and wait mod 8 == 4:
@@ -958,7 +969,8 @@ proc main*() =
     let afterClose = fx.dir / "after-close"
     createDir(afterClose)
     let leavingPdf = afterClose / "held-pdf.pdf"
-    step("a PDF starts before the project closes", startHeld("missing.pdf", leavingPdf), reachedDisk)
+    step("a PDF starts before the project closes", startHeld("missing.pdf", leavingPdf),
+      reachedDisk("missing.pdf"))
     step("closing the project leaves the PDF job its snapshot",
       proc (f: FrameInfo) = f.apply(Command(kind: ckCloseProject)),
       proc (f: FrameInfo): bool = f.core.projectDir != projectFolder)
