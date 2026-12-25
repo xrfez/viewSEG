@@ -39,13 +39,14 @@ import ../app/[fftimagestate, gatheredits, gathersources, jobcountsstate, survey
 from ../reads/project import liveBreakModel, liveProcessing
 from ../reads/files import editsAt, hiddenOf, keyOf, seismicAt, storeFor, templateTraces
 from ../reads/panels import auxIndex, fileHasAuxiliary, joinedOf
-from ../reads/survey import shownUnderlayBounds, templateAvailable
+from ../reads/survey import keyHolder, moveBasesOf, shownUnderlayBounds, templateAvailable
 from ../reads/settings import keeps, needsKeepWords, stores
 from ../app/rulechanges import said
 
 privateAccess(AppState)
 privateAccess(KeptStep)
 privateAccess(Pending)
+privateAccess(ProjectState)
 privateAccess(RecWrite)
 privateAccess(Remembered)
 privateAccess(Reopen)
@@ -451,6 +452,18 @@ func gatherSource*(p: Panel; s: Session): ReaderSource =
     traces: s.gathers[p.layers[0].source.gather].traces, filter: p.layers[0].filter,
     order: p.layers[0].order, hidden: p.hidden, traceNames: s.traceNames, view: s.correlatedView)
 
+proc showLater(state: var AppState; panel: PanelId; name: string; blockers: seq[JobId]) =
+  ## `blockers` keep `panel` from its file `name`: it is shown once the join or the station
+  ## moves among them are done, else once the file is free after a close, with a warning when
+  ## another job has it.
+  if state.survey.joining.step == jpJoining and state.survey.joining.job in blockers:
+    if panel notin state.survey.joining.paused: state.survey.joining.paused.add panel
+  elif state.movesJob in blockers:
+    if panel notin state.movesPaused: state.movesPaused.add panel
+  else:
+    if panel notin state.heldBack: state.heldBack.add panel
+    state.warnIfBusy(name, blockers)
+
 proc newSource*(state: var AppState; k: int) =
   ## Resets the panel's traces and tells its reader what to show. A panel waiting
   ## only for a previous open of the file to close waits without a warning.
@@ -502,13 +515,9 @@ proc newSource*(state: var AppState; k: int) =
         if blockers.len == 0:
           src = p.gatherSource(s)
           state.heldBack.keepItIf(it != p.id)
-        elif s.path == state.survey.joining.path and state.survey.joining.step == jpJoining:
-          busy = true # shown once the join is done
-          if p.id notin state.survey.joining.paused: state.survey.joining.paused.add p.id
         else:
           busy = true
-          if p.id notin state.heldBack: state.heldBack.add p.id
-          state.warnIfBusy(s.name, blockers)
+          state.showLater(p.id, s.name, blockers)
   # Nothing to read (no file, or a file with no traces): the reader posts no
   # layout, so the empty one stands, and the panel says so instead of waiting.
   p.laidOut = src.file.isNil and not busy
@@ -679,6 +688,22 @@ proc dropMoveBases*(state: var AppState; id: SessionId) =
   ## Forgets the receiver fields remembered for open file `id`.
   state.moveBases.keepItIf(it.session != id)
 
+proc leaveMoves(state: var AppState; s: Session; took: bool) =
+  ## `s` is out of `sessions`: what station moves replaced in it and its turn in the queue go.
+  ## When it `took` the moves for its keys and an open file is left with them (a correlated
+  ## view of it), that one takes them from here on: what they replaced, the result of the job
+  ## under way, and a turn of its own when `s` still waited for one or that job may be
+  ## cancelled.
+  let next = if took: state.keyHolder(s) else: NoSession
+  if next != NoSession:
+    state.putMoveBases(next, state.moveBasesOf(s.id))
+    let underWay = state.movesJob != NoJob and state.movesSession == s.id
+    if underWay: state.movesSession = next
+    if underWay or s.id in state.moveQueue or s.id in state.project.queue:
+      state.enqueueMoves(next)
+  state.dropMoveBases(s.id)
+  state.moveQueue.keepItIf(it != s.id)
+
 proc choose*(state: var AppState; path: string) =
   ## Marks `path` as the file the main panel shows (or is opening).
   if state.files.chosen != path:
@@ -705,14 +730,14 @@ proc closeSession*(state: var AppState; i: int; quiet = false; keepLayers = fals
   ## for the path, and no open or prepared session holds it. With `keepLayers`, panels
   ## keep their display, order and view for the reopened file. They show nothing
   ## meanwhile. FFT windows keep their displayed spectra and finished images.
+  let tookMoves = state.keyHolder(state.sessions[i]) == state.sessions[i].id
   var s = move state.sessions[i]
   state.sessions.delete(i)
   if s.gathered: # (its edits are its files', shown while it is open)
     state.gatherSources.drop(s.path)
     state.gatherEdits.drop(s.path)
     state.edits.del state.keyOf(s.path)
-  state.dropMoveBases(s.id)
-  state.moveQueue.keepItIf(it != s.id)
+  state.leaveMoves(s, tookMoves)
   state.leapQueue.keepItIf(it != s.id)
   for job in state.jobs.list:
     if job.state in {jsQueued, jsRunning} and

@@ -36,7 +36,7 @@ from ../reads/panels import cmpUnit, fileList, gatherRuns, joinedOf, layerUnit,
 from ../reads/settings import keeps, stores
 from ../reads/survey import joinOptions, copyKept, crsLocked, differingUnits, fileCrsLockedWords,
     gridFolders,
-  importing, keptPatched, mapCrs, moveBasesOf,
+  importing, keptPatched, keyHolder, keyPaths, mapCrs, moveBasesOf,
   stationMoves, storesKept, underlayPaths
 from base import enqueueMoves, followMap, gatherSource, holdGeometry, holdRef, ignore, newSource,
     putMoveBases, refuseBelowKeep,
@@ -55,12 +55,12 @@ const
   GatherNoFiles* = "no seismic file is listed in the Files window, so there is nothing to " &
     "gather from"    ## The Files window lists no seismic file to gather from.
 
-proc pauseMoveReaders(state: var AppState; path: string) =
-  ## Has the readers of the panels that show `path` let go of it, for the
-  ## station-move job that needs it to itself; their tiles stay drawn meanwhile.
+proc pauseMoveReaders(state: var AppState; paths: openArray[string]) =
+  ## Has the readers of the panels that show a file of `paths` let go of it, for the
+  ## station-move job that needs them to itself; their tiles stay drawn meanwhile.
   for k in 0 ..< state.panels.len:
     let i = state.shownFile(k)
-    if i >= 0 and state.sessions[i].path == path:
+    if i >= 0 and state.sessions[i].path in paths:
       if state.panels[k].id notin state.movesPaused:
         state.movesPaused.add state.panels[k].id
       if not state.readers[k].isNil:
@@ -94,21 +94,23 @@ proc resumeMoveReaders(state: var AppState) =
 
 proc takeMoves*(state: var AppState; m: Msg) =
   ## Keeps a station-move job's new key revision and the fields it replaced.
-  if m.job != state.movesJob or m.movedSession != state.movesSession: return
+  if m.job != state.movesJob: return
   state.movesDone = true
   state.movesChanged = m.movedCount
   state.movesRevision = m.movedRevision
-  if state.findSession(m.movedSession) >= 0:
-    state.putMoveBases(m.movedSession, m.movedBases)
+  # (not `movedSession`: a view takes over from a raw file closed meanwhile)
+  if state.findSession(state.movesSession) >= 0:
+    state.putMoveBases(state.movesSession, m.movedBases)
 
 proc queueOpenMoves*(state: var AppState) =
   ## Has every open file and gather take the station moves: a file the survey can
   ## still match is joined again (one still reading is left: its join reads the
-  ## list when it applies), a gather and any other file get a job of their own.
+  ## list when it applies), a gather and any other file get a job of their own. Files with
+  ## the same keys (a raw file and its correlated views) take them once (`keyHolder`).
   let moves = state.stationMoves
   let matchable = state.surveyMatchable
   for s in state.sessions:
-    if s.isSignature or s.noSeismic: continue
+    if s.isSignature or s.noSeismic or state.keyHolder(s) != s.id: continue
     # (a move job under way has not posted its bases yet: it is not "nothing to take back")
     let underWay = (state.movesJob != NoJob and state.movesSession == s.id) or
       (state.survey.joining.job != NoJob and state.survey.joining.session == s.id and
@@ -124,7 +126,8 @@ proc queueOpenMoves*(state: var AppState) =
 
 proc followMoves*(state: var AppState) =
   ## The next queued file or gather takes the station moves, once no import and no
-  ## other move job runs. A file a survey can still match goes to that queue.
+  ## other move job runs. A file a survey can still match goes to that queue. The job has
+  ## every file with the same keys to itself, a correlated view with its raw file.
   if state.movesJob != NoJob or state.importing or state.leapJob != NoJob: return
   while state.moveQueue.len > 0:
     let id = state.moveQueue[0]
@@ -132,19 +135,20 @@ proc followMoves*(state: var AppState) =
     let i = state.findSession(id)
     if i < 0: continue
     let s = state.sessions[i]
-    if s.isSignature or s.noSeismic: continue
+    if s.isSignature or s.noSeismic or state.keyHolder(s) != id: continue
     if state.surveyMatchable and not s.gathered:
       if id notin state.project.queue: state.project.queue.add id
       continue
     let moves = state.stationMoves
     let bases = state.moveBasesOf(id)
     if moves.len == 0 and bases.len == 0: continue
-    state.pauseMoveReaders(s.path)
+    let paths = state.keyPaths(s)
+    state.pauseMoveReaders(paths)
     state.movesSession = id
     state.movesDone = false
     state.movesChanged = 0
     state.movesJob = state.jobs.submit(JobSpec(title: "Apply station moves for " & s.name,
-      lane: jlInteractive, exclusive: @[s.path]), movesApplyWork(s.filePtr, s.path, s.id, moves,
+      lane: jlInteractive, exclusive: paths), movesApplyWork(s.filePtr, s.path, s.id, moves,
       bases, state.jobs.holdRelease, state.inbox.poster, s.gatherOffsetScale))
     return
 

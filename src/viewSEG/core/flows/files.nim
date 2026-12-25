@@ -1130,6 +1130,12 @@ proc takeCorrelate*(state: var AppState; job: JobInfo): bool =
     if raw < 0:
       state.discardHold(hold)
       return
+    if state.jobs.exclusivePending(state.sessions[raw].path):
+      # A job started since writes the keys the view would read (station moves, a join) and
+      # does not know of the view: it is made again, which waits for that job.
+      state.discardHold(hold)
+      state.startCorrelate(raw, keepView = true)
+      return
     state.sayCorrelate("Correlated on demand: the correlated copy would be " &
       formatSize(hold.result.estimate, includeSpace = true) &
       ", more than fits in memory at once")

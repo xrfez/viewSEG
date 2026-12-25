@@ -225,7 +225,8 @@ underlays that are drawn), `enqueueMoves` (an open file queued to take the proje
 moves) and `putMoveBases` (the receiver fields a station move replaced, remembered for an
 open file). The close cluster is in `base` too: `closeSession` (takes an open file out of
 every view, asks the jobs that use it to cancel, except a protected job or a wanted reopen kept
-by `keepLayers`, and queues its close), `dropMoveBases` (the receiver
+by `keepLayers`, and queues its close; what station moves replaced in a raw file goes to a
+correlated view left on its keys), `dropMoveBases` (the receiver
 fields remembered for it), `choose` (the file the main panel shows), `watchOpen` (tells the
 folder's watch which files are open) and `folderWatch` (the watch, started when first needed).
 Its templates `change` and `commitKept` expand in `core/state`. `core/state` passes on
@@ -506,7 +507,12 @@ reopen files. Of the hand-over routines and constants, it re-exports only `HandO
 gather takes the moves (`queueOpenMoves`, `followMoves`), the exclusive job that applies them
 with its result and end (`takeMoves`, `finishMoves`), the readers of the panels that show the
 file paused for it and resumed, and the read of a trace's own header position
-(`askOwnPosition`). It uses `base` for the move queue and the held bases, and `survey` to read
+(`askOwnPosition`). A raw file and the correlated views of it made on demand have the same
+keys, which take a move once and give it back once: the first open file with them
+(`keyHolder` in `core/reads/survey`: the raw file, or a view whose raw file was closed) has the
+job, and what the move replaced is remembered for it. That job, and a join's, has the paths of
+all of them to itself (`keyPaths`), so no reader of a view reads keys while they are written. A
+view whose making ends while such a job waits or runs is made again after it (`takeCorrelate`). It uses `base` for the move queue and the held bases, and `survey` to read
 a file's positions again. The change of the project's document (`followMoves` with
 `docChanged`) is in `core/flows/records.nim`. The same module holds the underlays of the map: the list
 changed by a command (`underlayCommand`), each picture opened on a job (`startUnderlay`,

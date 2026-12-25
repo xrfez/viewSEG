@@ -35,7 +35,7 @@ from ../reads/panels import joinedOf, joinedRelations, keptJoin, surveyLoading
 from ../reads/project import surveyNotice
 from ../reads/settings import holdsO, isMadeO, isMadePath, mapFileToken, stores
 from ../reads/survey import fileNames, gridFolders, importing, joinOptions, mapCrs,
-  moveBasesOf, orphanText, placedAs, qcRelations, qualityJoinKey,
+  keyHolder, keyPaths, moveBasesOf, orphanText, placedAs, qcRelations, qualityJoinKey,
   stationMoves, surveyXSource, wanted
 import base
 
@@ -1023,12 +1023,12 @@ proc startJoin*(state: var AppState; i: int; cmd: Command; carried = false) =
     state.log.add(sevInfo, s.name, "Importing the survey (" & fileNames(files) & ") for " &
       s.name & ".")
 
-proc pauseReaders(state: var AppState; path: string) =
-  ## Has the readers of the panels that show `path` let go of it, for the
-  ## join that needs it to itself; their tiles stay drawn meanwhile.
+proc pauseReaders(state: var AppState; paths: openArray[string]) =
+  ## Has the readers of the panels that show a file of `paths` let go of it, for the
+  ## join that needs them to itself; their tiles stay drawn meanwhile.
   for k in 0 ..< state.panels.len:
     let i = state.shownFile(k)
-    if i >= 0 and state.sessions[i].path == path:
+    if i >= 0 and state.sessions[i].path in paths:
       if state.panels[k].id notin state.survey.joining.paused:
         state.survey.joining.paused.add state.panels[k].id
       if not state.readers[k].isNil:
@@ -1191,7 +1191,7 @@ proc takeJoinPlan*(state: var AppState; m: sink Msg) =
   # `changes` alone would keep a join that matched nothing.
   let noTrace = j.carried and j.plan.matched == 0
   let moves = state.stationMoves
-  let bases = state.moveBasesOf(j.session)
+  let bases = state.moveBasesOf(state.keyHolder(state.sessions[i]))
   let needMoves = moves.len > 0 or bases.len > 0
   if noTrace:
     # A carried rematch that matches no trace is dropped. Moves still waiting
@@ -1205,12 +1205,12 @@ proc takeJoinPlan*(state: var AppState; m: sink Msg) =
   else:
     let s = state.sessions[i]
     state.moveQueue.keepItIf(it != j.session)
-    state.pauseReaders(s.path)
+    state.pauseReaders(state.keyPaths(s))
     let relations = if j.relations.isNil: nil else: addr j.relations[]
     let own = state.survey.layers.findTraces(s.id)
     let taken = if own < 0: nil else: state.survey.layers.layers[own].recorded
     j.job = state.jobs.submit(JobSpec(title: "Import the survey for " & s.name,
-      lane: jlInteractive, exclusive: @[s.path], ordered: state.inProject and not (j.auto or
+      lane: jlInteractive, exclusive: state.keyPaths(s), ordered: state.inProject and not (j.auto or
           j.carried), cancellable: j.auto or j.carried or not state.inProject,
           userWrite: not (j.auto or j.carried)),
       joinApplyWork(s.filePtr, s.path, s.id, addr j.geometry[], j.plan.replace,
@@ -1237,8 +1237,8 @@ proc takeJoined*(state: var AppState; m: sink Msg) =
     j.revision = m.joinedRevision
     j.layer = move m.joinedLayer
     j.movesCount = m.joinedMoves
-    if state.findSession(m.joinedSession) >= 0:
-      state.putMoveBases(m.joinedSession, m.joinedBases)
+    let i = state.findSession(m.joinedSession)
+    if i >= 0: state.putMoveBases(state.keyHolder(state.sessions[i]), m.joinedBases)
     if m.changed != j.plan.changes:
       state.log.add(sevWarning, j.name, "The import changed " & plural(m.changed, "trace") &
         " where " & $j.plan.changes & " were expected (parseSEG: " & $m.stats & ").")

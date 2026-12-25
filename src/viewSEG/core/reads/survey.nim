@@ -54,6 +54,7 @@ import ../underlays
 import ../underlaystate
 import ../vendormaps
 privateAccess(AppState)
+privateAccess(Pending)
 privateAccess(ProjectState)
 privateAccess(DerivedReceivers)
 privateAccess(DerivedEntry)
@@ -240,6 +241,27 @@ func gatherWrites*(state: AppState): int {.inline.} =
   ## How many gather write requests were handed to the records database.
   state.gatherEdits.writesSent
 
+
+func keyHolder*(state: AppState; s: Session): SessionId =
+  ## The open file that takes the station moves for the keys `s` reads, and that what they
+  ## replaced is remembered for: the first open file with those keys. That is the raw file for
+  ## a correlated view of it, which is opened after it; a view whose raw file was closed takes
+  ## them itself. `NoSession` when no open file has them.
+  result = NoSession
+  for other in state.sessions:
+    if other.filePtr == s.filePtr: return other.id
+
+func keyPaths*(state: AppState; s: Session): seq[string] =
+  ## The paths the readers of `s`'s keys hold: its own, and that of every other file with the
+  ## same keys that is open or still closing (a raw file and its correlated views). A job that
+  ## writes the keys needs them all to itself.
+  result = @[s.path]
+  for other in state.sessions:
+    if other.filePtr == s.filePtr and other.path notin result: result.add other.path
+  for closing in state.closing:
+    if not closing.session.isNil:
+      if closing.session.filePtr == s.filePtr and closing.path notin result:
+        result.add closing.path
 
 proc moveBasesOf*(state: AppState; id: SessionId): seq[ReceiverBase] =
   ## The receiver fields a station move replaced in open file `id`; empty when none.

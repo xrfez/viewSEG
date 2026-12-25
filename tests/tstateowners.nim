@@ -279,7 +279,7 @@ const
     ("core/flows/records.nim", "takeMade", 66),
     ("core/flows/geometry.nim", "underlayCommand", 99),
     ("core/flows/geometry.nim", "takeUnderlay", 64),
-    ("core/flows/base.nim", "newSource", 63),
+    ("core/flows/base.nim", "newSource", 59),
     ("core/flows/base.nim", "show", 79),
     ("core/flows/base.nim", "closeSession", 103),
     ("core/flows/survey.nim", "takeSurvey", 115),
