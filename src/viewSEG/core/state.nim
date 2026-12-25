@@ -618,6 +618,7 @@ proc agreePatchedMap(state: var AppState; patch: MapPatch) =
       of mbkSurvey: mlSurveyFile
       of mbkTraces: mlTraces
       of mbkShotLog: mlShotLog
+      of mbkMarks: mlMarks
     let role = if e.role == mbrReceiver: prReceiver else: prSource
     var keys: seq[MapLayerKey] = @[]
     for key in state.map.hidden:
@@ -3851,12 +3852,8 @@ proc applyCommand(state: var AppState; cmd: Command) =
     if not state.refuseBelowKeep(cmd):
       state.change(coWindow, s): s.map.filters = cmd.mapFilters
   of ckMapLayer:
-    if cmd.mapScale != 0 and not validScale(cmd.mapScale):
-      state.ignore(cmd, "a layer's size scale is from " & $MinLayerScale & " to " &
-        $MaxLayerScale)
-    else:
-      state.map.show(cmd.mapLayer, cmd.shown)
-      if cmd.mapScale != 0: state.map.setScale(cmd.mapLayer, cmd.mapScale)
+    let why = state.map.takeLayer(cmd.mapLayer, cmd.shown, cmd.mapScale)
+    if why.len > 0: state.ignore(cmd, why)
   of ckSelectPoints: state.applyCmdSelectPoints(cmd)
   of ckSelectShotRows: state.selectShotRows(cmd.shotRows, cmd.shotTraces)
   of ckHoverPoints: state.applyCmdHoverPoints(cmd)

@@ -656,16 +656,17 @@ proc main*() =
       doAssert st.settle(st.survey.layers.len == 1)
       let docs = st.layerDocs
       let views = st.mapLayers(MapInk())
-      doAssert docs.len == views.len and docs.len >= 2, "docs against layers"
+      doAssert docs.len == views.len + 1 and views.len >= 2, "docs against layers, and the marks'"
       var ids: HashSet[string]
-      for i, d in docs:
+      for i, d in docs[0 ..< views.len]:
         doAssert d.label.len > 0 and d.explain.len > 0 and d.id.len > 0, $d
         doAssert d.id == d.id.toLowerAscii and not ids.containsOrIncl(d.id), "id: " & d.id
         doAssert d.change.offeredKind, "not an offered command: " & d.change
         doAssert d.label == layerLabel(views[i].name, views[i].points), $d
         doAssert d.value == (if views[i].shown: "on" else: "off"), $d
         doAssert d.explain == layerTip(views[i].key.kind, views[i].role), $d
-      doAssert docs[^1].id == "map.layer.highlight", "the highlight has a doc"
+      doAssert docs[^2].id == "map.layer.highlight", "the highlight has a doc"
+      doAssert docs[^1].id == "map.layer.marks" and docs[^1].change.offeredKind, $docs[^1]
       st.apply Command(kind: ckMapLayer, mapLayer: views[0].key, shown: false)
       doAssert st.layerDocs[0].value == "off", "hidden layer reads off"
 

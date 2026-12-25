@@ -19,7 +19,7 @@ from ../reads/project import lastFolderAfterRemove, lastFolderStart, leaveRefusa
   liveProcessing, writingWork
 from ../reads/settings import arrangement, keptWindows, mapFileToken, needsKeepWords, settingsFile
 from ../diskio import replace, statCopies
-from ../mapstate import MapLayerKey
+from ../mapstate import MapLayerKey, MapLayerKind, MarksKey, setScale
 from ../records/travelnames import FolderCopyName, isProjectId
 from ../writeest import sizeWords
 from ../projectnif import projectDocumentChecked
@@ -36,7 +36,7 @@ from ../vendormaps import VendorChoice
 from ../shotfollowtarget import dropAll
 from ../shotselect import ShotTraceMap
 from ../layouts import Layout, layoutDocument
-from ../windowbook import WindowBook
+from ../windowbook import MapBookKind, MapBookRole, WindowBook, mapAt, scaleOf
 import base
 from files import askCorrelateAgain, marksKeyOf, startListing, surveyWorkRuns
 from geometry import dropUnderlays, loadProjectUnderlays, queueOpenMoves
@@ -218,7 +218,8 @@ proc clearMapLayerChoices*(state: var AppState) =
   if hidden.len != state.map.hidden.len: state.map.hidden = hidden
   var kept = initTable[MapLayerKey, float32]()
   for key, scale in state.map.scales:
-    if mapFileToken(dir, key.path).len == 0: kept[key] = scale
+    # the marks name no file, and their size is the project's all the same
+    if key.kind != mlMarks and mapFileToken(dir, key.path).len == 0: kept[key] = scale
     else: dropped = true
   if kept.len != state.map.scales.len: state.map.scales = kept
   if dropped: inc state.map.revision
@@ -226,11 +227,15 @@ proc clearMapLayerChoices*(state: var AppState) =
 proc adoptLoadedMap*(state: var AppState; resetMissing = false) =
   ## By index: a survey layer is large, and only its origin and path are read.
   ## With `resetMissing`, a loaded layer the book can name but has no entry for is
-  ## shown at scale 1.
+  ## shown at scale 1. The marks' size follows the book with them, in a project.
   let n = state.survey.layers.layers.len
   for i in 0 ..< n:
     state.adoptMapFile(state.survey.layers.layers[i].origin, state.survey.layers.layers[i].path,
       resetMissing)
+  if state.project.dir.len > 0:
+    let at = state.windows.mapAt("", mbrSource, mbkMarks)
+    if at >= 0: state.map.setScale(MarksKey, state.windows.mapLayers[at].scaleOf)
+    elif resetMissing: state.map.setScale(MarksKey, 1)
 
 proc takeWindows*(state: var AppState; book: WindowBook) =
   ## Makes `book` the window book in effect and the one a save writes,

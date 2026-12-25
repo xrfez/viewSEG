@@ -619,11 +619,15 @@ proc drawSpreads(mu: var MapUi; view: MapView; plot: Rect; ink: MapInk; t: Theme
       "map.template hovered",
       true, marks)
 
-func markStyle(t: Theme; f: MapFilter; ink: MapInk; scale: float32): MapStyle =
-  ## How filter `f`'s points are marked, at UI scale `scale`.
+func markSize(f: MapFilter; chosen: float32): float32 {.inline.} =
+  ## How far across filter `f`'s mark is, pixels at 100 %, at the `chosen` size.
+  MarkSizes[FilterMarks[f].family].scaled(chosen)
+
+func markStyle(t: Theme; f: MapFilter; ink: MapInk; chosen, scale: float32): MapStyle =
+  ## How filter `f`'s points are marked, at the `chosen` size and UI scale `scale`.
   let (family, symbol) = FilterMarks[f]
   MapStyle(colour: filterInk(t, f, ink.background), edge: ink.background,
-    size: MarkSizes[family] * scale, edgeWidth: MarkStroke * scale, halo: MarkHalo * scale,
+    size: markSize(f, chosen) * scale, edgeWidth: MarkStroke * scale, halo: MarkHalo * scale,
     glyph: Glyphs[FamilyShapes[family]], symbol: GlyphSymbol(ord(symbol)))
 
 func colourReady(st: AppState): bool =
@@ -871,8 +875,9 @@ proc drawPlot(mu: var MapUi; st: AppState; layers: openArray[MapLayerView]; ink:
       # of a size on the screen that holds at every zoom, over the highlight,
       # with a halo of the background round it so it reads over the stations.
       frame.marksAbove = frame.marks.len
+      let markScale = st.map.scaleOf(MarksKey)
       for f in MapFilter: # (in the order `followMarks` gives their sets)
-        if f in st.settings.map.filters: frame.marks.add markStyle(t, f, ink, s)
+        if f in st.settings.map.filters: frame.marks.add markStyle(t, f, ink, markScale, s)
       frame.marked = mu.followers.marksRev
       let colourOn = st.colourReady
       let coloured = colourRole(st.settings.map.colourSide)
@@ -952,8 +957,9 @@ proc drawPlot(mu: var MapUi; st: AppState; layers: openArray[MapLayerView]; ink:
       under = st.pointsAt(at, float64(pick) * view.width / float64(max(size.x, 1)))
       # survey units of half a pixel at 100 %
       let perMark = view.perPixel * float64(fb.x) / 2
+      let chosen = st.map.scaleOf(MarksKey)
       near = mu.followers.markedHere(at, proc (f: MapFilter): float64 =
-        float64(MarkSizes[FilterMarks[f].family]) * perMark)
+        float64(markSize(f, chosen)) * perMark)
     elif hovered:
       res.cursor = coordinatesText(view.mapAt(plot, v2(igGetIO_Nil().MousePos)),
         view.perPixel, units)

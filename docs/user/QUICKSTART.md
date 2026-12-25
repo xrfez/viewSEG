@@ -1687,6 +1687,11 @@ from 0.25 to 8, and right-click it for the automatic size again. The size is kep
 session, like the layer's tick. A selected or hovered point is never drawn smaller than the
 items it marks.
 
+**Mark size**, above the filters' ticks, sets the size of all the marks of what the filters
+find, together, in the same way: from **x0.25** to **x8**, right-click for **x1**. A larger
+mark is also found by the pointer over its whole size. In a project the size is kept with the
+project; with none open it lasts the session.
+
 **Colour by**, at the top of the Layers list, colours each survey station from the project's
 stored figures. **Off** leaves the theme's colours. **Faults** colours the stations by the
 stored fault count and **Mean RMS** by the summed RMS divided by the number of samples.

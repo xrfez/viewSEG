@@ -12,6 +12,16 @@
 ## - A right click on the control puts the scale back to 1 (the automatic
 ##   size): no entry is kept and the discs are as at first.
 ##
+## The filters' marks have one such box over the filters: dragged, typed and set back,
+## kept in the project; at x2 the dead mark is 52 pixels at 100 %, of which its square's
+## outline covers about 40 across (the outline and halo keep their widths), and the
+## pointer finds it 20 pixels from its centre.
+##
+## Seen to fail: with `markStyle` not using the chosen size, "at x2 ... pixels across";
+## with the pointer's reach not using it, "20 pixels from its centre, at x2 did not happen";
+## with `postLayerBook` wanting a file of the marks too, "the drag was not kept with the
+## project".
+##
 ## Seen to fail: with `scaled` ignoring the scale, "2.0 drew 14 pixels,
 ## automatic 14"; with the right click not handled the step "a right click
 ## puts the size back" never happened.
@@ -19,10 +29,10 @@
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
 ## `VIEWSEG_SCREENSHOTS=<dir>` saves map-size-*.png there.
 
-import std/[math, monotimes, options, os, tables]
+import std/[math, monotimes, options, os, strutils, tables]
 import viewSEG/core/[geometry, state]
 import viewSEG/ui/imgui/app
-import viewSEG/view/maplayers
+import viewSEG/view/[maplayers, theme]
 import utils/[fixtures, waiting]
 
 type
@@ -191,8 +201,191 @@ proc runMain() =
     doAssert failed.len == 0, failed
     doAssert at == steps.len, "stopped at " & steps[min(at, steps.high)].name
 
+proc across(f: FrameInfo; at: Vec2; c: Rgba): int =
+  ## How far apart, in pixels, the leftmost and rightmost pixels of colour `c` round
+  ## `at` are: a mark's width.
+  var (lo, hi) = (int.high, int.low)
+  for dy in -40 .. 40:
+    for dx in -40 .. 40:
+      if same(f.readPixel(int(round(at.x)) + dx, int(round(at.y)) + dy), c):
+        (lo, hi) = (min(lo, dx), max(hi, dx))
+  if hi >= lo: hi - lo + 1 else: 0
+
+proc runMarks() =
+  ## The filters' marks, sized by the box over the filters.
+  withFixtures fx:
+    let sps = fx.mapSps()
+    let shot = fx.mapShotSegd(0, 2, {mdDead})
+    let field = fx.dir / "marks-field"
+    createDir(field)
+    let shots = getEnv("VIEWSEG_SCREENSHOTS")
+    var steps: seq[Step]
+    var at = 0
+    var started = false
+    var wait = 0
+    var since = getMonoTime()
+    var failed = ""
+    var ink: MapInk
+    var plain = 0 # the dead mark's width at the automatic size
+    var phase = 0
+    proc step(name: string; act: proc (f: FrameInfo); done: proc (f: FrameInfo): bool) =
+      steps.add Step(name: name, act: act, done: done)
+    proc noop(f: FrameInfo) = discard
+    proc click(f: FrameInfo; p: Vec2; button = 1) =
+      f.moveMouse(p)
+      f.pressMouse(p, true, button)
+      f.pressMouse(p, false, button)
+    proc escape(f: FrameInfo) =
+      f.moveMouse(vec2(4, 4))
+      f.pressKey(skEscape, true)
+      f.pressKey(skEscape, false)
+    proc station(f: FrameInfo): Vec2 =
+      let (x, y) = mapRcv(MapDefectAt[mdDead].line, MapDefectAt[mdDead].k)
+      let p = f.screen(x, y)
+      vec2(round(p.x), round(p.y))
+    proc beside(f: FrameInfo): Vec2 =
+      ## 20 pixels right of the dead station's centre.
+      let p = f.station
+      vec2(p.x + 20, p.y)
+    proc markWidth(f: FrameInfo): int =
+      f.across(f.station, filterInk(f.theme, mfDead, ink.background))
+    proc saysDead(f: FrameInfo): bool =
+      for t in f.mapWindow.pointTexts:
+        if t.startsWith("Marked here: ") and "dead" in t: return true
+    proc size(f: FrameInfo): float32 = f.core.map.scaleOf(MarksKey)
+    proc kept(f: FrameInfo): float32 =
+      result = 1
+      for e in f.core.windows.mapLayers:
+        if e.kind == mbkMarks: result = e.scaleOf
+    proc openBox(f: FrameInfo) = f.click(f.markOf("map.layers").centre)
+    proc boxShown(f: FrameInfo): bool =
+      wait > 3 and f.markOf("map.layer size marks").size.x > 0
+    proc snap(f: FrameInfo; name: string) =
+      if shots.len > 0:
+        createDir(shots)
+        discard f.savePng(shots / name)
+
+    step("a project", proc (f: FrameInfo) =
+      f.apply(Command(kind: ckNewProject, projectPath: fx.dir / "MarksJob",
+        dataFolders: @[field])), proc (f: FrameInfo): bool =
+      f.core.inProject and f.core.jobs.active.len == 0)
+    step("the survey and the shot", proc (f: FrameInfo) =
+      f.apply Command(kind: ckLoadSurvey, paths: @[sps.s, sps.r, fx.mapXps])
+      f.apply(Command(kind: ckOpen, paths: @[shot])), proc (f: FrameInfo): bool =
+      result = f.core.survey.layers.len == 4 and f.core.sessions.len == 1 and
+        f.mapWindow.mapShown.isSet and wait > 8 and f.core.jobs.active.len == 0
+      if result: ink = mapInk(f.theme, pcPaper))
+    step("the dead filter", proc (f: FrameInfo) =
+      var s = f.core.settings
+      s.map.filters = {mfDead}
+      f.apply(Command(kind: ckSettings, settings: s)), proc (f: FrameInfo): bool =
+      result = f.core.recordQc.job == NoJob and f.core.filterHits[mfDead].count == 1 and wait > 8
+      if result:
+        plain = f.markWidth
+        doAssert plain in 17 .. 19, "the mark is " & $plain & " pixels across"
+        f.snap("marks-x1.png"))
+    step("20 pixels from its centre, at x1", proc (f: FrameInfo) =
+      f.moveMouse(f.beside), proc (f: FrameInfo): bool =
+      result = wait > 6
+      if result: doAssert not f.saysDead, "found outside a 26 pixel mark")
+    step("the box over the filters", openBox, proc (f: FrameInfo): bool =
+      result = f.boxShown
+      if result:
+        doAssert f.markOf("map.layer size marks").pos.y < f.markOf("map.filter " & $mfDead).pos.y
+        f.snap("marks-box.png"))
+    step("dragged larger", noop, proc (f: FrameInfo): bool =
+      let p = f.markOf("map.layer size marks").centre
+      case phase
+      of 0:
+        f.moveMouse(p)
+        f.pressMouse(p, true)
+        phase = 1
+      of 1:
+        f.moveMouse(vec2(p.x + 50, p.y))
+        phase = 2
+      of 2:
+        f.pressMouse(vec2(p.x + 50, p.y), false)
+        phase = 3
+      else:
+        result = wait > 6 and f.size > 1
+        if result:
+          doAssert f.kept == f.size, "the drag was not kept with the project"
+          phase = 0)
+    step("a right click puts it back", noop, proc (f: FrameInfo): bool =
+      if phase == 0:
+        f.click(f.markOf("map.layer size marks").centre, 3)
+        phase = 1
+      else:
+        result = f.size == 1 and f.kept == 1
+        if result: phase = 0)
+    step("typed 2", noop, proc (f: FrameInfo): bool =
+      case phase
+      of 0:
+        f.pressKey(skCtrl, true, {smCtrl})
+        f.click(f.markOf("map.layer size marks").centre)
+        f.pressKey(skCtrl, false)
+        phase = 1
+      of 1:
+        if f.typing:
+          f.typeText("2")
+          phase = 2
+      of 2:
+        f.pressKey(skEnter, true)
+        f.pressKey(skEnter, false)
+        phase = 3
+      else:
+        result = f.size == 2
+        if result:
+          doAssert f.kept == 2, "the typed size was not kept with the project"
+          phase = 0)
+    step("drawn twice as large", escape, proc (f: FrameInfo): bool =
+      result = wait > 6 and f.markOf("map.layer size marks").size.x == 0
+      if result:
+        let now = f.markWidth
+        doAssert now in 38 .. 41, "at x2 " & $now & " pixels across, at x1 " & $plain
+        f.snap("marks-x2.png"))
+    step("20 pixels from its centre, at x2", proc (f: FrameInfo) =
+      f.moveMouse(f.beside), proc (f: FrameInfo): bool =
+      wait > 4 and f.saysDead)
+    step("the point menu there says it too", proc (f: FrameInfo) =
+      f.click(f.beside, 3), proc (f: FrameInfo): bool =
+      wait > 6 and f.markOf("map.explain").size.x > 0 and f.saysDead)
+    step("half size", proc (f: FrameInfo) =
+      f.escape()
+      f.apply(Command(kind: ckMapLayer, mapLayer: MarksKey, shown: true, mapScale: 0.5)),
+      proc (f: FrameInfo): bool =
+      result = wait > 8
+      if result:
+        doAssert f.markWidth in 6 .. 9, "at x0.5 " & $f.markWidth & " pixels across"
+        f.snap("marks-x05.png"))
+
+    proc onFrame(f: FrameInfo) =
+      if f.index == 0: f.moveMouse(vec2(4, 4))
+      if at >= steps.len or failed.len > 0:
+        f.stop()
+        return
+      if not started:
+        steps[at].act(f)
+        started = true
+        (wait, since) = (0, getMonoTime())
+      else:
+        inc wait
+        if wait >= 3 and steps[at].done(f):
+          inc at
+          started = false
+        elif overdue(wait, 600, since):
+          failed = steps[at].name & " did not happen"
+          f.stop()
+    let code = run(RunOptions(windowSize: (1400, 1100), theme: forceDark,
+      userThemeDir: some(fx.dir / "no-user-themes"), indexCacheDir: some(fx.dir / "cache"),
+      onFrame: onFrame))
+    doAssert code == 0, "run() exit code " & $code
+    doAssert failed.len == 0, failed
+    doAssert at == steps.len, "stopped at " & steps[min(at, steps.high)].name
+
 proc main*() =
   runMain()
+  runMarks()
 
 when isMainModule:
   main()

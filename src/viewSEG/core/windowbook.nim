@@ -156,15 +156,16 @@ type
   MapBookKind* = enum
     ## A map layer's kind, as `layout.nif` names it. One word: a NIF tag cannot hold the
     ## space in "survey file" or "shot log". The highlight has no file and no size control,
-    ## and is not here.
+    ## and is not here. The filters' marks have a size and no file.
     mbkSurvey = "survey"
     mbkTraces = "traces"
     mbkShotLog = "shotlog"
+    mbkMarks = "marks"
 
   MapLayerEntry* = object
     ## One layer whose size or tick departs from untouched (scale 1, shown). The file is the
-    ## project-relative token `placeOf` writes. Read the size and the tick through `scaleOf`
-    ## and `shown`.
+    ## project-relative token `placeOf` writes, "" for the marks. Read the size and the tick
+    ## through `scaleOf` and `shown`.
     file*: string
     role*: MapBookRole
     kind*: MapBookKind
@@ -216,7 +217,8 @@ type
 
   MapLayerPatch* = object
     ## One layer a `ckWindows` command sets. `scale` and `shown` `none`: not given, the book
-    ## keeps its own. A file that is not a project-relative token is not taken.
+    ## keeps its own. A file that is not a project-relative token is not taken; the marks
+    ## (`mbkMarks`) name no file, are sources and take `scale` alone.
     file*: string
     role*: MapBookRole
     kind*: MapBookKind
@@ -305,6 +307,11 @@ func mapAt*(book: WindowBook; file: string; role: MapBookRole; kind: MapBookKind
   for i, e in book.mapLayers:
     if e.file == file and e.role == role and e.kind == kind: return i
 
+func named(file: string; role: MapBookRole; kind: MapBookKind): bool =
+  ## Whether the book can keep an entry by this name.
+  if kind == mbkMarks: file.len == 0 and role == mbrSource
+  else: file.isMapToken
+
 func departs(e: MapLayerPatch): bool =
   (e.scale.isSome and e.scale.get != 1'f32) or (e.shown.isSome and not e.shown.get)
 
@@ -325,13 +332,18 @@ func mapLayersProblem*(book: WindowBook; patch: MapPatch): string =
       if not validScale(s):
         return "The map layer's size scale is outside " & $MinLayerScale & " to " &
           $MaxLayerScale
-    if e.file.len == 0: return "The map layer names no file"
+    if e.kind == mbkMarks:
+      if not named(e.file, e.role, e.kind):
+        return "The map's marks name no file and are sources"
+      if e.shown.isSome and not e.shown.get:
+        return "The map's marks are hidden by their filters, not by a tick"
+    elif e.file.len == 0: return "The map layer names no file"
     if e.file.len > MapPathBytes:
       return "The map layer's file is over " & $MapPathBytes & " bytes"
     let id = e.file & "\0" & $e.role & "\0" & $e.kind
     if id in seen: return "The map layer is given twice"
     seen.add id
-    if e.file.isMapToken and book.mapAt(e.file, e.role, e.kind) < 0 and e.departs:
+    if named(e.file, e.role, e.kind) and book.mapAt(e.file, e.role, e.kind) < 0 and e.departs:
       inc adding
   if book.mapLayers.len + adding > MaxMapLayers:
     return "The map keeps at most " & $MaxMapLayers & " layers"
@@ -407,7 +419,7 @@ func given(book: WindowBook; asked: MapPatch): MapPatch =
     result.layers.add g
 
 proc putMap(book: var WindowBook; e: MapLayerPatch) =
-  if not e.file.isMapToken: return
+  if not named(e.file, e.role, e.kind): return
   let at = book.mapAt(e.file, e.role, e.kind)
   var scale = if at >= 0: book.mapLayers[at].scaleOf else: 1'f32
   var on = if at >= 0: book.mapLayers[at].shown else: true
@@ -613,11 +625,12 @@ proc writeWindows*(w: var NifWriter; book: WindowBook) =
     for e in book.mapLayers:
       if e.scaleOf == 1'f32 and e.shown: continue
       w.open("layer")
-      w.open("file")
-      w.open("path")
-      w.add e.file
-      w.close()
-      w.close()
+      if e.kind != mbkMarks:
+        w.open("file")
+        w.open("path")
+        w.add e.file
+        w.close()
+        w.close()
       w.open("role")
       w.ident($e.role)
       w.close()
@@ -958,10 +971,10 @@ proc readMap(n: NifNode; name: string; problems: var seq[string]): seq[MapLayerE
         say(problems, name & " line " & $k.line & ": " & describe(k) &
           " in (layer) is not known; skipped.")
     if bad: continue
-    if not haveFile or not haveRole or not haveKind:
+    if not haveRole or not haveKind or not (haveFile or kind == mbkMarks):
       say(problems, name & " line " & $c.line &
         ": (layer) names no file, role and kind; skipped.")
-    elif not file.isMapToken:
+    elif not named(file, role, kind):
       say(problems, name & " line " & $c.line &
         ": (file) is not a project-relative path; skipped.")
     elif scale == 1'f32 and on:

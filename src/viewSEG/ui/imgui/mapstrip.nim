@@ -91,8 +91,11 @@ proc glyphIcon(c, background: Rgba; shape: FlagShape; symbol: FlagSymbol; id: st
   of syDash: ImDrawList_AddLine(dl, p(-0.7 * k, 0.7 * k), p(0.7 * k, -0.7 * k), col, ws)
   of syBackslash: ImDrawList_AddLine(dl, p(-0.7 * k, -0.7 * k), p(0.7 * k, 0.7 * k), col, ws)
 
-const scaleTip = "Size of this layer's items: drag, or double-click to type; right-click " &
-  "for automatic"
+const
+  scaleTip = "Size of this layer's items: drag, or double-click to type; right-click " &
+    "for automatic"
+  marksTip = "Size of all the marks of what the filters find: drag, or double-click to " &
+    "type; right-click for automatic"
 
 proc scaleWidth(): float32 =
   ## The width of a layer row's size control.
@@ -104,17 +107,37 @@ proc postLayerBook(res: var MapOutput; key: MapLayerKey; dir: string; on: bool;
   ## outside, or none open, is not posted: the tick and the size last the session.
   if key.kind == mlHighlight: return
   let token = mapFileToken(dir, key.path)
-  if token.len == 0: return
+  if (if key.kind == mlMarks: dir.len == 0 else: token.len == 0): return
   let kind = case key.kind
     of mlSurveyFile: mbkSurvey
     of mlTraces: mbkTraces
     of mlShotLog: mbkShotLog
+    of mlMarks: mbkMarks
     of mlHighlight: return
   var layer = MapLayerPatch(file: token,
     role: (if key.role == prReceiver: mbrReceiver else: mbrSource), kind: kind)
   if scale == 0: layer.shown = some(on) else: layer.scale = some(scale)
   res.commands.add Command(kind: ckWindows, window: widMap,
     windowPatch: WindowPatch(map: MapPatch(layers: @[layer])))
+
+proc sizeBox(key: MapLayerKey; now: float32; on: bool; dir, mark, words: string;
+    marks: var Marks; res: var MapOutput) =
+  ## The size control, right-aligned on the line begun: dragged or typed, and put
+  ## back to 1 by a right click. `on` is the tick `key` has.
+  igSameLine(0, -1)
+  let width = scaleWidth()
+  igSetCursorPosX(igGetCursorPosX() + max(0'f32, igGetContentRegionAvail().x - width))
+  igSetNextItemWidth(width)
+  var scale = cfloat(now)
+  if igDragFloat("##size", addr scale, 0.02, MinLayerScale, MaxLayerScale, "x%.3g",
+      ImGui_SliderFlags_AlwaysClamp.cint) and scale != now:
+    res.commands.add Command(kind: ckMapLayer, mapLayer: key, shown: on, mapScale: scale)
+    res.postLayerBook(key, dir, on, scale)
+  elif igIsItemClicked(1) and now != 1:
+    res.commands.add Command(kind: ckMapLayer, mapLayer: key, shown: on, mapScale: 1)
+    res.postLayerBook(key, dir, on, 1)
+  marks.mark(mark)
+  tip(words)
 
 proc layerRow(l: MapLayerView; i: int; dir: string; marks: var Marks; res: var MapOutput) =
   ## One layer of the popover: its colour, its own toggle and its points.
@@ -131,20 +154,7 @@ proc layerRow(l: MapLayerView; i: int; dir: string; marks: var Marks; res: var M
   tip(layerTip(l.key.kind, l.role))
   if l.key.kind != mlHighlight:
     # Right-aligned in every row: the names differ in length.
-    igSameLine(0, -1)
-    let width = scaleWidth()
-    igSetCursorPosX(igGetCursorPosX() + max(0'f32, igGetContentRegionAvail().x - width))
-    igSetNextItemWidth(width)
-    var scale = cfloat(l.scale)
-    if igDragFloat("##size", addr scale, 0.02, MinLayerScale, MaxLayerScale, "x%.3g",
-        ImGui_SliderFlags_AlwaysClamp.cint) and scale != l.scale:
-      res.commands.add Command(kind: ckMapLayer, mapLayer: l.key, shown: on, mapScale: scale)
-      res.postLayerBook(l.key, dir, on, scale)
-    elif igIsItemClicked(1) and l.scale != 1:
-      res.commands.add Command(kind: ckMapLayer, mapLayer: l.key, shown: on, mapScale: 1)
-      res.postLayerBook(l.key, dir, on, 1)
-    marks.mark("map.layer size " & suffix)
-    tip(scaleTip)
+    sizeBox(l.key, l.scale, on, dir, "map.layer size " & suffix, scaleTip, marks, res)
   igPopID()
 
 const groupWords: array[MapGroup, MapOption] = [moGroupPreplot, moGroupRecorded,
@@ -319,6 +329,13 @@ proc drawFilters(p: var MapStripUi; st: AppState; hits: array[MapFilter, FilterH
   ## with the reason in its tooltip), and Select for those that found
   ## traces (they are selected in the plot).
   igSeparatorText("Filters: the record shown")
+  # One size for every kind of mark: they nest round each other on a station.
+  igPushID_Str("marks")
+  igAlignTextToFramePadding()
+  igTextUnformatted("Mark size".cstring, nil)
+  sizeBox(MarksKey, st.map.scaleOf(MarksKey), true, st.project.dir, "map.layer size marks",
+    marksTip, marks, res)
+  igPopID()
   let words = noiseLines(st)
   if words.len > 0:
     igPushStyleColor_Vec4(ImGui_Col_Text.cint, vec4(t.roles[rlTextDim]))

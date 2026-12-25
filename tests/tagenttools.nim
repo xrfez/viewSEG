@@ -2539,7 +2539,7 @@ proc main*() =
       doAssert layers.len == 2, $layers # the file's sources and receivers
       let options = s["map"]["options"]
       doAssert options.len > 2 and options[0]["explain"].getStr.len > 0 and
-        options[options.len - 1]["id"].getStr == "map.layer.highlight", $options
+        options[options.len - 1]["id"].getStr == "map.layer.marks", $options
       for window in ["quality", "missing"]:
         let own = s[window]["options"]
         doAssert own.len > 5 and own[0]["id"].getStr.startsWith(window & ".") and

@@ -32,12 +32,13 @@ type
     mlTraces = "traces"          ## an open file's own positions
     mlShotLog = "shot log"       ## the shot table's shots
     mlHighlight = "highlight"    ## the hovered and selected points
+    mlMarks = "marks"            ## the filters' marks on the points: a size, no tick
 
   MapLayerKey* = object
     ## Names a layer of the map.
     kind*: MapLayerKind
-    path*: string    ## the file; "" for the highlight
-    role*: PointRole ## sources or receivers (the highlight: sources)
+    path*: string    ## the file; "" for the highlight and the marks
+    role*: PointRole ## sources or receivers (the highlight and the marks: sources)
 
   MapState* = object
     view*: MapView       ## what the map shows; not set until the frontend gives its size
@@ -50,7 +51,9 @@ type
     limits*: MapLimits   ## the limits the view was kept within then
     revision*: int       ## bumped on every change
 
-const HighlightKey* = MapLayerKey(kind: mlHighlight)
+const
+  HighlightKey* = MapLayerKey(kind: mlHighlight)
+  MarksKey* = MapLayerKey(kind: mlMarks) ## the one size of all the filters' marks
 
 func keyOf*(l: SurveyLayer; r: PointRole): MapLayerKey =
   ## The map layer of role `r` of survey layer `l`.
@@ -97,6 +100,20 @@ proc setScale*(m: var MapState; key: MapLayerKey; scale: float32) =
   if validScale(scale):
     if scale == 1'f32: m.scales.del key else: m.scales[key] = scale
     inc m.revision
+
+proc takeLayer*(m: var MapState; key: MapLayerKey; shown: bool; scale: float32): string =
+  ## Takes a change of layer `key`: its tick and, unless `scale` is 0, its size.
+  ## Why it is refused, in words; "" when it is taken. The marks have no tick and
+  ## only one key, `MarksKey`.
+  if scale != 0 and not validScale(scale):
+    result = "a layer's size scale is from " & $MinLayerScale & " to " & $MaxLayerScale
+  elif key.kind == mlMarks and (key != MarksKey or not shown):
+    result = "the marks are {\"kind\": \"marks\"} alone and take a size; " &
+      "the map's filters show and hide them"
+  else:
+    result = ""
+    m.show(key, shown)
+    if scale != 0: m.setScale(key, scale)
 
 proc setView*(m: var MapState; v: MapView; remember: bool) =
   ## The view the frontend shows now; with `remember` (a gesture starts),

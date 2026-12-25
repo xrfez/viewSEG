@@ -524,7 +524,8 @@ proc mapJson(state: AppState; fe: Frontend; limit: int): JsonNode =
   var groups = newJArray()
   for g in hiddenGroups: groups.add %($g)
   result = %*{"view": toJson(m.view), "canGoBack": m.back.len > 0,
-    "highlightShown": m.shown(HighlightKey), "groupsHidden": groups}
+    "highlightShown": m.shown(HighlightKey), "groupsHidden": groups,
+    "marks": {"mapLayer": toJson(MarksKey), "size": m.scaleOf(MarksKey)}}
   var layers = newJArray()
   for i in 0 ..< state.survey.layers.len: # by index: `for l in` copies every layer
     template l: untyped = state.survey.layers[i]

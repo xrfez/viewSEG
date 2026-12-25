@@ -22,9 +22,15 @@
 ## layer returned to untouched while unloaded was drawn at 2.0 again ("drawn at 2.0") and a
 ## hidden one stayed hidden ("stayed hidden"), both when a survey file was loaded again
 ## (`takeSurvey`) and when a shot log's layer was put back (`setShotLayer`).
+##
+## `marksSize`, the one size of the filters' marks, seen to fail with each of these removed
+## alone: the range and the marks' refusals of `takeLayer`; the marks kept out of
+## `clearMapLayerChoices`; the no-project guard and the reset of `adoptLoadedMap`; the two
+## refusals of `mapLayersProblem`; the name checks of `putMap` and of the reader; the
+## writer leaving out the file.
 
 import std/[json, math, options, os, strutils]
-import viewSEG/core/[layouts, project, state]
+import viewSEG/core/[layouts, optiondocs, project, state]
 import viewSEG/remote/tools
 import viewSEG/view/maplayers
 import utils/[fixtures, records, waiting]
@@ -152,6 +158,13 @@ proc main*() =
     doAssert "(scale) is not a size" in problems[1], $problems
     doAssert "project-relative" in problems[2], $problems
     doAssert "(kind) is not survey" in problems[3], $problems
+    problems.setLen 0
+    let marked = head & "(windows (map (layer (file (path \"" & Src &
+      "\")) (role source) (kind marks) (scale 4.0)) (layer (role receiver) (kind marks)" &
+      " (scale 4.0)) (layer (role source) (kind marks) (scale 2.0)))))"
+    let marks = readLayout(marked, "marks.nif", problems)
+    doAssert marks.windows.mapLayers.len == 1 and marks.windows.mapLayers[0].scaleOf == 2 and
+      problems.len == 2, "marks with a file or as receivers were kept: " & $problems
     problems.setLen 0
     let twice = head & "(windows (map (layer (file (path \"" & Src &
       "\")) (role source) (kind survey) (scale 2.0) (shown off)) (layer (file (path \"" &
@@ -636,6 +649,83 @@ proc main*() =
         kept.drawnScale(key2) == 2,
         "a size set below keep did not survive the reload: " & $kept.map.scaleOf(key2)
       kept.shutdown()
+
+  block marksSize:
+    # One size for all the filters' marks, kept like a layer's, as a layer of no file.
+    let cfg = tmp / "marks"
+    let field = tmp / "marks-field"
+    let jobA = tmp / "MarksA"
+    let jobB = tmp / "MarksB"
+    createDir(field)
+    var st = start(cfg)
+    proc choose(st: var AppState; scale: float32) =
+      st.apply Command(kind: ckMapLayer, mapLayer: MarksKey, shown: true, mapScale: scale)
+    proc post(st: var AppState; scale: float32) =
+      st.setMap(@[MapLayerPatch(file: "", role: mbrSource, kind: mbkMarks, scale: some(scale))])
+    proc open(st: var AppState; kind: CommandKind; dir: string) =
+      if kind == ckNewProject:
+        st.apply Command(kind: ckNewProject, projectPath: dir, dataFolders: @[field])
+      else:
+        st.apply Command(kind: ckOpenProject, projectPath: dir)
+      doAssert settle(st, st.inProject and st.project.dir == dir), dir & " did not open"
+
+    st.choose(3)
+    st.setMap(@[layer(Src, mbrSource, mbkSurvey, 2)])
+    doAssert st.map.scaleOf(MarksKey) == 3,
+      "another layer's change, with no project, reset the marks' size"
+    st.post(3)
+    doAssert st.map.scaleOf(MarksKey) == 3 and st.keptWindows.mapLayers.len == 0,
+      "no project: the size lasts the session and no book keeps it"
+    st.open(ckNewProject, jobA)
+    doAssert st.map.scaleOf(MarksKey) == 1, "the session's size was carried into a project"
+    st.choose(2)
+    st.post(2)
+    doAssert st.map.scaleOf(MarksKey) == 2
+    st.flushFiles()
+    let written = squeezed(readFile(jobA / ProjectLayoutName))
+    doAssert "(map(layer(rolesource)(kindmarks)(scale2.0)))" in written, written
+    st.open(ckNewProject, jobB)
+    doAssert st.map.scaleOf(MarksKey) == 1, "A's size was carried into B"
+    st.open(ckOpenProject, jobA)
+    doAssert st.map.scaleOf(MarksKey) == 2, "the size did not come back with its project"
+    st.apply Command(kind: ckCloseProject)
+    doAssert settle(st, not st.inProject), "the project did not close"
+    doAssert st.map.scaleOf(MarksKey) == 1, "the size stayed after the project closed"
+    st.open(ckOpenProject, jobA)
+    st.shutdown()
+
+    st = start(cfg)
+    st.open(ckOpenProject, jobA)
+    doAssert st.map.scaleOf(MarksKey) == 2, "the size did not survive a restart"
+    let answer = st.stateReport(Frontend(), """{"parts":["map"]}""")
+    let part = parseJson(parseJson(answer)["content"][0]["text"].getStr)["map"]
+    doAssert part["marks"]["size"].getFloat == 2 and
+      part["marks"]["mapLayer"]["kind"].getStr == "marks", $part["marks"]
+    var doc = ""
+    for d in st.layerDocs:
+      if d.id == "map.layer.marks": doc = d.value
+    doAssert doc == "size x2.0", "the option doc says " & doc
+
+    for (key, shown) in [(MarksKey, false),
+        (MapLayerKey(kind: mlMarks, role: prReceiver), true)]:
+      let said = st.log.len
+      st.apply Command(kind: ckMapLayer, mapLayer: key, shown: shown, mapScale: 5)
+      doAssert st.map.scaleOf(key) != 5 and st.map.scaleOf(MarksKey) == 2 and
+        st.log.len > said and "the marks are" in st.logText, "taken: " & $key & " " & $shown
+    let before = st.log.len
+    st.choose(9)
+    doAssert st.map.scaleOf(MarksKey) == 2 and st.log.len > before and
+      "size scale is from" in st.logText, "a size out of range was taken"
+    for bad in [layer(Src, mbrSource, mbkMarks, 4), layer("", mbrReceiver, mbkMarks, 4),
+        MapLayerPatch(file: "", role: mbrSource, kind: mbkMarks, shown: some(false))]:
+      doAssert st.windows.mapLayersProblem(MapPatch(layers: @[bad])).len > 0, $bad
+      st.setMap(@[bad])
+      doAssert st.windows.mapLayers.len == 1 and st.windows.mapLayers[0].scaleOf == 2, $bad
+
+    st.post(1)
+    doAssert st.windows.mapLayers.len == 0 and st.map.scaleOf(MarksKey) == 1,
+      "a size put back to untouched stayed"
+    st.shutdown()
 
   removeDir(tmp)
 

@@ -105,7 +105,8 @@ const
   ComponentColoursChange = "command \"" & $ckComponentColours & "\": componentColours" &
     " (hydrophone, vertical, inline, crossline; omitted fields stay). Requires keep."
   LayerChange = "command \"" & $ckMapLayer & "\": mapLayer (the layer's \"mapLayer\" in" &
-    " state's map layers; the highlight's is {\"kind\": \"highlight\"}), shown (true or false," &
+    " state's map layers; the highlight's is {\"kind\": \"highlight\"}; {\"kind\": \"marks\"}" &
+    " is the size of all the filters' marks, with mapScale alone), shown (true or false," &
     " true when left out), mapScale (the size of the layer's items" &
     " from 0.25 to 8, 1 the automatic size; left out, the size stays)"
 
@@ -595,6 +596,7 @@ func layerName*(kind: MapLayerKind; role: PointRole; file: string; joined: bool)
   case kind
   of mlHighlight: "Highlight: the trace under the pointer, the selection"
   of mlShotLog: "Shots of " & file
+  of mlMarks: "Mark size"
   of mlSurveyFile, mlTraces:
     roleName(role, true) & (if kind == mlTraces: " in " else: " of ") & file &
       (if joined: " (joined)" else: "")
@@ -615,6 +617,8 @@ func layerTip*(kind: MapLayerKind; role: PointRole): string =
       " agree each disc sits in its ring. Tick to show or hide them"
   of mlShotLog:
     "The shot table's shots, as diamonds. Tick to show or hide them"
+  of mlMarks:
+    "The size of the marks of everything the filters find, all kinds together"
   of mlHighlight:
     "The points of the trace under the pointer in the plot, and of the selection. Tick to" &
       " show or hide them"
@@ -643,4 +647,7 @@ func layerDocs*(st: AppState): seq[OptionDoc] =
   result.add OptionDoc(id: "map.layer.highlight",
     label: layerName(mlHighlight, prSource, "", false),
     explain: layerTip(mlHighlight, prSource), value: (if on: "on" else: "off"),
+    available: true, change: LayerChange)
+  result.add OptionDoc(id: "map.layer.marks", label: layerName(mlMarks, prSource, "", false),
+    explain: layerTip(mlMarks, prSource), value: "size x" & $st.map.scaleOf(MarksKey),
     available: true, change: LayerChange)

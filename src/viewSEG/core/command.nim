@@ -632,10 +632,12 @@ type
       componentColours*: ComponentColourOptions
         ## hydrophone, vertical, inline and crossline (omitted fields stay). Saved opaque
     of ckMapLayer:
-      mapLayer*: MapLayerKey ## the layer: its kind, file and role
-      shown*: bool ## drawn, or hidden
+      mapLayer*: MapLayerKey
+        ## the layer: its kind, file and role; `MarksKey` for the filters' marks
+      shown*: bool ## drawn, or hidden; true for the marks
       mapScale*: float32
-        ## the size scale of the layer's items, 0.25 to 8 (1: automatic size); 0 leaves it
+        ## the size scale of the layer's items (or the marks), 0.25 to 8 (1: automatic);
+        ## 0 leaves it
     of ckSelectPoints, ckHoverPoints, ckShowPoints:
       points*: seq[PointRef]
         ## ckSelectPoints: the points; ckHoverPoints: those under the
