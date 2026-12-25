@@ -48,7 +48,8 @@
 ## its record (on a receiver of a file of receiver gathers, its gather); on
 ## any other point it selects the point and its traces. Ctrl + click adds or
 ## takes out; Shift + click selects the stations along the line from the
-## point clicked last.
+## point clicked last. When no point is near the pointer, a filter's mark that
+## covers it stands for its station, if that station is shown.
 
 import std/[math, monotimes, strutils]
 import imguin/cimgui

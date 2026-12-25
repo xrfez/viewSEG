@@ -255,11 +255,16 @@ func positionOf*(st: AppState; p: PointRef): MapPoint =
   let ix = addr st.survey.layers[i].points[p.role].index
   mapPoint(ix[].x(p.point), ix[].y(p.point))
 
+func sameSpot(a, b: MapPoint; radius: float64): bool {.inline.} =
+  ## Whether `a` and `b` are one spot to a pick within `radius` (survey
+  ## units): no farther apart than a hundredth of it.
+  hypot(a.x - b.x, a.y - b.y) <= radius / 100
+
 func pointsAt*(st: AppState; at: MapPoint; radius: float64): seq[PointRef] =
   ## The point of a shown layer nearest `at`, no farther than `radius`
   ## (survey units), first; then the points of the other shown layers on
-  ## the same spot (within a hundredth of `radius`): a survey file's
-  ## receiver and the open file's own, say. None when no point is that near.
+  ## the same spot (`sameSpot`): a survey file's receiver and the open
+  ## file's own, say. None when no point is that near.
   var best = -1.0
   var found: seq[(float64, PointRef)]
   for i in 0 ..< st.survey.layers.len:
@@ -279,17 +284,20 @@ func pointsAt*(st: AppState; at: MapPoint; radius: float64): seq[PointRef] =
   result.add found[first][1]
   for i, (_, p) in found:
     if i != first:
-      let q = st.positionOf(p)
-      if hypot(q.x - here.x, q.y - here.y) <= radius / 100: result.add p
+      if sameSpot(st.positionOf(p), here, radius): result.add p
 
 func pointsUnder*(st: AppState; at: MapPoint; radius: float64;
     mark: Option[MapPoint]): seq[PointRef] =
   ## The points under a pointer at `at`: `pointsAt` there; when no point is
-  ## that near, `pointsAt` the place of `mark`, the nearest filter's mark
-  ## that covers the pointer (`nearestMark`).
+  ## that near, those at the place of `mark`, the nearest filter's mark that
+  ## covers the pointer (`nearestMark`). None when no shown point is on the
+  ## mark's own spot (its station's layer is hidden, say): a neighbour is not
+  ## the station marked.
   result = st.pointsAt(at, radius)
   if result.len == 0 and mark.isSome:
-    result = st.pointsAt(mark.get, radius)
+    let there = st.pointsAt(mark.get, radius)
+    if there.len > 0:
+      if sameSpot(st.positionOf(there[0]), mark.get, radius): result = there
 
 func pointsIn*(st: AppState; box: Bounds): seq[PointRef] =
   ## The points of the shown layers in `box` (survey coordinates).

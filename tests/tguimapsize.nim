@@ -24,7 +24,9 @@
 ## `postLayerBook` posting with no project open, "a drag with no project posted a
 ## window setting". A click 25 pixels under the dead station, past the pick radius: with
 ## the pointer's look at the marks' nearest one left out, "a click on the mark's edge
-## selects its station did not happen".
+## selects its station did not happen". A click on the mark of a station whose layers are
+## hidden, a source 8 pixels from it: with the mark taking whatever is near, "picked beside
+## the mark". With the pick radius four times as large, "a click outside the mark selected".
 ##
 ## Seen to fail: with `scaled` ignoring the scale, "2.0 drew 14 pixels,
 ## automatic 14"; with the right click not handled the step "a right click
@@ -215,11 +217,14 @@ proc across(f: FrameInfo; at: Vec2; c: Rgba): int =
         (lo, hi) = (min(lo, dx), max(hi, dx))
   if hi >= lo: hi - lo + 1 else: 0
 
+const NoisyAt = (1, 5)
+  ## The noisy receiver (line, point along it): 12.5 m east of source (0, 4).
+
 proc runMarks() =
   ## The filters' marks, sized by the box over the filters.
   withFixtures fx:
     let sps = fx.mapSps()
-    let shot = fx.mapShotSegd(0, 2, {mdDead})
+    let shot = fx.mapShotSegd(0, 2, {mdDead}, loud = [NoisyAt])
     let field = fx.dir / "marks-field"
     createDir(field)
     let shots = getEnv("VIEWSEG_SCREENSHOTS")
@@ -258,6 +263,24 @@ proc runMarks() =
       ## 25 pixels under it, off its line: farther than the pick radius from every station.
       let p = f.station
       vec2(p.x, p.y + 25)
+    proc onNoisy(f: FrameInfo): Vec2 =
+      let (x, y) = mapRcv(NoisyAt[0], NoisyAt[1])
+      let p = f.screen(x, y)
+      vec2(round(p.x), round(p.y))
+    proc besideNoisy(f: FrameInfo): Vec2 =
+      ## On the noisy station's mark at x3, farther than the pick radius from every
+      ## receiver (those of its line are 15 pixels apart) and from the sources.
+      let p = f.onNoisy
+      vec2(p.x + 15, p.y + 24)
+    proc scaleSources(f: FrameInfo; scale: float32) =
+      for l in f.core.survey.layers:
+        if l.points[prSource].len > 0:
+          f.apply Command(kind: ckMapLayer, mapLayer: l.keyOf(prSource), shown: true,
+            mapScale: scale)
+    proc showReceivers(f: FrameInfo; shown: bool) =
+      for l in f.core.survey.layers:
+        if l.points[prReceiver].len > 0:
+          f.apply Command(kind: ckMapLayer, mapLayer: l.keyOf(prReceiver), shown: shown)
     proc markWidth(f: FrameInfo): int =
       f.across(f.station, filterInk(f.theme, mfDead, ink.background))
     proc saysDead(f: FrameInfo): bool =
@@ -299,6 +322,14 @@ proc runMarks() =
       f.moveMouse(f.beside), proc (f: FrameInfo): bool =
       result = wait > 6
       if result: doAssert not f.saysDead, "found outside a 26 pixel mark")
+    # (the first click in the window only brings it forward: clicked until one selects)
+    step("a click on the station selects it", noop, proc (f: FrameInfo): bool =
+      result = f.core.selection.points.len > 0
+      if not result and wait mod 10 == 3: f.click(f.station))
+    step("the selection cleared", proc (f: FrameInfo) =
+      f.apply(Command(kind: ckSelectPoints, pointMode: smReplace)),
+      proc (f: FrameInfo): bool =
+      wait > 10 and f.core.selection.points.len == 0)
     step("a click under it, at x1", proc (f: FrameInfo) =
       f.click(f.below), proc (f: FrameInfo): bool =
       result = wait > 6
@@ -322,8 +353,41 @@ proc runMarks() =
       if result:
         doAssert f.mapWindow.mapMenuTitle == f.core.pointInfo(f.stationPoints[0],
           f.core.unitsOf).title, "the menu is of " & f.mapWindow.mapMenuTitle)
+    step("the noisy filter, the receivers hidden", proc (f: FrameInfo) =
+      f.escape()
+      f.apply(Command(kind: ckSelectPoints, pointMode: smReplace))
+      f.showReceivers(false)
+      f.scaleSources(4) # (the pick radius grows with them)
+      var s = f.core.settings
+      s.map.filters = {mfNoisy}
+      f.apply(Command(kind: ckSettings, settings: s)), proc (f: FrameInfo): bool =
+      f.core.recordQc.job == NoJob and f.core.filterHits[mfNoisy].count == 1 and wait > 8)
+    step("a source is within the pick radius of the mark's centre", proc (f: FrameInfo) =
+      f.moveMouse(f.onNoisy), proc (f: FrameInfo): bool =
+      wait > 4 and "Source, line 1, point 1005" in f.mapWindow.pointTexts)
+    step("a click on its mark picks no neighbour", proc (f: FrameInfo) =
+      f.click(f.besideNoisy), proc (f: FrameInfo): bool =
+      result = wait > 6
+      if result:
+        f.snap("marks-hidden.png")
+        doAssert f.core.selection.points.len == 0,
+          "picked beside the mark: " & $toSeq(f.core.selection.points)
+        doAssert f.mapWindow.pointTexts == @["Marks here", "Marked here: 1 noisy"],
+          "the hover says " & $f.mapWindow.pointTexts)
+    step("the receivers shown, the click selects its station", proc (f: FrameInfo) =
+      f.showReceivers(true)
+      f.click(f.besideNoisy), proc (f: FrameInfo): bool =
+      result = wait > 6 and f.core.selection.points.len > 0
+      if result:
+        let (x, y) = mapRcv(NoisyAt[0], NoisyAt[1])
+        doAssert toSeq(f.core.selection.points) == f.core.pointsAt(mapPoint(x, y), 1.0),
+          "selected " & $toSeq(f.core.selection.points))
     step("back to x1", proc (f: FrameInfo) =
       f.escape()
+      f.scaleSources(1)
+      var s = f.core.settings
+      s.map.filters = {mfDead}
+      f.apply(Command(kind: ckSettings, settings: s))
       f.apply(Command(kind: ckMapLayer, mapLayer: MarksKey, shown: true, mapScale: 1)),
       proc (f: FrameInfo): bool =
       wait > 8 and f.size == 1)

@@ -16,7 +16,9 @@
 ## selected; with `Survey.bounds` starting from a zeroed result, "the
 ## survey's bounds" were not empty with nothing loaded (and held (0, 0)).
 ## With `pointsUnder` asking at the mark whatever is near, "a point in reach
-## did not win"; without its look at the mark, "the mark's point was not picked".
+## did not win"; without its look at the mark, "the mark's point was not picked";
+## with it taking whatever is within the pick radius of the mark, "a neighbour 1.0 from
+## the mark was picked"; with it taking the first of no points, an IndexDefect.
 
 import std/[math, options, strutils, tables]
 import viewSEG/core/state
@@ -156,8 +158,26 @@ proc main*() =
       layers = mapLayers(st, ink)
       doAssert not layers[0].shown and layers[1].shown
       doAssert st.pointsAt(mapPoint(x + 1, y), 5).len == 0, "a hidden layer's point was found"
+      # a mark whose station is hidden never picks a shown neighbour, here a source
+      let (sx, sy) = mapSrc(0, 4)
+      for off in [1.0, 5, 20]:
+        let mark = some(mapPoint(sx + off, sy))
+        doAssert st.pointsUnder(mapPoint(sx + off + 20, sy), 12, mark).len == 0,
+          "a neighbour " & $off & " from the mark was picked"
+      # at any zoom; 12.5 m apart is one spot only once that is a hundredth of the radius
+      let (hx, hy) = mapRcv(1, 5)
+      doAssert (hx - sx, hy) == (12.5, sy)
+      let hidden = some(mapPoint(hx, hy))
+      for radius in [0.01, 1, 15, 1000]:
+        doAssert st.pointsUnder(mapPoint(hx + 5000, hy), radius, hidden).len == 0,
+          "hidden, radius " & $radius
+      doAssert st.pointsUnder(mapPoint(hx + 5000, hy), 2000, hidden) ==
+        st.pointsAt(mapPoint(sx, sy), 1), "one spot, zoomed far out"
       st.apply Command(kind: ckMapLayer, mapLayer: layers[0].key, shown: true)
       doAssert mapLayers(st, ink)[0].shown
+      for radius in [0.01, 1, 15, 1000]:
+        doAssert st.pointsUnder(mapPoint(hx + 5000, hy), radius, hidden) ==
+          st.pointsAt(mapPoint(hx, hy), 1), "shown again, radius " & $radius
       # the points in a box: line 0's first five receivers, no source
       let (x0, y0) = mapRcv(0, 0)
       let (x4, _) = mapRcv(0, 4)
@@ -208,6 +228,17 @@ proc main*() =
       doAssert st.selection.points.len == 2 and st.selection.selected.len == 2 * Shots
       st.apply Command(kind: ckSelectPoints, points: @[other], pointMode: smRemove)
       doAssert st.selection.points == @[own] and st.selection.selected.len == Shots
+      # a mark on the spot of two layers' points: both, or the one still shown, or none
+      let mark = some(mapPoint(rcvX(5), OriginY))
+      let off = mapPoint(rcvX(5), OriginY + 500)
+      doAssert st.pointsUnder(off, 12, mark) == here, "two layers' points on the mark"
+      for i, p in here:
+        let l = st.survey.layers[st.survey.find(p.layer)]
+        st.apply Command(kind: ckMapLayer, mapLayer: l.keyOf(p.role), shown: false)
+        doAssert st.pointsUnder(off, 12, mark) == here[i + 1 .. ^1], "hidden: " & $(i + 1)
+      for p in here:
+        let l = st.survey.layers[st.survey.find(p.layer)]
+        st.apply Command(kind: ckMapLayer, mapLayer: l.keyOf(p.role), shown: true)
       # the highlight: the selected points, and the hovered trace's source and receiver
       st.apply Command(kind: ckHover, trace: five[1])
       let h = st.highlightOf
@@ -231,6 +262,23 @@ proc main*() =
       st.apply Command(kind: ckSelectPoints, points: @[own], pointMode: smReplace)
       st.apply Command(kind: ckClearSelection)
       doAssert st.selection.points.len == 0 and st.selection.selected.len == 0
+
+  block ownPositionMarked:
+    # a mark at the file's own position, 30 m from its station and nearer the next one
+    withFixtures fx:
+      var st = initAppState()
+      let shot = fx.surveyShotSegy("moved.sgy", movedReceiver = 5)
+      st.apply Command(kind: ckShowFile, panel: MainPanel, path: shot)
+      st.apply Command(kind: ckLoadSurvey, paths: @[fx.surveySps().r])
+      doAssert st.settle(st.survey.layers.len == 2 and st.sessions.len == 1)
+      let own = mapPoint(rcvX(6) + 30, OriginY)
+      let off = mapPoint(own.x, OriginY + 500)
+      let recorded = st.survey.layers[st.layerOf(shot)]
+      let found = st.pointsUnder(off, 40, some(own))
+      doAssert found.len == 1 and found[0].layer == recorded.id, $found
+      st.apply Command(kind: ckMapLayer, mapLayer: recorded.keyOf(prReceiver), shown: false)
+      doAssert st.pointsAt(own, 40).len > 0, "no station near the file's position"
+      doAssert st.pointsUnder(off, 40, some(own)).len == 0, "Recorded off: a station was picked"
 
   block relationRecords:
     withFixtures fx:
