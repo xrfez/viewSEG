@@ -2993,11 +2993,10 @@ holds, read-only, in four tabs:
   use, layout-aware inline and crossline and the values a survey import gave included,
   then every field of the traces, with a filter to find one). Click a column's header to
   sort by it, again for the other way; **Find** keeps the rows whose chosen column holds
-  a value (`1001`) or a value in a range (`1001..1010`). A length (an offset, a distance,
-  a coordinate, an elevation or a depth) shows as the status bar writes it, with two
-  decimals at most; where the coordinates, or a survey import's positions, are angles,
-  the horizontal positions and the offset show seven at most. **Copy** gives the whole
-  number, sort and graph use it, and **Find** finds it as it is copied or as it is shown;
+  a value (`1001`) or a value in a range (`1001..1010`). An offset, a distance,
+  an elevation or a depth shows as the status bar writes it, with two decimals at most; a
+  coordinate, whatever its unit, and an angle show seven at most. **Copy** gives the whole
+  number, sort and graph use it, and **Find** finds it as it is copied or as it is shown.
   **Graph** draws a column along
   the rows above the table, the rows in view shaded. The rows are linked with the plot
   and the map: point at a row and its trace lights up in both, click to select it

@@ -6,7 +6,8 @@
 ## pure parts both use: the columns the file's keys give (`KeyColumns`:
 ## its geometry as the plot and the map use it, layout-aware inline and
 ## crossline and the values a survey join gave included), what a value
-## typed in Find matches (`parseFind`, `matches`), the order of the rows
+## typed in Find matches (`parseFind`, `matches`), the decimals a cell
+## shows (`digitsOf`, `shownNumber`), the order of the rows
 ## (`orderOf`) and the graph's buckets (`bucketsOf`).
 ##
 ## A column is named as parseSEG names a field (`trace.sourceX`,
@@ -21,7 +22,7 @@ from numbertext import toFloatGuarded
 import parseSEG
 import processSEG/qc/geometry
 import components
-from valuetext import numberText, trimFloat
+from valuetext import exactText, numberText, trimFloat
 
 type
   TableScope* = enum
@@ -58,8 +59,6 @@ type
     first*: int                     ## the row of `rowTraces[0]` and `values[0]`
     rowTraces*: seq[int]            ## each row read: its trace's index in the file
     values*: seq[seq[float64]]      ## each row read: a number per field (NaN for none)
-    angles*: bool
-      ## the horizontal positions may be angles: their cells keep more decimals (`digitsOf`)
     graphMin*, graphMax*: seq[float64]
       ## the graph's buckets along the rows: each the least and the most of
       ## its rows; empty for no graph
@@ -105,41 +104,42 @@ const
 func isKey*(name: string): bool {.inline.} = name.startsWith("keys.")
 
 type
-  Digits* = enum
+  ShownDigits* = enum
     ## The decimals a column's cells show. What is copied, sorted, graphed or
     ## told to an agent is the whole number.
-    dgAll ## all of them: not a length nor an angle
-    dgLength ## as the status bar writes a number: two at most
-    dgAngle ## seven at most (1e-7 degree is about a centimetre)
+    dgAll ## all of them
+    dgLength ## two at most, as the status bar writes a number
+    dgPosition
+      ## seven at most: a coordinate in any unit, or an angle (1e-7 degree is about a centimetre)
 
-func digitsOf*(name: string; angles: bool): Digits =
-  ## The decimals of column `name`; `angles` when the horizontal positions may
-  ## be angles. A header field is told by its name.
+func digitsOf*(name: string): ShownDigits =
+  ## The decimals of column `name`; a header field is told by the words in its name.
   case name
-  of "keys.srcX", "keys.srcY", "keys.rcvX", "keys.rcvY", "keys.cmpX", "keys.cmpY",
-      "keys.offset": # (an offset a join derived from positions in degrees is an angle)
-    result = if angles: dgAngle else: dgLength
-  of "keys.srcZ", "keys.rcvZ", "keys.distance", "keys.offsetError", PositionErrorColumn:
+  of "keys.srcX", "keys.srcY", "keys.rcvX", "keys.rcvY", "keys.cmpX", "keys.cmpY":
+    result = dgPosition
+  of "keys.offset", "keys.srcZ", "keys.rcvZ", "keys.distance", "keys.offsetError",
+      PositionErrorColumn:
     result = dgLength
   else:
-    result = dgAll
-    if not name.isKey:
-      let field = name[name.find('.') + 1 .. ^1].toLowerAscii
-      func has(words: openArray[string]): bool =
-        for w in words:
-          if w in field: return true
-      if has(["latitude", "longitude", "angle", "azimuth", "rotation", "tilt"]):
-        result = dgAngle
-      elif has(["sourcex", "sourcey", "groupx", "groupy", "cdpx", "cdpy", "location"]):
-        result = if angles: dgAngle else: dgLength
-      elif "time" notin field and has(["elevation", "depth", "datum", "offset", "distance"]):
-        result = dgLength
+    let field = name[name.find('.') + 1 .. ^1].toLowerAscii
+    func has(words: openArray[string]): bool =
+      result = false
+      for w in words:
+        if w in field: return true
+    if has(["sourcex", "sourcey", "groupx", "groupy", "cdpx", "cdpy", "coord", "location",
+        "latitude", "longitude", "angle", "azimuth", "rotation", "tilt"]):
+      result = dgPosition
+    elif "time" notin field and has(["elevation", "depth", "datum", "offset", "distance"]):
+      result = dgLength
+    else:
+      result = dgAll
 
-func shownNumber*(x: float64; digits: Digits): string =
-  ## A length's or an angle's cell: "" for a missing value. Not for `dgAll`,
-  ## whose cells show the number as it is copied.
-  if digits == dgLength: numberText(x)
-  elif x.isNaN: ""
+func shownNumber*(x: float64; digits: ShownDigits): string =
+  ## A cell's text: "" for a missing value (NaN). A number of 1e15 or more, too large to
+  ## be a length or a coordinate, is written as it is copied.
+  if x.isNaN: ""
+  elif digits == dgAll or abs(x) >= 1e15: exactText(x)
+  elif digits == dgLength: numberText(x)
   else: trimFloat(x, 7)
 
 func keyLabel*(name: string): string =
@@ -256,14 +256,14 @@ func within(f: Find; x: float64; wider = 0.0): bool {.inline.} =
 
 func matches*(f: Find; x: float64; digits = dgAll): bool =
   ## Whether value `x` is what `f` looks for: within each bound's slack of
-  ## it (an integer bound: equal to it), or, for a length or an angle, the
-  ## number its cell shows is (1234.999 shows as "1235", which finds it).
+  ## it (an integer bound: equal to it), or the number its cell shows with
+  ## `digits` is (1234.999 shows as "1235", which finds it).
   result = false
   if f.valid and not x.isNaN:
     result = f.within(x)
     # the text is made only for a value next to a bound: the others cannot show as one inside
     if not result and digits != dgAll and
-        f.within(x, if digits == dgAngle: 1e-7 else: 1e-2):
+        f.within(x, if digits == dgPosition: 1e-7 else: 1e-2):
       result = f.within(toFloatGuarded(shownNumber(x, digits)))
 
 func orderOf*(sortBy: openArray[float64]; keep: openArray[bool]; descending: bool):

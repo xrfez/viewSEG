@@ -576,8 +576,9 @@ proc main*() =
   # A drive that stops answering: a hung read of a trace header leaves the
   # window drawing, and says so; a failing one says why.
   block theTableShowsLengthsShort:
-    # A source X with more decimals than a cell shows. Seen to fail with the
-    # table's cells drawn from `traceCellText`: stopped at "the trace table".
+    # An offset with more decimals than a cell shows, and a source X that keeps its
+    # seven. Seen to fail with the table's cells drawn from `traceCellText`: stopped at
+    # "the trace table".
     withFixtures fx:
       let path = fx.dir / "long.sgy"
       var w = openSeismicWriter(path, SegyOutputOptions(traceSorting: 1))
@@ -586,6 +587,7 @@ proc main*() =
         var k = initTraceKeys()
         (k.record, k.channel, k.srcX, k.srcY) = (1.0, float64(channel), 1234.5678901, 5000.0)
         (k.t0Ms, k.intervalUs, k.status) = (0.0, DtMs * 1000, tsLive)
+        k.offset = 1234.5678901
         w.writeTrace(k, buf)
       discard w.close()
       runSteps(path, [
@@ -594,11 +596,12 @@ proc main*() =
           if wait == 1:
             var wanted = f.core.settings.headers
             (wanted.tab, wanted.tableScope, wanted.tableFields) =
-              (htTable, tsFile, @["keys.srcX", "keys.srcY", "keys.channel"])
+              (htTable, tsFile, @["keys.offset", "keys.srcX", "keys.srcY", "keys.channel"])
             f.apply Command(kind: ckHeadersOptions, origin: coAgent, headersOptions: wanted)
           result = wait > 8 and f.shown("table.text 0 0 1234.57")
           if result:
-            doAssert f.shown("table.text 0 1 5000") and f.shown("table.text 0 2 1")
+            doAssert f.shown("table.text 0 1 1234.5678901"), "a coordinate is cut"
+            doAssert f.shown("table.text 0 2 5000") and f.shown("table.text 0 3 1")
             f.shoot("headers-table-digits.png")))],
         fx.dir / "cache")
 

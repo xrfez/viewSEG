@@ -481,14 +481,6 @@ func geometryUnitsOf*(state: AppState; i: int): GeometryUnits =
     else: geometryUnits(units.file, offsetUnitOf(s.crs))
   else: geometryUnits(headerUnitOf(s.crs), offsetUnitOf(s.crs))
 
-func positionsInAngles*(state: AppState; i: int): bool =
-  ## Whether positions of open file `sessions[i]` may be angles: its coordinates are
-  ## (`geometryUnitsOf`), or its join gives survey positions in an angle unit (which
-  ## may fill or replace the file's).
-  let joined = state.joinedOf(state.sessions[i].id)
-  state.geometryUnitsOf(i).angles or
-    joined >= 0 and state.survey.joins[joined].units.survey in {suDegrees, suArcSeconds, suDms}
-
 func offsetUnitInForce*(state: AppState; i: int): SurveyUnit =
   ## The unit of the offsets of open file `sessions[i]` as its keys hold them: the file's own
   ## (its header's measurement system), or the survey's (else the import's) when the join

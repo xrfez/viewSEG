@@ -257,7 +257,7 @@ const
   # The routines of core/state.nim of `MaxLines` lines or more, each with its length.
   LongRoutines = [
     ("shutdown", 109),
-    ("followInspect", 187),
+    ("followInspect", 186),
     ("onFinished", 189),
     ("takeWatched", 62),
     ("namePattern", 81), ("outputText", 78), ("sensorCommand", 65),

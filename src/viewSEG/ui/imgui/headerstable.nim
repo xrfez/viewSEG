@@ -14,7 +14,7 @@
 ## marked, and the trace under the plot's pointer too. A value is copied from
 ## its right-click menu, with its row or every row read.
 
-import std/[math, os, strutils]
+import std/[math, os, sequtils, strutils]
 import imguin/cimgui
 from parseSEG import SeismicKind
 import ../../core/[explain, headersdocs, state]
@@ -298,6 +298,7 @@ proc drawTraceTable*(ui: var TableUi; st: AppState; fonts: Fonts; t: Theme; mark
     ui.view.descending = spec.SortDirection == ImGui_SortDirection_Descending
     specs.SpecsDirty = false
     ui.view.rows = 0 .. -1
+  let digits = ui.view.fields.mapIt(digitsOf(it))
   let selectedBg = u32(withAlpha(t.roles[rlSelected], 70))
   let pointedBg = u32(withAlpha(t.roles[rlHighlight], 60))
   var over = -1
@@ -386,7 +387,7 @@ proc drawTraceTable*(ui: var TableUi; st: AppState; fonts: Fonts; t: Theme; mark
       fonts.withFont(frMono, 0):
         for c in 0 ..< ui.view.fields.len:
           if igTableNextColumn() and read and c < answer.values[r].len:
-            let v = traceShownText(answer, r, c)
+            let v = shownNumber(answer.values[r][c], digits[c])
             let clipped = igCalcTextSize(v.cstring, nil, false, -1).x > igGetContentRegionAvail().x
             rightAlign(v)
             igTextUnformatted(v.cstring, nil)

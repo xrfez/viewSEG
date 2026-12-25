@@ -113,6 +113,7 @@
 ## Treating a derived midpoint as a derived offset discarded the feet header. Dropping
 ## the unit or join check rejected a length or an unjoined header. Omitting the label
 ## or message check showed metres or left the missing picks unexplained.
+## With source Y shown to two decimals, "a gather in degrees shows 54.15 for 54.1476547".
 ## With the gather's revision naming a Trace table key, "29 (electric field, in-line)"
 ## appeared in the Rev 1 trace's numeric cell.
 
@@ -439,6 +440,20 @@ proc angularOffsets(fx: Fixtures; target: bool; join: HeaderCoordinates) =
   doAssert st.settle(st.jobs.active.len == 0 and st.gatherAt == 0), st.lastSaid
   let s = st.sessions[0]
   doAssert s.len == 3, st.lastSaid
+  if target:
+    # the sources lie about 60 m apart: two decimals of a degree would show one place
+    let view = TableView(fields: @["keys.srcY"], scope: tsFile, rows: 0 .. 2)
+    st.apply Command(kind: ckInspect, inspect: {ipTable}, table: view)
+    doAssert st.settle(not st.inspection.waiting and st.inspection.answer.table.view == view)
+    let table = st.inspection.answer.table
+    var texts: seq[string] = @[]
+    for row in 0 .. 2:
+      let y = table.values[row][0]
+      let text = shownNumber(y, digitsOf(view.fields[0]))
+      doAssert abs(parseFloat(text) - y) <= 0.51e-7, "a gather in degrees shows " & text &
+        " for " & $y
+      texts.add text
+    doAssert texts.deduplicate.len == 3, "a gather in degrees shows one place: " & $texts
   discard st.breaksKilled()
   let picks = st.shownBreaks(k)
   if join == hcFill:

@@ -1980,9 +1980,8 @@ The answer carries the rows read, the count, the graph as at most 2048 buckets o
 most (never
 a whole column), and the fields of the scope's first trace for the column chooser. The
 window keeps no copy of any of it. Copy, sort, graph and the agent's answer use the numeric values. A cell
-of a length or an angle column (`digitsOf`, by the column's name) shows fewer decimals
-(`traceShownText`), and Find matches that number too; `TableAsk.degrees`
-(`positionsInAngles`) says that the horizontal positions may be angles.
+of a length, coordinate or angle column shows fewer decimals (`shownNumber`), by the column's
+name alone (`digitsOf`), never by a unit, and Find matches that number too.
 
 `core/headercodes` derives the rules for a header from its SEG-Y file or SEG-D record.
 Summary, File headers, Trace and the `headers` tool use those rules for code meanings.

@@ -25,7 +25,9 @@ import std/[math, strutils]
 import parseSEG
 import parseSEG/common/fieldlayout
 import parseSEG/private/fieldaccess
-import fielddocs, headercodes, openchoice, tracetable, vendormaps
+import fielddocs, headercodes, openchoice, tracetable, valuetext, vendormaps
+
+export valuetext.exactText
 
 export FileSummary, ChannelSetSummary, JoinGroup, openchoice, vendormaps
 
@@ -168,12 +170,6 @@ func latin1Lines(text: openArray[char]): string =
       if start > 0: result.add '\n'
       result.add latin1(text.toOpenArray(start, stop))
       start = i + 1
-
-func exactText*(x: float64): string =
-  ## `x` in its shortest form: a whole number without a decimal point.
-  if x.isNaN: "NaN"
-  elif x == round(x) and abs(x) < 1e15: $int64(x)
-  else: $x
 
 func valueText*(v: FieldValue): string =
   ## A field's value as text: a text field without its trailing blanks and

@@ -1312,7 +1312,6 @@ proc followInspect(state: var AppState) =
       traces: want.tableOf[1], view: want.table, joins: want.joins,
       lengths: state.geometryUnitsOf(state.findSession(want.tableOf[0])).judged,
       angles: state.geometryUnitsOf(state.findSession(want.tableOf[0])).angles,
-      degrees: state.positionsInAngles(state.findSession(want.tableOf[0])),
       positions: want.positions)
     let g = state.recordQc.geometry
     if want.positions != 0 and state.recordQc.key.file == want.tableOf[0] and g.ready:

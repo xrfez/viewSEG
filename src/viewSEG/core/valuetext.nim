@@ -29,5 +29,10 @@ func numberText*(v: float64): string =
   ## "" when unknown.
   if v.classify in {fcNan, fcInf, fcNegInf}: ""
   elif v == floor(v) and abs(v) < 1e15: $int64(v)
-  else: formatFloat(v, ffDecimal, 2).strip(leading = false, chars = {'0'}).strip(
-    leading = false, chars = {'.'})
+  else: trimFloat(v, 2)
+
+func exactText*(x: float64): string =
+  ## `x` in its shortest form: a whole number without a decimal point.
+  if x.isNaN: "NaN"
+  elif x == round(x) and abs(x) < 1e15: $int64(x)
+  else: $x

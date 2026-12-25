@@ -9,6 +9,10 @@ The Headers window's Trace table shows lengths as the status bar does, with two 
 at most (seven for positions in angles). Copy still gives the whole number, and Find
 finds a value as shown or as copied.
 
+The Headers window's Trace table shows offsets, distances, elevations and depths as the
+status bar does, with two decimals at most, and coordinates with seven at most. Copy still
+gives the whole number, and Find finds a value as shown or as copied.
+
 `contrib/devcontainer` holds a container for building and testing viewSEG, for an
 editor with dev container support or for Docker alone. See its
 [README](contrib/devcontainer/README.md).

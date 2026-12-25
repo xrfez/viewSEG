@@ -49,6 +49,12 @@ proc table(st: var AppState; view: TableView): TableAnswer =
     "no answer for " & $view
   st.inspection.answer.table
 
+func shown(a: TableAnswer; row, column: int): string =
+  ## The text the window draws for a cell.
+  shownNumber(a.values[row][column], digitsOf(a.view.fields[column]))
+
+func shows(name: string; x: float64): string = shownNumber(x, digitsOf(name))
+
 proc directKeys(path: string; names: openArray[string]): seq[seq[float64]] =
   ## Each column `names` of every trace of `path`, read from the file itself.
   var f = openSeismic(path, keys = true)
@@ -123,37 +129,46 @@ proc main*() =
       not parseFind("-inf").valid and not parseFind("1e400").valid
     doAssert not parseFind("1..nan").valid and not parseFind("inf..2").valid
 
-  block lengthsAndAngles:
-    # Seen to fail with `traceShownText` showing `traceCellText`: "the offset
-    # is not shown to two decimals".
-    var t = TableAnswer(view: TableView(fields: @["keys.offset", "keys.srcX", "keys.time",
-      "trace.sourceX", "ext1.phaseAngle", "trace.sourceWaterDepth"]), rowTraces: @[0],
-      values: @[@[1234.5678901, 12.123456789, 1.23456789, 7.0, 3.123456789, 2.5]])
-    doAssert t.traceShownText(0, 0) == "1234.57", "the offset is not shown to two decimals"
-    doAssert t.traceShownText(0, 1) == "12.12" and t.traceShownText(0, 2) == "1.23456789"
-    doAssert t.traceShownText(0, 3) == "7" and t.traceShownText(0, 5) == "2.5"
-    doAssert t.traceShownText(0, 4) == "3.1234568", "an angle's field: " & t.traceShownText(0, 4)
-    doAssert "1234.5678901\t12.123456789" in traceTableText(["a", "b", "c", "d", "e", "f"], t),
+  block lengthsAndPositions:
+    # Seen to fail with `shownNumber` writing every number as it is copied: "the offset is
+    # not shown to two decimals"; with "keys.srcX" among `digitsOf`'s lengths, "a coordinate
+    # is cut".
+    doAssert "keys.offset".shows(1234.5678901) == "1234.57",
+      "the offset is not shown to two decimals"
+    doAssert "keys.srcX".shows(12.123456789) == "12.1234568", "a coordinate is cut"
+    doAssert "keys.time".shows(1.23456789) == "1.23456789", "a time is cut"
+    for name in ["keys.srcY", "keys.rcvX", "keys.rcvY", "keys.cmpX", "keys.cmpY",
+        "trace.sourceX", "trace.groupY", "ext1.extCdpY", "ext1.tuple1Coord1",
+        "trace.RECEIVER_LOCATION", "ext1.phaseAngle", "trace.LATITUDE"]:
+      doAssert digitsOf(name) == dgPosition, name & " is not shown as a coordinate"
+    for name in ["keys.srcZ", "keys.rcvZ", "keys.distance", "keys.offsetError",
+        PositionErrorColumn, "trace.offset", "trace.sourceWaterDepth",
+        "trace.receiverElevation"]:
+      doAssert digitsOf(name) == dgLength, name & " is not shown as a length"
+    for name in ["keys.record", "keys.rcvPoint", "trace.timeOffsetDeployment", "trace.gain"]:
+      doAssert digitsOf(name) == dgAll, name & " is cut"
+    let t = TableAnswer(view: TableView(fields: @["keys.offset", "keys.srcX"]),
+      rowTraces: @[0], values: @[@[1234.5678901, 12.123456789]])
+    doAssert "1234.5678901\t12.123456789" in traceTableText(["a", "b"], t),
       "the copy is not the whole number"
-    t.angles = true
-    doAssert t.traceShownText(0, 1) == "12.1234568", "degrees: " & t.traceShownText(0, 1)
-    doAssert t.traceShownText(0, 0) == "1234.5678901", "an offset a join derived in degrees"
-    doAssert digitsOf("trace.sourceX", true) == dgAngle and
-      digitsOf("ext1.extCdpY", false) == dgLength and digitsOf("trace.RECEIVER_LOCATION",
-      false) == dgLength and digitsOf("keys.srcZ", true) == dgLength and
-      digitsOf("trace.timeOffsetDeployment", false) == dgAll
-    t.values[0][0] = NaN
-    doAssert t.traceShownText(0, 0) == "" and shownNumber(NaN, dgAngle) == ""
-    (t.values[0][0], t.angles) = (Inf, false)
-    doAssert t.traceShownText(0, 0) == "inf", "an infinite value looks missing"
+    for digits in ShownDigits:
+      doAssert shownNumber(5000.0, digits) == "5000", "decimals of a whole number: " & $digits
+      doAssert shownNumber(NaN, digits) == "", "a missing value: " & $digits
+      doAssert shownNumber(Inf, digits) == "inf", "an infinite value looks missing"
+      # with the bound of 1e15 removed, 301 digits
+      doAssert shownNumber(1e300, digits) == "1e+300", "too long: " & shownNumber(1e300, digits)
+    # With `numberText` not using `trimFloat`: "-0".
+    doAssert shownNumber(-0.001, dgLength) == "0", "a small one: " & shownNumber(-0.001, dgLength)
+    doAssert shownNumber(-1e-9, dgPosition) == "0"
     # Find: the number as it is copied and as it is shown.
     for typed in ["1234.5678901", "1234.57"]:
       doAssert parseFind(typed).matches(1234.5678901, dgLength), typed
     doAssert parseFind("1235").matches(1234.999, dgLength), "not found as it is shown"
     doAssert parseFind("1200..1235").matches(1235.004, dgLength)
+    doAssert parseFind("13").matches(12.99999999, dgPosition), "a coordinate as it is shown"
     doAssert not parseFind("1235").matches(1234.999), "a number that is not a length"
     doAssert not parseFind("1235").matches(1234.99, dgLength)
-    doAssert not parseFind("13").matches(12.9999999, dgAngle)
+    doAssert not parseFind("13").matches(12.9999999, dgPosition)
 
   block rowsInOrder:
     let values = [3.0, NaN, 1.0, 3.0, 2.0]
@@ -259,69 +274,43 @@ proc main*() =
       doAssert "ext2.phaseControl" notin names, $names
       st.shutdown()
 
-  block degreesThroughReader:
-    # A SEG-Y Rev 1 file (no trace header extension) whose every source X is
-    # patched to 12345.9999, its coordinate unit metres then degrees. Seen to
-    # fail with Find not told the column's digits, "not found as shown"; with
-    # `TableAsk.degrees` not set, "not marked as angles".
+  block positionsWhateverTheirUnit:
+    # Coordinates in degrees, their unit code and the file's measurement system naming no
+    # usable unit, then metres, then degrees. Seen to fail with coordinates shown to two
+    # decimals unless a header said they were angles: "no unit: 54.15 and 54.15"; with Find
+    # not told the column's digits, "not found as shown".
     withFixtures fx:
-      let base = fx.dir / "unit.sgy"
-      var w = openSeismicWriter(base, SegyOutputOptions(revision: SegyRevision(major: 1),
-        traceSorting: 1, measurementSystem: 1))
-      var buf = newSeq[float32](Samples)
-      for channel in 1 .. Channels:
-        var k = initTraceKeys()
-        (k.record, k.channel, k.srcX, k.srcY) = (1.0, float64(channel), 500000.0, 4000000.0)
-        (k.t0Ms, k.intervalUs, k.status) = (0.0, DtMs * 1000, tsLive)
-        w.writeTrace(k, buf)
-      discard w.close()
-      var bytes = readFile(base)
-      let size = (bytes.len - 3600) div Channels
-      proc put(at, value, width: int) =
-        for k in 0 ..< width:
-          bytes[at + k] = char((value shr (8 * (width - 1 - k))) and 0xff)
-      for degrees in [false, true]:
-        for t in 0 ..< Channels:
-          let at = 3600 + t * size
-          put(at + 70, -10000, 2)
-          put(at + 72, 123_459_999, 4)
-          put(at + 88, (if degrees: 3 else: 1), 2)
-        let path = fx.dir / ("unit-" & $degrees & ".sgy")
-        writeFile(path, bytes)
+      for (what, code, system) in [("no unit", 1, 0'i16), ("metres", 1, 1), ("degrees", 3, 0)]:
+        let path = fx.dir / (what & ".sgy")
+        var w = openSeismicWriter(path, SegyOutputOptions(traceSorting: 1,
+          measurementSystem: system))
+        var buf = newSeq[float32](Samples)
+        for i, y in [54.147654, 54.148216]:
+          var k = initTraceKeys()
+          (k.record, k.channel, k.srcX, k.srcY) = (1.0, float64(i + 1), -99.1229567, y)
+          (k.t0Ms, k.intervalUs, k.status) = (0.0, DtMs * 1000, tsLive)
+          k.offset = 1234.999
+          w.writeTrace(k, buf,
+            [HeaderOverride(name: "trace.coordinateUnits", value: toFieldValue(code))])
+        let log = w.close()
+        doAssert log.len == 0, $log
         var st = initAppState()
         st.apply Command(kind: ckShowFile, panel: MainPanel, path: path)
         doAssert st.settle(st.sessions.len == 1 and st.panel(MainPanel).laidOut)
-        let a = st.table(TableView(fields: @["keys.srcX"], scope: tsFile,
-          findField: "keys.srcX", findValue: "12346", rows: 0 .. 0))
-        doAssert a.angles == degrees, "not marked as angles: " & $degrees
-        if degrees:
-          doAssert a.count == 0, "found by a text not shown: " & $a.count
-        else:
-          doAssert a.count == Channels, "not found as shown: " & $a.count
-        let all = st.table(TableView(fields: @["keys.srcX"], scope: tsFile, rows: 0 .. 0))
-        doAssert all.traceShownText(0, 0) == (if degrees: "12345.9999" else: "12346"),
-          all.traceShownText(0, 0)
-        doAssert all.traceCellText(0, 0) == "12345.9999", all.traceCellText(0, 0)
+        let fields = @["keys.srcY", "keys.srcX", "keys.offset"]
+        let a = st.table(TableView(fields: fields, scope: tsFile, rows: 0 .. 1))
+        doAssert a.shown(0, 0) == "54.147654" and a.shown(1, 0) == "54.148216",
+          what & ": " & a.shown(0, 0) & " and " & a.shown(1, 0)
+        doAssert a.shown(0, 1) == "-99.1229567", what & ": " & a.shown(0, 1)
+        doAssert a.shown(0, 2) == "1235" and a.traceCellText(0, 2) == "1234.999",
+          what & ": " & a.shown(0, 2) & ", copied " & a.traceCellText(0, 2)
+        for (field, typed, count) in [("keys.offset", "1235", 2), ("keys.offset", "1234.999", 2),
+            ("keys.srcY", "54.147654", 1)]:
+          let found = st.table(TableView(fields: fields, scope: tsFile, findField: field,
+            findValue: typed, rows: 0 .. 1))
+          doAssert found.count == count, what & ": not found as shown: " & typed & ", " &
+            $found.count
         st.shutdown()
-
-  block aJoinInDegrees:
-    # The survey's positions said to be degrees, the file's headers metres.
-    # Seen to fail with `positionsInAngles` asking the geometry units only:
-    # "a join in degrees".
-    withFixtures fx:
-      let survey = fx.surveySps()
-      var files: seq[JoinFile]
-      for p in [survey.s, survey.r, survey.x]: files.add JoinFile(path: p, kind: jkSps)
-      var st = initAppState()
-      st.apply Command(kind: ckShowFile, panel: MainPanel, path: fx.stationsSegd())
-      doAssert st.settle(st.sessions.len == 1 and st.panel(MainPanel).laidOut)
-      st.apply Command(kind: ckJoin, joinFile: st.sessions[0].id, joinFiles: files,
-        joinUnits: JoinUnits(survey: suDegrees))
-      doAssert st.settle(st.joinReport.serial > 0)
-      doAssert st.joinReport.outcome == joJoined, $st.joinReport.words
-      let a = st.table(TableView(fields: @["keys.srcX"], scope: tsFile, rows: 0 .. 0))
-      doAssert a.angles, "a join in degrees: its positions are not marked as angles"
-      st.shutdown()
 
   block codedColumn:
     withFixtures fx:
