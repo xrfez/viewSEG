@@ -18,14 +18,16 @@
 ## - Without the checkpoint after the join, a cancelled job went on to lay the grid.
 ## - Without the kept grid, each gather laid it again. Without finish's failure and
 ##   cancel lines, those ends were not said.
+## - Without `when HaveCoords` on the geographic project, a build with -d:noCoords timed out
+##   waiting for the project's system.
 ## - Without the CMP table flag, the geometry table reported a receiver gather. Without it in
 ##   `closeIfUnused`, a closed CMP gather was logged as a receiver gather.
 
 import std/[assertions, json, options, os, sequtils, strutils]
 import parseSEG
 import processSEG/stack/binning
-import viewSEG/core/[agentlevel, cmpgather, components, crsdef, edits, foldjobs, inbox, jobs, log,
-  panels, session, state, survey, surveyunit, tracerules]
+import viewSEG/core/[agentlevel, cmpgather, components, coords, crsdef, edits, foldjobs, inbox,
+  jobs, log, panels, session, state, survey, surveyunit, tracerules]
 import viewSEG/core/app/cmpgathers
 from viewSEG/core/app/pickstate import rows
 from viewSEG/core/flows/files import showReplacing
@@ -662,21 +664,22 @@ proc main*() =
         st.jobs.active.len == 0)
       st.refused(basic, NoPlaces)
 
-    block angularProject:
-      let angular = fx.dir / "Geographic"
-      st.apply Command(kind: ckNewProject, projectPath: angular)
-      doAssert st.settle(st.project.dir == angular and st.projectOpening.len == 0)
-      st.apply Command(kind: ckProjectCrs, crsCode: "EPSG:4326")
-      doAssert st.settle(st.project.doc.crs.isSome and st.project.doc.crs.get.unit == "degrees")
-      for path in [sps.s, sps.r, xps]:
-        st.apply Command(kind: ckChooseCrs,
-          crsChoice: CrsChoice(path: path, code: "EPSG:32614", byHand: true))
-      doAssert st.idle()
-      st.apply Command(kind: ckLoadSurvey, paths: @[sps.s, sps.r, xps])
-      doAssert st.idle()
-      doAssert st.survey.layers.countIt(it.origin == loSurveyFile) == 3,
-        $st.log.toSeq.mapIt(it.text)
-      st.refused(basic, "CMP gathers need a project coordinate system in length units.")
+    when HaveCoords:
+      block angularProject:
+        let angular = fx.dir / "Geographic"
+        st.apply Command(kind: ckNewProject, projectPath: angular)
+        doAssert st.settle(st.project.dir == angular and st.projectOpening.len == 0)
+        st.apply Command(kind: ckProjectCrs, crsCode: "EPSG:4326")
+        doAssert st.settle(st.project.doc.crs.isSome and st.project.doc.crs.get.unit == "degrees")
+        for path in [sps.s, sps.r, xps]:
+          st.apply Command(kind: ckChooseCrs,
+            crsChoice: CrsChoice(path: path, code: "EPSG:32614", byHand: true))
+        doAssert st.idle()
+        st.apply Command(kind: ckLoadSurvey, paths: @[sps.s, sps.r, xps])
+        doAssert st.idle()
+        doAssert st.survey.layers.countIt(it.origin == loSurveyFile) == 3,
+          $st.log.toSeq.mapIt(it.text)
+        st.refused(basic, "CMP gathers need a project coordinate system in length units.")
 
 when isMainModule:
   main()

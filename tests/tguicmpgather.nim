@@ -6,12 +6,14 @@
 ## With Enter taken while the component list is open, "Enter in the open component list sent
 ## the gather". With signature files counted, "missing dialog refusal: no seismic file ...".
 ## With the cached grid basis check removed, a range from the old bin sizes remained.
+## Without `when HaveCoords` on the geographic project, a build with -d:noCoords timed out
+## naming the coordinate system.
 ## VIEWSEG_SCREENSHOTS saves the menu and both sizes of the dialog.
 
 import std/[assertions, math, monotimes, options, os, sequtils, strutils]
 import parseSEG
 import processSEG/stack/binning
-import viewSEG/core/[crsdef, foldjobs, geometry, state]
+import viewSEG/core/[coords, crsdef, foldjobs, geometry, state]
 import viewSEG/ui/imgui/app
 import utils/[fixtures, sigfiles, steps, waiting]
 
@@ -255,25 +257,26 @@ proc main*() =
     step("Cancel closes CMP gather", proc(f: FrameInfo) = f.click(Dialog & ".cancel"),
       proc(f: FrameInfo): bool = not f.has(Dialog))
 
-    step("open a geographic project", proc(f: FrameInfo) =
-      f.apply(Command(kind: ckNewProject, projectPath: fx.dir / "Geographic",
-        dataFolders: @[shots])), proc(f: FrameInfo): bool =
-      f.core.project.dir == fx.dir / "Geographic" and f.core.projectOpening.len == 0)
-    step("name the coordinate system", proc(f: FrameInfo) =
-      f.apply(Command(kind: ckProjectCrs, crsCode: "EPSG:4326")), proc(f: FrameInfo): bool =
-      f.core.project.doc.crs.isSome and f.core.project.doc.crs.get.unit == "degrees")
-    step("name the survey coordinate system", proc(f: FrameInfo) =
-      for path in [s, r, x]:
-        f.apply(Command(kind: ckChooseCrs,
-          crsChoice: CrsChoice(path: path, code: "EPSG:32614", byHand: true))),
-      proc(f: FrameInfo): bool = f.core.jobs.active.len == 0)
-    step("place the survey in the geographic project", proc(f: FrameInfo) =
-      f.apply(Command(kind: ckLoadSurvey, paths: @[s, r, x])), proc(f: FrameInfo): bool =
-      f.core.survey.layers.countIt(it.origin == loSurveyFile) == 3 and
-        f.core.jobs.active.len == 0 and not f.core.importing)
-    openDialog()
-    refused(Angular)
-    closeDialog()
+    when HaveCoords:
+      step("open a geographic project", proc(f: FrameInfo) =
+        f.apply(Command(kind: ckNewProject, projectPath: fx.dir / "Geographic",
+          dataFolders: @[shots])), proc(f: FrameInfo): bool =
+        f.core.project.dir == fx.dir / "Geographic" and f.core.projectOpening.len == 0)
+      step("name the coordinate system", proc(f: FrameInfo) =
+        f.apply(Command(kind: ckProjectCrs, crsCode: "EPSG:4326")), proc(f: FrameInfo): bool =
+        f.core.project.doc.crs.isSome and f.core.project.doc.crs.get.unit == "degrees")
+      step("name the survey coordinate system", proc(f: FrameInfo) =
+        for path in [s, r, x]:
+          f.apply(Command(kind: ckChooseCrs,
+            crsChoice: CrsChoice(path: path, code: "EPSG:32614", byHand: true))),
+        proc(f: FrameInfo): bool = f.core.jobs.active.len == 0)
+      step("place the survey in the geographic project", proc(f: FrameInfo) =
+        f.apply(Command(kind: ckLoadSurvey, paths: @[s, r, x])), proc(f: FrameInfo): bool =
+        f.core.survey.layers.countIt(it.origin == loSurveyFile) == 3 and
+          f.core.jobs.active.len == 0 and not f.core.importing)
+      openDialog()
+      refused(Angular)
+      closeDialog()
 
     var at, wait = 0
     var started = false

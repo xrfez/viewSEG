@@ -13,6 +13,8 @@
 ## - a survey file whose headers state a system gets a row in the chooser (`crs.head.0`); the
 ##   system is not set before Use, and Use sets it through `ckProjectCrs`.
 ##
+## Without `when HaveCoords`, a build with -d:noCoords timed out before the list was read.
+##
 ## Screenshots go to the folder named by VIEWSEG_SCREENSHOTS when it is set.
 ##
 ## Seen to fail: with the section's Clear sending nothing, "Clear takes the system away" did
@@ -40,7 +42,7 @@
 
 import std/[assertions, importutils, math, monotimes, options, os, strutils]
 import imguin/cimgui
-import viewSEG/core/[crsdocs, crsrows, geometry, inbox, jobs, state]
+import viewSEG/core/[coords, crsdocs, crsrows, geometry, inbox, jobs, state]
 from viewSEG/core/app/crsstate import catalogJob
 import viewSEG/platform/paths
 import viewSEG/ui/imgui/[app, projectwindow]
@@ -113,7 +115,7 @@ proc catalogReply(f: FrameInfo; problem = "") =
   f.core.inbox.poster.post Msg(kind: mkCrsCatalog, job: f.core.crs.catalogJob,
     catalogProblem: problem)
 
-proc main*() =
+proc checkChooser() =
   withFixtures fx:
     let config = fx.dir / "config"
     createDir(config)
@@ -441,6 +443,13 @@ proc main*() =
       setFsHook(nil)
       setIoHook(nil)
   echo "tguiprojectcrs: done"
+
+proc main*() =
+  ## Checks the coordinate-system section and its chooser, where the coordinate library is.
+  when HaveCoords:
+    checkChooser()
+  else:
+    echo "tguiprojectcrs: coordinate library unavailable"
 
 when isMainModule:
   main()
