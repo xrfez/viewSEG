@@ -954,12 +954,13 @@ proc drawPlot(mu: var MapUi; st: AppState; layers: openArray[MapLayerView]; ink:
       let at = view.mapAt(plot, v2(m))
       if foldShown: foldBin = drawn[].binAt(at.x, at.y)
       res.cursor = coordinatesText(at, view.perPixel, units)
-      under = st.pointsAt(at, float64(pick) * view.width / float64(max(size.x, 1)))
       # survey units of half a pixel at 100 %
       let perMark = view.perPixel * float64(fb.x) / 2
       let chosen = st.map.scaleOf(MarksKey)
       near = mu.followers.markedHere(at, proc (f: MapFilter): float64 =
         float64(markSize(f, chosen)) * perMark)
+      under = st.pointsUnder(at, float64(pick) * view.width / float64(max(size.x, 1)),
+        mu.followers.nearestMark)
     elif hovered:
       res.cursor = coordinatesText(view.mapAt(plot, v2(igGetIO_Nil().MousePos)),
         view.perPixel, units)

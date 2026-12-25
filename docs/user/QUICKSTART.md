@@ -1711,7 +1711,8 @@ items it marks.
 
 **Mark size**, above the filters' ticks, sets the size of all the marks of what the filters
 find, together, in the same way: from **x0.25** to **x3**, right-click for **x1**. A larger
-mark is also found by the pointer over its whole size. In a project the size is kept with the
+mark is also found by the pointer over its whole size, and a click on a mark selects its
+station (a point near the pointer comes first). In a project the size is kept with the
 project; with none open it lasts the session.
 
 **Colour by**, at the top of the Layers list, colours each survey station from the project's

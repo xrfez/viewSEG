@@ -1,6 +1,7 @@
 ## Follow the core revisions that drive the map's highlight, marks and planned spreads.
 
 
+import std/options
 import ../../core/[mapthin, state]
 import ../../gpu/mappoints
 import ../../view/maplayers
@@ -101,6 +102,10 @@ proc markedHere*(mf: var MapFollow; at: MapPoint;
     reach: proc (f: MapFilter): float64 {.noSideEffect.}): seq[(MapFilter, int)] {.inline.} =
   ## Counts each filter's marks at `at`, reusing the last spot lookup when possible.
   mf.nearFound.markedHere(mf.markSpots, at, reach)
+
+func nearestMark*(mf: MapFollow): Option[MapPoint] {.inline.} =
+  ## Returns the place of the nearest mark `markedHere` found under the pointer.
+  mf.nearFound.nearestMark
 
 func shownAt(st: AppState; p: PointRef): MapPoint =
   ## Where point `p` is drawn: NaN (not drawn) while its layer or its

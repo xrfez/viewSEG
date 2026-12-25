@@ -11,9 +11,10 @@
 ## grid's cells that reach, "the hover costs" found 54 ms a frame (a million
 ## spots, a debug build); with the count made over the things under the
 ## pointer in a list (`notin`, as the map first did), the test ran for three
-## minutes without finishing the moving pointer's frames.
+## minutes without finishing the moving pointer's frames. With `spotsNear`
+## keeping the last covering spot instead of the nearest, "at 103.0".
 
-import std/[algorithm, math, monotimes, random, times]
+import std/[algorithm, math, monotimes, options, random, times]
 import viewSEG/core/[mapkinds, mapview]
 import viewSEG/view/maplayers
 
@@ -30,6 +31,20 @@ proc brute(places: openArray[MarkPlace]; at: MapPoint; r: float64): int =
   keys.len
 
 proc main*() =
+
+  block nearestOfTwo:
+    let marks = @[(mfDead, markSpots(@[place(100, 200, 1)])),
+      (mfNoisy, markSpots(@[place(110, 200, 2)]))]
+    var near: MarksNear
+    for (x, want) in [(103.0, 100.0), (108.0, 110.0)]: # both cover the pointer
+      doAssert near.markedHere(marks, mapPoint(x, 200), reachOf(20)).len == 2
+      doAssert near.nearestMark == some(mapPoint(want, 200)), "at " & $x & ": " &
+        $near.nearestMark
+    # the same spots as before, the other now nearer
+    discard near.markedHere(marks, mapPoint(103, 200), reachOf(20))
+    doAssert near.nearestMark == some(mapPoint(100, 200)), "after a rest: " & $near.nearestMark
+    discard near.markedHere(marks, mapPoint(200, 200), reachOf(20))
+    doAssert near.nearestMark.isNone, "no mark covers it: " & $near.nearestMark
 
   block mergedByPlace:
     var places: seq[MarkPlace]

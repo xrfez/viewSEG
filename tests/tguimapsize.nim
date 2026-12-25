@@ -22,7 +22,9 @@
 ## with `postLayerBook` wanting a file of the marks too, "the drag was not kept with the
 ## project"; with the box going to a layer's largest size, "the box went to x..."; with
 ## `postLayerBook` posting with no project open, "a drag with no project posted a
-## window setting".
+## window setting". A click 25 pixels under the dead station, past the pick radius: with
+## the pointer's look at the marks' nearest one left out, "a click on the mark's edge
+## selects its station did not happen".
 ##
 ## Seen to fail: with `scaled` ignoring the scale, "2.0 drew 14 pixels,
 ## automatic 14"; with the right click not handled the step "a right click
@@ -31,7 +33,7 @@
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
 ## `VIEWSEG_SCREENSHOTS=<dir>` saves map-size-*.png there.
 
-import std/[math, monotimes, options, os, strutils, tables]
+import std/[math, monotimes, options, os, sequtils, strutils, tables]
 import viewSEG/core/[geometry, state]
 import viewSEG/ui/imgui/app
 import viewSEG/view/maplayers
@@ -245,10 +247,17 @@ proc runMarks() =
       let (x, y) = mapRcv(MapDefectAt[mdDead].line, MapDefectAt[mdDead].k)
       let p = f.screen(x, y)
       vec2(round(p.x), round(p.y))
+    proc stationPoints(f: FrameInfo): seq[PointRef] =
+      let (x, y) = mapRcv(MapDefectAt[mdDead].line, MapDefectAt[mdDead].k)
+      f.core.pointsAt(mapPoint(x, y), 1.0)
     proc beside(f: FrameInfo): Vec2 =
       ## 20 pixels right of the dead station's centre.
       let p = f.station
       vec2(p.x + 20, p.y)
+    proc below(f: FrameInfo): Vec2 =
+      ## 25 pixels under it, off its line: farther than the pick radius from every station.
+      let p = f.station
+      vec2(p.x, p.y + 25)
     proc markWidth(f: FrameInfo): int =
       f.across(f.station, filterInk(f.theme, mfDead, ink.background))
     proc saysDead(f: FrameInfo): bool =
@@ -290,6 +299,34 @@ proc runMarks() =
       f.moveMouse(f.beside), proc (f: FrameInfo): bool =
       result = wait > 6
       if result: doAssert not f.saysDead, "found outside a 26 pixel mark")
+    step("a click under it, at x1", proc (f: FrameInfo) =
+      f.click(f.below), proc (f: FrameInfo): bool =
+      result = wait > 6
+      if result:
+        doAssert f.core.selection.points.len == 0, "a click outside the mark selected")
+    step("at x3", proc (f: FrameInfo) =
+      f.apply(Command(kind: ckMapLayer, mapLayer: MarksKey, shown: true, mapScale: 3)),
+      proc (f: FrameInfo): bool =
+      wait > 8)
+    step("a click on the mark's edge selects its station", proc (f: FrameInfo) =
+      f.click(f.below), proc (f: FrameInfo): bool =
+      result = wait > 6 and f.core.selection.points.len > 0
+      if result:
+        doAssert toSeq(f.core.selection.points) == f.stationPoints,
+          "selected " & $toSeq(f.core.selection.points))
+    step("a right click there gives the menu that station", proc (f: FrameInfo) =
+      f.escape()
+      f.apply(Command(kind: ckSelectPoints, pointMode: smReplace))
+      f.click(f.below, 3), proc (f: FrameInfo): bool =
+      result = wait > 6 and f.mapWindow.mapMenuTitle.len > 0
+      if result:
+        doAssert f.mapWindow.mapMenuTitle == f.core.pointInfo(f.stationPoints[0],
+          f.core.unitsOf).title, "the menu is of " & f.mapWindow.mapMenuTitle)
+    step("back to x1", proc (f: FrameInfo) =
+      f.escape()
+      f.apply(Command(kind: ckMapLayer, mapLayer: MarksKey, shown: true, mapScale: 1)),
+      proc (f: FrameInfo): bool =
+      wait > 8 and f.size == 1)
     step("the box over the filters", openBox, proc (f: FrameInfo): bool =
       result = f.boxShown
       if result:
@@ -312,6 +349,26 @@ proc runMarks() =
         result = wait > 6 and f.size > 1
         if result:
           doAssert f.kept == f.size, "the drag was not kept with the project"
+          phase = 0)
+    step("typed 3.1", noop, proc (f: FrameInfo): bool =
+      case phase
+      of 0:
+        f.pressKey(skCtrl, true, {smCtrl})
+        f.click(f.markOf("map.layer size marks").centre)
+        f.pressKey(skCtrl, false)
+        phase = 1
+      of 1:
+        if f.typing:
+          f.typeText("3.1")
+          phase = 2
+      of 2:
+        f.pressKey(skEnter, true)
+        f.pressKey(skEnter, false)
+        phase = 3
+      else:
+        result = wait > 8 and not f.typing
+        if result:
+          doAssert f.size == 3 and f.kept == 3, "3.1 typed gave x" & $f.size
           phase = 0)
     step("a right click puts it back", noop, proc (f: FrameInfo): bool =
       if phase == 0:

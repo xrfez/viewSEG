@@ -335,7 +335,7 @@ func mapLayersProblem*(book: WindowBook; patch: MapPatch): string =
       if s != s: return "The map layer's size scale is not a number"
       let largest = maxScale(e.kind)
       if not validScale(s, largest):
-        return (if e.kind == mbkMarks: "The map's marks'" else: "The map layer's") &
+        return (if e.kind == mbkMarks: "The marks'" else: "The map layer's") &
           " size scale is outside " & $MinLayerScale & " to " & $largest
     if e.kind == mbkMarks:
       if not named(e.file, e.role, e.kind):

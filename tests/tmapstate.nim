@@ -15,8 +15,10 @@
 ## selecting the points but not their traces, "a point's traces" found none
 ## selected; with `Survey.bounds` starting from a zeroed result, "the
 ## survey's bounds" were not empty with nothing loaded (and held (0, 0)).
+## With `pointsUnder` asking at the mark whatever is near, "a point in reach
+## did not win"; without its look at the mark, "the mark's point was not picked".
 
-import std/[math, strutils, tables]
+import std/[math, options, strutils, tables]
 import viewSEG/core/state
 import viewSEG/view/[maplayers, theme]
 import utils/[fixtures, waiting]
@@ -140,6 +142,16 @@ proc main*() =
       doAssert ink.roles[prSource] != ink.roles[prReceiver] and ink.selected != ink.roles[prReceiver]
       let (x, y) = mapRcv(1, 3)
       doAssert st.pointsAt(mapPoint(x + 1, y), 5).len == 1
+      # a mark's station is picked only when no point is in reach
+      let (mx, my) = mapRcv(1, 6)
+      let mark = some(mapPoint(mx, my))
+      doAssert st.pointsUnder(mapPoint(x + 1, y), 5, mark) == st.pointsAt(mapPoint(x, y), 5),
+        "a point in reach did not win over the mark"
+      doAssert st.pointsUnder(mapPoint(x + 12, y), 5, mark) == st.pointsAt(mapPoint(mx, my), 5),
+        "the mark's point was not picked"
+      doAssert st.pointsUnder(mapPoint(x + 12, y), 5, none(MapPoint)).len == 0
+      doAssert st.pointsUnder(mapPoint(x + 12, y), 5, some(mapPoint(mx + 12, my))).len == 0,
+        "a mark with no point gave one"
       st.apply Command(kind: ckMapLayer, mapLayer: layers[0].key, shown: false)
       layers = mapLayers(st, ink)
       doAssert not layers[0].shown and layers[1].shown

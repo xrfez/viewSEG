@@ -23,7 +23,7 @@
 ## `selected` colour, as in the plot; the receivers of the record on show in a
 ## darker shade of the receivers' colour, its source larger and outlined.
 
-import std/[algorithm, hashes, intsets, math, os, sets, strutils]
+import std/[algorithm, hashes, intsets, math, options, os, sets, strutils]
 from parseSEG import GatherKind, gkReceiver, gkUnknown, known, recordsAt, stationKey
 import ../core/[geometry, mapunits, optiondocs, shotlog, shotselect, state]
 export mapunits
@@ -281,6 +281,15 @@ func pointsAt*(st: AppState; at: MapPoint; radius: float64): seq[PointRef] =
     if i != first:
       let q = st.positionOf(p)
       if hypot(q.x - here.x, q.y - here.y) <= radius / 100: result.add p
+
+func pointsUnder*(st: AppState; at: MapPoint; radius: float64;
+    mark: Option[MapPoint]): seq[PointRef] =
+  ## The points under a pointer at `at`: `pointsAt` there; when no point is
+  ## that near, `pointsAt` the place of `mark`, the nearest filter's mark
+  ## that covers the pointer (`nearestMark`).
+  result = st.pointsAt(at, radius)
+  if result.len == 0 and mark.isSome:
+    result = st.pointsAt(mark.get, radius)
 
 func pointsIn*(st: AppState; box: Bounds): seq[PointRef] =
   ## The points of the shown layers in `box` (survey coordinates).
@@ -572,6 +581,7 @@ type
     ## marks costs a look at the grid and no counting.
     at: seq[seq[int32]]
     counts: seq[(MapFilter, int)]
+    nearest: Option[MapPoint] # the place of the nearest of those spots
     valid: bool
 
 proc markSpots*(places: openArray[MarkPlace]): MarkSpots =
@@ -647,9 +657,15 @@ func positions*(m: MarkSpots): seq[MapPoint] =
 func things*(m: MarkSpots): int {.inline.} = m.keys.len
   ## The marks' things, a spot's each once (one at two spots counts twice).
 
-proc spotsNear(m: MarkSpots; at: MapPoint; r: float64; dst: var seq[int32]) =
+func nearestMark*(near: MarksNear): Option[MapPoint] {.inline.} = near.nearest
+  ## The place of the mark nearest the pointer among those that cover it, as
+  ## the last `markedHere` found them; none when no mark covers it.
+
+proc spotsNear(m: MarkSpots; at: MapPoint; r: float64; dst: var seq[int32];
+    best: var float64; nearest: var Option[MapPoint]) =
   ## Into `dst`: the spots of `m` within `r` of `at`, from the grid's cells
-  ## that reach.
+  ## that reach. A spot nearer than `best` leaves its distance there and its
+  ## place in `nearest`.
   dst.setLen 0
   if m.spots.len == 0 or not (r >= 0) or at.x.isNaN or at.y.isNaN: return
   let span = float64(m.side) * m.cell
@@ -666,7 +682,12 @@ proc spotsNear(m: MarkSpots; at: MapPoint; r: float64; dst: var seq[int32]) =
     # a row's cells from cx0 to cx1 are one run of the spots
     for k in m.cellStart[cy * m.side + cx0] ..< m.cellStart[cy * m.side + cx1 + 1]:
       let p = m.spots[k].at
-      if hypot(p.x - at.x, p.y - at.y) <= r: dst.add k
+      let d = hypot(p.x - at.x, p.y - at.y)
+      if d <= r:
+        dst.add k
+        if d < best:
+          best = d
+          nearest = some(p)
 
 proc markedHere*(near: var MarksNear; marks: openArray[(MapFilter, MarkSpots)]; at: MapPoint;
     reach: proc (f: MapFilter): float64 {.noSideEffect.}): seq[(MapFilter, int)] =
@@ -674,15 +695,18 @@ proc markedHere*(near: var MarksNear; marks: openArray[(MapFilter, MarkSpots)]; 
   ## glyph `reach(f)` survey units round its place), each thing once: where
   ## marks crowd onto one spot of the screen, what lies there. `near` holds
   ## what was found last: the same spots under the pointer are not counted
-  ## again (reset it when the marks change).
+  ## again (reset it when the marks change). The place of the nearest of
+  ## those marks is kept too (`nearestMark`).
   if near.at.len != marks.len:
     near.at.setLen marks.len
     near.valid = false
   var same = near.valid
   var found: seq[int32]
+  var best = Inf
+  near.nearest = none(MapPoint)
   # (`marks[i][1]`, not a tuple unpacked in the `for`: that copies the spots)
   for i in 0 ..< marks.len:
-    marks[i][1].spotsNear(at, reach(marks[i][0]), found)
+    marks[i][1].spotsNear(at, reach(marks[i][0]), found, best, near.nearest)
     if found != near.at[i]:
       same = false
       near.at[i] = found
