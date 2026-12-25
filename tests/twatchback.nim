@@ -8,6 +8,11 @@
 ##   also while its open runs, with a reopen with options under way, and prepared
 ##   unseen; a signature file; its index cache and its correlated copy are made anew.
 ##   One gone every few looks is read at each return.
+## - In a listed folder of 1 and of 4000 files, with and without its subfolders, that goes
+##   away (or lets nobody in) while a look at it runs, and comes back: the rows stay, the
+##   problem is said once, the open file is told gone. A file really removed goes from the
+##   list, as does one chosen by itself, whose folder is not asked after. A folder that is
+##   away when the watch takes its listing keeps its files too.
 ## - Given another time and then its own again while an open holds it; replaced by a
 ##   file with another time between the map and the end of an open, its first or
 ##   one that shows it again: opened once more, never twice.
@@ -55,7 +60,13 @@
 ##   its first look not reported, "at once: not said gone"; one of no known
 ##   kind not reported, "the open file was not reported", "its replacement was not
 ##   reported"; the open files not reported after a new listing, "a new listing
-##   forgot the open file".
+##   forgot the open file";
+## - in the watch's `look`: the folders not listed again before a file is told gone,
+##   "before the first file: the list kept 0 rows"; listed again at every look, "listings
+##   in"; a file chosen taken for a folder there, "chosen: not said gone"; a folder that
+##   can be read clearing the problem of one that cannot, "two folders, the first away";
+##   the problem in other words than a listing's, "said again"; in its `take`, a folder
+##   that is away not known by its files, "away when taken".
 ##
 ## Not on Windows: a file that is open mapped cannot be removed, emptied or
 ##   replaced there.
@@ -67,6 +78,7 @@ from viewSEG/core/flows/base import show, watchOpen
 from viewSEG/remote/stateparts import pictureOf
 from viewSEG/remote/toolargs import Frontend
 import utils/[faultyfs, fixtures, sigfiles, waiting]
+from std/posix import nil
 
 privateAccess(AppState)
 privateAccess(Pending)
@@ -426,7 +438,8 @@ proc idle(fx: Fixtures; listed: bool) =
   var st = initAppState(watchEvery = Look)
   if listed: st.apply Command(kind: ckBrowse, paths: @[path.parentDir], showFirst: true)
   else: st.showIt(path)
-  doAssert st.settle(st.shows(path) and not st.fileList.scanning)
+  doAssert st.settle(st.shows(path) and not st.fileList.scanning and
+    st.said("carries no source or receiver coordinates") == 1), "idle: its open said nothing"
   let (said, before) = (st.log.len, calls(foStat, path))
   doAssert waitUntil((discard st.drainInbox(); calls(foStat, path) >= before + 64))
   doAssert st.opens(path) == 1 and st.log.len == said, "idle: read again or talked about"
@@ -695,8 +708,9 @@ proc correlatedCopy(fx: Fixtures; change: CopyChange) =
     let raw = st.sessions[0].id
     st.takeAway(path)
     put(path, whole)
-    doAssert st.settle(st.findSession(raw) < 0 and st.sessions.len == 2 and st.jobsIdle)
-    doAssert derivedShown() and st.sessions[st.shownFile(0)].id != copy,
+    # The new file can be open, and no job run, before the old copy is replaced.
+    doAssert st.settle(st.findSession(raw) < 0 and st.sessions.len == 2 and derivedShown() and
+      st.sessions[st.shownFile(0)].id != copy and st.jobsIdle),
       "correlated copy: still the one of the old file"
   of ccEmptied:
     writeFile(path, "")
@@ -739,6 +753,182 @@ proc watchReports(fx: Fixtures) =
   put(path, "UNRECOGNISED", Stamp + initDuration(seconds = 5))
   doAssert waitUntil(collect() >= 9, initDuration(seconds = 5)), "its replacement was not reported"
   doAssert reports[7].changing and not reports[8].changing
+  watcher.stop()
+
+type Leaving = enum
+  ## When, in one look at a folder, it goes away.
+  leFirst = "before the first file"
+  leMiddle = "in the middle"
+  leTree = "between its listing and its subfolder's"
+  leDenied = "no permission in the middle" ## it stays, and lets nobody in
+
+var
+  leaving: tuple[dir: string; how: Leaving; after: int]
+    ## the folder that goes, and how many of its files the look finds first; set while
+    ## `leaves` is closed
+  leaves: Gate ## open from then until it has gone
+  denied: Gate ## open while it lets nobody in
+  leavingLook: int ## the thread of the look that listed it; 0 before
+  lookedAt: int ## the files that look has asked for
+
+proc leave(op: FsOp; path: string) {.nimcall, gcsafe, raises: [OSError].} =
+  ## Takes the folder away on the watch's own thread, during a look that has listed it.
+  {.cast(gcsafe).}:
+    let below = path.startsWith(leaving.dir & DirSep)
+    if leaves.isOpen:
+      if op == foList and path == leaving.dir: (leavingLook, lookedAt) = (getThreadId(), 0)
+      elif below and leavingLook == getThreadId():
+        let now =
+          if leaving.how == leTree: op == foList
+          else: op == foStat and lookedAt == leaving.after
+        if op == foStat: inc lookedAt
+        if now:
+          leaves.close()
+          if leaving.how == leDenied: denied.open()
+          else:
+            try: moveDir(leaving.dir, leaving.dir & " away")
+            except CatchableError as e: raise newException(OSError, e.msg)
+    if denied.isOpen and op in {foStat, foList} and (below or path == leaving.dir):
+      raise newOSError(OSErrorCode(posix.EACCES), path) # (root would be let in)
+
+proc goesDuringLook(fx: Fixtures; files: int; recursive: bool) =
+  ## A listed folder goes away while a look at it runs, and comes back: its rows stay,
+  ## its open file is told gone. Then one of its files is really removed.
+  let what = $files & (if recursive: " files, recursive" else: " files")
+  let path = fx.prepare("leaves " & what)
+  let dir = path.parentDir
+  let below = if recursive: dir / "sub" else: dir
+  createDir(below)
+  let row = fx.surveySps().r # listed, and no job reads more of it
+  for i in 1 ..< files: createHardlink(row, below / ("line" & $i & ".r"))
+  var st = initAppState(watchEvery = Look)
+  var settings = st.settings
+  settings.files.prepareNext = false
+  settings.files.subfolders = recursive
+  st.apply Command(kind: ckSettings, settings: settings)
+  st.apply Command(kind: ckBrowse, paths: @[dir])
+  doAssert st.settle(st.fileList.entries.len == files and not st.fileList.scanning)
+  st.showIt(path)
+  doAssert st.settle(st.jobsIdle)
+  st.looks()
+  var turn, gone = 0
+  setFsHook(leave)
+  try:
+    for how in Leaving:
+      let real = case how
+        of leFirst: true
+        of leMiddle: files > 1
+        of leTree: recursive
+        of leDenied: files > 1
+      if real:
+        inc turn
+        if how != leDenied: inc gone
+        leavingLook = 0
+        leaving = (dir, how, if how == leFirst: 0 else: files div 2)
+        leaves.open()
+        doAssert st.settle(st.said("Cannot look at the folder now") == turn),
+          what & ", " & $how & ": not said"
+        doAssert st.settle(st.said("was removed or renamed") == gone),
+          what & ", " & $how & ": the open file was not said gone"
+        st.looks()
+        doAssert st.fileList.entries.len == files, what & ", " & $how & ": the list kept " &
+          $st.fileList.entries.len & " rows"
+        doAssert st.said("Cannot look at the folder now") == turn, what & ": said again"
+        if how == leDenied: denied.close()
+        else: moveDir(dir & " away", dir)
+        doAssert st.settle(st.said("can be looked at again") == turn and st.shows(path) and
+          st.said("put back or written again") == gone and st.jobsIdle), what & ": not back"
+        st.looks()
+        doAssert st.fileList.entries.len == files and
+          not st.fileList.entries.anyIt(it.isNew), what & ": rows went and came back"
+    removeFile(if files > 1: below / "line1.r" else: path)
+    doAssert st.settle(st.fileList.entries.len == files - 1), what & ": a file removed stayed"
+    doAssert st.said("Cannot look at the folder now") == turn
+  finally:
+    leaves.close()
+    denied.close()
+    install()
+  discard st.shutdown()
+
+proc looksAtFolder(fx: Fixtures) =
+  ## What the watch says, and asks of the drive: files removed from a folder that is
+  ## there, a folder that is away when its listing reaches the watch, a file chosen by itself.
+  let path = fx.prepare("asks")
+  let dir = path.parentDir
+  let other = dir / "other.sgy"
+  proc file(path: string; size: int64): WatchedFile =
+    WatchedFile(path: path, exists: true, listed: true, kind: fkSegy, size: size, modified: Stamp)
+  let size = getFileSize(path)
+  var listed = @[file(path, size)]
+  for i in 1 .. 20:
+    listed.add file(dir / ("shot" & $i & ".sgy"), size)
+    createHardlink(path, listed[^1].path)
+  let box = initInbox()
+  let watcher = newFolderWatch(box.poster, Look)
+  var gone, back, problems = 0
+  proc collect() =
+    var mail: seq[Msg] = @[]
+    box.drainInto(mail)
+    for m in mail:
+      if m.problemChanged and m.watchProblem.len > 0: inc problems
+      gone += m.watched.countIt(not it.exists)
+      back += m.watched.countIt(it.exists)
+
+  # One listing a look while nothing is gone, and one more when something is.
+  watcher.watch(1, @[dir], listed)
+  let (lists, stats) = (calls(foList, dir), calls(foStat, path))
+  template looked(): int = calls(foStat, path) - stats
+  doAssert waitUntil(looked() >= 20)
+  for f in listed[1 .. ^1]: removeFile(f.path)
+  doAssert waitUntil((collect(); gone == 20)), "removed: " & $gone & " of 20 said gone"
+  let asked = calls(foList, dir) - lists
+  doAssert asked <= looked() + 3, $asked & " listings in " & $looked() & " looks"
+
+  # The folder is away when its listing is taken.
+  watcher.unwatch()
+  sleep int((Look * 4).inMilliseconds)
+  collect()
+  gone = 0
+  moveDir(dir, dir & " away")
+  watcher.watch(2, @[dir], @[file(path, size)])
+  doAssert waitUntil((collect(); problems + gone > 0)), "nothing said of a folder that is away"
+  doAssert problems == 1 and gone == 0, "away when taken: its file was said gone"
+  moveDir(dir & " away", dir)
+  back = 0
+  createHardlink(path, other)
+  doAssert waitUntil((collect(); back > 0), initDuration(seconds = 5)),
+    "away when taken: not looked at once back"
+
+  # A file chosen by itself is gone when it is not there.
+  watcher.watch(3, @[path, other], @[file(path, size), file(other, size)])
+  sleep int((Look * 4).inMilliseconds)
+  collect()
+  gone = 0
+  removeFile(other)
+  doAssert waitUntil((collect(); gone == 1), initDuration(seconds = 5)), "chosen: not said gone"
+  moveDir(dir, dir & " away")
+  doAssert waitUntil((collect(); gone == 2), initDuration(seconds = 5)),
+    "chosen, its folder away: not said gone"
+  doAssert problems == 1
+  moveDir(dir & " away", dir)
+
+  # Of two folders, the first goes away during a look.
+  let second = fx.prepare("asks too")
+  watcher.unwatch()
+  sleep int((Look * 4).inMilliseconds)
+  collect()
+  (gone, problems) = (0, 0)
+  leavingLook = 0
+  leaving = (dir, leFirst, 0)
+  leaves.open()
+  setFsHook(leave)
+  try:
+    watcher.watch(4, @[dir, second.parentDir], @[file(path, size), file(second, size)])
+    doAssert waitUntil((collect(); problems + gone > 0)), "two folders: nothing said"
+  finally:
+    leaves.close()
+    install()
+  doAssert problems == 1 and gone == 0, "two folders, the first away: its file was said gone"
   watcher.stop()
 
 proc signature(fx: Fixtures) =
@@ -784,6 +974,9 @@ proc main*() =
     for how in Renewal: renewedIndex(fx, how)
     for change in CopyChange: correlatedCopy(fx, change)
     watchReports(fx)
+    for files in [1, 4000]:
+      for recursive in [false, true]: goesDuringLook(fx, files, recursive)
+    looksAtFolder(fx)
     signature(fx)
 
 when isMainModule:
