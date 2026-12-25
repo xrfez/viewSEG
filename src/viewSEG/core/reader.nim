@@ -1017,12 +1017,13 @@ proc buildVendorLines(rd: var Reader; fields: openArray[HeaderRef]): bool =
 
 proc markRow(rd: Reader; tile: var Tile; row, trace, count: int; keys: TraceKeys;
     fields: openArray[HeaderRef]) =
-  ## Dead, joined and the channel-set name of row `row` (trace `trace`), and
+  ## Keys, file format, dead, joined and the channel-set name of row `row` (trace `trace`), and
   ## its display-header values (a vendor line's from its column, looked up
   ## once a tile: `lineSlots`). `cut` and a tile filled from the spare both
   ## use it, so a dead trace stays blank when the samples were already read.
   tile.keys[row] = keys
   let f = rd.src.file
+  tile.kind = f[].kind
   if keys.status == tsDead:
     if tile.dead.len == 0: tile.dead = newSeq[bool](count)
     tile.dead[row] = true

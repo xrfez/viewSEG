@@ -15,13 +15,21 @@
 ## time (run with TZ=Asia/Tokyo), `defaultFields` read 20:33:20.123; with
 ## the raw samples cut after `prepare` (the processed ones), `rawAmplitude`
 ## found "the raw sample of trace 3 at 100 is -3.296956, the file's
-## -0.98078525" (after AGC); with no read again when the field is turned on, "no raw
-## samples in the tile".
+## -0.98078525" (after AGC); with `shotTime` giving the keys' own time, or the tile not
+## saying its file's format, "sample 0 reads 2026-03-01 00:00:00.500"; with the agent's file
+## without its format, "the agent's shotTime is 1772323200.0"; with no time given where
+## `timeZeroOfRecord` has none, `defaultFields` read an empty shot time; with no read again
+## when the field is turned on, "no raw samples in the tile". With `Pick.laterMs` left 0,
+## `rowsCountFromTheirOwnStart` read "shot.sgd: the auxiliary row's sample 0 reads
+## 2026-03-01 00:00:00.002"; with the milliseconds cut, `millisecondsAreRounded` read
+## "2026-03-01 00:00:00.000 for 1 ms".
 
-import std/[math, strutils]
+import std/[json, math, os, sequtils, strutils]
 import parseSEG
 import viewSEG/core/[pick, readout, state, zoom]
-import utils/[fixtures, waiting]
+from viewSEG/core/shotlog import toPosixSeconds
+from viewSEG/remote/agenttables import geometryPart, Page, TableAsk
+import utils/[fixtures, shotclocks, waiting]
 
 proc knownPick(): Pick =
   ## The cursor at 1284 ms over trace 13 (index 12) of shot 11.
@@ -83,6 +91,155 @@ proc main*() =
     for f in ReadoutField:
       doAssert caption(f).len > 0 and ($f).len > 0
 
+  block timesCountFromTheTimeZero:
+    # A SEG-D Rev 3 recording whose Timestamps give the first samples' times: trace 1's is
+    # 00:00:00.000 and its shot is 500 ms earlier; and the same traces as SEG-Y, whose
+    # header time is the time zero. The same field values, by the plot's tiles and by an
+    # agent's table.
+    let dir = getTempDir() / ("viewseg-readout-" & $getCurrentProcessId())
+    removeDir(dir)
+    createDir(dir)
+    defer: removeDir(dir)
+    const FirstUs = 1_772_323_200_000_000'i64 # 2026-03-01T00:00:00 UTC
+    for name in ["shot.sgd", "shot.sgy"]:
+      let path = dir / name
+      let segd = name == "shot.sgd"
+      var w = if segd: openSeismicWriter(path, SegdOutputOptions(sampleIntervalUs: 2000,
+          numSamples: 100))
+        else: openSeismicWriter(path, SegyOutputOptions(traceSorting: 1, measurementSystem: 1))
+      for i in 0 .. 1:
+        var k = initTraceKeys()
+        (k.status, k.record, k.channel, k.intervalUs) = (tsLive, 1.0, float64(i + 1), 2000.0)
+        (k.srcLine, k.srcPoint, k.rcvLine, k.rcvPoint) = (1.0, 2.0, 3.0, float64(4 + i))
+        k.t0Ms = 500
+        let us = FirstUs + int64(i) * 1_000_000 - (if segd: 0 else: 500_000)
+        k.time = toPosixSeconds(us)
+        k.noteRecordedTime(if segd: toFirstSample else: toRecordTimeZero, us)
+        w.writeTrace(k, newSeq[float32](100), channelType = sctSeismic)
+      discard w.close()
+      var st = initAppState()
+      st.apply Command(kind: ckShowFile, panel: MainPanel, path: path)
+      doAssert st.settle(st.sessions.len == 1 and st.panel(MainPanel).laidOut)
+      st.apply Command(kind: ckView, panel: MainPanel,
+        view: fitAll(st.panel(MainPanel).layout, 640, 200))
+      doAssert st.settle(block:
+        let tiles = st.tiles(0)
+        if tiles.len > 0: tiles[^1].keys.len > 0 else: false), "no tile"
+      doAssert st.sessions[0].filePtr[].index.keys[0].t0Ms == 500, name
+      if segd:
+        doAssert st.sessions[0].filePtr[].index.keys[0].timeOrigin == toFirstSample
+      var p = pickAt(st.tiles(0), st.panel(MainPanel).layout, DataPoint(x: 0, tMs: 500))
+      p.inside = true
+      doAssert p.found and p.trace == 0 and p.sample == 0, name & ": " & $p.trace & " " & $p.sample
+      doAssert p.text(rfCursorUtc) == "2026-03-01 00:00:00.000", name & ": sample 0 reads " &
+        p.text(rfCursorUtc)
+      doAssert p.text(rfShotTime) == "2026-02-28 23:59:59.500", name & ": the shot time reads " &
+        p.text(rfShotTime)
+      let t = st.geometryPart(TableAsk(panel: int(MainPanel), page: Page(limit: 10)))
+      doAssert t["available"].getBool, $t
+      let col = t["columns"].elems.mapIt(it.getStr).find("shotTime")
+      doAssert t["rows"][0][col].getFloat == toPosixSeconds(FirstUs - 500_000),
+        name & ": the agent's shotTime is " & $t["rows"][0][col]
+    # a format whose time zero is not known to `timeZeroOfRecord` keeps the headers' time
+    var p = knownPick()
+    p.kind = skSeg2
+    doAssert p.text(rfShotTime) == "2016-11-01 11:33:20.123"
+
+  block rowsCountFromTheirOwnStart:
+    # A seismic trace that starts at 2 ms and an auxiliary one at 6 ms, of one shot at
+    # midnight. The plot draws both from 2 ms, so the auxiliary row's sample 0 lies at 2 ms
+    # and was recorded at 6 ms.
+    withFixtures fx:
+      for name in ["shot.sgd", "shot.sgy"]:
+        let path = fx.dir / name
+        let segd = name == "shot.sgd"
+        var w = if segd: openSeismicWriter(path, SegdOutputOptions(sampleIntervalUs: 2000,
+            numSamples: 100))
+          else: openSeismicWriter(path, SegyOutputOptions(traceSorting: 1,
+            measurementSystem: 1))
+        for i, delay in [2.0, 6.0]:
+          var k = initTraceKeys()
+          (k.record, k.channel, k.t0Ms, k.intervalUs) = (1.0, float64(i + 1), delay, 2000.0)
+          (k.status, k.traceCode) = if i == 0: (tsLive, 1'i16) else: (tsAuxiliary, 6'i16)
+          let set = if i == 0: sctSeismic else: sctOther
+          if segd: w.writeStamped(k, MidnightUs, newSeq[float32](100), set)
+          else:
+            k.time = toPosixSeconds(MidnightUs)
+            w.writeTrace(k, newSeq[float32](100), channelType = set)
+        doAssert w.close().len == 0
+        var st = initAppState()
+        defer: st.shutdown()
+        st.apply Command(kind: ckShowFile, panel: MainPanel, path: path)
+        doAssert st.settle(st.sessions.len == 1 and st.panel(MainPanel).laidOut)
+        st.apply Command(kind: ckFilter, panel: MainPanel,
+          filter: TraceFilter(seismic: true, auxiliary: true))
+        doAssert st.settle(st.panel(MainPanel).laidOut and
+          st.panel(MainPanel).layout.traces == 2), name & ": no auxiliary row"
+        let layout = st.panel(MainPanel).layout
+        doAssert layout.t0Ms == 2, name & ": the plot starts at " & $layout.t0Ms
+        st.apply Command(kind: ckView, panel: MainPanel, view: fitAll(layout, 640, 200))
+        doAssert st.settle(block:
+          let tiles = st.tiles(0)
+          if tiles.len > 0: tiles[^1].keys.len == 2 else: false), name & ": no tile"
+        for (row, what, utc) in [(0, "seismic", "2026-03-01 00:00:00.002"),
+            (1, "auxiliary", "2026-03-01 00:00:00.006")]:
+          var p = pickAt(st.tiles(0), layout, DataPoint(x: float64(row), tMs: 2))
+          p.inside = true
+          doAssert p.found and p.trace == row and p.sample == 0, name & ": " & $p.trace
+          doAssert p.text(rfShotTime) == "2026-03-01 00:00:00.000", name & ": the " & what &
+            " row's shot time reads " & p.text(rfShotTime)
+          doAssert p.text(rfCursorUtc) == utc, name & ": the " & what &
+            " row's sample 0 reads " & p.text(rfCursorUtc)
+
+  block everyClock:
+    # Keys as each kind of file gives them, on a plot drawn from 2 ms: the shot at midnight,
+    # the cursor on the row's sample 0. An unknown start counts as zero.
+    const Midnight = "2026-03-01 00:00:00.000"
+    type Clock = object
+      what: string
+      kind: SeismicKind
+      origin: TimeOrigin
+      t0Ms: float64
+      shotUs: int64
+      shot, first: string
+    let clocks = [
+      Clock(what: "SEG-D Rev 1 and 2.1, whole seconds", kind: skSegd, origin: toHeaderSeconds,
+        t0Ms: 6, shot: Midnight, first: "2026-03-01 00:00:00.006"),
+      Clock(what: "SEG-D Rev 3 time zero", kind: skSegd, origin: toRecordTimeZero, t0Ms: 6,
+        shotUs: 4_000, shot: "2026-03-01 00:00:00.004", first: "2026-03-01 00:00:00.010"),
+      Clock(what: "SEG-D Rev 3 Timestamp", kind: skSegd, origin: toFirstSample, t0Ms: 6,
+        shot: Midnight, first: "2026-03-01 00:00:00.006"),
+      Clock(what: "SEG-Y whole seconds", kind: skSegy, origin: toHeaderSeconds, t0Ms: 6,
+        shot: Midnight, first: "2026-03-01 00:00:00.006"),
+      Clock(what: "SEG-Y with a fraction", kind: skSegy, origin: toHeaderSubsec, t0Ms: -6,
+        shotUs: 4_000, shot: "2026-03-01 00:00:00.004", first: "2026-02-28 23:59:59.998"),
+      Clock(what: "SEG-Y, unknown start", kind: skSegy, origin: toHeaderSeconds, t0Ms: NaN,
+        shot: Midnight, first: Midnight),
+      Clock(what: "SEG-2", kind: skSeg2, origin: toNone, t0Ms: 6, shot: Midnight,
+        first: "2026-03-01 00:00:00.006")]
+    let layout = PanelLayout(traces: 1, samples: 10, dtMs: 2, t0Ms: 2)
+    proc over(k: TraceKeys; kind: SeismicKind): Pick =
+      let request = ReadRequest(count: 1, stride: 1, samples: 10, decimation: 1)
+      let tile = Tile(request: request, dtMs: 2, t0Ms: 2, columns: 10,
+        data: newSeq[float32](10), traces: @[0], keys: @[k], kind: kind)
+      result = pickAt([tile], layout, DataPoint(x: 0, tMs: 2))
+      result.inside = true
+    for c in clocks:
+      var k = initTraceKeys()
+      k.t0Ms = c.t0Ms
+      let us = MidnightUs + c.shotUs +
+        (if c.origin == toFirstSample: int64(c.t0Ms * 1000) else: 0)
+      k.time = toPosixSeconds(us)
+      if c.origin != toNone: k.noteRecordedTime(c.origin, us)
+      let p = over(k, c.kind)
+      doAssert p.found and p.sample == 0, c.what
+      doAssert p.text(rfShotTime) == c.shot, c.what & ": shot time " & p.text(rfShotTime)
+      doAssert p.text(rfCursorUtc) == c.first, c.what & ": sample 0 " & p.text(rfCursorUtc)
+    var untimed = initTraceKeys()
+    untimed.t0Ms = 6
+    let p = over(untimed, skSegy)
+    doAssert p.found and p.text(rfShotTime) == "" and p.text(rfCursorUtc) == ""
+
   block unknownKeysAreBlank:
     # a trace under the cursor whose headers give nothing
     var p = knownPick()
@@ -139,6 +296,13 @@ proc main*() =
       significant(1.5e9) == "1.5e+09" and significant(0) == "0" and significant(NaN) == ""
     doAssert utcText(0) == "1970-01-01 00:00:00.000" and utcText(NaN) == "" and
       utcText(1e300) == ""
+
+  block millisecondsAreRounded:
+    for ms in 0 .. 999:
+      let got = utcText(toPosixSeconds(MidnightUs + ms * 1000))
+      doAssert got == "2026-03-01 00:00:00." & align($ms, 3, '0'), got & " for " & $ms & " ms"
+    doAssert utcText(toPosixSeconds(MidnightUs - 400)) == "2026-03-01 00:00:00.000"
+    doAssert utcText(-0.25) == "1969-12-31 23:59:59.750"
 
   block cleanedFields:
     doAssert cleaned([rfTime, rfAmplitude, rfTime, rfShotTime, rfAmplitude]) ==

@@ -26,6 +26,8 @@ type
     position*: int = -1       ## the position of the trace drawn there; -1 when none
     trace*: int = -1          ## its index in its file; -1 when not known
     keys*: TraceKeys          ## its keys; every field unknown when not `found`
+    kind*: SeismicKind        ## the format of its file; `skUnknown` when not `found`
+    laterMs*: float64         ## its own sample 0 less the time it is drawn at, in ms
     channelSet*: string       ## its SEG-D channel set in words ("2 · seismic"); "" for none
     amplitude*: float32 = NaN ## the value drawn at the nearest sample; NaN when not held
     raw*: float32 = NaN       ## the file's sample there, before anything; NaN when not held
@@ -74,7 +76,12 @@ func pickAt*(tiles: openArray[Tile]; layout: PanelLayout; at: DataPoint): Pick =
   result.found = true
   result.position = t.request.position(row)
   if row < t.traces.len: result.trace = t.traces[row]
-  if row < t.keys.len: result.keys = t.keys[row]
+  if row < t.keys.len:
+    result.keys = t.keys[row]
+    # A panel draws every row from its first trace's start.
+    let start = if result.keys.t0Ms.isNaN: 0.0 else: result.keys.t0Ms
+    result.laterMs = start - t.t0Ms
+  result.kind = t.kind
   if row < t.sets.len: result.channelSet = t.sets[row]
   result.edits = t.editsAt(row)
   result.joined = t.joinedAt(row)

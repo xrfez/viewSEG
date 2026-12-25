@@ -11,7 +11,9 @@
 ##
 ## Seen to fail: with the delay left out of the subtraction, the delayed files
 ## differed from the library ("SEG-Y Rev 1, delay 12.5 (keys false) trace 0:
-## some(1700000000012500) vs some(1700000000000000)").
+## some(1700000000012500) vs some(1700000000000000)"); with `moveStart` leaving the clock,
+## `movedStart` gave "first sample 2.0 to 6.0: time zero 1772323199996000"; with it moving
+## every clock, "toRecordTimeZero: the clock moved".
 
 import std/[math, options, os]
 import parseSEG
@@ -94,6 +96,36 @@ proc main*() =
       doAssert k.timeZeroOfRecord(skSegy).isNone, "a SEG-Y without a delay has no time zero"
       doAssert k.timeZeroOfRecord(skSeg2).isNone
       doAssert initTraceKeys().timeZeroOfRecord(skSegd).isNone
+    block movedStart:
+      const ShotUs = 1_772_323_200_000_000'i64 # 2026-03-01 00:00:00 UTC
+      for (held, given) in [(2.0, 6.0), (6.0, 2.0), (-4.5, 0.001), (NaN, 6.0), (2.0, 2.0)]:
+        let heldUs = if held.isNaN: 0'i64 else: int64(round(held * 1000))
+        var k = initTraceKeys()
+        k.t0Ms = held
+        k.time = float64(ShotUs + heldUs) / 1e6
+        k.noteRecordedTime(toFirstSample, ShotUs + heldUs)
+        k.moveStart(given)
+        let what = "first sample " & $held & " to " & $given
+        doAssert k.t0Ms == given and k.timeOrigin == toFirstSample, what
+        doAssert k.timeZeroOfRecord(skSegd) == some(ShotUs), what & ": time zero " &
+          $k.timeZeroOfRecord(skSegd).get(0)
+        doAssert k.firstSampleUs == some(ShotUs + int64(round(given * 1000))), what
+        doAssert abs(k.time - float64(k.firstSampleUs.get) / 1e6) < 1e-6, what
+      for origin in [toRecordTimeZero, toHeaderSeconds, toHeaderSubsec]:
+        var k = initTraceKeys()
+        (k.t0Ms, k.time) = (2.0, float64(ShotUs) / 1e6)
+        k.noteRecordedTime(origin, ShotUs)
+        k.moveStart(6)
+        doAssert k.time == float64(ShotUs) / 1e6, $origin & ": the clock moved"
+        doAssert k.t0Ms == 6 and k.timeZeroOfRecord(skSegd) == some(ShotUs), $origin
+      for origin in [toNone, toFirstSample]:
+        var untimed = initTraceKeys()
+        untimed.time = 0
+        if origin != toNone: untimed.noteRecordedTime(origin, 0)
+        untimed.time = NaN
+        untimed.moveStart(6)
+        doAssert untimed.t0Ms == 6 and untimed.time.isNaN, $origin & ": no time became " &
+          $untimed.time
   echo "trecordtime: ok"
 
 when isMainModule:

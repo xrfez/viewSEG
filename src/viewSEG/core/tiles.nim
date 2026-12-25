@@ -19,7 +19,7 @@
 ## reference the GPU is tested against, and what an export draws with.
 
 import std/[fenv, math, times]
-from parseSEG import TraceKeys, JoinGroup
+from parseSEG import TraceKeys, JoinGroup, SeismicKind
 from processSEG/gain/gain import dbToFactor
 from processSEG/gain/stats import percentileAbs, percentileWorkspace, traceStats
 from processSEG/core/workspace import Workspace, reserve
@@ -40,6 +40,7 @@ type
     envelope*: seq[float32] ## with `request.envelope`: the columns' extremes (`core/wiggle`)
     traces*: seq[int]       ## per row: the trace's index in its file
     keys*: seq[TraceKeys]   ## per row: the trace's keys
+    kind*: SeismicKind      ## the format of the file the keys are of
     sets*: seq[string]
       ## per row: the trace's SEG-D channel set in words (`core/channelsets`); empty
       ## when the file has none

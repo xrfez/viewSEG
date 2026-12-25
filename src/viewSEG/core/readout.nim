@@ -4,8 +4,9 @@
 ##
 ## The defaults (`DefaultReadout`): the time at the cursor, trace and
 ## channel, receiver line and point, source line and point, field record
-## (FFID), offset, amplitude, and the shot time (the record's UTC time; the
-## cursor's time within the record is the first field). Every trace key can
+## (FFID), offset, amplitude, and the shot time (the UTC time of the record's
+## time zero, `core/recordtime.shotTime`; the cursor's time within the record is
+## the first field). Every trace key can
 ## be added, and the raw amplitude: the sample as the file has it, before
 ## polarity, edits, processing and gain (off by default; while it is on, the
 ## tiles carry their raw samples too, `ReaderRequest.raw`). Whatever the fields, the readout says when the trace under the
@@ -15,7 +16,7 @@
 
 import std/[math, options, strutils, times]
 import parseSEG
-import components, edits, pick, sensors, sigtypes, traceids, valuetext
+import components, edits, pick, recordtime, sensors, sigtypes, traceids, valuetext
 
 export valuetext.numberText
 
@@ -30,8 +31,8 @@ type
     rfOffset = "offset"
     rfAmplitude = "amplitude"         ## as displayed, after processing and gain
     rfRawAmplitude = "raw amplitude"  ## as the file has it, before everything (off by default)
-    rfShotTime = "shot time"          ## the record's UTC time
-    rfCursorUtc = "UTC at the cursor" ## the shot time plus the cursor's time
+    rfShotTime = "shot time"          ## the UTC time of the record's time zero
+    rfCursorUtc = "UTC at the cursor" ## counted from the trace's own sample 0
     rfSample = "sample"               ## the nearest sample's number, from 1
     rfEnsemble = "CDP"
     rfInline = "inline"
@@ -113,10 +114,14 @@ func pair(a, b: float64; sep: string): string =
   else: ""
 
 proc utcText*(seconds: float64): string =
-  ## UTC POSIX seconds as a date and time to the millisecond; "" when
-  ## unknown.
-  if not known(seconds) or abs(seconds) > 1e11: return ""
-  fromUnixFloat(seconds).utc.format("yyyy-MM-dd HH:mm:ss'.'fff")
+  ## UTC POSIX seconds as a date and time, rounded to the nearest
+  ## millisecond; "" when unknown.
+  if not known(seconds) or abs(seconds) > 1e11: ""
+  else:
+    # A float just below a millisecond (.004) would be cut to the one before.
+    let ms = int64(round(seconds * 1000))
+    initTime(floorDiv(ms, 1000), int(floorMod(ms, 1000)) * 1_000_000).utc.format(
+      "yyyy-MM-dd HH:mm:ss'.'fff")
 
 const
   MissingScaleFields =
@@ -220,8 +225,10 @@ proc text*(p: Pick; f: ReadoutField): string =
     of rfSource: pair(k.srcLine, k.srcPoint, " / ")
     of rfRecord: numberText(k.record)
     of rfOffset: numberText(k.offset)
-    of rfShotTime: utcText(k.time)
-    of rfCursorUtc: (if known(p.at.tMs): utcText(k.time + p.at.tMs / 1000) else: "")
+    of rfShotTime: utcText(k.shotTime(p.kind))
+    of rfCursorUtc:
+      if known(p.at.tMs): utcText(k.shotTime(p.kind) + (p.at.tMs + p.laterMs) / 1000)
+      else: ""
     of rfEnsemble: numberText(k.ensemble)
     of rfInline: numberText(k.inline)
     of rfCrossline: numberText(k.crossline)

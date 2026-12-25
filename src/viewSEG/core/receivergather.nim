@@ -92,6 +92,7 @@ import std/[algorithm, atomics, math, options, os, sets, strutils, times]
 import parseSEG
 import parseSEG/model/traceindex # (`mindex`: the keys of the new file are set below)
 import processSEG/core/rows
+from ./recordtime import moveStart
 from ./unknownstart import readTraceKeys
 import components, cutfile, filejobs, filesystem, identity, inbox, itempool, jobs, join, memoryjobs, session,
   stationmoves, survey, surveyjobs, threads
@@ -554,7 +555,7 @@ proc place*(axis: var GatherAxis; t: sink GatherTrace; file: int32; order: int;
     if by < 0 or by + count > axis.length: inc axis.lostEnds
     t.samples = t.samples.shiftedBy(by, axis.length)
   else: t.samples.setLen axis.length
-  t.keys.t0Ms = axis.t0Ms
+  t.keys.moveStart(axis.t0Ms)
   result = GatherRow(keys: t.keys, groups: t.groups, trace: t.trace,
     startUnknown: t.startUnknown,
     span: start .. start + float64(count - 1) * (axis.intervalUs / 1000), unit: t.unit,

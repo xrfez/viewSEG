@@ -1,5 +1,6 @@
 ## The UTC instant of a record's time zero, worked out from the keys of one
-## trace: the header time the library decoded and the delay recording time.
+## trace: the header time the library decoded and the delay recording time;
+## and the one place that gives a trace another start (`moveStart`).
 ##
 ## SEG-Y and SEG-D give the keys' instant of sample 0 to the microsecond
 ## (`firstSampleUs`); the time zero is that instant less the delay. A SEG-D
@@ -11,12 +12,15 @@
 
 import std/[math, options]
 import parseSEG
+from ./shotlog/cellnumbers import toPosixSeconds
 from ./unknownstart import readTraceKeys
 
 proc timeZeroOfRecord*(k: TraceKeys; kind: SeismicKind): Option[int64] =
   ## The UTC microsecond instant of time zero of the record of the trace
   ## with keys `k`, or none for a file without a time, for SEG-2 and other
-  ## formats, and for SEG-Y whose delay is unknown.
+  ## formats, and for SEG-Y whose delay is unknown. A first sample's clock
+  ## with an unknown delay (NaN) is itself the time zero: an unknown delay
+  ## counts as zero, as in an open session (`core/unknownstart`).
   if kind notin {skSegd, skSegy}: return none(int64)
   let first = k.firstSampleUs
   if first.isSome:
@@ -26,6 +30,27 @@ proc timeZeroOfRecord*(k: TraceKeys; kind: SeismicKind): Option[int64] =
       not k.time.isNaN:
     return some(int64(round(k.time * 1e6)))
   none(int64)
+
+proc shotTime*(k: TraceKeys; kind: SeismicKind): float64 =
+  ## The time zero of the record of the trace with keys `k` in UTC POSIX seconds, what a time
+  ## within the record is added to: `timeZeroOfRecord` or, where that gives none (SEG-2, keys
+  ## whose time has no recorded origin), the headers' time. NaN when they give no time.
+  let us = timeZeroOfRecord(k, kind)
+  result = if us.isSome: toPosixSeconds(us.get) else: k.time
+
+proc moveStart*(k: var TraceKeys; t0Ms: float64) =
+  ## Gives the trace with keys `k` another start: its sample 0 is now at `t0Ms` ms (finite)
+  ## of its record. A clock that times the first sample (`toFirstSample`) moves by the same
+  ## amount, so `timeZeroOfRecord` stays the same to the microsecond; any other clock is kept.
+  ## An unknown start (NaN) counts as zero.
+  if k.timeOrigin == toFirstSample:
+    let first = k.firstSampleUs
+    if first.isSome:
+      let held = if k.t0Ms.isNaN: 0.0 else: k.t0Ms
+      let us = first.get - int64(round(held * 1000.0)) + int64(round(t0Ms * 1000.0))
+      k.time = toPosixSeconds(us)
+      k.noteRecordedTime(toFirstSample, us)
+  k.t0Ms = t0Ms
 
 proc timeZeroOfRecord*(f: SeismicFile; trace: int): Option[int64] =
   ## `timeZeroOfRecord` of trace `trace` of an open file. Raises `ValueError`

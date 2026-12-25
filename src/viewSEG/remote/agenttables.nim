@@ -22,7 +22,8 @@
 ##   survey-wide ids of the file shown (`firstTrace` plus the index): a derived file, such as a
 ##   receiver gather, is a file of its own with its own ids (the answer's `file` says which).
 ##   A receiver gather's rows also name the file and trace each was read from (`sourceFile`,
-##   `sourceTrace`) and the shot's time (`shotTime`: UTC seconds, from the headers).
+##   `sourceTrace`) and the shot's time (`shotTime`: UTC seconds, the time zero of the
+##   trace's record, from the headers).
 ## - `snrDb` is each trace's signal-to-noise ratio (`core/snrwindows`), null with the reason in
 ##   `why`; the summary has the record's median (`snrMedianDb`) and what the number is.
 ## - `revision` changes when any value of the table does, so pages read at different times can
@@ -39,7 +40,7 @@
 
 import std/[algorithm, hashes, json, math, options, strutils, times]
 import parseSEG
-import ../core/[edits, firstbreaks, geometryqc, mapkinds, recordqc, rulewords, session,
+import ../core/[edits, firstbreaks, geometryqc, mapkinds, recordqc, recordtime, rulewords, session,
   shotlog, state, stationmoves, tracerules]
 import ../core/app/[jobcountpoll, listsync, shottable]
 from ../core/app/pickstate import basisOf, firstMark, note, PickMarks, PickStanding, rows, staleOf,
@@ -89,6 +90,7 @@ type
   RecordFile* = object
     ## Which file the rows are of.
     id*, firstTrace*, record*: int
+    kind*: SeismicKind      ## its format, which says how its keys' time is read
     derived*: bool          ## a derived file (a receiver gather, a correlated view): ids are its own
     gathered*: bool         ## a gather: `sources` and `sourceTraces` say where each trace is from
     cmpGather*: bool        ## a gather of a single fold-map bin
@@ -339,7 +341,8 @@ func sourceCells(f: RecordFile; t: int; k: TraceKeys): array[3, JsonNode] =
   ## gather only, the time wherever the headers give one.
   let there = f.gathered and t in 0 ..< f.sources.len
   [if there: %f.sources[t] else: newJNull(),
-   if there and f.sourceTraces[t] >= 0: %f.sourceTraces[t] else: newJNull(), num(k.time)]
+   if there and f.sourceTraces[t] >= 0: %f.sourceTraces[t] else: newJNull(),
+   num(k.shotTime(f.kind))]
 
 func keyAt(keys: openArray[TraceKeys]; t: int): TraceKeys =
   if t in 0 ..< keys.len: keys[t] else: initTraceKeys()
@@ -582,7 +585,8 @@ func positionsOf(shown: openArray[int]; first, count: int): seq[int] =
 
 proc fileFacts(state: AppState; i, record: int): RecordFile =
   let s = state.sessions[i]
-  result = RecordFile(id: int(s.id), firstTrace: s.base, record: record, derived: s.derived,
+  result = RecordFile(id: int(s.id), firstTrace: s.base, record: record,
+    kind: s.filePtr[].kind, derived: s.derived,
     gathered: s.gathered, cmpGather: s.isCmpGather)
   if s.gathered:
     result.sources = newSeq[string](s.len)

@@ -59,9 +59,9 @@ import parseSEG
 import parseSEG/model/traceindex
 import processSEG
 import viewSEG/core/[correlatejobs, cutfile, edits, filememory, jobs, outputbatch, outputjobs,
-  processing, references, session]
+  processing, recordtime, references, session]
 import viewSEG/core/records/storethread
-import utils/waiting
+import utils/[shotclocks, waiting]
 
 const
   DtMs = 2.0
@@ -1334,6 +1334,48 @@ proc main*() =
         else:
           doAssert not noted(got.wrote.lines), "notes: " & $got.wrote.lines
           doAssert d == @[10.0, 10.0, 10.0, 100.0 - Lead], "SEG-Y delays " & $d
+
+    block stampedSource:
+      ## A Rev 3 source whose Timestamps time the first samples. Written from the keys, the
+      ## shifted reference's clock goes with its delay, so its shot stays at midnight.
+      ## Seen to fail with the clock kept: "SEG-Y trace 3 is of a shot 500000 us late".
+      let src = srcDir / "delay-stamped.sgd"
+      var w = openSeismicWriter(src, SegdOutputOptions(sampleIntervalUs: DtMs * 1000.0,
+        numSamples: Record, format: sd8058))
+      for i in 0 .. RefAux:
+        var k = initTraceKeys()
+        (k.record, k.channel, k.intervalUs) = (7.0, float64(i + 1), DtMs * 1000.0)
+        if i < RefAux:
+          (k.traceCode, k.status, k.t0Ms) = (1'i16, tsLive, 10.0)
+          w.writeStamped(k, MidnightUs, delayedSweep(sweep, Record, Delays[i]))
+        else:
+          (k.traceCode, k.status, k.t0Ms) = (5'i16, tsAuxiliary, 100.0)
+          w.writeStamped(k, MidnightUs, delayedSweep(sweep, Record, 0), sctOther)
+      doAssert w.close().len == 0, "the stamped file did not close"
+      var f = openSeismic(src, keys = true)
+      defer: f.close()
+      doAssert f.traceKeys(RefAux).timeOrigin == toFirstSample
+      # Without trace 0 a SEG-D output is written from the keys too.
+      for (what, format, drop) in [("SEG-Y", ofSegy, false), ("SEG-D", ofSegd, true)]:
+        let dest = outDir / ("delay-stamped" & (if drop: ".sgd" else: ".sgy"))
+        var opts = option(sweep, format)
+        var edits = FileEdits()
+        if drop:
+          opts.dropKilled = true
+          doAssert edits.change(teKilled, [0], true) == 1
+        let got = runWrite(f, src, dest, opts, edits)
+        doAssert got.st == jsDone, got.error & " / " & got.wrote.reason
+        var written = openSeismic(dest, keys = true)
+        defer: written.close()
+        let first = if drop: 1 else: 0
+        doAssert written.len == RefAux + 1 - first, what & ": " & $written.len & " traces"
+        for t in 0 ..< written.len:
+          let k = written.traceKeys(t)
+          let source = t + first
+          let late = k.timeZeroOfRecord(written.kind).get - MidnightUs
+          doAssert late == 0, what & " trace " & $source & " is of a shot " & $late & " us late"
+          let want = if source == RefAux: 100.0 - Lead else: 10.0
+          doAssert k.t0Ms == want, what & " trace " & $source & " delay " & $k.t0Ms
 
   block referenceDelayScalar:
     ## A SEG-Y reference trace's delay is stored in the trace's own time scalar, and

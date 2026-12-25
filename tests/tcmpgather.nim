@@ -16,13 +16,17 @@
 ## Dropping the source's flag where a trace is taken, placed or handed to the session gave
 ## "CMP gather count 0". Taking the rows by their file order named the wrong trace.
 ## Skipping the final source identity check accepted a replacement with the same size and time.
+## With a row given the gather's start and its first sample's clock kept, `stampedDelays`
+## said "CMP [2.0, 6.0]: 1 shot time is 2026-03-01 00:00:00.004".
 
-import std/[assertions, atomics, math, options, os, sequtils, strutils, tempfiles, times]
+import std/[assertions, atomics, importutils, math, options, os, sequtils, strutils,
+  tempfiles, times]
 import parseSEG
 import processSEG/[qc/fold, stack/binning]
 import viewSEG/core/[cmpgather, components, foldactual, jobs, join, receivergather, session,
-  stationmoves, tracerules]
-import utils/[steps, waiting]
+  state, stationmoves, tracerules]
+from viewSEG/core/flows/files import showReplacing
+import utils/[shotclocks, steps, waiting]
 
 type
   Row = tuple[path: string; trace: int; offset: float64]
@@ -366,6 +370,33 @@ proc main*() =
   let ask = CmpGatherAsk(files: @[a, b], survey: addr survey, grid: grid)
   let expected = @[("a.sgy", 1, 10.0), ("a.sgy", 3, 10.0), ("b.sgy", 1, 10.0),
     ("b.sgy", 3, 10.0), ("a.sgy", 0, 20.0), ("b.sgy", 0, 20.0)]
+
+  block stampedDelays:
+    for delays in [[2.0, 6.0], [6.0, 2.0]]:
+      var stamped = ask
+      stamped.files = @[]
+      for i, delay in delays:
+        let path = dir / ("stamp-" & $int(delays[0]) & "-" & $i & ".sgd")
+        var w = openSeismicWriter(path, SegdOutputOptions(sampleIntervalUs: 2000, numSamples: 16))
+        var k = initTraceKeys()
+        (k.record, k.channel, k.status) = (float64(i + 1), 2.0, tsLive)
+        (k.t0Ms, k.intervalUs) = (delay, 2000.0)
+        w.writeStamped(k, MidnightUs, newSeq[float32](16))
+        doAssert w.close().len == 0
+        stamped.files.add CmpGatherFile(path: path, size: getFileSize(path))
+      let run = jobs.collect(stamped)
+      doAssert run.info.state == jsDone, run.info.error
+      let s = run.answer.session
+      doAssert not s.isNil, run.answer.said
+      var st = initAppState()
+      defer: st.shutdown()
+      st.rememberFilesIn(dir / "config")
+      # Publish the completed job's session to the real panel and table readers.
+      privateAccess(AppState)
+      s.register(SessionId(1), 0)
+      st.sessions.add s
+      st.showReplacing(st.findPanel(MainPanel), s.id, 0)
+      st.checkGatherClocks(delays[0], "CMP " & $delays)
 
   block membership:
     let got = jobs.collect(ask)

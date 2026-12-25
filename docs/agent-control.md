@@ -1018,7 +1018,7 @@ without `parts`, and when `picks` or `geometry` is named and the choice is not o
 Both tables also work on receiver and CMP gathers (the overlay on, as for any record). Every
 row gives the trace's `sourceFile` (the shot file's path as the program holds it,
 so two files of one name in different folders differ), `sourceTrace` (its 0-based index in that
-file; the shot files are not open, so it is not a survey-wide id) and `shotTime` (UTC seconds from the headers; any file's rows have this column),
+file; the shot files are not open, so it is not a survey-wide id) and `shotTime` (UTC seconds of the record's time zero, from the headers: where they time the first sample instead, less its delay; any file's rows have this column),
 beside `srcLine` and `srcPoint`, the shot's source station, so a flagged row reads "this
 receiver is bad on shot A". The answer's `file` has `receiverGather` true for a receiver gather
 or `cmpGather` true for a CMP gather. The traces are picked as one record by offset, with shot

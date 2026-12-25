@@ -116,6 +116,8 @@
 ## With source Y shown to two decimals, "a gather in degrees shows 54.15 for 54.1476547".
 ## With the gather's revision naming a Trace table key, "29 (electric field, in-line)"
 ## appeared in the Rev 1 trace's numeric cell.
+## With a row given the gather's start and its first sample's clock kept, `stampedDelays`
+## said "[2.0, 6.0]: 1 shot time is 2026-03-01 00:00:00.004".
 
 import std/[assertions, atomics, locks, math, os, sequtils, sets, strutils]
 import parseSEG
@@ -128,7 +130,7 @@ import viewSEG/core/records/schema
 import viewSEG/core/store/db
 from viewSEG/core/coords import HaveCoords
 import viewSEG/view/[displayheader, headerviews]
-import utils/[fixtures, steps, waiting]
+import utils/[fixtures, shotclocks, steps, waiting]
 
 const
   Samples = 16
@@ -479,6 +481,35 @@ proc main*() =
   mainThread = getThreadId()
   initLock touchLock
   withFixtures fx:
+    block stampedDelays:
+      for delays in [[2.0, 6.0], [6.0, 2.0], [2.0, 2.0]]:
+        let dir = fx.dir / ("stamped-" & $int(delays[0]) & "-" & $int(delays[1]))
+        createDir(dir)
+        for i, delay in delays:
+          var w = openSeismicWriter(dir / ($i & ".sgd"),
+            SegdOutputOptions(sampleIntervalUs: 2000, numSamples: Samples))
+          var k = initTraceKeys()
+          (k.record, k.channel, k.status) = (float64(i + 1), 1.0, tsLive)
+          (k.srcLine, k.srcPoint, k.rcvLine, k.rcvPoint) = (1.0, float64(i + 1),
+            Station.line, Station.point)
+          (k.srcX, k.srcY, k.rcvX, k.rcvY) = (100.0, float64(100 + i), 150.0, 100.0)
+          (k.t0Ms, k.intervalUs) = (delay, 2000.0)
+          # With equal delays, the later shot comes first in the Files list.
+          let shotUs = MidnightUs + (if delays[0] == delays[1]: int64(1 - i) * 1_000_000 else: 0)
+          w.writeStamped(k, shotUs, newSeq[float32](Samples))
+          doAssert w.close().len == 0
+        var clocks = initAppState()
+        defer: clocks.shutdown()
+        clocks.rememberFilesIn(dir / "config")
+        discard clocks.gatherOf(dir, dir / "0.sgd", AnyComponent, TraceSensor())
+        let at = clocks.gatherAt()
+        doAssert at >= 0, clocks.lastSaid
+        if delays[0] == delays[1]:
+          let g = clocks.sessions[at]
+          doAssert g.gatherSource(0).extractFilename == "1.sgd", "equal delays changed shot order"
+          clocks.checkGatherClocks(delays[0], $delays, [MidnightUs, MidnightUs + 1_000_000])
+        else:
+          clocks.checkGatherClocks(delays[0], $delays)
     block angularSurvey:
       let header = TraceKeys(srcX: 1, srcY: 1, rcvX: 4, rcvY: 5, offset: 5)
       doAssert not header.angularOffset({}, suDegrees), "rejected an unjoined header"

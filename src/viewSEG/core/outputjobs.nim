@@ -76,6 +76,7 @@ import parseSEG
 import parseSEG/model/traceindex
 import processSEG
 from ./partfile import claimPart, dropOurs
+from ./recordtime import moveStart
 from ./unknownstart import readHeaderKeys, prepareKeys
 import correlatejobs, cutfile, edits, filekinds, filesystem, jobs, outputnames, outputnamevalues,
     outputrevision,
@@ -1405,7 +1406,7 @@ proc writeOutput*(ctx: JobContext; file: ptr SeismicFile; source, dest: string;
             if correlating:
               if segdOut: keys.intervalUs = outUs
               if shifted and (not segdOut or segdDelays):
-                keys.t0Ms = sourceDelayMs(keys) - leadOf(t)
+                keys.moveStart(sourceDelayMs(keys) - leadOf(t))
               w.writeTrace(keys, toOpenArray(samples, 0, listen - 1),
                 overrides = correlatedOver, channelType = channel)
             else:

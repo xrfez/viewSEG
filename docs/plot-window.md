@@ -369,14 +369,20 @@
 - **The status bar** (the main window's bottom edge) reads out what lies under the
   pointer in the plot: the time at the cursor, trace (its number in the file) and
   channel, receiver line / point, source line / point, FFID, offset, amplitude and the
-  shot time (the record's UTC time). The amplitude is the sample after the display's
+  shot time (the UTC time of the record's time zero: a SEG-D Rev 3 Timestamp gives the first
+  sample's time, so the trace's delay is taken off it). The amplitude is the sample after the display's
   processing and the gain types that change the samples (AGC, Exponential, Normalized for each
   trace), not the gain amount or the scale-only types (None, Fixed, Float, Normalized for the
   whole record); zoomed out the largest of the samples drawn at that
   pixel ("peak of 4"). Right-click the bar to choose the fields and their order; any of
   the trace's keys can be added (sample number, UTC at the cursor, CDP, inline,
   crossline, source, receiver and midpoint coordinates, elevations, component, trace
-  status, trace ID code, SEG-D channel set), and the **raw amplitude** (the user: "ok but off by default"): the sample as
+  status, trace ID code, SEG-D channel set). The UTC at the cursor counts from the trace's own
+  first sample: a plot draws every trace from its first trace's start, so over a trace with
+  another delay the UTC differs from the shot time plus the time at the cursor by that much.
+  Both times are rounded to the millisecond. A receiver or CMP gather that lines up traces of
+  different delays keeps each one's shot time. Where a file gives no time zero (SEG-2) both
+  use its header's time as it is. There is also the **raw amplitude** (the user: "ok but off by default"): the sample as
   it is in the file at the cursor, before polarity, edits, processing and gain (zoomed
   out, the largest of the samples there, as the amplitude). It is off until chosen;
   while it is on, each tile carries the file's samples beside the drawn ones, cut the
