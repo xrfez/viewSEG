@@ -234,7 +234,7 @@ proc drawFilterControls*(p: Panel; hasAux: bool; reach: FilterReach; t: Theme;
   let text = filterLabel(pr)
   let unreached = reach == frNoTrace
   if unreached: igPushStyleColor_Vec4(ImGui_Col_Text.cint, vec4(t.roles[rlWarning]))
-  if toggle(IconFilter & "##filters", pr.filtering and not unreached, t):
+  if toggle(IconFilter & "##filters", pr.changesPlot and not pr.raw and not unreached, t):
     igOpenPopup_Str(filtersId, 0)
   if unreached: igPopStyleColor(1)
   let below = ImVec2_c(x: igGetItemRectMin().x, y: igGetItemRectMax().y)
@@ -260,8 +260,8 @@ proc drawFilterControls*(p: Panel; hasAux: bool; reach: FilterReach; t: Theme;
   else:
     hzNote = ""
   igSameLine(0, 2)
-  igBeginDisabled(not pr.hasFilters)
-  if toggle(seismicWords(soRaw).label & "##filtersraw", pr.raw and pr.hasFilters, t):
+  igBeginDisabled(not pr.changesPlot)
+  if toggle(seismicWords(soRaw).label & "##filtersraw", pr.raw and pr.changesPlot, t):
     p.toggleRaw(cmds)
   igEndDisabled()
   marks.mark("plot.filters raw")
@@ -513,5 +513,5 @@ proc filterKeys*(p: Panel; over: bool; cmds: var seq[Command]) =
   ## `P`, while the plot window has the focus, or the pointer is over it:
   ## raw or processed.
   let pr = p.layers[0].processing
-  if not igGetIO_Nil().WantTextInput and pr.hasFilters and plotPressed("plot.raw", over):
+  if not igGetIO_Nil().WantTextInput and pr.changesPlot and plotPressed("plot.raw", over):
     p.toggleRaw(cmds)

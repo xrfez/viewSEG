@@ -6,6 +6,7 @@
 
 import std/[math, strutils]
 import processSEG/core/types
+from ../geophonefix import LowestKnown, ReferenceLowest
 import ../reffilter
 import refmodel
 
@@ -212,6 +213,24 @@ func generatedTopHz*(e: ReferenceEntry): float64 =
   ## The end frequency of a generated reference (the higher of its two), the edge of the
   ## distortion band when no top is typed; NaN for a stored trace.
   if e.origin.generated: max(e.origin.f1Hz, e.origin.f2Hz) else: NaN
+
+func generatedLowestHz*(e: ReferenceEntry): float64 =
+  ## The lowest frequency of a generated reference (the lower of its two, a downsweep's end);
+  ## NaN for a stored trace, which does not state it.
+  if e.origin.generated: min(e.origin.f1Hz, e.origin.f2Hz) else: NaN
+
+func lowestOf*(index: ReferenceIndex; id: string; loaded: bool): ReferenceLowest =
+  ## The lowest frequency the reference `id` of `index` gives ("": none is chosen), or why it
+  ## gives none; `loaded`: the archive has been read.
+  if id.len == 0: result = ReferenceLowest(known: lkNone)
+  elif not loaded: result = ReferenceLowest(known: lkReading)
+  else:
+    let at = index.findId(id)
+    if at < 0: result = ReferenceLowest(known: lkGone)
+    else:
+      let hz = generatedLowestHz(index.entries[at])
+      result = if hz.isNaN: ReferenceLowest(known: lkRecorded)
+               else: ReferenceLowest(known: lkGenerated, hz: hz)
 
 func frequencyText*(e: ReferenceEntry): string =
   ## The frequency range, for a generated reference; "" for a stored trace.

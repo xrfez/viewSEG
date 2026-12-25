@@ -372,7 +372,8 @@ export flowProject.askBeforeLeaving, flowProject.keepDefaultProjectIn,
 # weights, whether a panel can open them, the files a following window holds open and
 # the Float gain sample limit.
 import flows/plots as flowPlots
-export flowPlots.panel, flowPlots.session, flowPlots.plots, flowPlots.findPlot,
+export flowPlots.geophoneCounts, flowPlots.geophoneRun, flowPlots.geophoneShown,
+  flowPlots.panel, flowPlots.session, flowPlots.plots, flowPlots.findPlot,
   flowPlots.selectedIn, flowPlots.traceNames, flowPlots.analysisQueued, flowPlots.plotsWaiting,
   flowPlots.noFileReference, flowPlots.vibRefWords, flowPlots.vibRefNoun, flowPlots.vibTopKey,
   flowPlots.fileReferenceName, flowPlots.hasFileReference, flowPlots.vibReferencePlace,
@@ -1250,7 +1251,8 @@ proc followInspect(state: var AppState) =
       want.shown = state.sessions[shown].id
       let filters = layer.processing.filterPipeline(state.panels[k].layout)
       want.flow = (layer.reversed, stepsText(layer.pipeline) & "|" & stepsText(filters) &
-        (if layer.processing.aux: "|aux" else: ""), state.gatherKind(layer))
+        (if layer.processing.aux: "|aux" else: "") & "|" & $state.geophoneShown(state.panels[k]),
+        state.gatherKind(layer))
       want.display = layer.display
       want.around = state.aroundSigOf(k)
   template was: untyped = state.asked
@@ -1302,6 +1304,7 @@ proc followInspect(state: var AppState) =
     let layer = state.panels[k].layers[0]
     req.flow = layer.displayPipeline(state.gatherKind(layer))
     req.filters = layer.processing.filterPipeline(state.panels[k].layout)
+    req.geophone = state.geophoneShown(state.panels[k])
     req.filterAux = layer.processing.aux
     req.flowAux = layer.flowReachesAux(state.gatherKind(layer))
     req.around = state.aroundSpecOf(k)
@@ -3435,7 +3438,7 @@ proc applyCmdProcessing(state: var AppState; cmd: Command) =
       # the amplitudes).
       let lay = p.layout
       if pr.filterPipeline(lay).stepsText != was.filterPipeline(lay).stepsText or
-          (pr.aux != was.aux and pr.filtering):
+          (pr.aux != was.aux and pr.filtering) or state.geophoneShown(p) != p.geophone:
         let first = p.requestGen != p.filterGen or p.filterRun == 0
         if first: p.filterRun = p.requestGen + 1 # the first of a run of filter changes
         # The first change keeps the read-ahead (one change, a click): the
@@ -4267,6 +4270,7 @@ proc drainInbox*(state: var AppState): bool =
   state.relink()
   state.followHidden()
   state.followAux()
+  state.followGeophone()
   state.followInspect()
   let followed = state.filesHeldByFollow()
   state.followSpectrum()

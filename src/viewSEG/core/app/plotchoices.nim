@@ -56,13 +56,15 @@ func band(p: Processing): (PassBand, float64, float64, float64, float64) =
   (p.band, p.f1, p.f2, p.f3, p.f4)
 
 func replay(base, before, after: Processing): Processing =
-  # A band and its four corners form one group. Raw belongs to the panel.
+  # A band and its four corners form one group, as do the parts of the low-end choice. Raw
+  # belongs to the panel.
   result = base
   if after.dc != before.dc: result.dc = after.dc
   if band(after) != band(before):
     (result.band, result.f1, result.f2, result.f3, result.f4) = band(after)
   if after.notches != before.notches: result.notches = after.notches
   if after.aux != before.aux: result.aux = after.aux
+  if after.geophone != before.geophone: result.geophone = after.geophone
 
 proc editProcessing*(choices: var PlotChoices; stored: var Processing; before, after: Processing;
     keep: bool): bool =

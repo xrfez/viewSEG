@@ -64,8 +64,8 @@ import parseSEG
 import processSEG/pipeline
 import processSEG/gain/[curves, gain]
 import processSEG/vibroseis/sweep
-import breakmodel, breaknorm, colourmaps, components, geometry, orientation, processing, session,
-    viewport, zoom
+import breakmodel, breaknorm, colourmaps, components, geometry, geophonefix, orientation,
+    processing, session, viewport, zoom
 
 export breakmodel, breaknorm.AroundInfo, breaknorm.AroundMode, breaknorm.wholeCount,
     breaknorm.effective, pipeline.Pipeline,
@@ -354,6 +354,8 @@ type
     around*: AroundInfo
       ## what the scope "each trace, around the first break" does for the record shown
       ## (`core/breaknorm`), kept by the state; only read when the display asks for it
+    geophone*: GeophoneRun
+      ## the low-end restoration its reader was asked for last (`core/geophonefix`)
     requestGen*: uint64 ## bumped whenever the panel needs new data; tiles carry it
     sourceGen*: uint64 ## `requestGen` when layer 0's source last changed; layouts carry it
     layout*: PanelLayout ## layer 0's traces, from the reader; `traces` 0 until it says

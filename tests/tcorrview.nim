@@ -15,6 +15,8 @@
 ## decoded row, `window overhanging the listen time sample 10` disagreed.
 ## A field-less request of a dead trace, asked again from the spare, had
 ## `isDead` false the second time (`a tile from the spare does not mark the dead trace`).
+## With the spare buffers of a plain view used for a request that restores the low end, "the
+## low end restored" differed from the in-memory file's.
 ## `correlateBlock` equals `correlateRead` row by row, bit for bit (seen to fail with the
 ## reference auxiliary's time shift left out, and with the auxiliary traces' raw rows
 ## treated as correlated).
@@ -25,8 +27,8 @@
 import std/[atomics, math, monotimes, os, strutils, times]
 import parseSEG
 import processSEG
-import viewSEG/core/[correlatejobs, correlateread, filesystem, inbox, jobs, log, panels, reader,
-  session, tiles, viewport]
+import viewSEG/core/[correlatejobs, correlateread, filesystem, geophonefix, inbox, jobs, log,
+  panels, reader, sensors, session, tiles, viewport]
 import utils/waiting
 
 const
@@ -383,6 +385,18 @@ proc main*() =
     for j in 0 ..< Listen:
       if got.data[j] != rawRows[0, j]: differ = true
     doAssert differ, "trace 0 is the raw listen window, not the correlation"
+
+  block lowEndRestored:
+    # the same view twice, then with a geophone's low end restored: not the plain view again
+    let plain = ask(0, 3, 1, 0, Listen)
+    pair(plain, "the plain view")
+    var sensors = SensorTable()
+    doAssert sensors.put(SensorRow(component: 0, naturalHz: 15, damping: 0.7))
+    var restored = plain
+    restored.geophone = GeophoneFix(on: true, lowestHz: 5).resolve(sensors, ReferenceLowest(),
+      DtMs)
+    doAssert restored.geophone.runs, restored.geophone.why
+    pair(restored, "the low end restored")
 
   doAssert virtMaps.load == 0, "the virtual path was mapped " & $virtMaps.load & " times"
   doAssert rawMaps.load > 0, "the raw file was not advised"

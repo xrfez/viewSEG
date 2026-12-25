@@ -32,8 +32,8 @@
 ##   older than what was taken since, and dropped. `stop` waits until a
 ##   deadline only.
 ## - **Samples as displayed:** the trace's samples, not numbers set to 0, a
-##   trace killed or marked dead blanked, a reversed one negated, then the
-##   filters and the display processing of the plot that shows it
+##   trace killed or marked dead blanked, its low end restored, a reversed one
+##   negated, then the filters and the display processing of the plot that shows it
 ##   (`filters`, `flow`, as the panel's reader runs them): what the status bar's amplitude reads. As recorded:
 ##   the samples as the file holds them.
 ## - At most `MaxInspectedValues` samples in all are kept per answer; the
@@ -45,7 +45,7 @@ import std/[heapqueue, intsets, locks, monotimes, os, times]
 import parseSEG
 import processSEG/pipeline
 import processSEG/core/[basic, rows, types, workspace]
-import breaknorm, channelsets, correlateread, cutfile, edits, filesystem, headers,
+import breaknorm, channelsets, correlateread, cutfile, edits, filesystem, geophonefix, headers,
   inbox, jobs, log, processing, selection, session, threads, tracetable, vendormaps
 from fielddocs import fieldDescription
 
@@ -127,6 +127,7 @@ type
     samples*: bool          ## read their samples
     flow*: Pipeline         ## the display processing, for samples as displayed
     filters*: Pipeline      ## the plot's filters, run before `flow`
+    geophone*: GeophoneRun  ## the low frequencies restored before `filters`, as the plot does
     filterAux*: bool        ## an auxiliary trace goes through `filters` too
     flowAux*: bool          ## and through `flow`
     around*: AroundSpec
@@ -280,7 +281,7 @@ proc readSamples(d: var TraceDetail; f: ptr SeismicFile; t: InspectTrace;
   d.cut = n - kept
   if kept == 0: return
   let processed = t.displayed and (req.filters.len > 0 or req.flow.len > 0 or
-    t.shiftMs != 0.0)
+    t.shiftMs != 0.0 or req.geophone.runs)
   let whole = if processed and kept < n: min(n, max(kept, MaxProcessedValues)) else: kept
   var failed = false
   if view != nil:
@@ -305,10 +306,15 @@ proc readSamples(d: var TraceDetail; f: ptr SeismicFile; t: InspectTrace;
   let blank = teKilled in t.edits or d.keys.status == tsDead or failed
   for x in d.samples.mitems:
     if blank or not (abs(x) < Inf): x = 0
+  let list = [t.trace]
+  let restore = req.geophone.restorePipeline(f[], list)
+  if restore.len > 0: # before the reversal and the shift, as the reader does
+    let plan = restore.compile(float32, d.dtMs, whole, recordSamples = n)
+    ws.reserve(plan)
+    plan.apply(rowBlock(d.samples, 1, whole), initChunkMeta(f[].rowsOf(list), d.dtMs, 0), ws)
   if not blank and teReversed in t.edits: reversePolarity(d.samples) # as the reader does
   if not blank and t.shiftMs != 0.0 and d.keys.isSeismic:
     applyStoredShift(d.samples, t.shiftMs, d.dtMs)
-  let list = [t.trace]
   let plotIt = not blank and req.filters.len > 0 and teExcluded notin t.edits and
     not (t.hasOwn and t.own.place == fpInstead)
   if plotIt:

@@ -1575,7 +1575,8 @@ sensor: m/s for a geophone, m/s² for an accelerometer, Pa for a hydrophone.
   frequency (Hz)**, above 0 and at most 1000, and **Damping**, a fraction of critical as wired,
   with the shunt: above 0 and at most 2, so a sheet's 70 % is 0.70. Both are optional, with or
   without a sensitivity; one without the other is kept and said to be incomplete. They are
-  kept with the project; nothing on the plot or in the readout uses them.
+  kept with the project. The readout does not use them; the plot does when an agent turns on
+  restoring the low frequencies a geophone lost.
 - **Type the sensitivity as wired.** A data sheet's figure is usually the open-circuit
   sensitivity, and a damping shunt lowers it: use the figure for your shunt.
 - **Only the flat band is converted.** Below the sensor's natural frequency the true motion is

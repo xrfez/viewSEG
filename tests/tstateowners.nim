@@ -257,13 +257,13 @@ const
   # The routines of core/state.nim of `MaxLines` lines or more, each with its length.
   LongRoutines = [
     ("shutdown", 109),
-    ("followInspect", 187),
+    ("followInspect", 189),
     ("onFinished", 189),
     ("takeWatched", 62),
     ("namePattern", 81), ("outputText", 78),
     ("outputBinary", 78),
     ("applyCommand", 280),
-    ("drainInbox", 249)]
+    ("drainInbox", 250)]
   ## The same for the files `include`d into it: (file below src/viewSEG, name, length).
   IncludedLong: array[0, (string, string, int)] = []
   ## The same for the modules of core/flows/: (file below src/viewSEG, name, length).
@@ -287,7 +287,7 @@ const
     ("core/flows/survey.nim", "startJoin", 100),
     ("core/flows/survey.nim", "endJoin", 97),
     ("core/flows/survey.nim", "takeJoinPlan", 60),
-    ("core/flows/plots.nim", "requestView", 102),
+    ("core/flows/plots.nim", "requestView", 105),
     ("core/flows/plots.nim", "openSpectrum", 70),
     ("core/flows/plots.nim", "refreshAround", 61),
     ("core/flows/plots.nim", "chosenReferenceFor", 64),

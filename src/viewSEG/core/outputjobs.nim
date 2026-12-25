@@ -78,7 +78,8 @@ import processSEG
 from ./partfile import claimPart, dropOurs
 from ./recordtime import moveStart
 from ./unknownstart import readHeaderKeys, prepareKeys
-import correlatejobs, cutfile, edits, filekinds, filesystem, jobs, outputnames, outputnamevalues,
+import correlatejobs, cutfile, edits, filekinds, filesystem, geophonefix, jobs, outputnames,
+    outputnamevalues,
     outputrevision,
   outputbinary, outputtext, panels, plancache, processing, reader, recordsource, references,
   session, signatures, sorting, tracerules, vendorlines, vendormaps, writeest
@@ -553,12 +554,14 @@ proc boundary(file: SeismicFile; trace: int; byEntry, segdOut: bool): int64 =
 
 func processingSentence*(p: Processing): string =
   ## What writing with the Seismic window's filters does, in plain words: the
-  ## filters in force, or that none is on.
+  ## filters in force, or that none is on; and, while the plot restores a geophone's low
+  ## frequencies, that they are not restored in what is written.
   if p.filtering:
     let band = if p.band == pbBandPass: "band-pass " else: ""
-    "The written traces will be filtered: " & band & p.describe & "."
+    result = "The written traces will be filtered: " & band & p.describe & "."
   else:
-    "The Seismic window has no filter on."
+    result = "The Seismic window has no filter on."
+  if p.geophone.on: result.add " " & LowEndNotHere
 
 func changesTraces(opts: OutputOptions): bool =
   ## Whether an option that changes samples or which traces are written is on.

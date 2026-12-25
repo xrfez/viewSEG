@@ -2764,7 +2764,8 @@ only into an owned result. A correlated view reads them from its raw source.
    request carries the new `requestGen`. The reader acts only on the newest note.
 4. **Prefetch and process** (reader). A selection-mode prefetcher over the request's
    traces (`uniform = true`, `quickFirst = true`) with the decode window as its sample
-   window; per chunk, the layer's **filters** (`core/processing`: DC removal, a low-cut,
+   window; per chunk, the low frequencies a geophone lost when the layer restores them
+   (`core/geophonefix`), then the layer's **filters** (`core/processing`: DC removal, a low-cut,
    high-cut or band-pass, notches; compiled for the file's interval within Nyquist),
    then the display pipeline (`polarityOp` when every trace is reversed,
    then the layer's pipeline, then the part of the

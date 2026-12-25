@@ -3,7 +3,8 @@
 ## current Seismic panel and includes controls inside its popovers.
 
 import std/[math, options, sequtils, strutils]
-import breakmodel, components, editmarks, edits, firstbreaks, gainlabel, geometry, optiondocs,
+import breakmodel, components, editmarks, edits, firstbreaks, gainlabel, geometry, geophonefix,
+    optiondocs,
     orientation,
   readout, scales, state, vendorfieldmenu
 from numbertext import parseFloatGuarded
@@ -137,6 +138,9 @@ type
     soF4
     soAuxFilter
     soNotchPreset
+    soLowEnd
+    soLowEndHz
+    soLowEndLimit
     soRaw
     soShowPicks
     soShowModel
@@ -598,9 +602,10 @@ const
         "",
         "command \"processing\": processing.notches", "", ""),
       soNoFilters: row("filter.reset", "No filters",
-        "Takes every filter away (the corners and notches start from their defaults again)",
+        "Takes every filter away, and Restore low frequencies (the corners and notches start " &
+          "from their defaults again)",
         "command \"processing\": processing.dc, processing.band, processing.notches, " &
-          "processing.raw",
+          "processing.raw, processing.geophone",
             "", ""),
       soFilters: row("filter", "Filters",
         "",
@@ -614,6 +619,20 @@ const
       soNotchPreset: row("filter.notch.preset", "",
         "",
         "command \"processing\": processing.notches", "", "Hz"),
+      soLowEnd: row("filter.geophone", "Restore low frequencies",
+        "Undoes what the geophone lost below its natural frequency: each frequency is raised " &
+          "by what was lost there and its phase is put back, so peaks move by a few ms. Below " &
+          "the lowest frequency the trace is cut. Noise is raised as much as signal: what was " &
+          "under the recorder's noise stays under it.",
+        "command \"processing\": processing.geophone.on", "", ""),
+      soLowEndHz: row("filter.geophone.lowest", "from",
+        "The lowest frequency restored, the start of the sweep: 0 takes the lower frequency of " &
+          "a generated reference",
+        "command \"processing\": processing.geophone.lowestHz", "", "Hz"),
+      soLowEndLimit: row("filter.geophone.limit", "at most",
+        "No frequency is raised by more than this. Lower it when slow swings show above the " &
+          "first breaks",
+        "command \"processing\": processing.geophone.limitDb", "", "dB"),
       soRaw: row("filter.raw", "Raw",
         "",
         "command \"processing\": processing.raw", "", ""),
@@ -828,8 +847,10 @@ func overlapStep*(now: float64; up: bool): float64 =
 func filterLabel*(pr: Processing): string =
   ## What the filters' tooltip and drop-down say: "Filters: 4-8-60-80 Hz",
   ## "Filters: none", and "(raw)" while they are not applied.
-  if not pr.hasFilters: return "Filters: none"
-  result = "Filters: " & describe(pr)
+  if not pr.changesPlot: return "Filters: none"
+  result = "Filters: "
+  if pr.geophone.on: result.add "restore low frequencies" & (if pr.hasFilters: ", " else: "")
+  if pr.hasFilters: result.add describe(pr)
   if pr.raw: result.add " (raw)"
 
 func reachText*(reach: FilterReach): string =
@@ -844,7 +865,7 @@ func reachText*(reach: FilterReach): string =
 
 func filterRawTip*(pr: Processing): string =
   ## The Raw toggle tooltip.
-  if not pr.hasFilters: "Raw: no filter is set, so the traces are shown as recorded"
+  if not pr.changesPlot: "Raw: no filter is set, so the traces are shown as recorded"
   elif pr.raw: "Raw (on): the traces without the filters, under the same gain; " &
         "click to see them filtered (" & rawKeyTip & ")"
   else: "Raw (off): click to see the traces without the filters, under the same " &
@@ -1213,16 +1234,25 @@ proc addFilterSettings(rows: var seq[OptionDoc]; pr: Processing; dtMs: float64) 
       explain = notchPresetTip(hz), suffix = $int(hz))
   rows.add(soNotchAdd, whyNot = notchLimit)
 
-proc addFilters(rows: var seq[OptionDoc]; p: Panel; aux: bool; inputs: SeismicInputs) =
+proc addFilters(rows: var seq[OptionDoc]; state: AppState; p: Panel; aux: bool;
+    inputs: SeismicInputs) =
   let pr = p.layers[0].processing
   rows.add(soFilters, filterLabel(pr),
     explain = filtersTip(pr, inputs.filterEdits, inputs.filterReach))
   rows.addFilterSettings(pr, p.layout.dtMs)
   let auxTip = filterAuxTip(aux)
   rows.add(soAuxFilter, onOff(pr.aux), if aux: "" else: auxTip, explain = auxTip)
+  let run = state.geophoneRun(p)
+  let why = run.why(state.geophoneCounts(p, run))
+  # one that is on can always be turned off: what stops it is then in its explanation
+  rows.add(soLowEnd, onOff(pr.geophone.on), if pr.geophone.on: "" else: why,
+    explain = seismicWords(soLowEnd).explain &
+      (if pr.geophone.on and why.len > 0: "\nIt does not run: " & why else: ""))
+  rows.add(soLowEndHz, $pr.geophone.lowestHz)
+  rows.add(soLowEndLimit, $pr.geophone.limitDb)
   rows.add(soNoFilters)
   let rawTip = filterRawTip(pr)
-  rows.add(soRaw, onOff(pr.raw and pr.hasFilters), if pr.hasFilters: "" else: rawTip,
+  rows.add(soRaw, onOff(pr.raw and pr.changesPlot), if pr.changesPlot: "" else: rawTip,
     explain = rawTip)
 
 proc addOwnFilter(rows: var seq[OptionDoc]; draft: OwnFilter; dtMs: float64) =
@@ -1512,7 +1542,7 @@ proc seismicDocs*(state: AppState; inputs = SeismicInputs()): seq[OptionDoc] =
     result.addBreaks(state, p, panel)
   result.addGain(p)
   if caps.filters:
-    result.addFilters(p, aux, inputs)
+    result.addFilters(state, p, aux, inputs)
   if caps.sort:
     let order = p.layers[0].order
     let presets = state.settings.sortPresets

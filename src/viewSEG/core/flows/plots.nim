@@ -9,7 +9,9 @@
 ## (`followHidden`), records tile read times (`timeRead`), sets Fixed and Float gain levels
 ## (`settleGain`) and reports physical unit conversions (`noteScales`). It holds or releases
 ## the FFT cursor (`holdCursor`) and steps the selection in display order, scrolling the plot
-## as needed (`stepTrace`).
+## as needed (`stepTrace`). It resolves a panel's choice to restore a geophone's low
+## frequencies (`geophoneRun`, `geophoneShown`, `geophoneCounts`) and asks again when what
+## it is made with changes (`followGeophone`).
 ##
 ## The FFT windows are asked of the spectrum reader, a thread started when first needed
 ## (`askSpectrum`, `askAgain`), opened, shown, followed and closed (`openSpectrum`,
@@ -41,7 +43,8 @@ import std/[algorithm, hashes, importutils, math, monotimes, options, os, sequti
 import parseSEG
 from processSEG/qc/breakline import fillGaps
 import ../[agentlevels, analysis, analysisreader, appstate, breaknorm, command, coordreport,
-  correlateread, edits, filelist, filesystem, firstbreaks, inbox, jobs, join, log, mapstate, panels,
+  correlateread, edits, filelist, filesystem, firstbreaks, geophonefix, inbox, jobs, join, log,
+  mapstate, panels,
   pathlist, project, reader, references, selection, session, settings, signatures, spectra,
   spectrumreader, stationmoves, tiles, traceids, tracerules, vibjudge, vibprofile, watch, zoom]
 import ../app/[fftimagestate, messagefile, surveystate, vibchoices]
@@ -144,6 +147,36 @@ proc aroundSigOf*(state: var AppState; k: int): int =
     if c.panel == p.id and c.info.mode == amOn: result = c.sig
 
 
+func geophoneRun*(state: AppState; p: Panel): GeophoneRun =
+  ## The low-end choice of `p`'s layer 0 with the constants and the reference in effect,
+  ## whether the plot is shown raw or not; the default, which does not run, without a layer.
+  if p.layers.len > 0:
+    result = p.layers[0].processing.geophone.resolve(state.sensors,
+      state.refs.lowestOf(state.chosenReference, state.refsLoaded),
+      if p.layout.noInterval: 0.0 else: p.layout.dtMs)
+
+
+func geophoneShown*(state: AppState; p: Panel): GeophoneRun =
+  ## What `p`'s samples are restored with now: nothing while the choice is off or cannot run,
+  ## or the plot is shown raw.
+  if p.layers.len > 0 and not p.layers[0].processing.raw:
+    let run = state.geophoneRun(p)
+    if run.runs: result = run
+
+
+func geophoneCounts*(state: AppState; p: Panel; run: GeophoneRun): GeophoneCounts =
+  ## How many of the traces `p` shows `run` restores, and how many it leaves for each reason
+  ## (by their headers: a killed trace counts as its headers say). Looks at the keys held of
+  ## every trace shown; none is counted before their order is known.
+  if p.layers.len > 0:
+    let i = state.findSession(p.layers[0].source.file)
+    if i >= 0:
+      # the keys held in memory: nothing is read here, on the UI thread
+      let f = state.sessions[i].filePtr
+      if f[].hasKeys:
+        for t in p.shown: inc result[run.fitOf(f[].index.keys[t])]
+
+
 proc requestView*(state: var AppState; k: int; readAhead = true) =
   ## Asks `panels[k]`'s reader for its view, unless the request sent last
   ## already covers it. On a slow drive (`slowDrive`) it reads further
@@ -160,6 +193,7 @@ proc requestView*(state: var AppState; k: int; readAhead = true) =
                             else: (ReadAhead, KeepAhead, MaxAheadValues)
   let flow = p.layers[0].displayPipeline(state.gatherKind(p.layers[0]))
   let filters = p.layers[0].processing.filterPipeline(p.layout)
+  let geophone = state.geophoneShown(p)
   var reversed, killed, excluded: seq[int]
   var own: seq[FilterEntry]
   var shifts: seq[ShiftEntry]
@@ -190,8 +224,9 @@ proc requestView*(state: var AppState; k: int; readAhead = true) =
   # of the shifted samples, so the two add. An own filter does not combine
   # a margin here; it asks for the whole trace, as the plot's filters do.
   # Normalized for each trace takes its level from the whole trace, so a
-  # zoom does not change it: whole traces here too.
-  let wholeTraces = filters.len > 0 or ownHz or
+  # zoom does not change it: whole traces here too. Restoring the low end reaches seconds
+  # to each side, and takes a line fitted to what it is given off the trace.
+  let wholeTraces = filters.len > 0 or ownHz or geophone.runs or
     p.layers[0].normalizesWhole(state.gatherKind(p.layers[0]))
   let base = if wholeTraces:
                max(displayMargin(flow, p.layout.dtMs), p.layout.samples)
@@ -216,6 +251,7 @@ proc requestView*(state: var AppState; k: int; readAhead = true) =
   inc p.requestGen
   req.gen = p.requestGen
   p.pending = req
+  p.geophone = geophone
   # The record's level is taken over all of the record (`basis`), whatever
   # the view later: its first request when that is all of it (a tile of it
   # gives the level), else every trace or every few, a few reads
@@ -229,7 +265,7 @@ proc requestView*(state: var AppState; k: int; readAhead = true) =
     (reversed, killed, excluded, own) = (ruled.reversed, ruled.killed, ruled.excluded, ruled.own)
   let around = state.aroundSpecOf(k)
   let asked = ReaderRequest(read: req, fields: p.shownFields, flow: flow, around: around,
-    filters: filters, filterAux: p.layers[0].processing.aux,
+    filters: filters, geophone: geophone, filterAux: p.layers[0].processing.aux,
     flowAux: p.layers[0].flowReachesAux(state.gatherKind(p.layers[0])),
     clipPercentile: p.layers[0].display.clipPercentile, reversed: reversed, killed: killed,
     excluded: excluded, own: own, shifts: shifts,
@@ -281,6 +317,16 @@ proc resample*(state: var AppState; k: int; relevel = false; readAhead = true) =
   p.pending = ReadRequest()
   inc p.revision
   state.requestView(k, readAhead)
+
+
+proc followGeophone*(state: var AppState) =
+  ## Asks again for the view of each panel whose low-end restoration is no longer the one its
+  ## reader was asked for: the constants, the reference or the project's choice changed.
+  for k in 0 ..< state.panels.len:
+    let now = state.geophoneShown(state.panels[k])
+    if now != state.panels[k].geophone:
+      state.panels[k].geophone = now # (also when there is nothing to ask)
+      state.resample(k, relevel = true)
 
 
 proc reorder*(state: var AppState; k: int) =

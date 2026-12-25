@@ -5,7 +5,8 @@ import std/[algorithm, json, math, options, os, sequtils, sets, strutils, tables
 import parseSEG
 from ../core/headers import UnknownStartText
 import ../core/[agentask, agentlevel, comparedocs, crsdocs, explain, firstbreaks, gainlabel,
-  gendocs, geometry, join, leapdocs, log, filesdocs, headersdocs, mapdocs, mapunits, memorydocs,
+  gendocs, geometry, geophonefix, join, leapdocs, log, filesdocs, headersdocs, mapdocs, mapunits,
+  memorydocs,
   optiondocs,
   outputbinarydocs, outputdocs, outputtextdocs, plotdocs, properties, refdocs, reopendocs,
   reportdocs,
@@ -306,6 +307,33 @@ proc noteSession*(node: JsonNode; s: Session) =
 proc plotWasDrawn(fe: Frontend; mark: string): bool =
   fe.plotDrawn != nil and fe.plotDrawn(mark)
 
+proc geophoneJson(state: AppState; p: Panel): JsonNode =
+  ## The low-end choice of `p`. While it is on: whether its samples are restored now, with
+  ## what, how many of the traces shown are and how many stay as recorded for each reason,
+  ## and why it cannot run (the Seismic options say that while it is off too).
+  result = %*{"on": p.layers[0].processing.geophone.on}
+  if p.layers[0].processing.geophone.on:
+    let run = state.geophoneRun(p)
+    let counts = state.geophoneCounts(p, run)
+    let runs = state.geophoneShown(p).runs and counts[gfRestored] > 0
+    result["runs"] = %runs
+    result["lowestHz"] = if run.lowestHz > 0: %run.lowestHz else: newJNull()
+    if run.lowestHz > 0:
+      result["lowestFrom"] = %(if run.fromReference: "reference" else: "typed")
+    result["limitDb"] = %run.limitDb
+    result["traces"] = %counts[gfRestored]
+    var left = newJObject()
+    for fit in GeophoneFit:
+      if fit != gfRestored and counts[fit] > 0: left[$fit] = %counts[fit]
+    result["leftAsRecorded"] = left
+    let why = run.why(counts)
+    if why.len > 0: result["why"] = %why
+    if runs:
+      result["words"] = %run.describe
+      let i = state.findSession(p.layers[0].source.file)
+      result["note"] = %run.firstMomentsNote(i >= 0 and
+        state.sessions[i].openKind in {okCorrelatedView, okCorrelatedCopy})
+
 proc panelJson(state: AppState; k: int; fe: Frontend; limit: int; rules: TraceRules): JsonNode =
   template p: untyped = state.panels[k]
   result = %*{"id": int(p.id), "title": state.windowTitle(p.id), "role": $p.role,
@@ -353,6 +381,7 @@ proc panelJson(state: AppState; k: int; fe: Frontend; limit: int; rules: TraceRu
     result["filtersReach"] = %($state.filterReach(p))
     let note = layer.processing.filterNote(p.layout)
     if note.len > 0: result["processingNote"] = %note
+    result["geophone"] = state.geophoneJson(p)
   result["positionCount"] = %p.shown.len
   result["positions"] = clipped(p.shown, limit)
   # how many each edit list below has before `limit` cuts it; 0 with no file shown

@@ -21,7 +21,8 @@
 
 import std/[math, os, options, strutils]
 from matchpeak import ClearPeakToSidelobe, SidelobeGapMs
-import analysis, compare, coordreport, gainlabel, mapkinds, orientation, panels, phasepicture,
+import analysis, compare, coordreport, gainlabel, geophonefix, mapkinds, orientation, panels,
+    phasepicture,
     processing,
   readout, references, settings, spectra, state, underlays, underlaystate, units
 
@@ -878,7 +879,11 @@ func seismicFacts*(st: AppState; k: int): ExplainFacts =
     result.gainNote = d.aroundWords(p.around)
   result.order = if l.order.len > 0: describe(l.order) else: ""
   result.allReversed = l.reversed
-  if l.processing.hasFilters and not l.processing.raw: result.filters = describe(l.processing)
+  let restored = st.geophoneShown(p)
+  if restored.runs: result.filters = describe(restored)
+  if l.processing.filtering:
+    if result.filters.len > 0: result.filters.add ", then "
+    result.filters.add describe(l.processing)
 
 func underlayWords*(r: UnderlayRow): string =
   ## One sentence of the map's "Computed from" for a drawn underlay: its file, how it was

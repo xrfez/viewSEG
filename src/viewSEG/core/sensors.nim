@@ -8,8 +8,8 @@
 ## optional; a row holds at least one of the three. The sensitivity is never converted
 ## for storage or shown back in another unit: a V/(in/s) row stays V/(in/s) whatever the
 ## Units setting says; the SI value is only for the arithmetic. The readout uses the
-## sensitivity alone: natural frequency and damping are kept, and nothing here reads
-## them. Coil resistance is not kept.
+## sensitivity alone: natural frequency and damping are what the plot restores a geophone's
+## low frequencies with (`core/geophonefix`). Coil resistance is not kept.
 ##
 ## The figure is the sensitivity as wired. A data sheet's is usually the open-circuit
 ## one, and a damping shunt lowers it; the user types the figure for their shunt. Only

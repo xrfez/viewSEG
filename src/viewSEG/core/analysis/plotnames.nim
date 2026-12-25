@@ -3,7 +3,7 @@
 ## said in words, and the smallest free window id.
 ## `core/analysis` re-exports every name here.
 
-import ../[edits, panels, plotcursor, processing, sigtypes]
+import ../[edits, geophonefix, panels, plotcursor, processing, sigtypes]
 from ../editmarks import shiftNote
 import plotmodel
 
@@ -147,7 +147,9 @@ func headLine*(w: AnalysisWindow): string =
   ## The line `w` draws above its warning and its note: what it is of, then, " · "
   ## between, what was done to its traces and which were left out. A trace's own filter
   ## (said not to be applied against a reference), reversals, time shifts, the plot's
-  ## filters with the traces they passed by, the traces not read, left out, taken as
+  ## filters with the traces they passed by, that the low end the plot restores is not
+  ## restored here (a window against a reference, which reads the traces as recorded, does
+  ## not say it), the traces not read, left out, taken as
   ## zeros or at another interval, and that the answer is awaited. The note repeats none
   ## of these.
   let r = w.result
@@ -165,6 +167,7 @@ func headLine*(w: AnalysisWindow): string =
   if w.filters.len > 0 and not rawWindow:
     result.add " · filters: " & w.filters
     if r.passedBy > 0: result.add " (" & passedWords(r.passedBy) & ")"
+  if w.processing.geophone.on and not rawWindow: result.add " · " & LowEndNotHere
   if r.notDrawn > 0:
     result.add " · " & $r.notDrawn & " more traces not read (the window draws " &
       $MaxAnalysisCurves & ")"

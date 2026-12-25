@@ -18,13 +18,17 @@
 ##   harmonics (`2 hz`, `3 hz`, ...) when `harmonics` asks for them, the
 ##   usual 50 or 60 Hz power-line hum; in the same filter as the pass band.
 ##
+## The low frequencies a geophone lost (`geophone`, `core/geophonefix`) are restored
+## before all of these, as a stage of its own that is not in `filterPipeline`: it goes by
+## each trace's component, not by which traces the filters reach.
+##
 ## Corners and notches are taken within the file's Nyquist frequency
 ## (`limitNote` says what was cut): a ramp past it is ended at Nyquist, a
 ## side or a notch that cannot be is left out, so moving a slider never
 ## stops the processing.
 ##
-## `raw` shows the traces without the filters (the display gain still
-## applies, so the two compare); `aux` puts the auxiliary traces through
+## `raw` shows the traces without the filters and as the geophone gave them (the
+## display gain still applies, so the two compare); `aux` puts the auxiliary traces through
 ## the filters too (processSEG passes them by otherwise, as it does dead
 ## traces: `auxLiveRows`).
 ##
@@ -36,9 +40,10 @@ import parseSEG
 import processSEG/pipeline
 import processSEG/core/timeshift
 import processSEG/filter/design
-import ./viewport
+import ./[geophonefix, viewport]
 
 export design.Corners
+export geophonefix.GeophoneFix
 
 type
   PassBand* = enum
@@ -73,6 +78,8 @@ type
     f3*: float64 = 60.0 ## Hz: the high-cut ramp starts
     f4*: float64 = 80.0 ## Hz: the high-cut ramp ends (gain 0 above)
     notches*: seq[NotchFilter]
+    geophone*: GeophoneFix
+      ## the low frequencies the geophones lost, restored before the filters
 
   FilterPlace* = enum
     ## Where a trace's own filter runs, beside the plot's.
@@ -82,7 +89,7 @@ type
   OwnFilter* = object
     ## One trace's own frequency filters (`spec`: the same DC removal, pass
     ## band and notches a plot holds), and whether they run after the plot's
-    ## or instead of them. `spec.raw` and `spec.aux` are the plot's switches,
+    ## or instead of them. `spec.raw`, `spec.aux` and `spec.geophone` are the plot's,
     ## not a trace's: the filter always runs, and which traces are auxiliary
     ## is the plot's choice.
     spec*: Processing
@@ -122,6 +129,10 @@ func hasFilters*(p: Processing): bool =
   for n in p.notches:
     if n.on: result = true
 
+func changesPlot*(p: Processing): bool {.inline.} =
+  ## Whether `p` asks for anything that Raw takes away: a filter, or the low end restored.
+  p.hasFilters or p.geophone.on
+
 func filtering*(p: Processing): bool {.inline.} =
   ## Whether the samples go through `p`'s filters now: some, and not raw.
   p.hasFilters and not p.raw
@@ -130,7 +141,8 @@ func bounded*(p: Processing): Processing =
   ## `p` with every number within what the filters take (a command from an
   ## agent can give any number): corners within `0 .. MaxFilterHz`, in order
   ## (`f1 < f2 <= f3 < f4`, each ramp at least `MinRampHz` wide), notches
-  ## positive and their width and harmonics in range, at most `MaxNotches`.
+  ## positive and their width and harmonics in range, at most `MaxNotches`, and the
+  ## numbers of `geophone` in theirs.
   ## A value that is not a number takes its default.
   const d = Processing()
   template within(x, lo, hi, default: float64): float64 =
@@ -155,6 +167,7 @@ func bounded*(p: Processing): Processing =
         hz: within(n.hz, MinNotchHz, MaxFilterHz, NotchFilter().hz),
         widthHz: within(n.widthHz, MinNotchWidthHz, MaxNotchWidthHz, NotchFilter().widthHz),
         harmonics: clamp(n.harmonics, 1, MaxHarmonics))
+  result.geophone = p.geophone.bounded
 
 func reach*(p: Processing; seismic, aux: int): FilterReach =
   ## Which of a plot's traces `p` reaches, the plot showing `seismic`
@@ -305,11 +318,12 @@ func describe*(p: Processing): string =
   if result.len == 0: result = "none"
 
 func bounded*(f: OwnFilter): OwnFilter =
-  ## `f` with `spec` within what the filters take (`bounded`), and `raw` and
-  ## `aux` off: they are the plot's switches, not a trace's.
+  ## `f` with `spec` within what the filters take (`bounded`), and `raw`, `aux` and
+  ## `geophone` off: they are the plot's choices, not a trace's.
   result = OwnFilter(spec: bounded(f.spec), place: f.place)
   result.spec.raw = false
   result.spec.aux = false
+  result.spec.geophone = GeophoneFix()
 
 func changesSamples*(f: OwnFilter): bool =
   ## Whether `f` changes a trace's samples: a frequency filter, or "instead",

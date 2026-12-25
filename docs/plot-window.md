@@ -1021,9 +1021,35 @@ so; the processing never stops for it. A file whose headers give no sample inter
 pass band and the notches, set in Hz, are not applied to it, and the log says it once
 when the record is shown, as it says any reason the filters cannot run once for the file.
 
+**The low frequencies a geophone lost** (`core/geophonefix`) can be restored before the
+filters. An agent turns it on (`processing.geophone`, [agent-control.md](agent-control.md));
+the drop-down has no control for it yet. Below its natural
+frequency a geophone answers less and less and turns the phase; the choice raises each
+frequency by what was lost there and puts its phase back (processSEG's `geophoneOp`), so a
+peak moves by a few ms and noise is raised as much as signal. It has two numbers: the
+**lowest frequency** restored, below which the trace is cut (typed, or, when none is, the
+lower frequency of a generated reference, a downsweep's too; a recorded reference does not
+state it), and the most any frequency is raised by, 40 dB unless set (0 to 60).
+
+- It goes by each trace's component: the natural frequency and damping typed for it in
+  Project > Project settings... > Sensors. A hydrophone, an accelerometer, an auxiliary or
+  dead trace, and one whose component has not both figures typed stay as recorded, bit for
+  bit, also with "Filter the Aux traces too" ticked.
+- It is a stage of its own, before the polarity, the time shifts and the filters, so a trace
+  whose own filter runs instead of the plot's, and one left out of the plot's filters, are
+  restored like the others. It is made on whole traces, so a zoom shows the same samples.
+- Raw shows the record as it was. New constants, another reference and another lowest
+  frequency are followed at once, from the samples at hand.
+- A correlated record is restored as it stands, and its first moments (one period of the
+  lowest frequency) are approximate.
+- The Headers window's samples as displayed follow it. First-break picks, the record checks,
+  signal-to-noise, the vibrator windows, the reference, a slice and the status bar's raw
+  amplitude never do. The spectrum, FFT and f-k windows and Output do not follow it: they say
+  "The low end is not restored here." while it is on.
+
 **Raw / processed:** the **Raw** toggle beside the button, and `P` while the plot has
 the focus, show the traces without the filters, under the same gain, and filtered again;
-both are disabled while there is no filter. **The Aux traces** go through the filters
+both are disabled while there is no filter and no low end restored. **The Aux traces** go through the filters
 only when "Filter the Aux traces too" is ticked (processSEG passes an auxiliary trace by
 otherwise); the gain still leaves them as they are. A plot of auxiliary traces alone
 takes its level from them, so an auxiliary trace shown alone is drawn. **Filters that reach no
@@ -1051,7 +1077,8 @@ follows the change instead of waiting for it to stop.
 The filters go with the plot's layer to the next record or file. A fresh Seismic layer
 starts processed and takes the project's filters with any session overrides.
 An edit in the plot's filter menu saves only the group it changes in the project:
-DC removal, the band and its four corners, notches, or Filter the Aux traces too.
+DC removal, the band and its four corners, notches, Filter the Aux traces too, or the
+restored low end with its two numbers.
 Raw affects the current layer. The spectrum's Aux button applies for the session.
 An agent's filter edits last for the session at every control level. See [Performance targets](#performance-targets).
 

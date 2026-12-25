@@ -58,6 +58,9 @@
 ##   same view, or on one a little shorter; fewer of its traces, or every
 ##   second or fourth of them, as a turn or a coarser stride asks; at any
 ##   decimation) is made from them, with no read from the file.
+## - **The low end restored** (`core/geophonefix`), when the layer asks: a stage of its
+##   own before the polarity, the shifts and every filter, on each trace whose component
+##   is a geophone with its constants typed, whichever filters reach it.
 ## - **Processing.** The layer's filters (`core/processing`), then its
 ##   display pipeline (the polarity, the CPU part of its gain), each a
 ##   compiled processSEG plan run on the reader's own `ProcessPool`, its
@@ -95,8 +98,9 @@ import processSEG/filescales
 from processSEG/core/units import FileScale
 import processSEG/core/[basic, pool, rows, types, workspace]
 import processSEG/gain/stats
-import breaknorm, channelsets, components, correlateread, cutfile, edits, filesystem, inbox, jobs,
-  log, panels, processing, readout, segmentclock, session, sorting, threads, tiles, vendorlines,
+import breaknorm, channelsets, components, correlateread, cutfile, edits, filesystem, geophonefix,
+  inbox, jobs, log, panels, processing, readout, segmentclock, session, sorting, threads, tiles,
+  vendorlines,
   vendormaps, viewport, wiggle
 
 const
@@ -135,6 +139,7 @@ type
     read*: ReadRequest
     fields*: seq[HeaderRef] ## the display header's rows
     flow*: Pipeline         ## processing for display (`displayPipeline`)
+    geophone*: GeophoneRun  ## the low end restored before `filters`, over whole traces
     filters*: Pipeline
       ## the layer's filters (`filterPipeline`), run before `flow`; empty for none
     filterAux*: bool        ## the auxiliary traces go through `filters` too
@@ -668,6 +673,8 @@ proc applyPreparedRows(b: RowBlock[float32]; rows: TraceRows; dtMs: float64;
 type Preparing = object
   ## What every block of one request is readied with (`prepare`).
   edits: seq[set[TraceEdit]] ## per row of the request; empty: none
+  restoring: bool            ## `restorePlan` restores the low end (`restorePipeline`)
+  restorePlan: PipelinePlan[float32]
   filtering: bool
   filterPlan: PipelinePlan[float32]
   filterAux: bool
@@ -841,8 +848,9 @@ proc prepare(rd: var Reader; pr: var Preparing; b: RowBlock[float32]; rows: Trac
   ## Readies rows `first ..< first + b.len` of a request, decoded into `b`
   ## (`rows`: their traces; `failedRows`: those not decoded, 0-based in the
   ## block, ascending) for the tile: killed rows and rows marked dead in the
-  ## file blanked, samples that are not numbers set to 0, the samples of
-  ## reversed rows negated, a stored time shift applied, then the filters
+  ## file blanked, samples that are not numbers set to 0, the low end
+  ## restored, the samples of reversed rows negated, a stored time shift
+  ## applied, then the filters
   ## (the auxiliary rows too when asked) and the display processing, on the
   ## pool, which pass by the blank rows and those not decoded.
   pr.notNumbers += readyForProcessing(b, rows)
@@ -857,6 +865,14 @@ proc prepare(rd: var Reader; pr: var Preparing; b: RowBlock[float32]; rows: Trac
     if killed or rows.keysAt(k).status == tsDead or
         (fi < failedRows.len and failedRows[fi] == k):
       passed.add k
+  if pr.restoring:
+    # Before the time shifts: the zeros a shift brings in would be raised as a step.
+    try:
+      rd.poolOf.apply(pr.restorePlan, b,
+        initChunkMeta(rows, rd.layout.dtMs, pr.firstSample, passed))
+    except ValueError as e:
+      rd.tellFilters("Restoring the low frequencies stopped on " & rd.name & ": " & e.msg)
+      pr.restoring = false
   try:
     let meta = initChunkMeta(rows, rd.layout.dtMs, pr.firstSample, passed)
     var pool: ptr ProcessPool = nil
@@ -957,6 +973,7 @@ func spareReady(spare: ViewSpare; raw: RawCache; view: CorrelateView; req: Reade
   ## taken by value so the reader (and its workspace) is not copied.
   spare.ready and view != nil and not req.basis and not q.envelope and not req.raw and
     req.fields.len == 0 and req.flow.len == 0 and req.filters.len == 0 and
+    not req.geophone.runs and
     req.killed.len == 0 and req.reversed.len == 0 and req.excluded.len == 0 and
     req.own.len == 0 and req.shifts.len == 0 and spare.count == q.count and
     spare.cols == cols and spare.columns == q.columns and spare.list.len == raw.list.len and
@@ -1135,6 +1152,14 @@ proc make(rd: var Reader; req: ReaderRequest; level: bool; tile: var Tile;
   for row in 0 ..< q.count: list[row] = rd.positions.traceAt(q.position(row))
   var pr = Preparing(processing: req.flow.len > 0, filtering: req.filters.len > 0,
     filterAux: req.filterAux, flowAux: req.flowAux, firstSample: window.a)
+  let restore = req.geophone.restorePipeline(f[], list)
+  if restore.len > 0:
+    try:
+      pr.restorePlan = restore.compile(float32, rd.layout.dtMs, cols,
+        recordSamples = rd.layout.samples)
+      pr.restoring = true
+    except ValueError as e:
+      rd.tellFilters("The low frequencies cannot be restored on " & rd.name & ": " & e.msg)
   if pr.filtering:
     try:
       pr.filterPlan = req.filters.compile(float32, rd.layout.dtMs, cols,

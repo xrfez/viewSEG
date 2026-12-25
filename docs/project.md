@@ -1435,7 +1435,8 @@ wired, above 0, at most 2: 70 % is 0.70). Each is optional: an empty box takes i
 away, one of natural frequency and damping without the other is kept and said to be
 incomplete, and a row with none of the three goes. The last row, **Traces that name no
 component**, is for traces such as a SEG-Y's with trace identification code 1. The readout in
-physical units uses the sensitivity alone; nothing uses the natural frequency and damping.
+physical units uses the sensitivity alone; the natural frequency and damping are used when the
+plot restores the low frequencies a geophone lost ([plot-window.md](plot-window.md), Filters).
 
 ## Two programs, one project
 

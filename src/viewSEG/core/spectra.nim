@@ -56,7 +56,7 @@ import processSEG/pipeline
 import processSEG/fft/spectrum
 import processSEG/filter/[design, edges]
 import processSEG/core/[rows, types, workspace]
-import edits, panels, phasepicture, plotcursor, processing, viewport
+import edits, geophonefix, panels, phasepicture, plotcursor, processing, viewport
 
 export phasepicture
 
@@ -370,7 +370,8 @@ func filterText*(w: SpectrumWindow): string =
   ## that (`ownNote`), a reversal the same way (`reverseNote`), a time shift
   ## the same way (`shiftNote`), and, where
   ## the own filter runs instead of the plot's, that the plot's filters did
-  ## not apply (`insteadNote`).
+  ## not apply (`insteadNote`). Last, while the plot restores a geophone's low
+  ## frequencies, that the spectrum does not (`LowEndNotHere`).
   template sp: untyped = w.spectrum
   if sp.raw.len == 0: return ""
   if sp.filters.len == 0: result = "no filters on the plot: the raw curve only"
@@ -392,6 +393,7 @@ func filterText*(w: SpectrumWindow): string =
   if sp.ownNote.len > 0: result.add ". " & sp.ownNote
   if sp.reverseNote.len > 0: result.add ". " & sp.reverseNote
   if sp.shiftNote.len > 0: result.add ". " & sp.shiftNote
+  if w.processing.geophone.on: result.add ". " & LowEndNotHere
 
 func hasPhase*(w: SpectrumWindow): bool {.inline.} =
   ## Whether `w` has a phase to draw: a spectrum of one trace.

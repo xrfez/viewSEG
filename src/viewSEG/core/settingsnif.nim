@@ -87,8 +87,8 @@
 import std/[math, strutils]
 from std/fenv import maximumPositiveValue
 from missingpdf import MissingPdfPaper
-import agentlevels, analysis, breakmodel, foldsplit, geometry, itempool, join, log, nif,
-    noisearea, outputrevision, panels,
+import agentlevels, analysis, breakmodel, foldsplit, geometry, geophonefix, itempool, join, log,
+    nif, noisearea, outputrevision, panels,
   plotoptions, readout, scales, settings, tracetable, units
 
 export nif
@@ -290,6 +290,12 @@ proc writeProcessing*(w: var NifWriter; p: Processing) =
     w.value("harmonics", n.harmonics)
     w.close()
   w.value("aux", p.aux)
+  if p.geophone != GeophoneFix(): # (left out at its default, so an older version reads the rest)
+    w.open("geophone")
+    w.value("on", p.geophone.on)
+    if p.geophone.lowestHz > 0: w.value("lowest", p.geophone.lowestHz)
+    w.value("limit", p.geophone.limitDb)
+    w.close()
   w.close()
 
 proc spectrumDisplay(w: var NifWriter; tag: string; d: SpectrumDisplay) =
@@ -863,6 +869,15 @@ proc readTree(r: var Reading; n: NifNode; p: var Processing) =
             else: r.unknown(k, "notch")
         if notches.len < MaxNotches: notches.add x
         else: r.unusable(c, "notch", "at most " & $MaxNotches & " notches")
+      of "geophone":
+        for k in c.kids:
+          if k.kind != nkTree: r.unknown(k, "geophone")
+          else:
+            case k.tag
+            of "on": r.flag(k, p.geophone.on)
+            of "lowest": r.number(k, MinLowestHz, MaxLowestHz, p.geophone.lowestHz)
+            of "limit": r.number(k, 0, MaxGeophoneLimitDb, p.geophone.limitDb)
+            else: r.unknown(k, "geophone")
       else: r.unknown(c, "processing")
   if notched: p.notches = notches
   p = remembered(bounded(p))
