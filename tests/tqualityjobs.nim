@@ -26,6 +26,8 @@
 ##
 ## Seen to fail with the amplitude flags cleared after the first block.
 ## With a stacked file told by its stations, `stacked_file_is_no_gather` rejected its traces.
+## With the stacked check of `reportSide` ignoring `forced`,
+## `stacked_file_set_by_hand_is_not_left_out` listed the stack as left out.
 ## `amplitude_findings_match_across_sample_blocks` rejected the findings at trace 513.
 ## With noisy and weak judgments skipped for gathers crossing a sample block boundary,
 ## `noisy_and_weak_totals_span_sample_blocks` found zero tested and zero outliers.
@@ -250,6 +252,20 @@ proc main*() =
     doAssert alone.receivers.totals.traces == 0 and alone.sources.totals.traces == 0
     doAssert notCheckedNote(alone.notChecked, measured = false) ==
       "1 stacked file was left out: " & StackedWhy & ". There is nothing to judge."
+
+  block stacked_file_set_by_hand_is_not_left_out:
+    # a kind set in the Files window wins over the stacked code: the stack is judged as
+    # the kind says, so it is not left out (its headers name no station, so no figures)
+    let folder = dir / "stacked-set"
+    createDir(folder)
+    let stack = folder / "stack.sgy"
+    writeStackedSegy(stack)
+    let node = folder / "node.sgd"
+    seismicFile(node, 1, [(1.0, 1.0, 1'u8, tsLive, quiet()), (1.0, 2.0, 1'u8, tsLive, quiet())])
+    let kept = run(@[node, stack], initTable[string, FileEdits](),
+      forced = @[node, stack].forcing(rkReceiverSliced), kind = none(RecordingKind)).sink.result
+    doAssert kept.notChecked.len == 0, $kept.notChecked
+    doAssert kept.mixed.len == 0, kept.mixed
 
   block noMeasurement:
     withFixtures fx:

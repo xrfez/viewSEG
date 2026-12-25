@@ -550,8 +550,10 @@ out again.
 A record is never matched to the survey by its record (file) number alone: one whose trace
 headers hold no source station (no receiver station, for a receiver gather) is not checked
 and is listed under **Unmatched**.
-A continuous receiver recording is not checked, and the window says so. A stacked file is not
-checked either: it is neither a shot nor a receiver gather, so it does not make a folder mixed.
+A continuous receiver recording is not checked, and the window says so. A stacked file with no
+kind set is not checked either: it is neither a shot nor a receiver gather, so it does not make a
+folder mixed.
+Set its kind in the Files window if the headers call it stacked by mistake.
 The window says how many were left out, and with stacked files alone that there is nothing to
 judge. Trace quality does the same.
 

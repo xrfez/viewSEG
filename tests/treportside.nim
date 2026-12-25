@@ -7,7 +7,8 @@
 ## `kinds_map_to_sides` rejected rsShot for rsNotGather; with a file of one receiver and
 ## one source taken as a shot without being set, `a_forced_kind_wins` rejected rsShot for
 ## rsCannotTell; with the stacked check of `reportSide` removed, `a_stacked_file_has_no_side`
-## rejected the shot side.
+## rejected the shot side. Seen to fail: with the stacked check of `reportSide` ignoring
+## `forced`, `a_set_kind_wins_over_stacked` got rsStack for a stack set to shot.
 
 import std/[options, strutils]
 import parseSEG
@@ -49,14 +50,21 @@ proc main*() =
     doAssert reportSide(some(rkReceiverContinuous), true, shot, false).side == rsNotGather
 
   block a_stacked_file_has_no_side:
-    # whatever its stations and whatever kind the user set
-    for (kind, forced) in [(none(RecordingKind), false), (some(rkShotGather), true),
-        (some(rkReceiverSliced), true)]:
-      let got = reportSide(kind, forced, shot, true)
-      doAssert got.side == rsStack and got.why == StackedWhy, $got
+    # whatever its stations, while no kind is set by the user
+    let got = reportSide(none(RecordingKind), false, shot, true)
+    doAssert got.side == rsStack and got.why == StackedWhy, $got
+    doAssert reportSide(some(rkShotGather), false, shot, true).side == rsStack
     var c = SideCounts()
     c.note rsStack
     doAssert c == SideCounts(), $c
+
+  block a_set_kind_wins_over_stacked:
+    # the headers' sorting code is the user's to put right: a stack set to shot is shots,
+    # set to receiver is receivers, set to continuous is not checked
+    doAssert reportSide(some(rkShotGather), true, shot, true).side == rsShot
+    doAssert reportSide(some(rkReceiverSliced), true, receiver, true).side == rsReceiver
+    let c = reportSide(some(rkReceiverContinuous), true, shot, true)
+    doAssert c.side == rsNotGather and c.why == ContinuousWhy, $c
 
   block not_told_takes_the_stations:
     doAssert reportSide(none(RecordingKind), false, shot, false).side == rsShot

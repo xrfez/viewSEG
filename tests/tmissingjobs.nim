@@ -8,7 +8,9 @@
 ## one sentence; a cancel leaves the sink empty; the folder walk goes into
 ## subfolders only when asked.
 ##
-## Seen to fail: with a station called missing when any one of its entries is,
+## Seen to fail: with the stacked check of `reportSide` ignoring `forced`,
+## `stacked_file_set_by_hand_is_judged` listed the stack as left out;
+## with a station called missing when any one of its entries is,
 ## `three_components_by_station_or_by_channel` rejected missing 2 for 1 (by channel);
 ## with the record number allowed to match a gather with no source station,
 ## `record_number_alone_never_matches` rejected a checked record; with a receiver checked in
@@ -651,6 +653,28 @@ proc main*() =
     doAssert nothingChecked(alone.notChecked) == "1 stacked file was left out: " &
       StackedWhy & ". There is nothing to judge.", nothingChecked(alone.notChecked)
     for f in [stack, node, shot]: removeFile(f)
+
+  block stacked_file_set_by_hand_is_judged:
+    var xs: seq[string] = @[]
+    for shot in 1 .. 5: xs.add xRec(shot, "1.00", $shot & ".00", 1, 4, 10, 1, 4)
+    let spread = surveyOf(xs)
+    let stack = dir / "stack.sgy"
+    writeStackedSegy(stack)
+    let node = dir / "node.sgd"
+    receiverFile(node, 1, 2.0, [1.0, 2.0, 3.0, 4.0])
+    # set to receiver gather, it is judged as one: not left out, counted with the receivers
+    let kept = run(dir, @[node, stack], spread,
+      forced = @[stack].forcing(rkReceiverSliced)).sink.result
+    doAssert kept.notChecked.len == 0, $kept.notChecked
+    doAssert kept.sides.receivers == 2 and kept.sides.shots == 0, $kept.sides
+    let alone = run(dir, @[stack], spread,
+      forced = @[stack].forcing(rkReceiverSliced)).sink.result
+    doAssert alone.notChecked.len == 0 and alone.sides.receivers == 1, $alone.sides
+    # set to shot gather beside a receiver gather, the folder is a mix, as for any shot
+    let asShot = run(dir, @[node, stack], spread,
+      forced = @[stack].forcing(rkShotGather)).sink.result
+    doAssert asShot.notChecked.len == 0 and asShot.mixed.len > 0, $asShot.mixed
+    for f in [stack, node]: removeFile(f)
 
   block single_receiver_files_are_receiver_data:
     ## The spread is real: shots 1..5, each recorded by receivers 1..100. A file of

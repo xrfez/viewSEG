@@ -3,8 +3,9 @@
 ## treated as, the one the user forced in the Files window or else the one told from the
 ## file (`filelist.recordingOf`).
 ##
-## A stacked section (`isStacked`) is on no side, whatever its kind or stations: the reports
-## leave it out, and it does not make a folder mixed.
+## A stacked section (`isStacked`) with no kind set by the user is on no side, whatever its
+## stations: the reports leave it out, and it does not make a folder mixed. A kind the user
+## set wins over the headers' stacked code: the file is then judged by that kind.
 ##
 ## A shot gather (`rkShotGather`) is checked against the X record of its shot, its
 ## receivers expected; a receiver gather (`rkReceiverSliced`, such as a node's record
@@ -48,9 +49,9 @@ func isStacked*(gathers: openArray[Gather]): bool =
 func reportSide*(kind: Option[RecordingKind]; forced: bool; st: Stations;
     stacked: bool): FileSide =
   ## The side of a file treated as `kind` (`forced`: set by the user), whose traces
-  ## have the stations `st`; `stacked` (`isStacked`) comes before both. The one place
-  ## that turns a file's kind into a side.
-  if stacked: return (rsStack, StackedWhy)
+  ## have the stations `st`; a stacked file (`stacked`, `isStacked`) with no kind set by
+  ## the user is on no side. The one place that turns a file's kind into a side.
+  if stacked and not forced: return (rsStack, StackedWhy)
   if kind.isSome:
     case kind.get
     of rkReceiverContinuous: return (rsNotGather, ContinuousWhy)
