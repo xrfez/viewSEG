@@ -42,13 +42,15 @@
 ## choices made spread planning fail after project import. Clearing the restored layers'
 ## choices only on reopen lost the planned spread. Comparing spread inputs without choices
 ## kept the old spread on project reimport. Skipping the second reading lost the new columns
-## on reimport.
+## on reimport. With processSEG's NaN for no agreements let through, `noAgreements`
+## failed; with 2 deviations for processSEG's 3, `unlikeRecords` said "under 0.25".
 
 import std/[algorithm, assertions, math, options, os, strutils, times]
 import parseSEG
 import processSEG/survey/patch
 from processSEG/qc/record import rmFieldRecord, rmSourceStation
 import viewSEG/core/[spread, state]
+from viewSEG/core/spread {.all.} import unlikeLimit
 from viewSEG/core/app/surveyrequest import SpsChoices, initSpsChoices
 import utils/[fixtures, waiting]
 
@@ -108,7 +110,54 @@ proc receiverPoint(st: AppState; line, k: int): PointRef =
       if p >= 0: return PointRef(layer: l.id, role: prReceiver, point: p)
   doAssert false, "no receiver " & $line & "/" & $k
 
+proc compared(shifts: openArray[int]):
+    tuple[sentence: string; differing: seq[int64]] =
+  ## The check of an X file with one record a source of `mapSps`, record `n`
+  ## (from 0) listing its planned receivers `shifts[n]` points further on: what
+  ## it says, and the records reported.
+  withFixtures fx:
+    let sps = fx.mapSps()
+    var x = SpsFile(headers: @[SpsHeader(code: "00", description: "SPS format version num.",
+      data: "SPS 2.1;")])
+    for n, shift in shifts:
+      let (i, k) = (n div MapSrcPoints, n mod MapSrcPoints)
+      let first = 101 + float64(mapPlannedFirst(i) + shift)
+      for j, rl in MapRcvLines:
+        x.relations.add SpsRelation(fieldRecord: mapRecord(i, k), recordIncrement: 1,
+          instrumentCode: '1', srcLine: MapSrcLines[i], srcPoint: 1001 + float64(k),
+          srcIndex: 1, fromChannel: int64(1 + j * MapPlanned),
+          toChannel: int64((j + 1) * MapPlanned), channelIncrement: 1, rcvLine: rl,
+          fromReceiver: first, toReceiver: first + float64(MapPlanned - 1), rcvIndex: 1)
+    let path = fx.dir / "shifted.x"
+    let log = writeSps(x, path)
+    doAssert log.len == 0, $log
+    var st = initAppState()
+    doAssert st.loaded(sps.s, sps.r, path)
+    st.boxOn({mfSpreadDiffers})
+    doAssert st.settle(st.spreads.job == NoJob and st.spreads.words.len > 0)
+    doAssert st.spreads.words.len == 1, $st.spreads.words
+    result.sentence = st.spreads.words[0]
+    for d in st.spreads.differing: result.differing.add d.record
+
 proc main*() =
+
+  block noAgreements:
+    # No X file gives an empty list past the template's check, so asked directly.
+    doAssert formatFloat(unlikeLimit([]), ffDecimal, 2) == "0.00"
+
+  block unlikeRecords:
+    const Sentence = " X records list receivers that agree with their template " &
+      "(3 lines × 10 stations, as the records give it) far less than the survey's " &
+      "typically do (a Jaccard index under "
+    # Agreements spread wide (the template is clipped at the survey's edges), so
+    # the median absolute deviation is not 0; two records fall under the limit.
+    let few = compared([9, 9, 6, 2, 2, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0])
+    doAssert few.sentence == "2 of 16" & Sentence & "0.10; the median 0.56).", few.sentence
+    doAssert few.differing == @[mapRecord(0, 0), mapRecord(0, 1)], $few.differing
+    let alike = compared([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])
+    doAssert alike.sentence == "0 of 16" & Sentence & "0.67; the median 0.67).", alike.sentence
+    let one = compared([0])
+    doAssert one.sentence == "0 of 1" & Sentence & "0.67; the median 0.67).", one.sentence
 
   block readingChoices:
     type Door {.pure.} = enum

@@ -253,17 +253,9 @@ func patchOf(t: TemplateSpec): PatchTemplate =
   of tsPatch: initPatchTemplate(t.lines, t.channels)
   of tsBox: initDistancePatch(t.inlineHalf, t.crosslineHalf)
 
-func outlierBelow(xs: openArray[float64]): float64 =
-  ## Where an agreement is far below the survey's typical one: the median
-  ## less 3 robust deviations (1.4826 × the median absolute deviation), both
-  ## medians processSEG's (`spreadOf`, nearest rank); the median itself when
-  ## they all agree as well (a regular survey: any less stands out).
-  if xs.len == 0: return 0
-  let median = spreadOf(xs).median
-  var dev = newSeq[float64](xs.len)
-  for i, x in xs: dev[i] = abs(x - median)
-  let mad = spreadOf(dev).median
-  if mad > 0: median - 3 * 1.4826 * mad else: median
+func unlikeLimit(agreements: openArray[float64]): float64 =
+  ## processSEG's `lowOutlierLimit` of `agreements`; 0, not its NaN, for none.
+  if agreements.len > 0: lowOutlierLimit(agreements) else: 0
 
 proc compareWithTemplate(g: SurveyGeometry; differing: var seq[tuple[record: int64;
     source: StationKey]]; words: var seq[string]): int =
@@ -273,8 +265,8 @@ proc compareWithTemplate(g: SurveyGeometry; differing: var seq[tuple[record: int
   ## patch rolled at the survey's edges), with processSEG's
   ## `compareRelations`: the records whose receivers agree with the
   ## template's (their Jaccard index) far less than the survey's records
-  ## typically do (`outlierBelow`; on a regular survey, any that is not the
-  ## template's) go to `differing`; the records compared. The records and
+  ## typically do (under `unlikeLimit`; with no deviation among them, under the
+  ## median) go to `differing`; the records compared. The records and
   ## their sources are those `describePatches` gives.
   let d = g.describePatches()
   if not (d.templateLines > 0 and d.templateChannels > 0):
@@ -291,7 +283,7 @@ proc compareWithTemplate(g: SurveyGeometry; differing: var seq[tuple[record: int
     if a.listed > 0:
       agreements.add a
       j.add a.jaccard
-  let below = outlierBelow(j)
+  let below = unlikeLimit(j)
   for a in agreements:
     if a.jaccard < below and a.jaccard < 1:
       for run in g.relationRuns(a.record, rdSource):
