@@ -13,7 +13,10 @@
 ## - a survey file whose headers state a system gets a row in the chooser (`crs.head.0`); the
 ##   system is not set before Use, and Use sets it through `ckProjectCrs`.
 ##
-## Without `when HaveCoords`, a build with -d:noCoords timed out before the list was read.
+## Without the coordinate library (-d:noCoords) the steps up to "the list is asked for and read"
+## run and the rest is left out: they wait for a list that no build without the library reads.
+## With that cut removed, a -d:noCoords build failed with "the list is asked for and read did not
+## happen".
 ##
 ## Screenshots go to the folder named by VIEWSEG_SCREENSHOTS when it is set.
 ##
@@ -425,6 +428,13 @@ proc checkChooser() =
         "a refusal for the previous project must be dropped"
       true)
 
+    when not HaveCoords:
+      # Without the library no list comes: the steps up to the one that asks for it need none.
+      var cut = 0
+      while steps[cut].name != "the list is asked for and read":
+        inc cut
+      steps.setLen cut
+
     var pathContext = currentContext()
     pathContext.appDir = fx.dir / repeat("program-", 20) / "bin"
     let opts = RunOptions(windowSize: (1400, 900), theme: forceDark, persist: true,
@@ -445,11 +455,9 @@ proc checkChooser() =
   echo "tguiprojectcrs: done"
 
 proc main*() =
-  ## Checks the coordinate-system section and its chooser, where the coordinate library is.
-  when HaveCoords:
-    checkChooser()
-  else:
-    echo "tguiprojectcrs: coordinate library unavailable"
+  ## Checks the coordinate-system section and its chooser. Without the coordinate library only
+  ## the steps before the list are run.
+  checkChooser()
 
 when isMainModule:
   main()
