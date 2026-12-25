@@ -6,7 +6,8 @@
 ## Seen to fail: with a continuous recording mapped to the shot side,
 ## `kinds_map_to_sides` rejected rsShot for rsNotGather; with a file of one receiver and
 ## one source taken as a shot without being set, `a_forced_kind_wins` rejected rsShot for
-## rsCannotTell.
+## rsCannotTell; with the stacked check of `reportSide` removed, `a_stacked_file_has_no_side`
+## rejected the shot side.
 
 import std/[options, strutils]
 import parseSEG
@@ -30,27 +31,37 @@ proc main*() =
   let both = stationsOf([(1.0, 1.0), (2.0, 1.0), (1.0, 2.0), (2.0, 2.0)])
 
   block kinds_map_to_sides:
-    doAssert reportSide(some(rkShotGather), false, shot).side == rsShot
-    doAssert reportSide(some(rkReceiverSliced), false, receiver).side == rsReceiver
+    doAssert reportSide(some(rkShotGather), false, shot, false).side == rsShot
+    doAssert reportSide(some(rkReceiverSliced), false, receiver, false).side == rsReceiver
     # the kind decides, not the station count, when it is told
-    doAssert reportSide(some(rkReceiverSliced), false, both).side == rsReceiver
-    doAssert reportSide(some(rkShotGather), false, both).side == rsShot
-    let c = reportSide(some(rkReceiverContinuous), false, receiver)
+    doAssert reportSide(some(rkReceiverSliced), false, both, false).side == rsReceiver
+    doAssert reportSide(some(rkShotGather), false, both, false).side == rsShot
+    let c = reportSide(some(rkReceiverContinuous), false, receiver, false)
     doAssert c.side == rsNotGather and c.why == ContinuousWhy
 
   block a_forced_kind_wins:
     # one receiver and one source cannot be told; set, it is what the user said
-    let unset = reportSide(none(RecordingKind), false, slice)
+    let unset = reportSide(none(RecordingKind), false, slice, false)
     doAssert unset.side == rsCannotTell and unset.why.contains("Files window"), unset.why
-    doAssert reportSide(some(rkShotGather), false, slice).side == rsCannotTell
-    doAssert reportSide(some(rkShotGather), true, slice).side == rsShot
-    doAssert reportSide(some(rkReceiverSliced), true, slice).side == rsReceiver
-    doAssert reportSide(some(rkReceiverContinuous), true, shot).side == rsNotGather
+    doAssert reportSide(some(rkShotGather), false, slice, false).side == rsCannotTell
+    doAssert reportSide(some(rkShotGather), true, slice, false).side == rsShot
+    doAssert reportSide(some(rkReceiverSliced), true, slice, false).side == rsReceiver
+    doAssert reportSide(some(rkReceiverContinuous), true, shot, false).side == rsNotGather
+
+  block a_stacked_file_has_no_side:
+    # whatever its stations and whatever kind the user set
+    for (kind, forced) in [(none(RecordingKind), false), (some(rkShotGather), true),
+        (some(rkReceiverSliced), true)]:
+      let got = reportSide(kind, forced, shot, true)
+      doAssert got.side == rsStack and got.why == StackedWhy, $got
+    var c = SideCounts()
+    c.note rsStack
+    doAssert c == SideCounts(), $c
 
   block not_told_takes_the_stations:
-    doAssert reportSide(none(RecordingKind), false, shot).side == rsShot
-    doAssert reportSide(none(RecordingKind), false, receiver).side == rsReceiver
-    let neither = reportSide(none(RecordingKind), false, both)
+    doAssert reportSide(none(RecordingKind), false, shot, false).side == rsShot
+    doAssert reportSide(none(RecordingKind), false, receiver, false).side == rsReceiver
+    let neither = reportSide(none(RecordingKind), false, both, false)
     doAssert neither.side == rsCannotTell and neither.why.contains("Files window"),
       neither.why
 

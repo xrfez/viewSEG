@@ -164,3 +164,16 @@ proc writeMultiplexed*(path: string) =
       byte(t and 0xFF), 0]
     for ch in 0 ..< channels: data.add [0x3F'u8, 0x80, 0, 0]
   writeFile(path, cast[string](data))
+
+proc writeStackedSegy*(path: string; traces = 40) =
+  ## A stacked SEG-Y file (trace sorting code 4) of one section, inline 11: a trace for each
+  ## crossline from 101, no source and no receiver.
+  var w = openSeismicWriter(path, SegyOutputOptions(traceSorting: 4, measurementSystem: 1))
+  var buf = newSeq[float32](100)
+  for i in 0 ..< buf.len: buf[i] = float32(i mod 7)
+  for i in 0 ..< traces:
+    var k = initTraceKeys()
+    (k.inline, k.crossline, k.ensemble) = (11.0, float64(101 + i), float64(i + 1))
+    (k.t0Ms, k.intervalUs, k.status) = (0.0, 2000.0, tsLive)
+    w.writeTrace(k, buf)
+  doAssert w.close().len == 0, "stack was not written: " & path

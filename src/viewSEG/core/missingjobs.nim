@@ -514,7 +514,7 @@ proc missingOfSession*(s: Session; path, rel: string; isForced: bool; forcedKind
           else: autoKindOf(s, path, proc () {.gcsafe.} = it.checkCancelled())
         var whole = initStations()
         for k in s.file.index.keys: whole.note(k)
-        fileSide = reportSide(kind, isForced, whole)
+        fileSide = reportSide(kind, isForced, whole, s.gathers.isStacked)
         if fileSide.side == rsCannotTell and untold != ukNotChecked:
           # the user's choice for the files that cannot be told
           let chosen = if untold == ukShot: rsShot else: rsReceiver
@@ -629,7 +629,7 @@ proc noteMissing*(run: var MissingRun; path, rel: string; one: sink MissingFile;
     return
   run.counts.note one.side
   case one.side
-  of rsNotGather, rsCannotTell:
+  of rsNotGather, rsCannotTell, rsStack:
     run.notChecked.add (path: rel, why: one.why)
   of rsShot, rsReceiver:
     # (a mix is not calculated: once both sides are seen, only the files are counted)
@@ -759,7 +759,7 @@ proc missingInto(ctx: JobContext; folder: string; paths: seq[string];
       counts.note r.side
       if counts.isMixed: args.mixed.store(true, moRelease)
       case r.side
-      of rsNotGather, rsCannotTell:
+      of rsNotGather, rsCannotTell, rsStack:
         notChecked.add (path: rel, why: r.why)
       of rsShot, rsReceiver:
         # (a mix is not calculated: once both sides are seen, only the files are counted)

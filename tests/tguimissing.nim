@@ -78,7 +78,7 @@ from viewSEG/core/projectnif import projectDocument
 import viewSEG/remote/tools
 import viewSEG/ui/imgui/app
 import viewSEG/view/[missingwords, theme]
-import utils/[fixtures, jobseed, sigfiles, waiting]
+import utils/[fixtures, jobseed, kindfiles, sigfiles, waiting]
 from tmissingpdf import checkSinglePage
 
 type
@@ -210,6 +210,7 @@ proc main*() =
     createDir(untoldDir)
     sliceFile(untoldDir / "slice1.sgd")
     sliceFile(untoldDir / "slice2.sgd")
+    writeStackedSegy(untoldDir / "stack.sgy")
     let mixed = fx.dir / "mixed"
     createDir(mixed)
     shotFile(mixed / "shot.sgd", 1 .. 2)
@@ -799,7 +800,7 @@ proc main*() =
       untoldDirChosen)
     proc runUntold(f: FrameInfo) = f.click(f.markOf("missing.run").centre)
     proc nothingChecked(f: FrameInfo): bool =
-      result = f.has("missing.ready") and f.markNames("missing.message 2 files were not " &
+      result = f.has("missing.ready") and f.markNames("missing.message 3 files were not " &
         "checked, so there is nothing to show. A file of one receiver and one source").len == 1
       if result: doAssert not f.has("missing.message " & NoTemplateRecord)
     step("files that cannot be told and no file told: not checked, and it says so",
@@ -812,7 +813,9 @@ proc main*() =
     proc runAgain(f: FrameInfo) = f.click(f.markOf("missing.run").centre)
     proc takenAsReceivers(f: FrameInfo): bool =
       result = f.has("missing.ready") and f.has("missing.message 2 files of one receiver " &
-        "and one source are taken as receiver gathers, as chosen.")
+        "and one source are taken as receiver gathers, as chosen.") and
+        f.has("missing.message 1 stacked file was left out: a stacked section has no " &
+          "source or receiver.")
       if result: doAssert f.has("missing.counts 2 files, 1 receiver"),
         $f.markNames("missing.counts")
     step("run again: they are checked as receiver gathers, and it says so", runAgain,

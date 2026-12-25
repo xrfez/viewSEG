@@ -35,7 +35,8 @@
 ## sink and the note captured by the works as `ref`s (as before), `the_work_holds_no_ref_*`
 ## saw them shared; with `holdRef` left out, the state did not hold them for the job.
 ## With the derived O records made of the spread of each source's lowest record number
-## alone, `receiver_keeps_a_source_listed_twice` rejected inTemplate 1, found 1.
+## alone, `receiver_keeps_a_source_listed_twice` rejected inTemplate 1, found 1. With a
+## stacked file told by its stations, `stacked_file_is_no_gather` rejected a mix.
 
 import std/[atomics, os, strutils, tables, times]
 when defined(release):
@@ -43,6 +44,7 @@ when defined(release):
 import parseSEG
 import viewSEG/core/[filesystem, jobs, missingjobs, missingreport, recordingkind, reportside,
   state]
+import viewSEG/view/missingwords
 import utils/[faultyfs, kindfiles, waiting]
 
 proc put(line: var string; at: int; text: string) =
@@ -623,6 +625,32 @@ proc main*() =
     let t = got.sink.result.shot.stats
     doAssert t.records == 1 and t.inTemplate == 2 and t.found == 2 and t.missing == 0, $t
     doAssert t.expectedInRecords == 2 and t.missingInRecords == 0, $t
+
+  block stacked_file_is_no_gather:
+    var xs: seq[string] = @[]
+    for shot in 1 .. 5: xs.add xRec(shot, "1.00", $shot & ".00", 1, 4, 10, 1, 4)
+    let spread = surveyOf(xs)
+    let stack = dir / "stack.sgy"
+    writeStackedSegy(stack)
+    let node = dir / "node.sgd"
+    receiverFile(node, 1, 2.0, [1.0, 2.0, 3.0, 4.0])
+    let among = run(dir, @[node, stack], spread).sink.result
+    doAssert among.ok and among.mixed.len == 0, among.mixed
+    doAssert among.receiver.stats.found == 4 and among.receiver.stats.missing == 1,
+      $among.receiver.stats
+    doAssert among.sides.receivers == 1 and among.sides.shots == 0, $among.sides
+    doAssert among.notChecked == @[(path: "stack.sgy", why: StackedWhy)], $among.notChecked
+    let shot = dir / "shot.sgd"
+    shotFile(shot, [(record: 1, src: 1.0, receivers: 1 .. 3)])
+    let beside = run(dir, @[shot, stack], spread).sink.result
+    doAssert beside.shot.stats.found == 3 and beside.shot.stats.missing == 1,
+      $beside.shot.stats
+    doAssert beside.unmatched.len == 0, $beside.unmatched
+    let alone = run(dir, @[stack], spread).sink.result
+    doAssert alone.shot.stats.records == 0 and alone.receiver.stats.records == 0
+    doAssert nothingChecked(alone.notChecked) == "1 stacked file was left out: " &
+      StackedWhy & ". There is nothing to judge.", nothingChecked(alone.notChecked)
+    for f in [stack, node, shot]: removeFile(f)
 
   block single_receiver_files_are_receiver_data:
     ## The spread is real: shots 1..5, each recorded by receivers 1..100. A file of

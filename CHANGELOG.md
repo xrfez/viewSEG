@@ -2,7 +2,9 @@
 
 ## Unreleased
 
-"Let viewSEG choose" gives a CMP gather AGC, as other gathers before stack.
+"Let viewSEG choose" gives a CMP gather AGC, as other gathers before stack. A stacked file is
+left out of Missing traces and Trace quality, which say how many they left out. It was taken for
+a shot gather, so one stacked file among receiver gathers left the folder without figures.
 
 A record too large for a correlated copy in memory, shown correlated on demand, is drawn
 from its correlation. The plot drew the raw record under the correlated one's name. Compare

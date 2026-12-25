@@ -643,6 +643,13 @@ proc drawScan(ui: var MissingUi; st: AppState; folderTab: bool; marks: var Marks
       igPopTextWrapPos()
       marks.mark("missing.message " & note)
   else:
+    # the folder's figures, and the stacked files they leave out
+    let stacked = stackedNote(r.notChecked, judged = true)
+    if folderTab and stacked.len > 0:
+      igPushTextWrapPos(0)
+      igTextUnformatted(stacked.cstring, nil)
+      igPopTextWrapPos()
+      marks.mark("missing.message " & stacked)
     let side = if r.shot.stats.records > 0: addr r.shot else: addr r.receiver
     marks.mark("missing.sort " & sortText(ui.sort))
     let counts = countsLine(side.stats, folderTab)

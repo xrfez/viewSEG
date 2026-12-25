@@ -25,6 +25,7 @@
 ## first, `one_measuring_phase_for_the_files_in_hand` saw 3 for two files.
 ##
 ## Seen to fail with the amplitude flags cleared after the first block.
+## With a stacked file told by its stations, `stacked_file_is_no_gather` rejected its traces.
 ## `amplitude_findings_match_across_sample_blocks` rejected the findings at trace 513.
 ## With noisy and weak judgments skipped for gathers crossing a sample block boundary,
 ## `noisy_and_weak_totals_span_sample_blocks` found zero tested and zero outliers.
@@ -38,7 +39,7 @@ import parseSEG
 import processSEG/qc/amplitude
 import viewSEG/core/[cutfile, edits, filesystem, firstbreakjobs, jobs, noisearea, qualityjobs,
   qualityreport, recordingkind, reportside, settings, state]
-import utils/[faultyfs, fixtures, noisefiles, waiting]
+import utils/[faultyfs, fixtures, kindfiles, noisefiles, waiting]
 
 proc state(jobs: Jobs; id: JobId): JobState = jobs.info(id).get.state
 
@@ -225,6 +226,28 @@ proc main*() =
   let dir = getTempDir() / ("viewseg-quality-" & $getCurrentProcessId())
   createDir(dir)
   let none = initTable[string, FileEdits]()
+
+  block stacked_file_is_no_gather:
+    let folder = dir / "stacked"
+    createDir(folder)
+    let stack = folder / "stack.sgy"
+    writeStackedSegy(stack)
+    let node = folder / "node.sgd"
+    seismicFile(node, 1, [(1.0, 1.0, 1'u8, tsLive, quiet()), (1.0, 2.0, 1'u8, tsLive, quiet())])
+    let forced = @[node].forcing(rkReceiverSliced)
+    let among = run(@[node, stack], initTable[string, FileEdits](), forced = forced, kind =
+      none(RecordingKind)).sink.result
+    doAssert among.mixed.len == 0, among.mixed
+    doAssert among.sources.totals.traces == 2 and among.receivers.totals.traces == 0,
+      $among.sources.totals.traces
+    doAssert among.notChecked == @[(path: stack, why: StackedWhy)], $among.notChecked
+    let shot = run(@[node, stack], initTable[string, FileEdits](), forced = @[node].forcing(rkShotGather),
+      kind = none(RecordingKind)).sink.result
+    doAssert shot.receivers.totals.traces == 2, $shot.receivers.totals.traces
+    let alone = run(@[stack], initTable[string, FileEdits](), kind = none(RecordingKind)).sink.result
+    doAssert alone.receivers.totals.traces == 0 and alone.sources.totals.traces == 0
+    doAssert notCheckedNote(alone.notChecked, measured = false) ==
+      "1 stacked file was left out: " & StackedWhy & ". There is nothing to judge."
 
   block noMeasurement:
     withFixtures fx:

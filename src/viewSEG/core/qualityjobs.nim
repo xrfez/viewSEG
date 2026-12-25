@@ -698,7 +698,7 @@ proc qualityItem(it: ItemContext; a: ptr QualityItems; i: int): QualityOne
         else: autoKindOf(s, path, proc () {.gcsafe.} = it.checkCancelled())
       var whole = initStations()
       for k in s.file.index.keys: whole.note(k)
-      var fileSide = reportSide(kind, isForced, whole)
+      var fileSide = reportSide(kind, isForced, whole, s.gathers.isStacked)
       if a.round == 1: fileSide = (a.takenAs, "")
       elif fileSide.side == rsCannotTell and a.untold != ukNotChecked:
         # the user's choice for the files that cannot be told
@@ -709,7 +709,7 @@ proc qualityItem(it: ItemContext; a: ptr QualityItems; i: int): QualityOne
       result.sided = true
       if a.round == 0 and fileSide.side == rsCannotTell and a.folderRun:
         result.deferred = true
-      elif fileSide.side != rsCannotTell and not a.mixed.load:
+      elif fileSide.side notin {rsCannotTell, rsStack} and not a.mixed.load:
         # (a mix seen by the files before this one leaves the rest only counted)
         # (a continuous recording is measured at its receiver stations)
         let side = if fileSide.side == rsReceiver: ssSources else: ssReceivers
@@ -798,7 +798,7 @@ proc apply(st: var ScanState; path: string; at: int; one: sink QualityOne;
       st.deferredAt.add at
     else:
       st.counts.note one.side
-      if one.side == rsCannotTell:
+      if one.side in {rsCannotTell, rsStack}:
         st.notChecked.add (path: path, why: one.sideWhy)
       elif not st.counts.isMixed:
         # (a mix is not reported: once both sides are seen, files are only counted)

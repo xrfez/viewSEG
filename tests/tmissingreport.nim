@@ -195,6 +195,19 @@ proc main*() =
       (path: "b.sgd", why: "one receiver and one source: it may be one slice; " & SetKindHint)]
     doAssert "cannot be told" in nothingChecked(untold) and "Files window" in nothingChecked(untold)
 
+  block stacked_files_are_counted_in_words:
+    ## Seen to fail: with `nothingChecked`, `fileNotChecked` or `stackedNote` saying nothing
+    ## of their own for a stack.
+    let note = "1 stacked file was left out: " & StackedWhy & "."
+    doAssert fileNotChecked(StackedWhy) ==
+      "This file is not checked: " & StackedWhy & ". There is nothing to judge."
+    let among = @[(path: "a.sgd", why: ContinuousWhy), (path: "b.sgy", why: StackedWhy)]
+    let said = nothingChecked(among)
+    doAssert said == "2 files were not checked, so there is nothing to show. " & note, said
+    doAssert stackedNote(@[(path: "b.sgy", why: StackedWhy)], judged = true) == note
+    doAssert notCheckedNote(among, measured = true) ==
+      note & " 1 file was not measured: " & ContinuousWhy & "."
+
   echo "tmissingreport: ok"
 
 when isMainModule:

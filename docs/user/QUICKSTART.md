@@ -550,7 +550,10 @@ out again.
 A record is never matched to the survey by its record (file) number alone: one whose trace
 headers hold no source station (no receiver station, for a receiver gather) is not checked
 and is listed under **Unmatched**.
-A continuous receiver recording is not checked, and the window says so.
+A continuous receiver recording is not checked, and the window says so. A stacked file is not
+checked either: it is neither a shot nor a receiver gather, so it does not make a folder mixed.
+The window says how many were left out, and with stacked files alone that there is nothing to
+judge. Trace quality does the same.
 
 A station is one line and point, however many components it has: a station with three
 or four components is one station, and it is present when any of its traces is in the

@@ -51,7 +51,7 @@ from viewSEG/core/flows/records import listsEditProblem
 import viewSEG/remote/tools
 import viewSEG/ui/imgui/vibfolderwindow
 import viewSEG/view/[qualitywords, vibfolderwords]
-import utils/[fixtures, noisefiles, sigfiles, waiting]
+import utils/[fixtures, kindfiles, noisefiles, sigfiles, waiting]
 
 template settle(st: var AppState; cond: untyped): bool =
   waitUntil((discard st.drainInbox(); st.persist(); cond) and
@@ -481,8 +481,25 @@ proc main*() =
       let left = st.runQuality(leftDir)
       let leftSink = QualitySink(st.folderRun(frQuality).sink).result
       doAssert leftSink.notChecked.len > 0, $leftSink.notChecked
-      doAssert left["notChecked"].getStr == notCheckedNote(leftSink.notChecked), $left
+      doAssert left["notChecked"].getStr == notCheckedNote(leftSink.notChecked, measured = true), $left
       doAssert "taken" notin left, $left
+
+      # stacked files alone: both reports say that there is nothing to judge
+      let stackDir = fx.dir / "stacks"
+      createDir(stackDir)
+      writeStackedSegy(stackDir / "stack.sgy")
+      const Nothing = "1 stacked file was left out: a stacked section has no source or " &
+        "receiver. There is nothing to judge."
+      let stacks = st.runQuality(stackDir)
+      doAssert stacks["notChecked"].getStr == Nothing, $stacks
+      let set = st.command(%*{"kind": "report options", "reportWindow": "missing",
+        "reportOptions": {"folder": stackDir}})
+      doAssert not set.isError, set
+      let ran = st.command(%*{"kind": "run missing traces"})
+      doAssert not ran.isError, ran
+      doAssert st.settle(st.ended("missing")), "the missing traces run did not end"
+      let gone = st.runOf("missing", %*{"rows": 50})
+      doAssert gone["notChecked"].getStr == Nothing, $gone
 
       # below change: refused, and nothing runs
       let serial = st.folderRun(frQuality).serial

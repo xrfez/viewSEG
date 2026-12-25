@@ -1,10 +1,10 @@
 ## Words for the Missing traces window and View > Grids. Drawing lives in
 ## the frontend; this module holds the sentences.
 
-import std/strutils
+import std/[sequtils, strutils]
 import ../core/[missingreport, reportdocs, reportside]
 export reportdocs.ReceiversOption, reportdocs.SourcesOption, reportdocs.UntoldLabel,
-  reportdocs.UntoldTip, reportdocs.UntoldNames
+  reportdocs.UntoldTip, reportdocs.UntoldNames, reportside.stackedNote
 
 const
   MenuTip* = "Stations the survey's relation records call for that a file does not hold: " &
@@ -64,12 +64,16 @@ func nothingChecked*(rows: openArray[tuple[path, why: string]]): string =
   ## What the tab says when no file was checked and some were left out on purpose. The
   ## advice to set a kind comes only when a file that cannot be told is among them.
   let files = rows.len
+  let stacked = stackedNote(rows, judged = false)
+  if stacked.len > 0 and rows.allIt(it.why == StackedWhy): return stacked
   result = $files & (if files == 1: " file was" else: " files were") &
     " not checked, so there is nothing to show."
   for r in rows:
     if r.why.contains(SetKindHint):
-      return result & " A file of one receiver and one source cannot be told: " &
+      result.add " A file of one receiver and one source cannot be told: " &
         SetKindHint & ", or say above what such files are."
+      break
+  if stacked.len > 0: result.add " " & stacked
 
 func columnNames*(side: StationSide): array[3, string] =
   ## The table's headers: the stations are the receivers missing from shot gathers, or the
@@ -79,7 +83,9 @@ func columnNames*(side: StationSide): array[3, string] =
 
 func fileNotChecked*(why: string): string =
   ## What the File tab says of a file that is not checked.
-  if why == ContinuousWhy: Continuous else: "This file is not checked: " & why & "."
+  if why == ContinuousWhy: Continuous
+  elif why == StackedWhy: "This file is not checked: " & why & ". There is nothing to judge."
+  else: "This file is not checked: " & why & "."
 
 func countLabel*(what: string; n: int): string =
   ## A button label with its count.

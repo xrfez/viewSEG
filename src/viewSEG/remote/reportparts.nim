@@ -11,7 +11,7 @@ import std/[json, math, os]
 import ../core/[jobs, missingjobs, qualityjobs, qualityreport, state, vibfolderconf,
   vibfolderjobs, vibfolderqc]
 from ../core/missingreport import ssReceivers
-from ../core/reportside import notCheckedNote, unreadNote
+from ../core/reportside import notCheckedNote, stackedNote, unreadNote
 from ../core/sigtypes import timeText
 from ../core/vibjudge import nil
 import agenttables
@@ -58,6 +58,10 @@ proc missingRun*(run: FolderRun; page: Page): JsonNode =
     return
   let r = addr sink.result.missing
   if r.taken.len > 0 and r.mixed.len == 0: result["taken"] = %r.taken
+  if r.mixed.len == 0:
+    let stacked = stackedNote(r.notChecked,
+      judged = r.sides.shots + r.sides.receivers + r.sides.untold > 0)
+    if stacked.len > 0: result["notChecked"] = %stacked
   if r.mixed.len > 0: result.noRows(r.mixed)
   elif r.shot.stats.records == 0 and r.receiver.stats.records == 0:
     result.noRows("no record was checked")
@@ -102,7 +106,8 @@ proc qualityRun*(st: AppState; page: Page): JsonNode =
     result.noRows(note)
     return
   if answered.taken.len > 0: result["taken"] = %answered.taken
-  let leftOut = notCheckedNote(answered.notChecked)
+  let leftOut = notCheckedNote(answered.notChecked,
+    measured = answered.receivers.totals.traces + answered.sources.totals.traces > 0)
   if leftOut.len > 0: result["notChecked"] = %leftOut
   let unread = unreadNote(answered.unread)
   if unread.len > 0:
