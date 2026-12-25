@@ -122,9 +122,13 @@ func geometryUnits*(coordinates, offsets: SurveyUnit): GeometryUnits =
       " and the coordinates in " & $coordinates)
 
 func numberWords(x: float64): string =
-  ## `x` as the lines write a length: whole from 10 on, else to one decimal, without ".0".
-  if abs(x) >= 10 or x == round(x): $int64(round(x))
-  else: formatFloat(x, ffDecimal, 1)
+  ## `x` as the lines write a length: whole from 10 on, else to one decimal, without ".0". From
+  ## 9.2e18 on (past what an int64 holds) it is written as a float: "1e+19".
+  if abs(x) >= 9.2e18:
+    result = formatFloat(x, ffDefault, 6)
+    result.trimZeros()
+  elif abs(x) >= 10 or x == round(x): result = $int64(round(x))
+  else: result = formatFloat(x, ffDecimal, 1)
 
 func lengthWords*(x: float64; u: SurveyUnit): string =
   ## A length in the survey's unit, in words: "5 m", "16 ft"; "1 unit", "5 units" when no

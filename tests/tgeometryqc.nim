@@ -31,6 +31,8 @@
 ##   and 10 stations, 80 % of them scaled or shifted and one more, a shift at the tolerance and
 ##   just over, sources among the receivers, stations without a position, moved ones, and ones
 ##   moved to (0, 0), which count;
+## - a corrupt header position 1e19 m off is said as a number a person reads (`1e+19 m`); the
+##   int64 cast once said `-9223372036854775808 m` (`farHeaderPosition`, `wordsAndColumns`);
 ## - a renamed file is checked by the positions taken when it was opened;
 ## - the position check uses Recorded header positions even when another header read would fail;
 ## - the check reads no header across filter toggles and vendor map reloads;
@@ -608,6 +610,15 @@ proc main*() =
     doAssert lengthWords(1, suNotGiven) == "1 unit" and lengthWords(5, suNotGiven) == "5 units"
     doAssert lengthWords(5, suMetres) == "5 m" and lengthWords(16, suFeet) == "16 ft" and
       lengthWords(5.5, suMetres) == "5.5 m" and lengthWords(49.7, suMetres) == "50 m"
+    # the lengths of a corrupt header position: whole below 9.2e18, else as a float; 9.96 is
+    # one decimal as it always was ("10.0 m")
+    doAssert lengthWords(0.4, suMetres) == "0.4 m" and lengthWords(5, suMetres) == "5 m" and
+      lengthWords(9.96, suMetres) == "10.0 m" and lengthWords(10, suMetres) == "10 m" and
+      lengthWords(-5, suMetres) == "-5 m"
+    doAssert lengthWords(9.0e18, suMetres) == "9000000000000000000 m" and
+      lengthWords(9.2e18, suMetres) == "9.2e+18 m" and
+      lengthWords(1e19, suMetres) == "1e+19 m" and lengthWords(1e30, suMetres) == "1e+30 m" and
+      lengthWords(-1e19, suMetres) == "-1e+19 m" and lengthWords(Inf, suMetres) == "inf m"
     doAssert bearingWords(50, 0) == "east" and bearingWords(0, 50) == "north" and
       bearingWords(-30, -30) == "south-west" and bearingWords(-50, 1) == "west"
     doAssert positionTolerance(0, suMetres) == 5 and positionTolerance(0, suFeet) == 16 and
@@ -628,6 +639,18 @@ proc main*() =
     k.offset = 0
     (k.rcvX, k.rcvY) = (k.srcX, k.srcY)
     doAssert near(k.keyValue("keys.offsetError"), 0)
+
+  block farHeaderPosition:
+    # a corrupt header position 1e19 m off, in a record made in memory: the source's distance
+    # and the shift of five receivers and the source (six stations) are said as numbers a
+    # person reads, not as a number cut to int64
+    var stations = shiftedLine([1e19, 1e19, 1e19, 1e19, 1e19])
+    stations.add placed((along(5).x + 1e19, Northing), along(5), prSource)
+    let g = checkStations(stations)
+    doAssert g.sourcesOff == 1 and g.sourceWords == @["The source 1/6 is 1e+19 m from the survey."],
+      $g.sourceWords
+    doAssert "6 stations sit about 1e+19 m east of the survey (the same shift for all of them: " &
+      "check the survey file or the coordinate frame)." in g.geometryLines, $g.geometryLines
 
   block joinedSegy:
     # `surveySps`'s survey and a SEG-Y shot of it: channel 12's receiver position 30 east of
