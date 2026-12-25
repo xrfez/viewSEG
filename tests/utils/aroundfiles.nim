@@ -32,8 +32,9 @@ func startOf*(i: int): float64 =
   if i in LaterStart: LaterMs else: 0.0
 
 proc aroundShot*(fx: Fixtures; name: string; offsets = true; alignment = false;
-    flat: openArray[int] = []; shortTrace = -1): string =
-  ## The shot in file `name`; `offsets` false leaves every offset unset (no model);
+    flat: openArray[int] = []; shortTrace = -1; noOffset: openArray[int] = NoOffset): string =
+  ## The shot in file `name`; `offsets` false leaves every offset unset (no model),
+  ## else those of the traces in `noOffset`;
   ## `alignment` makes `LaterStart` traces start later; the traces in `flat` hold zeros only (a
   ## window around their break has a level of zero);
   ## trace `shortTrace` ends at `ShortEndMs`.
@@ -45,7 +46,7 @@ proc aroundShot*(fx: Fixtures; name: string; offsets = true; alignment = false;
     var k = initTraceKeys()
     (k.record, k.channel, k.intervalUs, k.status) = (1.0, float64(i + 1), Dt * 1000, tsLive)
     k.t0Ms = if alignment: startOf(i) else: 0.0
-    if offsets and i notin NoOffset: k.offset = offsetOf(i)
+    if offsets and i notin noOffset: k.offset = offsetOf(i)
     for j in 0 ..< Samples: buf[j] = 0
     # the onset's peak is 25 ms after its first motion, as a 30 Hz Ricker's is
     if i notin flat: buf.addRicker(Dt, arrivalMs(i) + 25, 30, 1.0, t0Ms = k.t0Ms)

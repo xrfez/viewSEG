@@ -7,7 +7,7 @@
 ## whole trace. The window's centre is the *model's* expected first-break time, never the
 ## pick: a trace that has a pick and its neighbour that has none are scaled alike.
 ##
-## - **The centre of a trace** (`centresAround`): its own model time, drawn where the
+## - **The centre of a trace** (processSEG's `fillGaps`): its own model time, drawn where the
 ##   first-break overlay draws the model bar (the caller adds the header alignment); else,
 ##   for a trace the model cannot place (no offset, an auxiliary trace), the model times of
 ##   its nearest modelled neighbours in the order shown, interpolated by position, when both
@@ -75,29 +75,6 @@ func effective*(a: AroundInfo): AroundMode =
   ## What the display does: `a.mode`, but `amNoWindow` when the windows are on and every
   ## trace falls back to the whole trace.
   if a.mode == amOn and a.traces > 0 and a.wholeCount >= a.traces: amNoWindow else: a.mode
-
-func centresAround*(own: openArray[float64]): tuple[centres: seq[float64]; interpolated: int] =
-  ## The window centres of the positions shown, from `own` (the model's time at each
-  ## position, NaN where it has none): `own` where it has one; else a linear interpolation
-  ## by position between the nearest positions that have one on each side, when both are
-  ## within `MaxNeighbourGap`; else NaN.
-  let n = own.len
-  result.centres = newSeq[float64](n)
-  var before = newSeq[int](n) # the nearest position at or before i with a time; -1 for none
-  var last = -1
-  for i in 0 ..< n:
-    if finite(own[i]): last = i
-    before[i] = last
-  var after = n # the nearest position at or after i
-  for i in countdown(n - 1, 0):
-    if finite(own[i]): after = i
-    if finite(own[i]): result.centres[i] = own[i]
-    else:
-      let a = before[i]
-      result.centres[i] = NaN
-      if a >= 0 and after < n and i - a <= MaxNeighbourGap and after - i <= MaxNeighbourGap:
-        result.centres[i] = own[a] + (own[after] - own[a]) * float64(i - a) / float64(after - a)
-        inc result.interpolated
 
 func entriesAround*(shown: openArray[int]; centres: openArray[float64]): seq[WindowEntry] =
   ## The entries of the positions of `shown` (file traces) that have a centre, ascending by

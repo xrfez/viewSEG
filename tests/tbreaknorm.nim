@@ -3,7 +3,7 @@
 ##
 ## - the centre of a trace's window: its model time; else interpolated from the nearest
 ##   modelled neighbours in the order shown when both lie within 5 places; else none (the
-##   whole trace);
+##   whole trace); gaps of 9 and 10 traces and those at either end show the 5 and the 6;
 ## - the window: clamped to the samples held, none under 8 samples, in the time base of the
 ##   plot (sample 0 at the axis' start, a block that starts at a later sample); a statistic of
 ##   zero leaves the trace as it is;
@@ -24,12 +24,14 @@
 ## is drawn at 0.04"; with the model's revision left out of the windows' signature, "the
 ## windows did not follow the model"; with the whole-trace fallback left out for a window of
 ## fewer than 8 samples, the span checks; with the label not saying the fallback, "no model:
-## the label".
+## the label"; with the gap 4 or 6 places instead of 5, "the gaps: (mode: on, traces: 60,
+## whole: 30" and "whole: 25".
 
-import std/[math, os, strutils]
+import std/[math, os, sequtils, strutils]
 import parseSEG
 import processSEG/core/workspace
 import processSEG/gain/gain
+from processSEG/qc/breakline import fillGaps
 import viewSEG/core/[breakmodel, breaknorm, firstbreakjobs, firstbreaks, gainlabel, geometry,
   jobs, orientation, panels, sorting]
 import viewSEG/core/state
@@ -60,7 +62,7 @@ proc pure() =
     var own = newSeq[float64](12)
     for i in 0 ..< 12: own[i] = Nan
     for i in [0, 1, 5, 6, 7]: own[i] = 100.0 + 10 * float64(i)
-    let (c, n) = centresAround(own)
+    let (c, n) = fillGaps(own, MaxNeighbourGap)
     doAssert c[0] == 100 and c[5] == 150, "a trace's own model time is its centre"
     doAssert c[2] == 120 and c[3] == 130 and c[4] == 140 and n == 3,
       "interpolated by position: " & $c[2 .. 4] & ", " & $n
@@ -68,13 +70,16 @@ proc pure() =
     var far = newSeq[float64](20)
     for i in 0 ..< 20: far[i] = Nan
     (far[0], far[19]) = (10.0, 20.0)
-    let (c2, n2) = centresAround(far)
+    let (c2, n2) = fillGaps(far, MaxNeighbourGap)
     for i in 1 .. 18: doAssert c2[i].isNaN, "neighbours more than 5 places off: trace " & $i
     doAssert n2 == 0
-    let six = centresAround([0.0, Nan, Nan, Nan, Nan, Nan, Nan, 70.0]).centres
+    let six = fillGaps([0.0, Nan, Nan, Nan, Nan, Nan, Nan, 70.0], MaxNeighbourGap).times
     doAssert abs(six[2] - 20) < 1e-9 and abs(six[5] - 50) < 1e-9,
       "both neighbours 5 places off or less"
     doAssert six[1].isNaN and six[6].isNaN, "a neighbour 6 places off is too far"
+    let endless = fillGaps([10.0, Inf, 30, -Inf, Nan, 60], MaxNeighbourGap)
+    doAssert endless.times == [10.0, 20, 30, 40, 50, 60] and endless.filled == 3,
+      "an infinite time is a gap: " & $endless
     # the entries: ascending by trace, whatever the order shown
     let shown = [7, 3, 5]
     let e = entriesAround(shown, [70.0, Nan, 50.0])
@@ -333,6 +338,23 @@ proc main*() =
       # neighbour on both sides, so all four are scaled on the whole trace
       doAssert st.main.around.mode == amOn and st.main.around.traces == Traces and
         st.main.around.whole == 4, $st.main.around
+      st.shutdown()
+
+  block gapsOfFiveAndSixPlaces:
+    # no offset on the first 5 traces and the last 6 (a neighbour on one side only), on 9 traces
+    # after 19 (trace 24 alone is 5 places from both sides) and on 10 after 38 (none is)
+    withFixtures fx:
+      var st = initAppState()
+      let without = toSeq(0..4) & toSeq(20..28) & toSeq(39..48) & toSeq(54..59)
+      st.openShot(fx.aroundShot("gaps.sgy", noOffset = without))
+      st.scope(true)
+      doAssert st.settle(st.main.around.mode == amOn and st.answered and st.jobs.active.len == 0)
+      let info = st.main.around
+      doAssert info.interpolated == 1 and info.whole == without.len - 1, "the gaps: " & $info
+      let o = st.onset(24)
+      doAssert o > 0.85 and o < 1.15, "trace 24, 5 places from both: the onset is drawn at " & $o
+      for row in [4, 23, 25, 43, 44, 54]:
+        doAssert st.onset(row) < 0.1, "trace " & $row & " is scaled on a window: " & $st.onset(row)
       st.shutdown()
 
   block aShortTraceHasItsWindowCutToItsOwnSamples:

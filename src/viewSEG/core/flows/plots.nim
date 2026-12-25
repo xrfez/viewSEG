@@ -39,6 +39,7 @@
 import std/[algorithm, hashes, importutils, math, monotimes, options, os, sequtils, sets, strutils,
   tables, times]
 import parseSEG
+from processSEG/qc/breakline import fillGaps
 import ../[agentlevels, analysis, analysisreader, appstate, breaknorm, command, coordreport,
   correlateread, edits, filelist, filesystem, firstbreaks, inbox, jobs, join, log, mapstate, panels,
   pathlist, project, reader, references, selection, session, settings, signatures, spectra,
@@ -680,7 +681,7 @@ proc refreshAround*(state: var AppState; k: int): bool =
     own[i] = if m.isNaN or m.classify == fcInf or m.classify == fcNegInf: NaN
              else: m + breaks.shiftOf(t)
     if not own[i].isNaN: inc modelled
-  let centres = centresAround(own).centres
+  let centres = fillGaps(own, MaxNeighbourGap).times
   cache.entries = entriesAround(p.shown, centres)
   # a window the reader would not make (fewer than 8 samples on the record: the model past its
   # end, a window of a sample or two) is a whole-trace trace here, so the count is true
