@@ -278,8 +278,6 @@ type
       joinedMoves*: int
         ## traces whose receiver fields the moves changed
     of mkMoves:
-      movedSession*: SessionId
-        ## the open file the moves were applied to
       movedCount*: int
         ## traces whose receiver fields changed
       movedRevision*: int

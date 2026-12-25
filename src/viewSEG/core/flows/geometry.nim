@@ -36,7 +36,7 @@ from ../reads/panels import cmpUnit, fileList, gatherRuns, joinedOf, layerUnit,
 from ../reads/settings import keeps, stores
 from ../reads/survey import joinOptions, copyKept, crsLocked, differingUnits, fileCrsLockedWords,
     gridFolders,
-  importing, keptPatched, keyHolder, keyPaths, mapCrs, moveBasesOf,
+  importing, joinedFor, keptPatched, keyHolder, keyPaths, mapCrs, moveBasesOf,
   stationMoves, storesKept, underlayPaths
 from base import enqueueMoves, followMap, gatherSource, holdGeometry, holdRef, ignore, newSource,
     putMoveBases, refuseBelowKeep,
@@ -98,7 +98,7 @@ proc takeMoves*(state: var AppState; m: Msg) =
   state.movesDone = true
   state.movesChanged = m.movedCount
   state.movesRevision = m.movedRevision
-  # (not `movedSession`: a view takes over from a raw file closed meanwhile)
+  # (`movesSession` is a view by now when the raw file was closed meanwhile)
   if state.findSession(state.movesSession) >= 0:
     state.putMoveBases(state.movesSession, m.movedBases)
 
@@ -113,7 +113,7 @@ proc queueOpenMoves*(state: var AppState) =
     if s.isSignature or s.noSeismic or state.keyHolder(s) != s.id: continue
     # (a move job under way has not posted its bases yet: it is not "nothing to take back")
     let underWay = (state.movesJob != NoJob and state.movesSession == s.id) or
-      (state.survey.joining.job != NoJob and state.survey.joining.session == s.id and
+      (state.survey.joining.job != NoJob and state.joinedFor == s.id and
         state.survey.joining.step == jpJoining)
     if moves.len == 0 and state.moveBasesOf(s.id).len == 0 and not underWay: continue
     if matchable and not s.gathered: # (a gather is not matched to the survey)
@@ -148,7 +148,7 @@ proc followMoves*(state: var AppState) =
     state.movesDone = false
     state.movesChanged = 0
     state.movesJob = state.jobs.submit(JobSpec(title: "Apply station moves for " & s.name,
-      lane: jlInteractive, exclusive: paths), movesApplyWork(s.filePtr, s.path, s.id, moves,
+      lane: jlInteractive, exclusive: paths), movesApplyWork(s.filePtr, s.path, moves,
       bases, state.jobs.holdRelease, state.inbox.poster, s.gatherOffsetScale))
     return
 

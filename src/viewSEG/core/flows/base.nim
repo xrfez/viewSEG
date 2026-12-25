@@ -39,7 +39,8 @@ import ../app/[fftimagestate, gatheredits, gathersources, jobcountsstate, survey
 from ../reads/project import liveBreakModel, liveProcessing
 from ../reads/files import editsAt, hiddenOf, keyOf, seismicAt, storeFor, templateTraces
 from ../reads/panels import auxIndex, fileHasAuxiliary, joinedOf
-from ../reads/survey import keyHolder, moveBasesOf, shownUnderlayBounds, templateAvailable
+from ../reads/survey import joinedFor, keyHolder, moveBasesOf, shownUnderlayBounds,
+  templateAvailable
 from ../reads/settings import keeps, needsKeepWords, stores
 from ../app/rulechanges import said
 
@@ -699,10 +700,24 @@ proc leaveMoves(state: var AppState; s: Session; took: bool) =
     state.putMoveBases(next, state.moveBasesOf(s.id))
     let underWay = state.movesJob != NoJob and state.movesSession == s.id
     if underWay: state.movesSession = next
-    if underWay or s.id in state.moveQueue or s.id in state.project.queue:
+    # (a join still reading is cancelled with its file, and the moves wait for its end)
+    let unread = state.survey.joining.session == s.id and state.survey.joining.step == jpReading
+    if underWay or unread or s.id in state.moveQueue or s.id in state.project.queue:
       state.enqueueMoves(next)
   state.dropMoveBases(s.id)
   state.moveQueue.keepItIf(it != s.id)
+
+proc leaveJoin(state: var AppState; s: Session) =
+  ## `s` is out of `sessions`: when a join writes keys for it, an open file that reads the same
+  ## keys takes its result.
+  template j: untyped = state.survey.joining
+  if j.step == jpJoining and s.id in [j.session, j.heir]: j.handOver(state.keyHolder(s))
+
+func writesForOpenFile(state: AppState; job: JobId): bool =
+  ## Whether `job` applies station moves, or is the step of a join, for an open file.
+  ## Closing another file of those keys (a correlated view, or its raw file) leaves it running.
+  (job == state.movesJob and state.findSession(state.movesSession) >= 0) or
+    (job == state.survey.joining.job and state.findSession(state.joinedFor) >= 0)
 
 proc choose*(state: var AppState; path: string) =
   ## Marks `path` as the file the main panel shows (or is opening).
@@ -723,7 +738,9 @@ proc watchOpen*(state: var AppState) =
 
 proc closeSession*(state: var AppState; i: int; quiet = false; keepLayers = false) =
   ## Takes open file `i` out of every view and asks the jobs that use it to cancel.
-  ## Protected jobs and wanted reopens with `keepLayers` keep running. When the close
+  ## A move's job or a join that works for a file still open stays: another file of those keys
+  ## (a correlated view, or its raw file) takes nothing of it away. Protected jobs and wanted
+  ## reopens with `keepLayers` keep running. When the close
   ## job ends, the file goes to the closer thread. Each release removes one closing
   ## entry. The log says "Closed" after the last closing entry for the path is released
   ## if that close was explicit (`quiet` is false), no open or prepare job is in flight
@@ -738,9 +755,10 @@ proc closeSession*(state: var AppState; i: int; quiet = false; keepLayers = fals
     state.gatherEdits.drop(s.path)
     state.edits.del state.keyOf(s.path)
   state.leaveMoves(s, tookMoves)
+  state.leaveJoin(s)
   state.leapQueue.keepItIf(it != s.id)
   for job in state.jobs.list:
-    if job.state in {jsQueued, jsRunning} and
+    if job.state in {jsQueued, jsRunning} and not state.writesForOpenFile(job.id) and
         (s.path in job.spec.reads or s.path in job.spec.exclusive):
       # A file changing on disk is let go of to be shown again. The reopen
       # the user asked for is that showing: cancelling it and then attaching

@@ -1645,10 +1645,10 @@ proc joinApplyWork*(file: ptr SeismicFile; path: string; session: SessionId;
       joinedBases: postedBases,
       joinedMoves: moveChanged)
 
-proc movesApplyWork*(file: ptr SeismicFile; path: string; session: SessionId;
+proc movesApplyWork*(file: ptr SeismicFile; path: string;
     moves: StationMoves; bases: seq[ReceiverBase]; holds: HoldRelease; to: Poster;
     offsetScale: seq[float64] = @[]): JobWork {.jobMaker.} =
-  ## Applies `moves` to open file `session` (`file`, at `path`) in memory and
+  ## Applies `moves` to open file `file`, at `path`, in memory and
   ## posts what changed (`mkMoves`). `bases` are the receiver fields a
   ## previous apply replaced; they are put back first, so a move taken out of
   ## the list restores the header position. Submitted with the file in
@@ -1671,7 +1671,7 @@ proc movesApplyWork*(file: ptr SeismicFile; path: string; session: SessionId;
       revision = file[].keysRevision
       posted = kept
     discard ctx.progress(1, 1)
-    to.post Msg(job: ctx.id, kind: mkMoves, movedSession: session, movedCount: changed,
+    to.post Msg(job: ctx.id, kind: mkMoves, movedCount: changed,
       movedRevision: revision, movedBases: posted)
 
 proc readGeometry*(request: SurveyRequest; places: openArray[FilePlace];

@@ -251,6 +251,13 @@ func keyHolder*(state: AppState; s: Session): SessionId =
   for other in state.sessions:
     if other.filePtr == s.filePtr: return other.id
 
+func joinedFor*(state: AppState): SessionId =
+  ## The file that takes what the join under way does to the keys: the file matched to while
+  ## it is open, else the one that took over from it (`Joining.heir`).
+  result = state.survey.joining.heir
+  for s in state.sessions:
+    if s.id == state.survey.joining.session: return s.id
+
 func keyPaths*(state: AppState; s: Session): seq[string] =
   ## The paths the readers of `s`'s keys hold: its own, and that of every other file with the
   ## same keys that is open or still closing (a raw file and its correlated views). A job that

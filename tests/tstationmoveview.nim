@@ -17,6 +17,10 @@
 ##   being written: the view takes the moves from there on;
 ## - in a project: a station the survey lacks, a survey imported with the view on show, and a
 ##   station moved during that import.
+## - closing the view, by Correlate off or another reference, while the raw file's move job or join
+##   waits for a reader: the job stays; the raw file closed while a join writes: the view takes the
+##   result, and while one still reads: the view takes the move; the raw file opened again;
+## - what is the view's alone still ends with it, and with both files closed the jobs go.
 ## A station move names a receiver: no command moves a source.
 ##
 ## Seen to fail: with a move job for the view too, "SEG-D, as opened: forgotten: trace 2 has the
@@ -34,6 +38,9 @@
 ## handed over when the view closes as well, "off after the move: ... 500090.0, not 500050.0".
 ## With the view's join keeping what the moves replaced for the view, "given back 500040.0, not
 ## 500000.0"; starting from nothing, "the station the survey lacks at 500040.0".
+## With closing the view cancelling the raw file's jobs, "a move's job queued, Correlate off"
+## finds the job cancelled; with a join kept whether or not its file is open, "the read of a
+## closed file goes on"; without the handover to the view, no "Station moves applied to".
 
 import std/[assertions, options, os, sequtils, strutils]
 import parseSEG
@@ -45,6 +52,8 @@ import utils/[farsurvey, fixtures, steps, waiting]
 const
   Applying = "applying station moves" ## the phase of the job that writes the keys
   Matching = "matching"               ## that of a join's job, which applies the moves too
+  Reading = "matching the traces"     ## that of its read before, which writes no key
+  Own = "reading for the view alone"  ## that of the test's own job
   Metres = 40.0
 
 type
@@ -499,6 +508,232 @@ proc joinLettingGo(fx: Fixtures) =
   st.does move.forgotten
   st.raw.hasKeys(was, "by a join")
 
+type
+  Waits = enum ## the job held queued by a reader of the raw file
+    movesOwn = "the move's job"
+    movesByProject = "a project's join"
+    movesByImport = "the user's import"
+
+  ViewGone = enum ## how the view is closed meanwhile
+    byOff = "Correlate off"
+    byReference = "another reference"
+
+proc imports(st: var AppState; survey: tuple[s, r, x: string]) =
+  ## The user's import of `survey` for the raw file, not waited for.
+  st.apply Command(kind: ckJoin, joinFile: st.raw.id, joinFiles: @[
+    JoinFile(path: survey.s, kind: jkSps), JoinFile(path: survey.r, kind: jkSps),
+    JoinFile(path: survey.x, kind: jkSps)], joinOptions: JoinOptions(coordinates: hcReplace),
+    joinUnits: JoinUnits(survey: suMetres))
+
+proc secondReference(st: var AppState; fromMs: float): tuple[first, second: string] =
+  ## Stores another sweep and leaves the first one chosen.
+  for e in st.references.entries:
+    if e.name == "sweep": result.first = e.id
+  st.apply Command(kind: ckStoreReference, refStore: StoredReference(name: "other",
+    trace: st.sessions[0].base, fromMs: fromMs, toMs: fromMs + 12))
+  doAssert st.settle(st.references.entries.anyIt(it.name == "other") and st.quiet), st.said
+  for e in st.references.entries:
+    if e.name == "other": result.second = e.id
+  st.apply Command(kind: ckSelectReference, refId: result.first)
+  doAssert st.settle(st.quiet and st.onShow.isCorrelatedView), st.said
+
+proc queuedKept(fx: Fixtures; waits: Waits; gone: ViewGone) =
+  ## The view is closed while the job that will write the raw file's keys waits.
+  let what = $waits & " queued, " & $gone
+  var st = initAppState()
+  defer: st.shutdown()
+  var t = st.start(fx, if waits == movesByProject: segyJoined else: segdOpened)
+  let own = st.raw.keysOf
+  if waits == movesByProject:
+    st.makesProject(fx, FlatS * 1000 - 10)
+    st.joins(fx.surveyFarther())
+  elif waits == movesByImport:
+    t += 12 # (a station the survey lacks)
+  let survey = if waits == movesByImport: fx.surveyFarther() else: default(
+    tuple[s, r, x: string])
+  let was = st.raw.keysOf
+  st.correlated(true)
+  var refs: tuple[first, second: string]
+  if gone == byReference:
+    refs = st.secondReference(if waits == movesByProject: FlatS * 1000 - 10 else: 0.0)
+  let move = moveOf(st.raw.filePtr[].traceKeys(t), Metres)
+  if waits == movesByImport: st.does move
+  let applied = st.log.countIt("Station moves applied to" in it.text)
+  let oldView = st.view.id
+  let path = st.raw.path
+  doAssert st.jobs.hold(path)
+  case waits
+  of movesOwn:
+    st.apply move
+    doAssert st.jobs.list.anyIt(it.spec.title.startsWith("Apply station moves") and
+      it.state == jsQueued), what
+  of movesByProject, movesByImport:
+    if waits == movesByProject: st.apply move
+    else: st.imports(survey)
+    doAssert waitUntil((discard st.drainInbox(); st.joinUnderWay.step == jpJoining and
+      st.joinUnderWay.job != NoJob)), what & ": " & st.said
+  case gone
+  of byOff: st.correlate(false)
+  of byReference: st.apply Command(kind: ckSelectReference, refId: refs.second)
+  doAssert st.jobs.release(path)
+  doAssert st.settle(st.quiet and not st.importing and st.joinUnderWay.job == NoJob and
+    st.onShow.isCorrelatedView == (gone == byReference)), what & ": " & st.said
+  if gone == byReference: doAssert st.view.id != oldView, what & ": the same view"
+  doAssert "import was cancelled" notin st.said, what & ": " & st.said
+  doAssert not st.jobs.list.anyIt(it.state == jsCancelled and
+    (it.spec.title.startsWith("Apply station moves") or
+    it.spec.title.startsWith("Import the survey"))), what & ": " & st.said
+  let now = st.raw.filePtr[].traceKeys(t).rcvX
+  doAssert near(now, was[t].rcvX + Metres), what & ": the raw file has " & $now
+  doAssert st.log.countIt("Station moves applied to" in it.text) == applied + 1,
+    what & ": " & st.said
+  st.does move.forgotten
+  if waits == movesByImport:
+    let back = st.raw.filePtr[].traceKeys(t).rcvX
+    doAssert near(back, own[t].rcvX), what & ": given back " & $back
+  else:
+    st.raw.hasKeys(was, what)
+
+type Writes = enum ## the join that writes while the raw file is closed
+  projectsJoin = "a project's join"
+  forgottenMeanwhile = "a project's join, the move forgotten meanwhile"
+  usersImport = "the user's import"
+  viewClosedToo = "a project's join, the view closed after it"
+
+proc rawClosedJoining(fx: Fixtures; writes: Writes) =
+  ## The view takes what the running join does to the keys.
+  let what = "closed while " & $writes & " writes"
+  var st = initAppState()
+  defer: st.shutdown()
+  let t = st.start(fx, segdOpened) + 12 # (a station the survey lacks)
+  let own = st.raw.keysOf
+  var survey: tuple[s, r, x: string]
+  if writes == usersImport: survey = fx.surveyFarther()
+  else:
+    st.makesProject(fx)
+    st.joins(fx.surveyFarther())
+  let was = st.raw.keysOf
+  st.correlated(true)
+  let move = moveOf(st.raw.filePtr[].traceKeys(t), Metres)
+  if writes == usersImport: st.does move
+  let revision = st.view.keysRevision
+  holdStep(Matching)
+  if writes == usersImport: st.imports(survey)
+  else: st.apply move
+  doAssert waitUntil((discard st.drainInbox(); inStep(Matching).len == 1)), what & ": " & st.said
+  st.apply Command(kind: ckClose, file: st.raw.id)
+  if writes == forgottenMeanwhile: st.apply move.forgotten
+  if writes == viewClosedToo: st.apply Command(kind: ckClose, file: st.view.id)
+  releaseStep(Matching)
+  let left = if writes == viewClosedToo: 0 else: 1
+  doAssert st.settle(st.sessions.len == left and st.jobs.active.len == 0 and not st.importing and
+    st.joinUnderWay.job == NoJob), what & ": " & st.said
+  if writes == viewClosedToo: return
+  doAssert st.settle(st.quiet), what & ": " & st.said
+  if writes != forgottenMeanwhile:
+    doAssert st.log.countIt("Station moves applied to" in it.text) >= 1, what & ": " & st.said
+    doAssert st.view.keysRevision > revision, what & ": the view's keys are not taken in"
+    let now = st.view.filePtr[].traceKeys(t).rcvX
+    doAssert near(now, was[t].rcvX + Metres), what & ": the view has " & $now
+    st.does move.forgotten
+  if writes == usersImport:
+    let back = st.view.filePtr[].traceKeys(t).rcvX
+    doAssert near(back, own[t].rcvX), what & ": given back " & $back & ", not " & $own[t].rcvX
+  else:
+    st.view.hasKeys(was, what)
+
+proc rawClosedReading(fx: Fixtures) =
+  ## Closed while a project's join still reads: that join ends with its file, and the view
+  ## takes the move on its own.
+  var st = initAppState()
+  defer: st.shutdown()
+  let t = st.start(fx, segyJoined)
+  st.makesProject(fx, FlatS * 1000 - 10)
+  st.joins(fx.surveyFarther())
+  let was = st.raw.keysOf
+  st.correlated(true)
+  let move = moveOf(st.raw.filePtr[].traceKeys(t), Metres)
+  holdStep(Reading)
+  st.apply move
+  doAssert waitUntil((discard st.drainInbox(); inStep(Reading).len == 1)), st.said
+  let read = st.joinUnderWay.job
+  st.apply Command(kind: ckClose, file: st.raw.id)
+  doAssert st.jobs.list.anyIt(it.id == read and it.cancelRequested),
+    "the read of a closed file goes on"
+  releaseStep(Reading)
+  doAssert st.settle(st.sessions.len == 1 and st.quiet and not st.importing and
+    st.joinUnderWay.job == NoJob), st.said
+  let now = st.view.filePtr[].traceKeys(t).rcvX
+  doAssert near(now, was[t].rcvX + Metres), "closed while the join reads: the view has " & $now
+  st.does move.forgotten
+  st.view.hasKeys(was, "closed while the join reads")
+
+proc reopened(fx: Fixtures) =
+  ## The raw file closed and opened again while the move waits: the open waits behind the move's
+  ## job, and each of the two files then takes the move and gives it back.
+  var st = initAppState()
+  defer: st.shutdown()
+  let t = st.start(fx, segdOpened)
+  let was = st.raw.keysOf
+  st.correlated(true)
+  let move = moveOf(st.raw.filePtr[].traceKeys(t), Metres)
+  let path = st.raw.path
+  doAssert st.jobs.hold(path)
+  st.apply move
+  st.apply Command(kind: ckClose, file: st.raw.id)
+  st.apply Command(kind: ckOpen, paths: @[path])
+  doAssert st.jobs.release(path)
+  doAssert st.settle(st.sessions.len == 2 and st.quiet and not st.importing), st.said
+  st.showsMove(t, was, Metres, "opened again")
+  st.does move.forgotten
+  for s in st.sessions: s.hasKeys(was, "opened again: " & s.name)
+
+proc ownJobsEnd(fx: Fixtures) =
+  ## A job that reads the view alone ends with it (one that stands for its read or its record
+  ## check). With both files closed, the move's job goes too.
+  var st = initAppState()
+  defer: st.shutdown()
+  let t = st.start(fx, segdOpened)
+  st.correlated(true)
+  holdStep(Own)
+  let job = st.jobs.submit(JobSpec(title: "Read the view", lane: jlBackground,
+    reads: @[st.view.path]), proc (ctx: JobContext) {.gcsafe.} = ctx.setPhase Own)
+  doAssert waitUntil(inStep(Own).len == 1), "the view's job did not start"
+  st.correlate(false)
+  doAssert st.jobs.list.anyIt(it.id == job and it.cancelRequested), "the view's job outlived it"
+  releaseStep(Own)
+  doAssert st.settle(st.quiet), st.said
+  st.correlated(true)
+  let raw = st.raw.path
+  doAssert st.jobs.hold(raw)
+  st.apply moveOf(st.raw.filePtr[].traceKeys(t), Metres)
+  st.apply Command(kind: ckClose, file: st.raw.id)
+  st.apply Command(kind: ckClose, file: st.view.id)
+  doAssert st.jobs.list.anyIt(it.spec.title.startsWith("Apply station moves") and
+    it.state == jsCancelled), "a move's job outlived both files: " & st.said
+  doAssert st.jobs.release(raw)
+  doAssert st.settle(st.sessions.len == 0 and st.jobs.active.len == 0), st.said
+
+proc importEnds(fx: Fixtures) =
+  ## Both files closed while the user's import waits to write: it is cancelled.
+  var st = initAppState()
+  defer: st.shutdown()
+  discard st.start(fx, segdOpened)
+  let survey = fx.surveyFarther()
+  st.correlated(true)
+  let raw = st.raw.path
+  doAssert st.jobs.hold(raw)
+  st.imports(survey)
+  doAssert waitUntil((discard st.drainInbox(); st.joinUnderWay.step == jpJoining and
+    st.joinUnderWay.job != NoJob)), st.said
+  let job = st.joinUnderWay.job
+  st.apply Command(kind: ckClose, file: st.raw.id)
+  st.apply Command(kind: ckClose, file: st.view.id)
+  doAssert st.jobs.list.anyIt(it.id == job and it.state == jsCancelled),
+    "the import outlived both files: " & st.said
+  doAssert st.jobs.release(raw)
+  doAssert st.settle(st.sessions.len == 0 and st.jobs.active.len == 0), st.said
+
 proc main*() =
   installSteps()
   defer: setJobHook(nil)
@@ -525,6 +760,19 @@ proc main*() =
     withFixtures fx: movedWhileImporting(fx)
   block:
     withFixtures fx: joinLettingGo(fx)
+  for waits in Waits:
+    for gone in ViewGone:
+      withFixtures fx: queuedKept(fx, waits, gone)
+  for writes in Writes:
+    withFixtures fx: rawClosedJoining(fx, writes)
+  block:
+    withFixtures fx: rawClosedReading(fx)
+  block:
+    withFixtures fx: reopened(fx)
+  block:
+    withFixtures fx: ownJobsEnd(fx)
+  block:
+    withFixtures fx: importEnds(fx)
   echo "tstationmoveview: ok"
 
 when isMainModule: main()

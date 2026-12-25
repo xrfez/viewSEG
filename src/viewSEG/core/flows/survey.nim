@@ -35,7 +35,7 @@ from ../reads/panels import joinedOf, joinedRelations, keptJoin, surveyLoading
 from ../reads/project import surveyNotice
 from ../reads/settings import holdsO, isMadeO, isMadePath, mapFileToken, stores
 from ../reads/survey import fileNames, gridFolders, importing, joinOptions, mapCrs,
-  keyHolder, keyPaths, moveBasesOf, orphanText, placedAs, qcRelations, qualityJoinKey,
+  joinedFor, keyHolder, keyPaths, moveBasesOf, orphanText, placedAs, qcRelations, qualityJoinKey,
   stationMoves, surveyXSource, wanted
 import base
 
@@ -1060,6 +1060,17 @@ proc resumeReaders(state: var AppState) =
         state.newSource(k)
   state.survey.joining.paused.setLen 0
 
+proc showJoinedKeys(state: var AppState) =
+  ## The file joined was closed: the open file that took over takes in the keys written.
+  template j: untyped = state.survey.joining
+  let i = state.findSession(state.joinedFor)
+  if i >= 0:
+    let s = state.sessions[i]
+    s.setKeysRevision(j.revision)
+    if j.movesCount > 0:
+      state.log.add(sevInfo, s.name, "Station moves applied to " &
+        plural(j.movesCount, "trace") & " of " & s.name & ".")
+
 proc endJoin*(state: var AppState; outcome: JoinOutcome; error = ""; refused = false) =
   ## The match ends: the panels it paused read their file again, and what it
   ## did, or why it did nothing, is kept for the import's end (once its files
@@ -1104,6 +1115,7 @@ proc endJoin*(state: var AppState; outcome: JoinOutcome; error = ""; refused = f
       if j.survey.notes.len > 0:
         state.log.add(sevInfo, s.name, "The survey files' headers say: " &
           j.survey.notes.join("; ") & ".")
+    else: state.showJoinedKeys()
   of joCancelled:
     if not j.carried:
       words = @["The survey import was cancelled: " & j.name & " is as it was, and so is the map."]
@@ -1237,7 +1249,7 @@ proc takeJoined*(state: var AppState; m: sink Msg) =
     j.revision = m.joinedRevision
     j.layer = move m.joinedLayer
     j.movesCount = m.joinedMoves
-    let i = state.findSession(m.joinedSession)
+    let i = state.findSession(state.joinedFor)
     if i >= 0: state.putMoveBases(state.keyHolder(state.sessions[i]), m.joinedBases)
     if m.changed != j.plan.changes:
       state.log.add(sevWarning, j.name, "The import changed " & plural(m.changed, "trace") &

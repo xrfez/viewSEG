@@ -50,6 +50,7 @@ type
     step*: JoinStep               ## `jpReading`, then `jpJoining` when keys change
     session*: SessionId
       ## the file matched to; `NoSession`: the map only
+    heir: SessionId               ## see `heir` and `handOver`
     loads*: seq[JobId]
       ## its files' loads onto the map, until their layers come
     xPath: string                 ## First map load supplying X records, even if its layer was replaced.
@@ -241,6 +242,15 @@ func shotTableOnMap*(survey: SurveyState): tuple[layers, points: int] =
     if l.origin != loShotLog: continue
     inc result.layers
     if l.shotLog == ShotTableLogId: result.points = l.points[prSource].len
+
+func heir*(joining: Joining): SessionId {.inline.} =
+  ## The open file that takes what the join writes once `session` is closed while another
+  ## file still reads its keys (`joinedFor`); `NoSession` for none.
+  joining.heir
+
+proc handOver*(joining: var Joining; heir: SessionId) {.inline.} =
+  ## Has open file `heir` take what the join writes.
+  joining.heir = heir
 
 func fromHeldImport*(joining: Joining): bool {.inline.} =
   ## Whether the match completes a project import for the selected open file.

@@ -128,7 +128,7 @@ proc pausedBy(st: var AppState; what: Resume) =
     moveIndex: 1, moveX: OriginX + 7, moveY: OriginY)
   of reJoin:
     # Called as a join calls them: which of the open files a join takes is not looked at here.
-    for k in 0 ..< st.panels.len: st.pauseReaders(st.sessions[st.shownFile(k)].path)
+    for k in 0 ..< st.panels.len: st.pauseReaders([st.sessions[st.shownFile(k)].path])
     st.resumeReaders()
   for k in 0 ..< st.panels.len:
     doAssert st.settle(st.panels[k].sourceGen != before[k][0] and
