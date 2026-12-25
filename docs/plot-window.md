@@ -956,9 +956,12 @@ edit of the file as before, and the arrow opens **All records**, which keeps the
 as a project rule for this receiver's component in every file of the project, a trace with no
 time included (ticked while it holds; a click on it takes it away), and **From this record
 on**, which keeps it for every file recorded from this record's time on (for the filter, the
-trace's present own filter). **From this record on** is ticked while a rule that starts at a
-time is in force for the trace, and the row is ticked when either rule is, its tooltip saying
-which rule holds it; a click on a ticked entry ends the rule from this record on. An
+trace's present own filter). That time is the record's time zero, the shot time in the status
+bar, whatever the trace's own start delay, so a rule made in a record holds for the same shot
+in a receiver or CMP gather, and the other way round. **From this record on** is ticked while
+a rule that starts at a time is in force for the trace, and the row is ticked when either
+rule is, its tooltip saying which rule holds it; a click on a ticked entry ends the rule from
+this record on. An
 all-records rule is the base state: a rule from a later time still overrides it from that
 time on. **Remove this rule** shows when a rule starts at this very record. A trace with no
 receiver station cannot have a rule, and one with no time cannot have one that starts at a

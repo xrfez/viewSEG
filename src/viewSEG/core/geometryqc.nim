@@ -20,6 +20,7 @@ import std/[math, options, strutils, tables]
 import parseSEG
 from processSEG/qc/breakfit import median
 import join, mapkinds, stationmoves, survey
+from recordtime import shotTime
 
 type
   GeometryUnits* = object
@@ -263,7 +264,7 @@ proc checkPositions(f: SeismicFile; traces: Slice[int]; base: int; ask: Geometry
             var (fx, fy, moved) = (c.x, c.y, false)
             if role == prReceiver:
               let m = ask.moves.movedPosition(StationKey(line: line, point: point,
-                index: index), k.time)
+                index: index), k.shotTime)
               if m.isSome: (fx, fy, moved) = (m.get.x, m.get.y, true)
             let d = hypot(x - fx, y - fy)
             let st = stationKey(line, point, max(index, 0'i16))

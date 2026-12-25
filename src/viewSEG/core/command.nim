@@ -860,7 +860,7 @@ type
       moveElev*: float64 ## ckStationMove: its elevation, when `moveHasElev`
       moveHasElev*: bool ## ckStationMove: the move gives an elevation
       moveFrom*: float64
-        ## ckStationMove: the trace time (UTC POSIX seconds) from which the position holds,
+        ## ckStationMove: the shot time (`shotTime`, UTC POSIX seconds) the position holds from,
         ## when `moveHasFrom`
       moveHasFrom*: bool ## ckStationMove: the move holds from `moveFrom` on, else for every trace
       moveWasX*: float64
@@ -885,8 +885,8 @@ type
         ## ckTraceRule: the rule holds in all records, with no start (`ruleFrom` is then not
         ## used or checked); a dated entry of the same kind later still overrides it
       ruleFrom*: float64
-        ## ckTraceRule: the trace time (UTC POSIX seconds) the rule starts at: the shown
-        ## record's start; a rule that is not `ruleAlways` has one
+        ## ckTraceRule: the shot time (UTC POSIX seconds) the rule starts at: the shown
+        ## record's time zero (`shotTime`); a rule that is not `ruleAlways` has one
       ruleProcessing*: Processing
         ## ckTraceRule, kind `filter`: the filters (`raw` and `aux` are not used)
       rulePlace*: FilterPlace

@@ -15,10 +15,9 @@
 ## time (run with TZ=Asia/Tokyo), `defaultFields` read 20:33:20.123; with
 ## the raw samples cut after `prepare` (the processed ones), `rawAmplitude`
 ## found "the raw sample of trace 3 at 100 is -3.296956, the file's
-## -0.98078525" (after AGC); with `shotTime` giving the keys' own time, or the tile not
-## saying its file's format, "sample 0 reads 2026-03-01 00:00:00.500"; with the agent's file
-## without its format, "the agent's shotTime is 1772323200.0"; with no time given where
-## `timeZeroOfRecord` has none, `defaultFields` read an empty shot time; with no read again
+## -0.98078525" (after AGC); with `shotTime` giving the keys' own time, "sample 0 reads
+## 2026-03-01 00:00:00.500"; with no time given where `timeZeroOfRecord` has none,
+## `defaultFields` read an empty shot time; with no read again
 ## when the field is turned on, "no raw samples in the tile". With `Pick.laterMs` left 0,
 ## `rowsCountFromTheirOwnStart` read "shot.sgd: the auxiliary row's sample 0 reads
 ## 2026-03-01 00:00:00.002"; with the milliseconds cut, `millisecondsAreRounded` read
@@ -140,10 +139,8 @@ proc main*() =
       let col = t["columns"].elems.mapIt(it.getStr).find("shotTime")
       doAssert t["rows"][0][col].getFloat == toPosixSeconds(FirstUs - 500_000),
         name & ": the agent's shotTime is " & $t["rows"][0][col]
-    # a format whose time zero is not known to `timeZeroOfRecord` keeps the headers' time
-    var p = knownPick()
-    p.kind = skSeg2
-    doAssert p.text(rfShotTime) == "2016-11-01 11:33:20.123"
+    # keys whose time has no recorded origin (SEG-2) keep the headers' time
+    doAssert knownPick().text(rfShotTime) == "2016-11-01 11:33:20.123"
 
   block rowsCountFromTheirOwnStart:
     # A seismic trace that starts at 2 ms and an auxiliary one at 6 ms, of one shot at
@@ -197,31 +194,30 @@ proc main*() =
     const Midnight = "2026-03-01 00:00:00.000"
     type Clock = object
       what: string
-      kind: SeismicKind
       origin: TimeOrigin
       t0Ms: float64
       shotUs: int64
       shot, first: string
     let clocks = [
-      Clock(what: "SEG-D Rev 1 and 2.1, whole seconds", kind: skSegd, origin: toHeaderSeconds,
+      Clock(what: "SEG-D Rev 1 and 2.1, whole seconds", origin: toHeaderSeconds,
         t0Ms: 6, shot: Midnight, first: "2026-03-01 00:00:00.006"),
-      Clock(what: "SEG-D Rev 3 time zero", kind: skSegd, origin: toRecordTimeZero, t0Ms: 6,
+      Clock(what: "SEG-D Rev 3 time zero", origin: toRecordTimeZero, t0Ms: 6,
         shotUs: 4_000, shot: "2026-03-01 00:00:00.004", first: "2026-03-01 00:00:00.010"),
-      Clock(what: "SEG-D Rev 3 Timestamp", kind: skSegd, origin: toFirstSample, t0Ms: 6,
+      Clock(what: "SEG-D Rev 3 Timestamp", origin: toFirstSample, t0Ms: 6,
         shot: Midnight, first: "2026-03-01 00:00:00.006"),
-      Clock(what: "SEG-Y whole seconds", kind: skSegy, origin: toHeaderSeconds, t0Ms: 6,
+      Clock(what: "SEG-Y whole seconds", origin: toHeaderSeconds, t0Ms: 6,
         shot: Midnight, first: "2026-03-01 00:00:00.006"),
-      Clock(what: "SEG-Y with a fraction", kind: skSegy, origin: toHeaderSubsec, t0Ms: -6,
+      Clock(what: "SEG-Y with a fraction", origin: toHeaderSubsec, t0Ms: -6,
         shotUs: 4_000, shot: "2026-03-01 00:00:00.004", first: "2026-02-28 23:59:59.998"),
-      Clock(what: "SEG-Y, unknown start", kind: skSegy, origin: toHeaderSeconds, t0Ms: NaN,
+      Clock(what: "SEG-Y, unknown start", origin: toHeaderSeconds, t0Ms: NaN,
         shot: Midnight, first: Midnight),
-      Clock(what: "SEG-2", kind: skSeg2, origin: toNone, t0Ms: 6, shot: Midnight,
+      Clock(what: "SEG-2", origin: toNone, t0Ms: 6, shot: Midnight,
         first: "2026-03-01 00:00:00.006")]
     let layout = PanelLayout(traces: 1, samples: 10, dtMs: 2, t0Ms: 2)
-    proc over(k: TraceKeys; kind: SeismicKind): Pick =
+    proc over(k: TraceKeys): Pick =
       let request = ReadRequest(count: 1, stride: 1, samples: 10, decimation: 1)
       let tile = Tile(request: request, dtMs: 2, t0Ms: 2, columns: 10,
-        data: newSeq[float32](10), traces: @[0], keys: @[k], kind: kind)
+        data: newSeq[float32](10), traces: @[0], keys: @[k])
       result = pickAt([tile], layout, DataPoint(x: 0, tMs: 2))
       result.inside = true
     for c in clocks:
@@ -231,13 +227,13 @@ proc main*() =
         (if c.origin == toFirstSample: int64(c.t0Ms * 1000) else: 0)
       k.time = toPosixSeconds(us)
       if c.origin != toNone: k.noteRecordedTime(c.origin, us)
-      let p = over(k, c.kind)
+      let p = over(k)
       doAssert p.found and p.sample == 0, c.what
       doAssert p.text(rfShotTime) == c.shot, c.what & ": shot time " & p.text(rfShotTime)
       doAssert p.text(rfCursorUtc) == c.first, c.what & ": sample 0 " & p.text(rfCursorUtc)
     var untimed = initTraceKeys()
     untimed.t0Ms = 6
-    let p = over(untimed, skSegy)
+    let p = over(untimed)
     doAssert p.found and p.text(rfShotTime) == "" and p.text(rfCursorUtc) == ""
 
   block unknownKeysAreBlank:

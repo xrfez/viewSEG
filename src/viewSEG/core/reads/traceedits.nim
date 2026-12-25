@@ -7,6 +7,7 @@ import ../[appstate, edits, jobs, session, stationmoves, tracerules]
 from ../app/pickstate import firstMark, markReadNote, markWords, msCurrent
 from ../editmarks import shiftWords
 from ../processing import ownBrief
+from ../recordtime import shotTime
 from ./panels import jobs, panels, sessions
 import files, helpers, survey
 
@@ -98,7 +99,7 @@ proc editsOn*(state: AppState; trace: int): seq[TraceEditLine] =
       let keys = state.keysInMemory(trace)
       if keys.isSome:
         let key = stationKey(keys.get.rcvLine, keys.get.rcvPoint, keys.get.rcvIndex)
-        let move = state.stationMoveAt(key, keys.get.time)
+        let move = state.stationMoveAt(key, keys.get.shotTime)
         if move.isSome:
           let m = move.get
           let since = if m.fromTime.isSome: "From " & utcWords(m.fromTime.get) & " on"

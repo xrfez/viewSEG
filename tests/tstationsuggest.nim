@@ -8,7 +8,7 @@
 ## clause without its condition says "beyond" of no picks.
 
 import std/[assertions, math, options, strutils]
-from parseSEG import TraceKeys, initTraceKeys, stationKey
+from parseSEG import TimeOrigin, TraceKeys, initTraceKeys, noteRecordedTime, stationKey
 import processSEG/qc/stationfit
 import viewSEG/core/[breakmodel, firstbreaks, jobs, mapview, panels, session, stationmoves,
   surveyunit]
@@ -274,6 +274,21 @@ proc main*() =
     let a = g.answer(jobs)
     doAssert a.fit.used == 146 and "14 under another receiver position" in a.suggestWords,
       "dated positions must not be pooled, even when they share coordinates"
+
+  block datedMoveOnStampedRows:
+    # The move starts at the shot of every row, whose keys give the time of a first sample 6 ms
+    # before it: all of them are under the move.
+    const ShotUs = 100_000_000'i64
+    var g = gather()
+    g.moves.add StationMove(station: stationKey(10, 40, 1), x: 0, y: 0, fromTime: some(100.0))
+    proc stamp(k: var TraceKeys; startMs: float64) =
+      let us = ShotUs + int64(startMs * 1000)
+      (k.t0Ms, k.time) = (startMs, float64(us) / 1e6)
+      k.noteRecordedTime(toFirstSample, us)
+    g.current.stamp(-6)
+    for i, row in g.rows.mpairs: row.stamp(if i mod 2 == 0: -6 else: 6)
+    let a = g.answer(jobs)
+    doAssert a.fit.used == 160, "traces of the moved station were left out: " & a.suggestWords
 
   block pendingMoveRefresh:
     var g = gather()

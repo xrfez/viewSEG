@@ -59,7 +59,7 @@ import parseSEG
 import parseSEG/model/traceindex
 import processSEG/core/rows
 import processSEG/qc/geometry
-import viewSEG/core/[filejobs, filesystem, geometryqc, state, tracetable]
+import viewSEG/core/[filejobs, filesystem, geometryqc, state, stationmoves, tracetable]
 import utils/[farsurvey, faultyfs, fixtures, waiting]
 
 func near(a, b: float64): bool =
@@ -266,6 +266,27 @@ proc main*() =
         doAssert g.shift.stations == 0
       else:
         doAssert g.shift == (xs.len, middle(xs), middle(ys)), "wrong common shift"
+
+  block datedMoveOnAStampedTrace:
+    # The station moves 40 m at this trace's shot, and the headers say so. The keys give the
+    # time of a first sample 6 ms before the shot: the move holds all the same.
+    const ShotUs = 1_772_323_200_000_000'i64
+    var survey = initSurveyGeometry()
+    survey.addReceiver(1, 1, 1, Origin, Northing)
+    var k = TraceKeys(rcvLine: 1, rcvPoint: 1, rcvIndex: 1, status: tsLive, t0Ms: -6,
+      time: float64(ShotUs - 6_000) / 1e6)
+    k.noteRecordedTime(toFirstSample, ShotUs - 6_000)
+    var f = SeismicFile()
+    f.mindex.keys.add k
+    let own = OwnHeaders(rows: @[OwnHeader(rcvX: Origin + 40, rcvY: Northing)])
+    var moves = StationMoves()
+    moves.add StationMove(station: stationKey(1, 1, 1), x: Origin + 40, y: Northing,
+      fromTime: some(float64(ShotUs) / 1e6))
+    var hits: array[MapFilter, FilterHits]
+    let ask = GeometryAsk(survey: addr survey, tolerance: 6, moves: moves)
+    let g = checkGeometryOf(f, 0 .. 0, 0, ask, own, hits)
+    doAssert g.positionsJudged == 1 and near(g.positionDistance[0], 0),
+      "judged against the position before the move: " & $g.positionDistance
 
   block noSurvey:
     withFixtures fx:

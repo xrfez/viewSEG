@@ -5,6 +5,7 @@ from parseSEG import StationKey, TraceKeys, `==`, stationKey
 from processSEG/qc/breakfit import lineFit
 import processSEG/qc/stationfit
 import ../[breakmodel, firstbreaks, jobs, mapview, panels, stationmoves, surveyunit]
+from ../recordtime import shotTime
 from ../records/pickstore import PickMark, pvBad, pvCannotJudge
 
 const PositionErrorBoundM = 50.0 # Margin past the crossover and threshold for refitting.
@@ -106,7 +107,7 @@ func positionsHash(positions: openArray[TraceKeys]): Hash =
   result = 0
   for k in positions:
     result = result !& hash(k.srcX) !& hash(k.srcY) !& hash(k.rcvX) !& hash(k.rcvY) !&
-      hash(k.rcvLine) !& hash(k.rcvPoint) !& hash(k.rcvIndex) !& hash(k.time)
+      hash(k.rcvLine) !& hash(k.rcvPoint) !& hash(k.rcvIndex) !& hash(k.shotTime)
   result = !$result
 
 func snapshot(b: FirstBreaks; positions: openArray[TraceKeys]; marks: openArray[PickMark];
@@ -141,7 +142,7 @@ func snapshot(b: FirstBreaks; positions: openArray[TraceKeys]; marks: openArray[
         row.sameReceiver = receiver == recorded and key.line == station.line and
           key.point == station.point
         row.index = key.index
-        row.time = k.time
+        row.time = k.shotTime
         result.farX[i] = shot.x * metres
         result.farY[i] = shot.y * metres
       else:
@@ -370,7 +371,7 @@ proc followSuggestion*(state: var SuggestState; jobs: Jobs; panel: PanelId; b: F
   if b.receiverGather and b.state == bkDone and b.guided == gdOwn:
     let model = b.shownModel
     let k = site.current.station
-    let active = moves.moveInForce(k, site.current.time)
+    let active = moves.moveInForce(k, site.current.shotTime)
     let recorded = if active.isSome:
       let m {.cursor.} = active.get
       MapPoint(x: m.x, y: m.y)

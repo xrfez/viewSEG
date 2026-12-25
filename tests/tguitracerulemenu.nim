@@ -3,7 +3,10 @@
 ## row is a button and a submenu; "From this record on" in the submenu sends `ckTraceRule`
 ## from the trace's time for its receiver's component, the row is then ticked and its submenu
 ## says so and offers "Remove this rule", which takes the rule away. The filter row's rule is
-## disabled while the trace has no filter of its own. Uses `samples/land/shots.sgy`.
+## disabled while the trace has no filter of its own.
+## The file is a SEG-D Rev 3 record whose traces time their first sample, 6 ms before the shot:
+## the rule, and a station moved in the typed dialog with "From this trace's time on", start
+## at the shot (`shotTime`), not at the keys' time.
 ## `VIEWSEG_SCREENSHOTS=<dir>` saves ruleui-1.png (a rule in force) and ruleui-2.png (none).
 ## "All records" sends an `always` rule (no start): the row and its choice are ticked, "From
 ## this record on" is not, and no "Remove this rule" is offered (no rule starts here); a second
@@ -13,18 +16,36 @@
 ## `ruleRow` not ticking a held rule, "the row is not ticked by the rule"; with the "All
 ## records" click sending a dated rule, "the all-records rule was not kept"; with the choice
 ## not ticked, "All records is not ticked"; with its second click sending nothing, "the
-## all-records rule was not taken away".
+## all-records rule was not taken away"; with the menu's rule sent from the keys' time, "not
+## from this trace's shot"; with the dialog holding the keys' time, "the move is not from the
+## shot"; with `starts` compared with the keys' time, "its submenu offers Remove this rule did
+## not happen".
 ##
 ## Needs a display: run under
 ## `env -u WAYLAND_DISPLAY xvfb-run -a -s "-screen 0 1920x1080x24"`.
 
 import std/[math, monotimes, options, os]
 import parseSEG
-import viewSEG/core/[geometry, state, tracerules]
+import viewSEG/core/[geometry, recordtime, state, stationmoves, tracerules]
 import viewSEG/ui/imgui/app
-import utils/[fixtures, waiting]
+import utils/[fixtures, shotclocks, waiting]
 
-const Land = currentSourcePath.parentDir.parentDir / "samples" / "land" / "shots.sgy"
+proc writeRecord(path: string) =
+  ## One record of 24 receivers whose first samples are 6 ms before the shot, which is at
+  ## midnight.
+  var w = openSeismicWriter(path, SegdOutputOptions(sampleIntervalUs: 2000, numSamples: 200))
+  for i in 0 ..< 24:
+    var k = initTraceKeys()
+    (k.record, k.channel, k.status, k.component) = (1.0, float64(i + 1), tsLive, 1'u8)
+    k.sensorType = 1
+    (k.srcLine, k.srcPoint, k.srcIndex) = (1.0, 1.0, 1'i16)
+    (k.rcvLine, k.rcvPoint, k.rcvIndex) = (10.0, float64(i + 1), 1'i16)
+    (k.srcX, k.srcY, k.rcvX, k.rcvY) = (100.0, 100.0, 200.0 + 10 * float64(i), 100.0)
+    (k.t0Ms, k.intervalUs) = (-6.0, 2000.0)
+    var x = newSeq[float32](200)
+    for j, v in x.mpairs: v = float32(sin(float64(i + j) / 5))
+    w.writeStamped(k, MidnightUs, x)
+  doAssert w.close().len == 0
 
 type
   Step = object
@@ -49,7 +70,9 @@ proc main*() =
     createDir(fx.dir / "config")
     createDir(fx.dir / "logs")
     let shots = getEnv("VIEWSEG_SCREENSHOTS")
-    let opts = RunOptions(openPaths: @[Land], windowSize: (1600, 1000), theme: forceDark,
+    let record = fx.dir / "record.sgd"
+    writeRecord(record)
+    let opts = RunOptions(openPaths: @[record], windowSize: (1600, 1000), theme: forceDark,
       persist: true, configDir: some(fx.dir / "config"), logDir: some(fx.dir / "logs"),
       indexCacheDir: some(fx.dir / "cache"), userThemeDir: some(fx.dir / "no-user-themes"),
       assetDirs: some(@[currentSourcePath().parentDir.parentDir / "assets"]))
@@ -110,7 +133,9 @@ proc main*() =
       let r = f.core.project.doc.traceRules[0]
       let k = f.keysAt(hovered - f.core.sessions[0].base)
       doAssert r.kind == rkReversed and r.on, "the rule is not a reversal"
-      doAssert r.fromTime == k.time and r.component == int(k.component), "not this trace's"
+      doAssert k.shotTime != k.time, "the file does not time its first samples"
+      doAssert r.fromTime == k.shotTime, "not from this trace's shot"
+      doAssert r.component == int(k.component), "not this trace's"
       doAssert r.station.line == k.rcvLine and r.station.point == k.rcvPoint
       true)
     step("the row is ticked by the rule", noop, proc (f: FrameInfo): bool =
@@ -172,6 +197,24 @@ proc main*() =
       f.core.traceRules.len == 1 and f.core.traceRules[0].always)
     step("Redo rules removes the All records rule again", redoRules, proc (f: FrameInfo): bool =
       f.core.traceRules.len == 0)
+
+    step("the typed position's dialog opens", noop, proc (f: FrameInfo): bool =
+      if f.hasMark("stamove.from"): return true
+      if openMenu(f) and openSub(f, "plot.menu.stamove", "plot.menu.stamove.dialog") and
+          wait mod 6 == 3:
+        f.click(f.markOf("plot.menu.stamove.dialog").centre)
+      false)
+    step("the move holds from this trace's time on",
+      proc (f: FrameInfo) = f.click(f.markOf("stamove.from").centre), proc (f: FrameInfo): bool =
+      if f.core.project.doc.stationMoves.len == 1: return true
+      if f.hasMark("stamove.move") and wait mod 12 == 8:
+        f.click(f.markOf("stamove.move").centre)
+      false)
+    step("the move starts at the shot", noop, proc (f: FrameInfo): bool =
+      let m = f.core.project.doc.stationMoves[0]
+      let k = f.keysAt(hovered - f.core.sessions[0].base)
+      doAssert m.fromTime == some(k.shotTime), "the move is not from the shot: " & $m.fromTime
+      true)
 
     var at = 0
     var started = false

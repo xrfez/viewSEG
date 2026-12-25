@@ -1,6 +1,7 @@
 ## The UTC instant of a record's time zero, worked out from the keys of one
 ## trace: the header time the library decoded and the delay recording time;
-## and the one place that gives a trace another start (`moveStart`).
+## the clock rules and moves "from this record on" go by (`shotTime`); and the
+## one place that gives a trace another start (`moveStart`).
 ##
 ## SEG-Y and SEG-D give the keys' instant of sample 0 to the microsecond
 ## (`firstSampleUs`); the time zero is that instant less the delay. A SEG-D
@@ -31,11 +32,14 @@ proc timeZeroOfRecord*(k: TraceKeys; kind: SeismicKind): Option[int64] =
     return some(int64(round(k.time * 1e6)))
   none(int64)
 
-proc shotTime*(k: TraceKeys; kind: SeismicKind): float64 =
-  ## The time zero of the record of the trace with keys `k` in UTC POSIX seconds, what a time
-  ## within the record is added to: `timeZeroOfRecord` or, where that gives none (SEG-2, keys
-  ## whose time has no recorded origin), the headers' time. NaN when they give no time.
-  let us = timeZeroOfRecord(k, kind)
+func shotTime*(k: TraceKeys): float64 =
+  ## The time zero of the record of the trace with keys `k` in UTC POSIX seconds: what a time
+  ## within the record is added to, and the clock a trace rule or a station move "from this
+  ## record on" starts at and is compared with. A clock that times the first sample
+  ## (`toFirstSample`) is taken back by the delay, as in `timeZeroOfRecord`, so it is the same
+  ## number before and after `moveStart`. Any other time is `k.time` itself, unrounded; so is
+  ## one without a recorded origin (SEG-2). NaN when the headers give no time.
+  let us = if k.timeOrigin == toFirstSample: timeZeroOfRecord(k, skSegd) else: none(int64)
   result = if us.isSome: toPosixSeconds(us.get) else: k.time
 
 proc moveStart*(k: var TraceKeys; t0Ms: float64) =

@@ -172,8 +172,8 @@ inside its old `survey/` folder untouched.
   project's filters, display presets, first-break model, output name patterns, text header templates and binary header sets (`core/projectnif`). The sensors typed for the amplitude readout in physical units are a `sensors` entry: one `sensor` for each component, the sensitivity as typed and the unit it was typed in (`vPerMPerS`, `vPerInPerS`, `vPerMPerS2`, `vPerG`, `vPerBar`, `vPerPa`, `microVPerPa`), never converted; a row with a value that is not a finite figure within 1e-12 and 1e12 volts per unit in SI, a unit not in that list or a second row of one component is said and left out. Station moves and trace rules are not in this file: the project's records database keeps them (below). An older file's `stationMoves` or `traceRules` node is discarded on open and is not written back, so those lists are not carried over; the open says how many in Messages ("2 station moves and 1 trace rule in this project's file were not carried over"), at each open until a save has left them out of the file. A station
   moved during a deployment is a new receiver position from a time on,
   not written into the seismic file or the survey file. While a file is open that
-  position replaces the header's and the survey's for a trace recorded at or after
-  `fromTime`, and the offset and midpoint are computed again. Removing the move puts
+  position replaces the header's and the survey's for a trace whose record's time zero is at
+  or after `fromTime`, and the offset and midpoint are computed again. Removing the move puts
   the header or survey position back. They are applied even when the project's survey
   cannot be restored. A move matches a trace as the join matches a station: the
   same index, else index 0 for any index, else a trace with index 0 takes index 1.

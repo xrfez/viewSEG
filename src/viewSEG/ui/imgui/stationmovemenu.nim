@@ -12,6 +12,7 @@ import imguin/cimgui
 from explainmenu import TipWidth
 import parseSEG
 import ../../core/[join, state, stationmoves]
+from ../../core/recordtime import shotTime
 import marks, menurows, placement
 
 const
@@ -27,7 +28,7 @@ type
     ## The dialog's own state between frames.
     ask: bool                 ## the menu asked for the dialog: open it next frame
     key: StationKey
-    time: float64             ## the trace's time (UTC POSIX seconds), NaN for none
+    time: float64             ## the trace's `shotTime` (UTC POSIX seconds), NaN for none
     was: tuple[x, y: float64] ## the position in force when the dialog opened
     fromHere: bool
     x, y, elev: array[32, char]
@@ -105,7 +106,7 @@ proc drawStationMoveGroup*(ui: var StationMoveUi; st: AppState; under: int;
   let byTyped = moves.len > 0 and not byHeader
   template askDialog() =
     ui.key = key
-    ui.time = keys.time
+    ui.time = keys.shotTime
     ui.was = inForce
     ui.fromHere = false
     ui.x.fill num(inForce.x)

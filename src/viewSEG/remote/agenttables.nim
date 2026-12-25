@@ -90,7 +90,6 @@ type
   RecordFile* = object
     ## Which file the rows are of.
     id*, firstTrace*, record*: int
-    kind*: SeismicKind      ## its format, which says how its keys' time is read
     derived*: bool          ## a derived file (a receiver gather, a correlated view): ids are its own
     gathered*: bool         ## a gather: `sources` and `sourceTraces` say where each trace is from
     cmpGather*: bool        ## a gather of a single fold-map bin
@@ -342,7 +341,7 @@ func sourceCells(f: RecordFile; t: int; k: TraceKeys): array[3, JsonNode] =
   let there = f.gathered and t in 0 ..< f.sources.len
   [if there: %f.sources[t] else: newJNull(),
    if there and f.sourceTraces[t] >= 0: %f.sourceTraces[t] else: newJNull(),
-   num(k.shotTime(f.kind))]
+   num(k.shotTime)]
 
 func keyAt(keys: openArray[TraceKeys]; t: int): TraceKeys =
   if t in 0 ..< keys.len: keys[t] else: initTraceKeys()
@@ -585,8 +584,7 @@ func positionsOf(shown: openArray[int]; first, count: int): seq[int] =
 
 proc fileFacts(state: AppState; i, record: int): RecordFile =
   let s = state.sessions[i]
-  result = RecordFile(id: int(s.id), firstTrace: s.base, record: record,
-    kind: s.filePtr[].kind, derived: s.derived,
+  result = RecordFile(id: int(s.id), firstTrace: s.base, record: record, derived: s.derived,
     gathered: s.gathered, cmpGather: s.isCmpGather)
   if s.gathered:
     result.sources = newSeq[string](s.len)

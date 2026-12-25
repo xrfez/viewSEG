@@ -1511,7 +1511,7 @@ from a time on.
   - *To a position you type...* opens a small dialog with the station, X, Y and an optional
     elevation (filled in with the position in force, in the survey's units), a tick
     **From this trace's time on** (off: every trace of the station; on: from this trace's
-    time, shown in UTC), and a note.
+    shot time, shown in UTC), and a note.
 - **See them.** **View > Grids > Trace rules** lists every move in its own table, **Station
   moves**, under the trace rules: the receiver station, from when, the position and the
   note. A line above it counts them; with none it says so.

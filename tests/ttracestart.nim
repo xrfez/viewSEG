@@ -1,17 +1,25 @@
+## Two scans of the sources for a field of `TraceKeys` that has one owner.
+##
 ## A trace's start (`TraceKeys.t0Ms`) and a clock that times its first sample belong together,
 ## so `core/recordtime.moveStart` gives a trace another start and moves both. This test names
 ## every place under `src/viewSEG` that assigns a field `t0Ms`: a new one fails until it is
 ## placed, and one that is gone must be taken off the list.
 ##
-## The scan reads code lines, not types, so a plot's own time axis is listed as such. It sees
-## `x.t0Ms = v`, the operators that change a field in place, a field in a tuple of targets, and
-## `addr x.t0Ms`. It does not see a field handed to a `var` parameter or a target on a line of
+## A trace rule and a station move "from this record on" go by a record's time zero
+## (`core/recordtime.shotTime`), never by `TraceKeys.time`, which times the first sample in
+## some files. In every source file that makes or compares such a time (`RuleWords`), each
+## field `time` that is read must be listed with what it is; a new one fails.
+##
+## The scan of `t0Ms` reads code lines, not types, so a plot's own time axis is listed as such. It
+## sees `x.t0Ms = v`, the operators that change a field in place, a field in a tuple of targets,
+## and `addr x.t0Ms`. It does not see a field handed to a `var` parameter or a target on a line of
 ## its own above its `=`.
 ##
 ## Seen to fail: with `place` in receivergather.nim assigning the field again,
 ## "core/receivergather.nim assigns t.keys.t0Ms"; with only `=` looked for, `everyForm` said
 ## "not seen: k.t0Ms += 4"; with the stale entries not compared, "an entry without its line
-## was accepted".
+## was accepted"; with `holdsFor` in tracerules.nim comparing the keys' time again,
+## "core/tracerules.nim reads keys.time", and the same for each of its readers.
 
 import std/[algorithm, assertions, os, strutils]
 
@@ -36,6 +44,15 @@ const
     Place(file: "core/comparejobs.nim", target: "news.t0Ms", why: "a compared trace's axis"),
     Place(file: "core/app/comparestate.nim", target: "slot.t0Ms", why: "a compared trace's axis"),
     Place(file: "core/inspector.nim", target: "d.t0Ms", why: "the detail's axis")]
+
+  RuleWords = ["inForce", "moveInForce", "movedPosition", "stationMoveAt", "holdsFor",
+    "ruleFrom", "moveFrom", "fromTime"]
+    ## what a file names that makes or compares the time a rule or a move starts at
+  Times = [
+    Place(file: "core/app/stationsuggest.nim", target: "row.time", why: "holds a shotTime"),
+    Place(file: "ui/imgui/stationmovemenu.nim", target: "ui.time", why: "holds a shotTime"),
+    Place(file: "remote/agenttables.nim", target: "r.time", why: "a job count's shot time"),
+    Place(file: "remote/agenttables.nim", target: "c.time", why: "a job count's shot time")]
 
 func codeOf(line: string): string =
   ## `line` without its comment and the text of its string literals.
@@ -68,13 +85,11 @@ func inTargets(code: string; first, stop: int): bool =
   result = a > 0 and close >= 0 and code.assigns(close + 1) and
     (a == 1 or code[a - 2] notin IdentChars)
 
-func targetsIn(line: string): seq[string] =
-  ## The expressions ending in `.t0Ms` that `line` assigns or takes the address of.
-  result = @[]
-  let code = codeOf(line)
-  var at = code.find("." & Field)
+iterator uses(code, field: string): Slice[int] =
+  ## Where each expression ending in `.field` stands in `code`.
+  var at = code.find("." & field)
   while at >= 0:
-    let stop = at + 1 + Field.len
+    let stop = at + 1 + field.len
     if stop == code.len or code[stop] notin IdentChars:
       var a = at
       var depth = 0
@@ -82,26 +97,46 @@ func targetsIn(line: string): seq[string] =
         dec a
         if code[a] == ']': inc depth
         elif code[a] == '[': dec depth
-      if code.assigns(stop) or code.inTargets(a, stop) or
-          code[0 ..< a].strip.endsWith("addr"):
-        result.add code[a ..< stop]
-    at = code.find("." & Field, stop)
+      yield a ..< stop
+    at = code.find("." & field, stop)
 
-func problems(found, places: openArray[Place]): seq[string] =
-  ## What `found` has that `places` lacks, and the reverse.
+func targetsIn(line: string): seq[string] =
+  ## The expressions ending in `.t0Ms` that `line` assigns or takes the address of.
+  result = @[]
+  let code = codeOf(line)
+  for u in code.uses(Field):
+    if code.assigns(u.b + 1) or code.inTargets(u.a, u.b + 1) or
+        code[0 ..< u.a].strip.endsWith("addr"):
+      result.add code[u]
+
+func timesIn(source: string): seq[string] =
+  ## The expressions ending in `.time` in the code of `source`, each once; none when it names
+  ## nothing of `RuleWords`.
+  result = @[]
+  var ruled = false
+  for line in source.splitLines:
+    let code = codeOf(line)
+    for word in RuleWords: ruled = ruled or word in code
+    for u in code.uses("time"):
+      if code[u] notin result: result.add code[u]
+  if not ruled: result = @[]
+
+func problems(found, places: openArray[Place]; does, instead: string): seq[string] =
+  ## What `found` has that `places` lacks, and the reverse. `does` is what a place does
+  ## with its target, `instead` what it should do.
   result = @[]
   for f in found:
     var known = false
     for p in places:
       if p.file == f.file and p.target == f.target: known = true
     if not known:
-      result.add f.file & " assigns " & f.target & ": call moveStart (core/recordtime.nim), " &
-        "or list it with the reason"
+      result.add f.file & " " & does & " " & f.target & ": call " & instead &
+        " (core/recordtime.nim), or list it with the reason"
   for p in places:
     var used = false
     for f in found:
       if p.file == f.file and p.target == f.target: used = true
-    if not used: result.add p.file & " is listed and no longer assigns " & p.target
+    if not used: result.add p.file & " is listed and no longer " & does & " " & p.target
 
 proc main*() =
   block everyForm:
@@ -119,19 +154,31 @@ proc main*() =
         "  k.t0MsOf = 3", "func f(k: TraceKeys; t = k.t0Ms) = discard"]:
       doAssert targetsIn(line).len == 0, "taken for an assignment: " & line.strip
 
+  block everyRead:
+    for source in ["  if r.fromTime <= keys.time: x", "let t = keys.get.time\nr.inForce(s, t)",
+        "r.holdsFor(k)\n  row.time = 1", "(k.time, ruleFrom)"]:
+      doAssert timesIn(source).len == 1, "not seen: " & source
+    for source in ["  let t = keys.time", "  # fromTime, k.time", "fromTime(k.timeOrigin)",
+        "  if r.fromTime <= keys.shotTime: x"]:
+      doAssert timesIn(source).len == 0, "taken for a rule's time: " & source
+
   block everyAssignmentIsPlaced:
-    var found: seq[Place] = @[]
+    var found, times: seq[Place] = @[]
     var files = 0
     for path in walkDirRec(Root):
       if path.endsWith(".nim"):
         inc files
-        for line in readFile(path).splitLines:
-          for target in targetsIn(line):
-            found.add Place(file: path.relativePath(Root, '/'), target: target)
+        let source = readFile(path)
+        let file = path.relativePath(Root, '/')
+        for line in source.splitLines:
+          for target in targetsIn(line): found.add Place(file: file, target: target)
+        for target in timesIn(source): times.add Place(file: file, target: target)
     doAssert files > 100, "only " & $files & " files under " & Root
-    let wrong = problems(found, Places)
+    let wrong = problems(found, Places, "assigns", "moveStart") &
+      problems(times, Times, "reads", "shotTime")
     doAssert wrong.len == 0, wrong.sorted.join("\n")
-    doAssert problems(found, @Places & Place(file: "core/gone.nim", target: "k.t0Ms")).len == 1,
+    doAssert problems(found, @Places & Place(file: "core/gone.nim", target: "k.t0Ms"),
+      "assigns", "moveStart").len == 1,
       "an entry without its line was accepted"
 
 when isMainModule:

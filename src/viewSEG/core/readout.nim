@@ -225,9 +225,9 @@ proc text*(p: Pick; f: ReadoutField): string =
     of rfSource: pair(k.srcLine, k.srcPoint, " / ")
     of rfRecord: numberText(k.record)
     of rfOffset: numberText(k.offset)
-    of rfShotTime: utcText(k.shotTime(p.kind))
+    of rfShotTime: utcText(k.shotTime)
     of rfCursorUtc:
-      if known(p.at.tMs): utcText(k.shotTime(p.kind) + (p.at.tMs + p.laterMs) / 1000)
+      if known(p.at.tMs): utcText(k.shotTime + (p.at.tMs + p.laterMs) / 1000)
       else: ""
     of rfEnsemble: numberText(k.ensemble)
     of rfInline: numberText(k.inline)

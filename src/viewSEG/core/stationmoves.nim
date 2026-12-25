@@ -9,14 +9,14 @@
 ## index), else a trace with index 0 takes a move stored with index 1. The
 ## move does not name a sensor class or a component.
 ##
-## `fromTime` is the same absolute time as `TraceKeys.time` (UTC POSIX
-## seconds). A move with no `fromTime` holds for every trace of the station.
+## `fromTime` is the time zero of a record (`recordtime.shotTime`, UTC POSIX
+## seconds), and "the trace's time" here is that of the trace's record. A
+## move with no `fromTime` holds for every trace of the station.
 ## Several moves of one station are kept. The move that applies to a trace is
 ## the latest `fromTime` that is not after the trace's time; that move
 ## replaces an undated one. A trace whose time is before every dated
 ## `fromTime` keeps the position it has, unless an undated move gives one.
-## A trace with no time (not a finite `TraceKeys.time`) takes only an undated
-## move.
+## A trace with no time (not a finite `shotTime`) takes only an undated move.
 ##
 ## Adding a move with the same station and the same `fromTime` replaces it.
 ## The list stays sorted by station (line, point, index) and then by time,
@@ -32,6 +32,7 @@ import std/[algorithm, math, options]
 import parseSEG
 import parseSEG/model/traceindex
 import stationindex
+from recordtime import shotTime
 
 const
   MaxMoveNote* = 256 ## bytes of a move's note
@@ -73,7 +74,7 @@ type
     ## A new position for one receiver station, in the survey's units.
     station*: StationKey   ## line, point, index; stored rounded by `stationKey`
     fromTime*: Option[float64]
-      ## when the position starts to hold (`TraceKeys.time`); none: every trace
+      ## when the position starts to hold (`shotTime`); none: every trace
     x*, y*: float64
     elev*: Option[float64] ## elevation; none when not given
     note*: string          ## why the station was moved
@@ -230,7 +231,7 @@ func movedPosition*(moves: StationMoves; station: StationKey; traceTime: float64
 proc applyMoves*(moves: StationMoves; keys: var TraceKeys): bool =
   ## Sets `keys.rcvX` and `keys.rcvY` from the move that applies to the
   ## trace's receiver station (`rcvLine`, `rcvPoint`, `rcvIndex`) at
-  ## `keys.time`, matched as the join matches that station, and sets
+  ## `keys.shotTime`, matched as the join matches that station, and sets
   ## `keys.rcvZ` when that move gives an elevation.
   ## No other key field changes. Returns whether a move applied.
   ##
@@ -240,7 +241,7 @@ proc applyMoves*(moves: StationMoves; keys: var TraceKeys): bool =
   ## the midpoint `cmpX` and `cmpY`, and a copy of `rcvX`/`rcvY` already taken
   ## (`analysisreader.nim:564-565`, spaced along at `fkanalysis.nim:48-58`).
   let station = StationKey(line: keys.rcvLine, point: keys.rcvPoint, index: keys.rcvIndex)
-  let pos = movedPosition(moves, station, keys.time)
+  let pos = movedPosition(moves, station, keys.shotTime)
   if pos.isNone: return false
   keys.rcvX = pos.get.x
   keys.rcvY = pos.get.y

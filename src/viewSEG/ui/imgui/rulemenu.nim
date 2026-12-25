@@ -11,6 +11,7 @@ import imguin/cimgui
 from explainmenu import TipWidth
 import parseSEG
 import ../../core/[processing, state, tracerules]
+from ../../core/recordtime import shotTime
 import marks, menurows
 
 proc tip(text: string) =
@@ -41,7 +42,7 @@ func ruleRefusal*(keys: Option[TraceKeys]; busy: bool): string =
 func startRefusal*(keys: Option[TraceKeys]): string =
   ## Why no rule can start at the trace whose keys were copied ("From this record on"); ""
   ## when one can. A rule for all records needs no time.
-  if keys.isSome and keys.get.time != keys.get.time:
+  if keys.isSome and keys.get.shotTime != keys.get.shotTime:
     "This trace has no time, so no rule can start from it; \"All records\" needs none."
   else: ""
 
@@ -75,8 +76,8 @@ proc drawChoices(st: AppState; keys: Option[TraceKeys]; busy: bool; kind: RuleKi
     else: none(TraceRule)
   let allHeld = base.isSome and base.get.on
   let starts = if ok:
-      let e = rules.inForce(station, int(keys.get.component), kind, keys.get.time)
-      if e.isSome and not e.get.always and e.get.fromTime == keys.get.time: e
+      let e = rules.inForce(station, int(keys.get.component), kind, keys.get.shotTime)
+      if e.isSome and not e.get.always and e.get.fromTime == keys.get.shotTime: e
       else: none(TraceRule)
     else: none(TraceRule)
   let ownGone = kind == rkFilter and own.isNone
@@ -103,11 +104,11 @@ proc drawChoices(st: AppState; keys: Option[TraceKeys]; busy: bool; kind: RuleKi
   let late = startRefusal(keys)
   let needOwn = kind == rkFilter and not held and own.isNone
   let what = if ok and late.len == 0: comp & ", in every file recorded from this record on (" &
-      utcWords(keys.get.time) & ")"
+      utcWords(keys.get.shotTime) & ")"
     else: ""
   if igMenuItem_Bool("From this record on", nil, dated,
       ok and late.len == 0 and not needOwn):
-    cmds.add ruleCommand(keys.get, kind, not held, keys.get.time, own)
+    cmds.add ruleCommand(keys.get, kind, not held, keys.get.shotTime, own)
   marks.mark(name & ".rule")
   if dated: marks.mark(name & ".rule.tick")
   tip(if not ok: why

@@ -2,11 +2,11 @@
 ## written into the seismic file.
 ##
 ## A `TraceRule` names a receiver station (line, point, index: `StationKey`, rounded by
-## `stationKey` to 1/100), one component of it, and an edit: reversed polarity, killed,
-## excluded from the plot's filters, or a filter of its own (`OwnFilter`). It holds for the
-## traces of that station and component whose time (`TraceKeys.time`, UTC POSIX seconds) is
-## at or after `fromTime`. A rule starts "from this record on", no further than
-## `MaxKeptTime` from 1970, or is `always`: it holds in every record, a trace with no time
+## `stationKey` to 1/100), one component of it, and an edit: reversed polarity, killed, excluded
+## from the plot's filters, or a filter of its own (`OwnFilter`). It holds for the traces of that
+## station and component whose record's time zero (`recordtime.shotTime`, UTC POSIX seconds; "the
+## trace's time" below) is at or after `fromTime`. A rule starts "from this record on", no further
+## than `MaxKeptTime` from 1970, or is `always`: it holds in every record, a trace with no time
 ## included, and has no start.
 ##
 ## The rule in force for a trace is the entry of the same station, component and edit with
@@ -34,6 +34,7 @@ import std/[algorithm, math, options, sequtils]
 import parseSEG
 import parseSEG/model/traceindex
 import edits, processing, stationindex
+from recordtime import shotTime
 
 const
   MaxTraceRules* = 10_000 ## entries a project keeps
@@ -56,7 +57,7 @@ type
     filter*: OwnFilter   ## rkFilter: the filter and where it runs; else unused
     on*: bool            ## false ends the rule of this kind from `fromTime` on
     always*: bool        ## holds in all records, with no start (`fromTime` is then unused, 0)
-    fromTime*: float64   ## first trace time (UTC POSIX seconds) the entry holds for
+    fromTime*: float64   ## first `shotTime` (UTC POSIX seconds) the entry holds for
 
   RuleKey* = object
     ## The identity of one entry: what `put` and `forget` find it by. The station is rounded
@@ -284,10 +285,11 @@ func changeGroup*(rules: var TraceRules; keys: openArray[RuleKey];
 
 func inForce*(rules: TraceRules; station: StationKey; component: int; kind: RuleKind;
     time: float64): Option[TraceRule] =
-  ## The entry of `kind` for `component` of `station` with the latest `fromTime` not after
-  ## `time`, else the `always` entry; its `on` says whether the edit holds (a later `on`
-  ## false entry ends it). None when no entry applies. For a `time` that is not a number only
-  ## the `always` entry applies; a station whose line or point is not a number has none.
+  ## The entry of `kind` for `component` of `station` with the latest `fromTime` not after `time`
+  ## (a trace's `shotTime`), else the `always` entry; its `on` says whether the edit holds (a
+  ## later `on` false entry ends it). None when no entry applies. For a `time` that is not a
+  ## number only the `always` entry applies; a station whose line or point is not a number has
+  ## none.
   let key = rounded(station)
   if not usable(key): return none(TraceRule)
   let timed = finite(time)
@@ -318,20 +320,22 @@ func ruleStation(k: TraceKeys): StationKey =
   StationKey(line: k.rcvLine, point: k.rcvPoint, index: k.rcvIndex)
 
 func holdsFor*(rules: TraceRules; keys: TraceKeys; kind: RuleKind): bool =
-  ## `holds` for the trace whose keys are `keys` (its receiver, component and time).
-  rules.holds(ruleStation(keys), int(keys.component), kind, keys.time)
+  ## `holds` for the trace whose keys are `keys` (its receiver, component and
+  ## `shotTime`).
+  rules.holds(ruleStation(keys), int(keys.component), kind, keys.shotTime)
 
 func ruleEntries(rules: TraceRules; keys: TraceKeys): array[RuleKind, Option[TraceRule]] =
   ## The entry in force of each kind for the trace with `keys`, in one walk of the entries of
   ## its station and component.
   let key = rounded(ruleStation(keys))
   if not usable(key): return
-  let timed = finite(keys.time)
+  let time = keys.shotTime
+  let timed = finite(time)
   let comp = int(keys.component)
   looked()
   var i = slot(rules, key, comp, rkReversed, true, 0.0)
   while i < rules.list.len and rules.list[i].station == key and rules.list[i].component == comp:
-    if rules.list[i].always or (timed and rules.list[i].fromTime <= keys.time):
+    if rules.list[i].always or (timed and rules.list[i].fromTime <= time):
       result[rules.list[i].kind] = some(rules.list[i])
     inc i
 
@@ -452,7 +456,7 @@ proc effectiveEdits*(rules: TraceRules; file: SeismicFile; e: FileEdits;
           var p = FilterPatch(trace: t, setSpec: setSpec, instead: rkExcluded in mark.kinds)
           if setSpec:
             p.filter = rules.inForce(ruleStation(keys), int(keys.component), rkFilter,
-              keys.time).get.filter
+              keys.shotTime).get.filter
           patches.add p
   result.reversed = sortedUnion(result.reversed, rr)
   result.killed = sortedUnion(result.killed, rk)
