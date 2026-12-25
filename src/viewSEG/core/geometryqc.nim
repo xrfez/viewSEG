@@ -8,16 +8,18 @@
 ## - Not judged with no survey joined (or the project's), where the coordinates are angles, or
 ##   where there is no Recorded layer to compare (`GeometryAsk.positionWhy` says why).
 ## - A record whose header positions are the survey's times 3.2808 or 0.3048 (feet against
-##   metres) is not judged, with that said: most of its stations so, or every one of a record
-##   too small for a share to mean anything (`PatternLeast`).
+##   metres) is not judged, with that said: more than 80 % of its stations so, which is every
+##   one of a record of fewer than five (processSEG's `positionUnitMismatch`).
 ## - A record whose stations mostly sit one distance and bearing from the survey's is judged,
-##   and the common shift said, with the stations further off than that shift counted apart.
+##   and the common shift said (processSEG's `commonShift`), with the stations further off than
+##   that shift counted apart.
 ## - A receiver farther than the tolerance (`GeometryAsk.tolerance`) marks its traces; a source
 ##   marks its station, never the receivers' traces.
 
 import std/[math, options, strutils, tables]
 import parseSEG
-from processSEG/qc/breakfit import median
+from processSEG/qc/geometry import PositionUnitMismatch, PositionUnitResult, StationPosition,
+  commonShift, positionUnitMismatch
 import join, mapkinds, stationmoves, survey
 from recordtime import shotTime
 
@@ -90,13 +92,10 @@ const
     ## the position tolerance unless set, in metres (and any unit not feet)
   DefaultFeet* = 16.0
     ## the same, in feet
-  PatternShare = 0.8
-    ## stations in a record that share one scale (a unit) or one shift: more than this share
-  PatternLeast* = 5
-    ## fewest stations for a share; a smaller record is taken for a unit only when every one of
-    ## its stations is scaled
-  FeetPerMetre = 3.28084
-  MaxSourcesSaid = 3 ## sources off said by name; the rest counted
+  LeastAboveZero = 5e-324
+    ## the smallest number above 0 (`comparablePosition`)
+  MaxSourcesSaid = 3
+    ## sources off said by name; the rest counted
   NoSurveyWhy* = "no survey is imported" ## why the header positions are not judged, without one
 
 func isFoot(u: SurveyUnit): bool {.inline.} = u in {suFeet, suUsFeet}
@@ -189,38 +188,28 @@ type StationFact = object
   surveyFar: float64 ## the same, from the survey's position
   moved: bool        ## a station move gives the position in force
 
-func unitWhy(facts: openArray[StationFact]): string =
-  ## "the header positions look like feet and the survey's like metres" (or the reverse) when
-  ## most stations' header positions are the position in force times 3.2808 (0.3048) about
-  ## the origin, to 1 %: more than `PatternShare` of them, or, in a record of fewer than
-  ## `PatternLeast` stations, every one; "" when not.
-  if facts.len == 0: return
-  for (factor, words) in [(FeetPerMetre, "feet and the survey's like metres"),
-      (0.3048, "metres and the survey's like feet")]:
-    var alike = 0
-    for f in facts:
-      let (sx, sy) = (factor * f.fx, factor * f.fy)
-      if hypot(f.hx - sx, f.hy - sy) <= 0.01 * hypot(sx, sy): inc alike
-    let scaled = if facts.len >= PatternLeast: alike.float64 > PatternShare * facts.len.float64
-                 else: alike == facts.len
-    if scaled:
-      return "the header positions look like " & words & " (" & $alike & " of " &
-        $facts.len & (if facts.len == 1: " station)" else: " stations)")
+func comparablePosition(f: StationFact): StationPosition =
+  ## The position in force of `f` as processSEG is given it. A station move may put a receiver
+  ## at (0, 0), which processSEG takes for no position and leaves out of its counts. So that
+  ## the station counts, one of its zeros is then `LeastAboveZero`, the smallest number above 0, on
+  ## an axis where the header's coordinate is not 0: taken from that, it changes nothing.
+  result = StationPosition(x: f.fx, y: f.fy)
+  if f.fx == 0 and f.fy == 0:
+    if f.hx != 0: result.x = LeastAboveZero
+    else: result.y = LeastAboveZero
 
-func commonShift(facts: openArray[StationFact]; tolerance: float64):
-    tuple[stations: int; dx, dy: float64] =
-  ## The shift most stations' header positions share from their positions in force (each
-  ## within `tolerance` of the median shift), when it is more than `tolerance`; 0 stations
-  ## when none.
-  if facts.len < PatternLeast: return
-  var xs, ys = newSeq[float64](facts.len)
-  for i, f in facts: (xs[i], ys[i]) = (f.hx - f.fx, f.hy - f.fy)
-  let (mx, my) = (median(xs), median(ys))
-  if hypot(mx, my) > tolerance:
-    var alike = 0
-    for f in facts:
-      if hypot(f.hx - f.fx - mx, f.hy - f.fy - my) <= tolerance: inc alike
-    if alike.float64 > PatternShare * facts.len.float64: result = (alike, mx, my)
+func unitWhy(units: PositionUnitResult): string =
+  ## "the header positions look like feet and the survey's like metres" (or the reverse), with
+  ## how many stations of how many, when `units` found them so; "" when not.
+  let words =
+    case units.kind
+    of pumNone: ""
+    of pumHeaderFeet: "feet and the survey's like metres"
+    of pumHeaderMetres: "metres and the survey's like feet"
+  if words.len > 0:
+    result = "the header positions look like " & words & " (" & $units.count & " of " &
+      plural(units.compared, "station", "stations") & ")"
+  else: result = ""
 
 proc checkPositions(traces: Slice[int]; base: int; ask: GeometryAsk;
     hits: var array[MapFilter, FilterHits]; s: var GeometrySummary) =
@@ -282,13 +271,18 @@ proc checkPositions(traces: Slice[int]; base: int; ask: GeometryAsk;
     s.positionWhy = "no header position could be compared (the headers hold none, or the " &
       "survey lacks their stations)"
     return
-  let units = unitWhy(facts)
+  var headers, inForce = newSeqOfCap[StationPosition](facts.len)
+  for fact in facts:
+    headers.add StationPosition(x: fact.hx, y: fact.hy)
+    inForce.add fact.comparablePosition
+  let units = unitWhy(positionUnitMismatch(headers, inForce))
   if units.len > 0:
     s.positionWhy = units
     s.positionsJudged = 0
     for d in s.positionDistance.mitems: d = NaN
     return
-  s.shift = commonShift(facts, tol)
+  let shared = commonShift(headers, inForce, tol)
+  s.shift = (shared.count, shared.dx, shared.dy)
   # with a shift: the stations off the position in force by more than it, beyond the tolerance
   var further = newSeq[bool](facts.len)
   if s.shift.stations > 0:

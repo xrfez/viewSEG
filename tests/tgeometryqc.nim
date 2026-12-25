@@ -27,6 +27,10 @@
 ##   judged with the units sentence, never a source said millions of metres off;
 ## - one receiver 5.5 m off: marked, the trace table's position error says 5.5; moved to its
 ##   header position, not marked, and counted as moved;
+## - records made in memory, at the edges of the two rules taken from processSEG: 1, 4, 5, 6
+##   and 10 stations, 80 % of them scaled or shifted and one more, a shift at the tolerance and
+##   just over, sources among the receivers, stations without a position, moved ones, and ones
+##   moved to (0, 0), which count;
 ## - a renamed file is checked by the positions taken when it was opened;
 ## - the position check uses Recorded header positions even when another header read would fail;
 ## - the check reads no header across filter toggles and vendor map reloads;
@@ -70,6 +74,13 @@
 ## With the disk read hook used on held bytes,
 ## the own headers in memory could not be read.
 ## Taking the northing median for both axes gave the wrong common shift.
+## With 80 % counted as enough, 4 of 5 stations were said to be in feet, and to share a shift;
+## with four stations given a shift, 4 receivers 50 m east had one; with a shift of just the
+## tolerance taken, 6 stations 5 m off had one; with a station at just the tolerance from the
+## shift left out of it, 5 of 6 shared it. With a receiver moved to (0, 0) given to processSEG
+## as it is, "the moved station left out"; with the smallest number always put in its x, or
+## always in its y, the shift was not exactly 0 there. With the words said whatever the unit
+## check found, 3 of 4 scaled stations were not judged.
 ## Building Recorded from the joined keys put its receiver on the Preplot point.
 ## Without the wait for the layer, the position check started before it was there. Waiting
 ## also when no job makes it, the check never came. With the note and the No position filter not asking whether a job
@@ -295,6 +306,62 @@ proc correlated(st: var AppState; limit: int64) =
   doAssert st.settle(st.sessions.len == 2 and st.jobs.active.len == 0 and st.checked),
     "no correlated record: " & st.log.mapIt(it.text).join(" / ")
 
+type PlacedStation = tuple
+  ## One station of a record made in memory: a header position, the survey's, and where a
+  ## station move puts it.
+  role: PointRole
+  header, survey: tuple[x, y: float64]
+  move: Option[tuple[x, y: float64]]
+
+func placed(header, survey: tuple[x, y: float64]; role = prReceiver): PlacedStation =
+  (role, header, survey, none(tuple[x, y: float64]))
+
+func along(i: int): tuple[x, y: float64] =
+  ## The survey's position of station `i` of a record made in memory.
+  (Origin + Gap * float64(i), Northing)
+
+func scaledLine(n, scaled: int; factor: float64): seq[PlacedStation] =
+  ## `n` stations, the first `scaled` with header positions `factor` times the survey's, the
+  ## rest where the survey has them.
+  for i in 0 ..< n:
+    let (x, y) = along(i)
+    result.add placed((if i < scaled: (x * factor, y * factor) else: (x, y)), (x, y))
+
+func shiftedLine(shifts: openArray[float64]): seq[PlacedStation] =
+  ## A station for each of `shifts`, its header position that far east of the survey's.
+  for i, dx in shifts: result.add placed((along(i).x + dx, Northing), along(i))
+
+proc checkStations(stations: openArray[PlacedStation]; tolerance = 5.0): GeometrySummary =
+  ## The geometry check of a record with one trace for each of `stations`, whose keys name
+  ## that station and no other.
+  var survey = initSurveyGeometry()
+  var moves = StationMoves()
+  var f = SeismicFile()
+  for i, s in stations:
+    let point = float64(i + 1)
+    var k = initTraceKeys()
+    k.status = tsLive
+    if s.role == prReceiver:
+      survey.addReceiver(1, point, 1, s.survey.x, s.survey.y)
+      (k.rcvLine, k.rcvPoint, k.rcvIndex) = (1.0, point, 1'i16)
+      (k.rcvX, k.rcvY) = s.header
+    else:
+      survey.addSource(1, point, 1, s.survey.x, s.survey.y)
+      (k.srcLine, k.srcPoint, k.srcIndex) = (1.0, point, 1'i16)
+      (k.srcX, k.srcY) = s.header
+    if s.move.isSome:
+      let to = s.move.get
+      moves.add StationMove(station: stationKey(1, point, 1), x: to.x, y: to.y)
+    f.mindex.keys.add k
+  var layer = initTraceLayerBuilder("stations.sgy", fkSegy, SessionId(1), 0, stations.len, 0)
+  layer.add(f.mindex.keys)
+  let recorded = layer.finish().recorded
+  var hits: array[MapFilter, FilterHits]
+  let ask = GeometryAsk(survey: addr survey, unit: suMetres, tolerance: tolerance, moves: moves,
+    file: addr f, recorded: addr recorded[])
+  result = checkGeometryOf(0 ..< stations.len, 0, ask, hits)
+  doAssert result.positionOff == hits[mfPositionOff].traces.len
+
 proc notJudged(st: AppState; words: string): bool =
   ## Whether the filter, the summary and the check itself say `words` and give no count.
   let (hit, g) = (st.filterHits[mfPositionOff], st.recordQc.geometry)
@@ -337,10 +404,118 @@ proc main*() =
         recorded: addr recorded[])
       let g = checkGeometryOf(0..<n, 0, ask, hits)
       doAssert g.positionsJudged == xs.len
-      if xs.len < PatternLeast:
+      if xs.len < 5: # too few stations for a shift
         doAssert g.shift.stations == 0
       else:
         doAssert g.shift == (xs.len, middle(xs), middle(ys)), "wrong common shift"
+
+  block unitShare:
+    # more than 80 % of the stations scaled, which is every one of fewer than five
+    for (factor, words) in [(3.28084, "feet and the survey's like metres"),
+        (0.3048, "metres and the survey's like feet")]:
+      for (n, scaled, said) in [(1, 1, "1 of 1 station"), (4, 4, "4 of 4 stations"),
+          (4, 3, ""), (5, 5, "5 of 5 stations"), (5, 4, ""), (6, 6, "6 of 6 stations"),
+          (6, 5, "5 of 6 stations"), (6, 4, ""), (10, 8, ""), (10, 9, "9 of 10 stations")]:
+        let g = checkStations(scaledLine(n, scaled, factor))
+        let at = $scaled & " of " & $n & " times " & $factor & ": "
+        if said.len > 0:
+          doAssert g.positionWhy == "the header positions look like " & words & " (" & said &
+            ")", at & g.positionWhy
+          doAssert g.positionsJudged == 0 and g.positionOff == 0 and g.shift.stations == 0 and
+            g.positionDistance.allIt(it.isNaN), at & $g
+        else:
+          doAssert g.positionWhy == "" and g.positionsJudged == n and g.receiversOff == scaled,
+            at & $g
+
+  block shiftShare:
+    # five stations at least, and more than 80 % of them
+    for (shifts, stations, dx, further) in [
+        (@[50.0], 0, 0.0, 0),
+        (@[50.0, 50, 50, 50], 0, 0.0, 0),
+        (@[50.0, 50, 50, 50, 50], 5, 50.0, 0),
+        (@[50.0, 50, 50, 50, 0], 0, 0.0, 0),
+        (@[50.0, 50, 50, 50, 50, 90], 5, 50.0, 1),
+        (@[48.0, 49, 50, 51, 52, 53], 6, 50.5, 0), # (the mean of the middle two)
+        (@[50.0, 50, 50, 50, 50, 50, 50, 50, 90, 90], 0, 0.0, 0),
+        (@[50.0, 50, 50, 50, 50, 50, 50, 50, 50, 90], 9, 50.0, 1)]:
+      let g = checkStations(shiftedLine(shifts))
+      doAssert g.shift == (stations, dx, 0.0) and g.furtherOff == further, $shifts & ": " & $g
+      doAssert g.receiversOff == shifts.countIt(it > 5) and g.positionOff == g.receiversOff,
+        $shifts & ": " & $g
+
+  block shiftAtTheTolerance:
+    # a shift is one when it is more than the tolerance; a station shares it up to the
+    # tolerance, that included. Exact: whole numbers and quarters
+    for (shift, stations) in [(4.75, 0), (5.0, 0), (5.25, 6)]:
+      let g = checkStations(shiftedLine([shift, shift, shift, shift, shift, shift]))
+      doAssert g.shift.stations == stations and g.receiversOff == stations, $shift & ": " & $g
+    for (last, stations, further) in [(55.0, 6, 0), (55.25, 5, 1)]:
+      let g = checkStations(shiftedLine([50.0, 50, 50, 50, 50, last]))
+      doAssert g.shift == (stations, 50.0, 0.0) and g.furtherOff == further, $last & ": " & $g
+    # the default in metres and in feet, and a typed one, on one shift of 10
+    for (setting, unit, stations) in [(0.0, suMetres, 5), (0.0, suFeet, 0),
+        (7.5, suFeet, 5), (12.0, suMetres, 0)]:
+      let g = checkStations(shiftedLine([10.0, 10, 10, 10, 10]), positionTolerance(setting, unit))
+      doAssert g.shift.stations == stations and g.receiversOff == stations,
+        $setting & " " & $unit & ": " & $g
+
+  block sourcesCountWithReceivers:
+    # four receivers are too few for a shift; with the source, shifted alike, they are five
+    var stations = shiftedLine([50.0, 50, 50, 50])
+    stations.add placed((3050.0, 7000.0), (3000.0, 7000.0), prSource)
+    let g = checkStations(stations)
+    doAssert g.shift == (5, 50.0, 0.0) and g.receiversOff == 4 and g.sourcesOff == 1, $g
+    # and in the units' share: the receivers scaled, the source not, is 80 %
+    stations = scaledLine(4, 4, 3.28084)
+    stations.add placed((3000.0, 7000.0), (3000.0, 7000.0), prSource)
+    doAssert checkStations(stations).positionWhy == ""
+    stations[^1].header = (3000.0 * 3.28084, 7000.0 * 3.28084)
+    doAssert "(5 of 5 stations)" in checkStations(stations).positionWhy
+
+  block stationsWithoutAPosition:
+    # a station the survey holds at (0, 0), or a trace without coordinates, is no station of
+    # the shares: 4 of the 4 left are scaled, and 4 are too few for a shift
+    for missing in [placed(along(4), (0.0, 0.0)), placed((NaN, NaN), along(4)),
+        placed((0.0, 0.0), along(4))]:
+      let g = checkStations(scaledLine(4, 4, 0.3048) & missing)
+      doAssert "(4 of 4 stations)" in g.positionWhy, $missing & ": " & $g
+      let s = checkStations(shiftedLine([50.0, 50, 50, 50]) & missing)
+      doAssert s.shift.stations == 0 and s.positionsJudged == 4 and s.receiversOff == 4 and
+        s.notInSurvey == ord(missing.survey == (0.0, 0.0)), $missing & ": " & $s
+    let none = checkStations([placed((NaN, NaN), along(0))])
+    doAssert none.positionWhy.startsWith("no header position could be compared"), $none
+
+  block movesAreCompared:
+    # the position in force is the move's: a move that follows the headers takes a station out
+    # of the shift, and out of the scaled ones
+    var stations = shiftedLine([50.0, 50, 50, 50, 50])
+    stations[4].move = some(stations[4].header)
+    let g = checkStations(stations)
+    doAssert g.shift.stations == 0 and g.receiversOff == 4 and g.movedAgree == 1, $g
+    stations = scaledLine(5, 5, 3.28084)
+    stations[4].move = some(stations[4].header)
+    doAssert checkStations(stations).positionWhy == ""
+
+  block movedToTheOrigin:
+    # a station move may name (0, 0): that station counts among those compared
+    let origin = some((x: 0.0, y: 0.0))
+    var stations = scaledLine(5, 5, 3.28084)
+    stations[4].move = origin
+    let g = checkStations(stations)
+    doAssert g.positionWhy == "" and g.positionsJudged == 5, "the moved station left out: " & $g
+    # 8 of 10 stations share the shift, not 8 of 9
+    stations = shiftedLine([50.0, 50, 50, 50, 50, 50, 50, 50, 90, 50])
+    stations[9].move = origin
+    let s = checkStations(stations)
+    doAssert s.shift.stations == 0 and s.receiversOff == 10, "the moved station left out: " & $s
+    # all of them there: the shift is the header position, a zero of it exactly 0
+    for header in [(x: 0.0, y: 40.0), (x: 40.0, y: 0.0), (x: 30.0, y: 40.0)]:
+      stations.setLen 0
+      for i in 0 ..< 5:
+        stations.add placed(header, along(i))
+        stations[^1].move = origin
+      let all = checkStations(stations)
+      doAssert all.shift == (5, header.x, header.y), $header & ": " & $all.shift
 
   block datedMoveOnAStampedTrace:
     # The station moves 40 m at this trace's shot, and the headers say so. The keys give the
