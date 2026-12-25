@@ -4,7 +4,7 @@
 ## and a click of the tick are kept in `layout.nif`; closing and opening the project again
 ## leaves those bytes as they were, and the scale drawn is the one the book kept.
 ##
-## Dear ImGui reports the windows' arrangement a second after a change, and closing the project
+## Dear ImGui reports the windows' arrangement a frame after a change, and closing the project
 ## saves it at once, so the comparisons of `layout.nif` leave the arrangement out and keep the
 ## windows book byte for byte.
 ##
@@ -24,7 +24,7 @@ import viewSEG/core/[geometry, layouts, project, state, windowbook]
 import viewSEG/ui/imgui/app
 from viewSEG/core/flows/files import surveyRefusal
 import viewSEG/view/maplayers
-import utils/[faultyfs, fixtures, waiting]
+import utils/[faultyfs, fixtures, layoutfile, waiting]
 
 type
   Step = object
@@ -38,15 +38,6 @@ proc click(f: FrameInfo; at: Vec2; button = 1) =
   f.moveMouse(at)
   f.pressMouse(at, true, button)
   f.pressMouse(at, false, button)
-
-proc withoutArrangement(text: string): string =
-  ## The layout file's text without its `(imgui "...")` arrangement, which Dear ImGui reports
-  ## a second after a change and which is rightly saved whenever that lands; the windows
-  ## book stays whole.
-  var problems: seq[string]
-  var l = readLayout(text, "layout.nif", problems)
-  l.imgui = ""
-  layoutDocument(l)
 
 proc has(f: FrameInfo; name: string): bool = f.markOf(name).size.x > 0
 

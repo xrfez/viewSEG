@@ -192,7 +192,7 @@ proc drawNew(ui: var ProjectUi; title: string; st: AppState; t: Theme; marks: va
     var make = rows[npMake]
     make.available = why.len == 0 and dir.len > 0 and inside.len == 0
     if make.button("", "newproject.make", marks) and ui.focus.acts:
-      # The arrangement as it is now: the frontend reports it up to a second late.
+      # The arrangement as it is now: the frontend reports a change a frame after it.
       res.commands.add Command(kind: ckLayout, arrangement: $igSaveIniSettingsToMemory(nil))
       res.commands.add Command(kind: ckNewProject, projectPath: dir, projectName: name,
         dataFolders: ui.data, takePresets: ui.takePresets)

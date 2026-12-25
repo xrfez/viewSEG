@@ -976,7 +976,7 @@ proc runWindow(opts: RunOptions; start: SessionStart): int =
   io.ConfigFlags = io.ConfigFlags or ImGui_ConfigFlags_NavEnableKeyboard.cint or
     ImGui_ConfigFlags_DockingEnable.cint or ImGui_ConfigFlags_ViewportsEnable.cint
   io.IniFilename = nil # viewSEG saves the layout in the project folder as NIF
-  io.IniSavingRate = 1 # seconds after a change before Dear ImGui says it changed
+  io.IniSavingRate = 0.001 # seconds; said next frame, so leaving a project keeps a move (not 0)
   when RoutedChecks:
     io.ConfigErrorRecoveryEnableTooltip = false # failed checks go to the log instead
 

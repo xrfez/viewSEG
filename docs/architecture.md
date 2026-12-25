@@ -2627,8 +2627,8 @@ appended to the session log and flushed by the UI thread at once (`ui/imgui/asse
   While a file is not decided, the plot's title says so (`editsChecking`).
 - **Layouts** (`core/layouts`): the toolkit's own layout text (Dear ImGui's `.ini` form,
   which `core` never reads) in a NIF document. The frontend reports the arrangement when
-  Dear ImGui says it changed (`ckLayout`; `io.IniFilename` is nil, so ImGui writes no file
-  itself), in the same frame when a window was shown, hidden or docked (`noteLayout`: a project
+  Dear ImGui says it changed (`ckLayout`; on the frame after the change, so a project left right
+  then keeps it; `io.IniFilename` is nil, so ImGui writes no file itself), in the same frame when a window was shown, hidden or docked (`noteLayout`: a project
   made right after has that window too), and at exit; `persist` saves it as the open project's `layout.nif` a second after a change,
   its only holder: with no project open nothing is saved (a project close leaves the window book at
   the defaults), and a `<config>/layout.nif` an older version left is neither read nor written. The

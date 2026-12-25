@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+A window moved or resized within a second before its project is closed or left keeps that place
+in the project. It reopened as it had been before.
+
 A record too large for a correlated copy in memory, shown correlated on demand, is drawn
 from its correlation. The plot drew the raw record under the correlated one's name. Compare
 copied the raw trace from such a plot too, and now copies the correlated one.

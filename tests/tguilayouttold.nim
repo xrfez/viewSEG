@@ -1,7 +1,7 @@
 ## A window opened just before a project is made is open in that project.
 ##
 ## A new project takes the windows as the core was last told they are. Dear ImGui says that
-## its layout changed a second later, so a window shown is told at once (`noteLayout`): on
+## its layout changed only a frame later, so a window shown is told at once (`noteLayout`): on
 ## the frame after it is drawn, the arrangement names it as shown and docked.
 ##
 ## Seen to fail: with the arrangement told only when Dear ImGui says so, "the core was not

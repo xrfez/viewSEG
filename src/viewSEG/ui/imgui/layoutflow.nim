@@ -272,7 +272,7 @@ proc notePlacement*(window: ptr SDL_Window; core: var AppState) =
 proc noteLayout*(core: var AppState; wins: var WindowsUi) =
   ## Tells `core` how the windows are arranged: at once when a window was shown, hidden or
   ## docked, so that a project made right after has that window too; otherwise when Dear
-  ## ImGui says the arrangement changed (it waits `IniSavingRate` after a change).
+  ## ImGui says the arrangement changed (`IniSavingRate` after a change: the next frame).
   let io = igGetIO_Nil()
   let shownOrHidden = wins.takeChange()
   if shownOrHidden or io.WantSaveIniSettings:

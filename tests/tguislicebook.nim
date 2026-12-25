@@ -1,6 +1,7 @@
 ## The Slice dialog's choices reach the window book from a click, headless, in the running
 ## frontend with a project open: the Format and Alignment drop-downs. Opening the dialog on a
-## project whose layout keeps choices shows them and does not change `layout.nif`.
+## project whose layout keeps choices shows them and does not change the window book in
+## `layout.nif` (the arrangement beside it gains the dialog's place).
 ##
 ## A typed name holding a backslash shows the dialog's name problem on every platform and the
 ## book does not take it.
@@ -15,7 +16,7 @@ import std/[monotimes, options, os, strutils]
 import parseSEG
 import viewSEG/core/[geometry, project, shotlog, state, windowbook]
 import viewSEG/ui/imgui/app
-import utils/[fixtures, waiting]
+import utils/[fixtures, layoutfile, waiting]
 
 const
   BaseUs = 1_772_323_200_000_000'i64 # 2026-03-01T00:00:00 UTC
@@ -101,7 +102,8 @@ proc main*() =
     proc stillSame(f: FrameInfo): bool =
       inc frames
       if frames < 60: return false # the layout is saved after a pause: give it time
-      doAssert readFile(layoutPath) == before, "opening the dialog wrote layout.nif"
+      doAssert withoutArrangement(readFile(layoutPath)) == withoutArrangement(before),
+        "opening the dialog changed the window book"
       true
     step("opening the dialog left layout.nif as it was", proc (f: FrameInfo): bool = true,
       stillSame)

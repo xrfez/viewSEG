@@ -5,7 +5,8 @@
 ## sort is made once, not every frame. A header dragged onto another takes its place. Closed (into
 ## the default project) and opened again, the project brings back its shot table and no log (the
 ## table is the log's only home), and the window shows the table's own grid. The layout (order,
-## sort) is kept with the project: the log imported again shows it. The header's menu clears
+## sort) is kept with the project: the log imported again shows it. So is where a window was
+## resized to right before the close. The header's menu clears
 ## the sort and resets the columns, which brings back the table's order (its own columns, line
 ## and x, before the mapped SourcePoint). GPSTB is the shot's time, the table's key: it is the
 ## leading Time (UTC) column, not a column of its own.
@@ -20,7 +21,9 @@
 ## `twoKeys` listed row 5 before row 1; with the sort built every frame,
 ## `builtOnce` saw the stamp move; with the dragged header dropped where it was,
 ## `dragMoves` found the order unchanged; with the settings' layout not taken by an import,
-## "import it again" found the file's order back.
+## "import it again" found the file's order back; with Dear ImGui telling a change a second
+## late (`IniSavingRate = 1`), "open it again" found the window where a new project puts it,
+## not where it was resized to just before the close.
 ##
 ## Needs a display: run under
 ## `env -u WAYLAND_DISPLAY xvfb-run -a -s "-screen 0 1920x1080x24"`.
@@ -192,6 +195,23 @@ proc main*() =
     step("a shot", noop, proc (f: FrameInfo): bool =
       doAssert f.savePng(movedShot), "the rearranged screenshot was not written"
       true)
+    # Dear ImGui's save of the earlier changes is let through, so that only the resize below
+    # is still to be told when the project closes
+    step("the windows at rest", noop, proc (f: FrameInfo): bool =
+      getMonoTime() - since > initDuration(milliseconds = 1500))
+    var resized: Rect
+    step("resize the window", proc (f: FrameInfo) =
+      let r = f.windowPlace("shotlog").rect
+      f.moveMouse(vec2(r.pos.x + r.size.x - 3, r.pos.y + r.size.y - 3)),
+      proc (f: FrameInfo): bool =
+        let r = f.windowPlace("shotlog").rect
+        let corner = vec2(r.pos.x + r.size.x - 3, r.pos.y + r.size.y - 3)
+        if wait == 3: f.pressMouse(corner, true)
+        if wait == 5: f.moveMouse(vec2(corner.x - 100, corner.y - 50))
+        if wait == 7: f.pressMouse(vec2(corner.x, corner.y), false)
+        why = $r
+        resized = r
+        wait > 8 and r.size.x < 1450 and r.size.y < 830)
     step("close the project", proc (f: FrameInfo) = f.apply(Command(kind: ckCloseProject)),
       proc (f: FrameInfo): bool =
       f.core.project.dir == f.core.defaultProjectDir and not f.core.shotTableListed, 2000)
@@ -199,8 +219,9 @@ proc main*() =
     step("open it again", proc (f: FrameInfo) =
       f.apply(Command(kind: ckOpenProject, projectPath: project)),
       proc (f: FrameInfo): bool =
-        why = f.markNames("shotlog.summary ").join("|")
+        why = f.markNames("shotlog.summary ").join("|") & " " & $f.windowPlace("shotlog")
         f.core.project.dir == project and f.core.shotTableListed and
+          f.windowPlace("shotlog").rect == resized and
           f.markNames("shotlog.catalogue").len > 0 and
           f.markNames("shotlog.summary Shot table").len > 0 and
           "8 rows" in f.markNames("shotlog.summary ").join("|"), 3000)
