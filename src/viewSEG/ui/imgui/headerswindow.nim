@@ -84,6 +84,9 @@ type
     setsPage: int ## the page of the Channel sets tab's columns shown
     widths: Table[string, float32]
       ## per table, the window's width its description was last fitted to
+    rooms: Table[string, tuple[avail, room: float32]]
+      ## per table and number of columns, the window's width its value columns were last
+      ## fitted to and the room they had
     sets: int ## how many channel sets the record shown has
     table: TableUi ## the Trace table tab's
     fieldFind: array[64, char] ## the header tables' Find, being typed
@@ -331,6 +334,32 @@ proc shortened(text: string; width: float32): string =
         result = cut
         n = 0
 
+proc fitValues(ui: var HeadersUi; id: string; values: int; avail: float32) =
+  ## Before the table's first row: no value column is wider than the room beside the
+  ## description, when the table is first shown and again when the window's width changed.
+  ## A value ends at its column's right edge, so one long value would push every short one
+  ## out of view. A long value is cut (its tooltip says it whole), and the user can widen
+  ## the column.
+  let table = igGetCurrentTable()
+  let before = ui.rooms.getOrDefault(id)
+  if table.MinColumnWidth > 0 and before.avail != avail:
+    let columns = cast[ptr UncheckedArray[ImGuiTableColumn]](table.Columns.Data)
+    # (a column's width is that of its content: the padding lies outside it, and the
+    # border dragged to widen it stays clear of the scrollbar)
+    let padding = columns[0].MaxX - columns[0].MinX - columns[0].WidthGiven +
+      igGetStyle().ItemInnerSpacing.x
+    let room = max(table.InnerClipRect.Max.x - columns[0].MaxX - padding, 8 * igGetFontSize())
+    var fitting = false # Dear ImGui fits a new table's columns for its first frames
+    for c in 1 .. values:
+      let given = columns[c].WidthGiven
+      # (a column cut to the room before follows the window's width)
+      if given > room or abs(given - before.room) < 1:
+        columns[c].AutoFitQueue = 0 # or it is fitted to its longest value again
+        igTableSetColumnWidth(cint(c), min(columns[c].WidthAuto, room))
+      elif columns[c].AutoFitQueue != 0:
+        fitting = true
+    if not fitting: ui.rooms[id] = (avail: avail, room: room)
+
 proc drawFieldTable(ui: var HeadersUi; id: string; whole: FieldTable; st: AppState;
     fonts: Fonts; t: Theme; marks: var Marks; output: var HeadersOutput; height = 0'f32) =
   ## A header table: Find, then a row per field (titles between blocks), its
@@ -377,6 +406,8 @@ proc drawFieldTable(ui: var HeadersUi; id: string; whole: FieldTable; st: AppSta
   # is set up, and before Dear ImGui has laid it out once.)
   if igGetCurrentTable().MinColumnWidth > 0 and ui.widths.getOrDefault(id, avail) != avail:
     igTableSetColumnWidth(0, describe)
+  else:
+    ui.fitValues(id & "." & $n, values, avail)
   ui.widths[id] = avail
   # The header row: Find in the description's place, the columns' names
   # (right-click one to show or hide columns).

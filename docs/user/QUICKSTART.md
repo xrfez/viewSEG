@@ -3018,7 +3018,8 @@ SEG-D field that takes only some nibbles of its bytes (the day of the year start
 low nibble of a byte) lights those nibbles, not the bytes, and is read as those nibbles.
 
 The header tables list each field's **Description** (cut to fit a narrow window: point at it
-to read it whole), its values and its **Bytes** (in its block, from 1, as the standards
+to read it whole), its values (a value column is no wider than the room beside the
+description, so a long value is cut too; drag the column's edge to widen it) and its **Bytes** (in its block, from 1, as the standards
 number them); right-click a table's header row to show its **Name** (as
 parseSEG and header patches name it, `trace.sourceX`) or its file **Offset**, or to hide
 one. Right-click a value to copy it, its column or the whole table (Ctrl+C copies the value
