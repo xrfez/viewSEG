@@ -18,6 +18,11 @@
 ## - Class edges that are not numbers, not ascending, negative, one alone or more than 16 classes
 ##   are refused with a sentence; sectors outside 2 to 36 too.
 ##
+## - The class and sector of fixed traces, edge cases included (`offsetClassOf`, `sectorOf`).
+##   Seen to fail: without the `>= MinSectors` condition of `foldOptions` a split of 1 sector
+##   put a trace in sector 0; with the last edge counted in the last class the trace on it got
+##   that class.
+##
 ## Seen to fail: with the class's upper edge taken as inclusive (`<=`) "the edge traces" found
 ## the class counts off by the edge traces; with the bearing taken from the receiver to the source
 ## the sector counts differed; with the offset taken from the header alone the classes of the
@@ -256,8 +261,51 @@ proc splitCase(name: string; sFile, rFile, xFile: string; files: seq[string]; bo
       else: (@[2, 0, 6, 4, 2, 0, 6, 0, 2, -1, -1, -1, 1], 13)
     doAssert tail[0 ..< wantAll] == want, label & ": the edge traces: " & $tail
 
+proc ruleCases() =
+  ## The class and sector of single traces.
+  const
+    Three = @[100.0, 1000, 2000]
+    Gone = NaN
+  proc check(edges: seq[float64]; sectors: int; sx, sy, rx, ry, offset: float64;
+      class, sector: int) =
+    let split = FoldSplit(edges: edges, sectors: sectors)
+    let k = TraceKeys(srcX: sx, srcY: sy, rcvX: rx, rcvY: ry, offset: offset)
+    let got = (split.offsetClassOf(k), split.sectorOf(k))
+    doAssert got == (class, sector), "edges " & $edges & ", " & $sectors & " sectors, " &
+      $(sx, sy, rx, ry, offset) & ": " & $got & ", not " & $(class, sector)
+  # four coordinates: the distance counts, not the header's offset
+  check Three, 8, 0, 0, 0, 500, 1500, 0, 0
+  check Three, 8, 0, 0, 0, 1500, 0, 1, 0 # bearing 0
+  check Three, 8, 0, 0, 1000, 1000, 0, 1, 1 # on the start of sector 1
+  check Three, 8, 0, 0, 1500, 0, 0, 1, 2
+  check Three, 8, 0, 0, 0, -1500, 0, 1, 4
+  check Three, 8, 0, 0, -1500, 0, 0, 1, 6
+  check Three, 8, 0, 0, -1e-9, 1500, 0, 1, 7 # just under 360
+  check Three, 8, 0, 0, -1e-300, 1500, 0, 1, 7 # wraps to 360 itself
+  check Three, 8, 7, 7, 7, 7, 1500, -1, 0 # source and receiver at one place
+  check @[0.0, 1000], 8, 7, 7, 7, 7, 1500, 0, 0
+  # a coordinate missing: the header's offset, without its sign, and no sector
+  check Three, 8, Gone, 0, 0, 0, 500, 0, -1
+  check Three, 8, 0, Inf, 0, 0, -100, 0, -1
+  check Three, 8, 0, 0, -Inf, 0, 500, 0, -1
+  check Three, 8, 0, 0, 0, Gone, -1500, 1, -1
+  # no coordinate: the edges
+  for (offset, class) in [(99.0, -1), (100.0, 0), (999.999, 0), (1000.0, 1), (-1000.0, 1),
+      (1999.999, 1), (2000.0, -1), (-2000.0, -1), (2001.0, -1), (Inf, -1), (Gone, -1)]:
+    check Three, 8, Gone, Gone, Gone, Gone, offset, class, -1
+  # no edges, one edge; 0, 1, 2 and 36 sectors
+  check @[], 0, 0, 0, 1500, 0, 0, -1, -1
+  check @[1000.0], 1, 0, 0, 1500, 0, 0, -1, -1
+  check Three, 1, 0, 0, 0, 1500, 0, 1, -1
+  check @[], 2, 0, 0, 1500, 0, 0, -1, 0
+  check @[], 2, 0, 0, 0, -1500, 0, -1, 1
+  check @[], 2, 0, 0, -1e-9, 1500, 0, -1, 1
+  check @[], 36, 0, 0, 1500, 0, 0, -1, 9
+  check @[], 36, 0, 0, -1e-9, 1500, 0, -1, 35
+
 proc main*() =
   initLock readsLock
+  ruleCases()
   block parsing:
     doAssert parseEdges("").edges.len == 0 and parseEdges("   ").error == ""
     let ok = parseEdges("0, 1000, 2000 4000")

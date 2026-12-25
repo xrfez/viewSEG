@@ -179,6 +179,7 @@ proc readActual(it: ItemContext; a: ptr ActualItems; k: int): ActualPart {.nimca
         var bins = newSeqOfCap[int32](n)
         var classKeys: seq[int64] = @[]
         template split: untyped = a.split
+        let rule = split.foldOptions # once: it copies the edges
         var (t, nextKill) = (0, 0)
         var kills = f.kills
         if a.inp.rules.anyKill: # one pass over this file's keys, only with a rule that kills
@@ -202,11 +203,11 @@ proc readActual(it: ItemContext; a: ptr ActualItems; k: int): ActualPart {.nimca
                 if nextKill < kills.len and kills[nextKill] == at: inc result.killed
                 bins.add int32(bin)
                 if split.offsetClasses > 0:
-                  let cls = split.offsetClassOf(keys[j])
+                  let cls = rule.offsetClass(keys[j])
                   if cls >= 0: classKeys.add (int64(cls) shl 32) or int64(bin)
                   else: inc result.noClass
                 if split.sectors >= 2:
-                  let cls = split.sectorOf(keys[j])
+                  let cls = rule.azimuthSector(keys[j])
                   if cls >= 0:
                     classKeys.add (int64(split.offsetClasses + cls) shl 32) or int64(bin)
                   else: inc result.noSector

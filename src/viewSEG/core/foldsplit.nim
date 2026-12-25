@@ -2,22 +2,17 @@
 ## user types (the class edges, the number of sectors), what is drawn, and the rule that puts
 ## a recorded trace in a class or a sector.
 ##
-## The rule is processSEG's (`FoldOptions` of `qc/fold`, its `addTrace`): a trace's offset is
-## the distance from source to receiver when all four coordinates are finite, else the absolute
-## value of the header's offset; class `k` of the edges `b` holds `b[k] <= offset < b[k + 1]`
-## (the last edge is not in the last class), and an offset outside every class, or one that is
-## not a number, is in none. The bearing is that of the source to the receiver, degrees
-## clockwise from north, and only when all four coordinates are finite (else it is none); sector
-## `k` of `n` holds bearings from `k * 360 / n` up to but not including the next, the last
-## sector taking the rest. `tests/tfoldactual.nim` holds the rule equal to the library's.
+## Which class and sector a trace is in is processSEG's rule (`offsetClass` and
+## `azimuthSector` of `qc/fold`), of the options `foldOptions` gives, with sector 0 at north.
 ##
 ## Only one restriction applies at a time: a class of offsets or a sector of bearings. The
 ## class edges and the sector count the parts are counted for (`specId`) are told apart from
 ## which class is drawn (`pick`), so another class drawn reads no file again.
 
-import std/[algorithm, math, strutils]
+import std/[math, strutils]
 from numbertext import toFloatGuarded
 import parseSEG
+from processSEG/qc/fold import FoldOptions, offsetClass, azimuthSector
 
 const
   MaxClasses* = 16 ## the most offset classes
@@ -143,20 +138,19 @@ func splitOf*(offsets: string; offsetClass: int; sectors, sector: int): FoldSpli
   if offsetClass in 1 .. result.offsetClasses: (result.kind, result.pick) = (spOffset, offsetClass - 1)
   elif sector in 1 .. result.sectors: (result.kind, result.pick) = (spAzimuth, sector - 1)
 
+func foldOptions*(s: FoldSplit): FoldOptions =
+  ## The library's options for the classes and sectors of `s`; fewer than `MinSectors` sectors
+  ## are none. Copies the edges: a loop over traces makes them once, before it.
+  FoldOptions(offsetBounds: s.edges,
+    azimuthSectors: (if s.sectors >= MinSectors: s.sectors else: 0))
+
 func offsetClassOf*(s: FoldSplit; k: TraceKeys): int =
-  ## The offset class of trace `k`, -1 for none (processSEG's rule, see the module).
-  if s.offsetClasses == 0: return -1
-  let coords = finite(k.srcX) and finite(k.srcY) and finite(k.rcvX) and finite(k.rcvY)
-  let offset = if coords: hypot(k.rcvX - k.srcX, k.rcvY - k.srcY) else: abs(k.offset)
-  if offset >= s.edges[0] and offset < s.edges[^1]: upperBound(s.edges, offset) - 1 else: -1
+  ## The offset class of trace `k`, -1 for none. Makes `foldOptions` on each call.
+  s.foldOptions.offsetClass(k)
 
 func sectorOf*(s: FoldSplit; k: TraceKeys): int =
-  ## The azimuth sector of trace `k`, -1 for none.
-  if s.sectors < 2: return -1
-  let coords = finite(k.srcX) and finite(k.srcY) and finite(k.rcvX) and finite(k.rcvY)
-  let bearing = if coords: radToDeg(arctan2(k.rcvX - k.srcX, k.rcvY - k.srcY)) else: NaN
-  if bearing.isNaN: -1
-  else: min(s.sectors - 1, int(floorMod(bearing - 0.0, 360.0) * float64(s.sectors) / 360.0))
+  ## The azimuth sector of trace `k`, -1 for none. Makes `foldOptions` on each call.
+  s.foldOptions.azimuthSector(k)
 
 func classOf*(s: FoldSplit; k: TraceKeys): int =
   ## The class or sector of trace `k` of the kind the totals speak of, -1 for none.
