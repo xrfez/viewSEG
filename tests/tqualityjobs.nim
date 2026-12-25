@@ -241,10 +241,12 @@ proc main*() =
     doAssert among.sources.totals.traces == 2 and among.receivers.totals.traces == 0,
       $among.sources.totals.traces
     doAssert among.notChecked == @[(path: stack, why: StackedWhy)], $among.notChecked
-    let shot = run(@[node, stack], initTable[string, FileEdits](), forced = @[node].forcing(rkShotGather),
+    let asShot = @[node].forcing(rkShotGather)
+    let shot = run(@[node, stack], initTable[string, FileEdits](), forced = asShot,
       kind = none(RecordingKind)).sink.result
     doAssert shot.receivers.totals.traces == 2, $shot.receivers.totals.traces
-    let alone = run(@[stack], initTable[string, FileEdits](), kind = none(RecordingKind)).sink.result
+    let edits = initTable[string, FileEdits]()
+    let alone = run(@[stack], edits, kind = none(RecordingKind)).sink.result
     doAssert alone.receivers.totals.traces == 0 and alone.sources.totals.traces == 0
     doAssert notCheckedNote(alone.notChecked, measured = false) ==
       "1 stacked file was left out: " & StackedWhy & ". There is nothing to judge."
