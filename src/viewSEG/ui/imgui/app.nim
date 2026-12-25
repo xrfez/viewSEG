@@ -408,6 +408,10 @@ proc pressMouse*(frame: FrameInfo; at: Vec2; down: bool; button = 1) =
   ## release left in one frame are delivered on two frames (`deliverInput`).
   frame.ui.sim.pressMouse(frame.ui.window, at, down, button)
 
+proc inputWaiting*(frame: FrameInfo): bool =
+  ## Whether input a test queued has not been handed to the window yet. For tests.
+  frame.ui.sim.waiting
+
 proc scrollWheel*(frame: FrameInfo; at: Vec2; notches: float32; sideways = 0'f32) =
   ## Turns the mouse wheel by `notches` (up is positive) and sideways
   ## (right is positive) with the pointer at `at`. For tests; modifiers come

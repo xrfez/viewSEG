@@ -116,6 +116,10 @@ proc deliverInput*(sim: var SimInput) =
       sent = true
   if n > 0: sim.pendingInput.delete(0 ..< n)
 
+func waiting*(sim: SimInput): bool {.inline.} =
+  ## Whether queued input still waits for a frame (`deliverInput`).
+  sim.pendingInput.len > 0
+
 proc moveMouse*(sim: var SimInput; w: ptr SDL_Window; at: Vec2) =
   ## Moves the mouse pointer to `at` (framebuffer pixels from `w`'s top-left
   ## corner) now, which gives `w` the mouse focus, and queues the motion the

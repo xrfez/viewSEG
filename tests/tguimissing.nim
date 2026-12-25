@@ -70,6 +70,7 @@ import std/[atomics, json, math, monotimes, options, os, strutils]
 import parseSEG
 import imguin/cimgui
 import viewSEG/core/[filesystem, geometry, jobs, settings, state]
+from viewSEG/core/flows/files import surveyBusy
 from viewSEG/core/missingpdf import mppA4
 from viewSEG/core/missingreport import NoRows, NothingMissing
 from viewSEG/core/project import documentOf, ProjectDoc
@@ -292,7 +293,8 @@ proc main*() =
 
     var beforeOpen: JsonNode
     step("closed at the start", noop, proc (f: FrameInfo): bool =
-      result = wait > 4 and f.core.projectDir == projectFolder
+      # (survey work is refused, "try again in a moment", until the project's survey is checked)
+      result = wait > 4 and f.core.projectDir == projectFolder and not f.core.surveyBusy
       if result:
         beforeOpen = f.missingOptions()
         doAssert awMissing in f.hiddenWindows, $f.hiddenWindows

@@ -13,6 +13,9 @@ proc hoverMenu*(f: FrameInfo; name: string): bool =
 
 proc chooseProjectItem*(f: FrameInfo; submenu, item: string; drawnFrames: var int): bool =
   ## Clicks once after the submenu's layout settles. Returns true on the click frame.
+  ## Nothing is done while earlier input waits for the window (`inputWaiting`): a second
+  ## click on Project queued behind the first would close the menu that one opened.
+  if f.inputWaiting: return false
   let row = f.markOf("menu." & item)
   if row.size.x > 0:
     inc drawnFrames
