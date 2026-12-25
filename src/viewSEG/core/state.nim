@@ -2929,7 +2929,7 @@ proc setCompareTrace(state: var AppState; cmd: Command) =
   let shiftMs = state.editsAt(s.path).shiftOf(local)
   let job = state.jobs.submit(JobSpec(title: "Copy a trace for compare", lane: jlInteractive,
     reads: @[s.path]), compareTraceWork(s.filePtr, s.path, s.size, local, filt, reversed,
-    shiftMs, gen, state.inbox.poster))
+    shiftMs, gen, state.inbox.poster, s.correlatedView))
   state.compare.setCompareJob(cmd, job)
 
 proc setCompareRef(state: var AppState; cmd: Command) =

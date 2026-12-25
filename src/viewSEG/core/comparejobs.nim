@@ -11,7 +11,7 @@ import std/[math, strutils]
 import parseSEG
 import processSEG/core/[basic, rows, types, workspace]
 import processSEG/pipeline
-import compare, inbox, jobs, processing, references, threads
+import compare, correlateread, inbox, jobs, processing, references, threads
 from editmarks import shiftWords
 
 proc post(to: Poster; job: JobId; news: CompareNews) =
@@ -65,14 +65,28 @@ proc applyOwn(samples: var seq[float32]; dtMs: float64; f: OwnFilter) =
   var view = rowBlock(samples, 1, samples.len)
   plan.apply(view, meta, ws)
 
+proc readListenTrace(view: CorrelateView; file: ptr SeismicFile;
+    trace: int): seq[float32] =
+  ## Trace `trace` of the correlated view in listen time; empty when it cannot be read. A
+  ## sample that is not a number becomes 0, as in `readRawTrace`.
+  var ws = newWorkspace(view)
+  var samples = newSeq[float32](view.listenSamples)
+  readListenTraces(view, file, [trace], samples, ws)
+  if ws.failed.len > 0: result = @[]
+  else:
+    for x in samples.mitems:
+      if not (abs(x) < Inf): x = 0
+    result = samples
+
 proc compareTraceWork*(file: ptr SeismicFile; path: string; size: int64; trace: int;
-    own: OwnFilter; reversed: bool; shiftMs: float64; gen: uint64;
-        to: Poster): JobWork {.jobMaker.} =
+    own: OwnFilter; reversed: bool; shiftMs: float64; gen: uint64; to: Poster;
+    view: CorrelateView = CorrelateView()): JobWork {.jobMaker.} =
   ## Reads trace `trace` of the open file. When `reversed` (the trace is
   ## effectively reversed: own reversal or reverse-all, not both), flips
   ## polarity, then applies `shiftMs` (positive later; 0 for none) on a
-  ## seismic trace, then its own filter, and posts the copy. The file is not
-  ## changed.
+  ## seismic trace, then its own filter, and posts the copy. With `view` (a
+  ## correlated view of the file) the trace is that view's, in listen time.
+  ## The file is not changed.
   result = proc (ctx: JobContext) {.gcsafe.} =
     ctx.setPhase "reading the trace"
     var news = CompareNews(gen: gen)
@@ -81,7 +95,8 @@ proc compareTraceWork*(file: ptr SeismicFile; path: string; size: int64; trace: 
       var keys = initTraceKeys()
       var us = 0.0
       {.cast(gcsafe).}:
-        samples = readRawTrace(file, path, trace)
+        samples = if view.isNil: readRawTrace(file, path, trace)
+                  else: readListenTrace(view, file, trace)
         keys = file[].traceKeys(trace)
         us = if keys.intervalUs > 0 and keys.intervalUs < Inf: keys.intervalUs
              else: file[].sampleIntervalUs(trace)

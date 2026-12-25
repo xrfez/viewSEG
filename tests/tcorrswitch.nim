@@ -5,8 +5,9 @@
 ## view's build in the words the copy's job gives.
 ##
 ## The plot of a view draws what the plot of the copy draws, when it is first shown and after
-## each pause of its reader (a leap-second change, a station move, a join); a plot of the raw
-## file beside it draws the raw file. A hidden trace stays hidden after each pause.
+## each pause of its reader (a leap-second change, a station move, a join), and Compare takes a
+## trace of it as correlated; a plot of the raw file beside it draws the raw file. A hidden
+## trace stays hidden after each pause.
 ##
 ## Seen to fail: with the limit ignored, "a view was not adopted with a small limit"; with
 ## a view for every copy, "the copy that fits was adopted as a view"; with the sentence
@@ -16,14 +17,18 @@
 ## revisions of the same keys". With the view left out of `gatherSource`, "the plot of the view
 ## does not show the copy's samples"; left out in one of the three resumes, the same after a
 ## "leap-second change", a "station move" or a "join"; with `hidden` left out there, "the hidden
-## trace is back on the plot" after each.
+## trace is back on the plot" after each. With the view not given to `compareTraceWork`,
+## "Compare holds 200 samples of the view's trace, not the 149 correlated"; with its
+## check of the numbers left out, "Compare holds samples that are not numbers"; with its check
+## of the rows not read left out, "a trace that cannot be read gave 90 samples".
 
-import std/[assertions, os, sequtils, strutils, times]
+import std/[assertions, math, os, sequtils, strutils, times]
 import parseSEG
-import viewSEG/core/[correlatejobs, correlateread, filesystem, jobs, leapfile, references,
-  session, threads]
+import viewSEG/core/[comparejobs, correlatejobs, correlateread, filesystem, inbox, jobs,
+  leapfile, references, session, threads]
 import viewSEG/core/state {.all.}
 from viewSEG/core/flows/survey as flowSurvey {.all.} import pauseReaders, resumeReaders
+when not defined(windows): import std/posix
 import utils/[faultyfs, fixtures, waiting]
 
 const OnDemand = "Correlated on demand: the correlated copy would be"
@@ -175,9 +180,50 @@ proc hiddenStaysHidden(fx: Fixtures) =
   discard st.shutdown()
   leapsAsShipped()
 
+func wave(i: int): float32 = float32(sin(0.4 * float64(i + 1)))
+
+proc compareOf(path: string; cutTo = 0): CompareNews =
+  ## What Compare's job posts for the one trace of the record at `path`, read through a view
+  ## made with a sweep of ten samples. `cutTo` above 0 cuts the open file to that many bytes.
+  var file = openSeismic(path, keys = true)
+  var jobs = initJobs()
+  let box = initInbox()
+  try:
+    let sweep = toSeq(0 ..< 10).mapIt(wave(it))
+    let built = initCorrelateView(addr file, sweep, DtMs, [])
+    doAssert built.refusal.len == 0, built.refusal
+    if cutTo > 0:
+      let f = open(path, fmReadWriteExisting)
+      doAssert ftruncate(f.getFileHandle, Off(cutTo)) == 0
+      f.close()
+    discard jobs.submit(JobSpec(title: "Copy a trace for compare", lane: jlInteractive),
+      compareTraceWork(addr file, path, getFileSize(path), 0, OwnFilter(), false, 0, 1,
+        box.poster, built.view))
+    var got: seq[Msg] = @[]
+    doAssert waitUntil((box.drainInto(got); got.anyIt(it.kind == mkCompare))), "nothing was posted"
+    for m in got:
+      if m.kind == mkCompare: result = m.compareNews
+  finally:
+    jobs.stop()
+  file.close()
+
+proc compareReadsAView(fx: Fixtures) =
+  ## A sample that is not a number is 0 in Compare's copy of a view's trace, and a trace that
+  ## cannot be read is said, not shown as zeros.
+  var samples = toSeq(0 ..< 100).mapIt(wave(it))
+  samples[50] = NaN
+  let odd = compareOf(fx.tracesSegy("not-a-number.sgy", [samples]))
+  doAssert odd.failure.len == 0 and odd.samples.len == 90, odd.failure
+  doAssert odd.samples.allIt(abs(it) < Inf), "Compare holds samples that are not numbers"
+  when not defined(windows): # (it refuses to cut a file that is mapped)
+    let cut = compareOf(fx.tracesSegy("cut.sgy", [samples]), cutTo = 3700)
+    doAssert "the trace could not be read" in cut.failure,
+      "a trace that cannot be read gave " & $cut.samples.len & " samples: " & cut.failure
+
 proc main*() =
   withFixtures fx:
     fx.hiddenStaysHidden()
+    fx.compareReadsAView()
     let raw = fx.oneTraceSegy()
     var inMemory: seq[float32] = @[]
     var copyDrawn: seq[seq[float32]] = @[] # what the plot of the copy in memory draws
@@ -249,6 +295,15 @@ proc main*() =
       doAssert st.settle(st.panel(beside).laidOut and st.jobs.active.len == 0)
       doAssert not st.sessions[st.shownFile(st.findPanel(beside))].derived
       doAssert st.drawn(beside) == rawDrawn, "the raw file beside the view does not show its own"
+      block compared:
+        let traces = [cwA: st.shownSession.base,
+          cwB: st.sessions[st.shownFile(st.findPanel(beside))].base]
+        for slot in [cwA, cwB]:
+          st.apply Command(kind: ckSetCompare, compareSlot: slot, compareTrace: traces[slot])
+        doAssert st.settle(st.compareA.filled and st.compareB.filled and not st.compareWaiting)
+        doAssert st.compareA.samples == inMemory, "Compare holds " & $st.compareA.samples.len &
+          " samples of the view's trace, not the " & $inMemory.len & " correlated"
+        doAssert st.compareB.samples == rawDrawn[0], "Compare does not hold the raw trace"
       for what in Resume:
         st.pausedBy(what)
         doAssert st.shownSession.isCorrelatedView, "a " & $what & " took the view off the plot"
