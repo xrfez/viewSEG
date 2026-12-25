@@ -7,7 +7,7 @@ import parseSEG/model/[indexwalk, traceindex]
 import processSEG/[batch, core/timeshift, stack/binning, stack/nmo, stack/stack,
   velocity/model]
 import cmpgather, cutfile, edits, filejobs, filesystem, itempool, jobs, join, processing,
-  receivergather, session, stationmoves, threads, tracerules, vendormaps
+  receivergather, recordtime, session, stationmoves, threads, tracerules, vendormaps
 
 type
   StackLineKind* {.pure.} = enum
@@ -215,7 +215,7 @@ proc atHeaderPosition(ask: BruteStackAsk; key: TraceKeys): bool =
     result = true
   elif not stations.receivers.stationAt(key.rcvLine, key.rcvPoint, key.rcvIndex, place):
     let receiver = StationKey(line: key.rcvLine, point: key.rcvPoint, index: key.rcvIndex)
-    result = ask.moves.moveInForce(receiver, key.time).isNone
+    result = ask.moves.moveInForce(receiver, key.shotTime).isNone
   else:
     result = false
 
@@ -416,7 +416,7 @@ proc readStackKeys(ctx: JobContext; path, cacheDir: string; scan: FileScan; axis
         k.ensemble = loc.cdp
         k.inline = loc.inline
         k.crossline = loc.crossline
-        k.t0Ms = pick.start
+        k.moveStart(pick.start)
         k.offset = pick.offset
         picked[pick.filtered][pick.headerPosition].traces.add t
         picked[pick.filtered][pick.headerPosition].corrections.add pick.correction
