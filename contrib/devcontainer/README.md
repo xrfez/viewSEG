@@ -6,7 +6,7 @@ in it, put it where you need it; CI's `container` job builds it from here and ru
 suite in it.
 
 - `Dockerfile`: Ubuntu 24.04, the GUI build libraries, Xvfb and Mesa (for the headless GUI
-  tests), SDL 3.4.18 built from source, and Nim 2.4.2 with atlas, nimble and nimpretty.
+  tests), SDL 3.4.18 built from source, and Nim 2.4.4 with atlas, nimble and nimpretty.
 - `devcontainer.json`: opens the repository in that container (VS Code, Cursor, or any editor
   that reads devcontainer files) and fetches the dependencies.
 

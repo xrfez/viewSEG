@@ -20,7 +20,7 @@ What to do next is in [user/QUICKSTART.md](user/QUICKSTART.md).
 
 ## Building
 
-Requires Nim 2.4.2. Dependencies are pinned in `atlas.lock` and checked out into `deps/`;
+Requires Nim 2.4.4. Dependencies are pinned in `atlas.lock` and checked out into `deps/`;
 `nim.cfg` holds their search paths.
 
 ```sh

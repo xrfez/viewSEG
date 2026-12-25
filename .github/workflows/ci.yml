@@ -78,7 +78,7 @@ jobs:
       - name: Set up Nim
         uses: jiro4989/setup-nim-action@v2
         with:
-          nim-version: '2.4.2' # the build uses its bundled atlas
+          nim-version: '2.4.4' # the build uses its bundled atlas
 
       # Safe here: CI has no bind-mounted libraries (never run Atlas locally).
       - name: Fetch dependencies (Atlas)
@@ -212,7 +212,7 @@ jobs:
       - name: Set up Nim
         uses: jiro4989/setup-nim-action@v2
         with:
-          nim-version: '2.4.2'
+          nim-version: '2.4.4'
 
       - name: Fetch dependencies (Atlas)
         run: atlas rep atlas.lock
@@ -295,7 +295,7 @@ jobs:
       - name: Set up Nim
         uses: jiro4989/setup-nim-action@v2
         with:
-          nim-version: '2.4.2'
+          nim-version: '2.4.4'
 
       # Names what the runner has, so a change in its image shows here first.
       - name: Show the toolchain
@@ -313,8 +313,8 @@ jobs:
         uses: actions/cache@v4
         with:
           path: nimcache-win
-          key: nimcache-windows-${{ github.sha }}
-          restore-keys: nimcache-windows-
+          key: nimcache-windows-2.4.4-${{ github.sha }}
+          restore-keys: nimcache-windows-2.4.4-
 
       # No display: `--no-display`. Windows' one-process-at-a-time mode prints
       # each run's output as it goes, under a line that names the run.

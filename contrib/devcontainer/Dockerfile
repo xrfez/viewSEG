@@ -1,9 +1,9 @@
 # A minimal build-and-test environment for viewSEG: what CI's Linux jobs use, nothing more.
 # Ubuntu 24.04, the GUI build libraries and Xvfb, SDL 3.4.18 built from source (Ubuntu ships
-# no SDL 3.4), and Nim 2.4.2 with its bundled atlas. See README.md in this folder.
+# no SDL 3.4), and Nim 2.4.4 with its bundled atlas. See README.md in this folder.
 FROM ubuntu:24.04
 
-ARG NIM_VERSION=2.4.2
+ARG NIM_VERSION=2.4.4
 ARG SDL_TAG=release-3.4.18
 ARG USERNAME=dev
 ARG USER_UID=1000
