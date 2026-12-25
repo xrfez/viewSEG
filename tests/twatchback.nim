@@ -22,6 +22,13 @@
 ## - Left empty for many looks of the watch, twice: nothing is tried in a loop,
 ##   Messages says it once each time, and both windows that showed the file
 ##   have it back at their records. A correlated copy is correlated again.
+## - Written anew under a correlated copy, or a view on demand, with the raw file open or
+##   closed, found by the watch or by opening it: with other samples a new copy is drawn;
+##   with a sample interval the reference does not have, a header that says "correlated" or
+##   no whole trace, the raw file is, and Messages says why. The old copy stays while the
+##   reference archive is read or the new correlation runs, and goes when that ends without
+##   a new one: refused, cancelled, the reference deselected or deleted, the file cut short. A
+##   copy of the file as it was read stays after a cancel, a deselect and the raw file's close.
 ## - Not shown again once the user showed another file there (chosen, or open
 ##   already), cancelled the open or closed the correlated copy.
 ##
@@ -55,6 +62,15 @@
 ## - the prepared file kept, its prepare job left to run, or its late result taken,
 ##   "prepared: shown as it was, then read again"; the index cache read, "the old
 ##   index was used";
+## - in `startCorrelate`, an old copy left as a current one is: "another interval, watch, copy:
+##   the plot does not draw the raw file", "reference deselected: the old copy stayed"; also
+##   for a file cut short, "cut short meanwhile: the old copy stayed"; not left while the
+##   archive is read, "archive read: the old copy went at once"; nothing asked again once it
+##   is read, "archive read: the old copy stayed";
+## - in `takeCorrelate`, a cancel that leaves an old copy, "correlation cancelled: the old copy
+##   stayed"; one that takes any copy, "a cancel took the current copy away"; in
+##   `outdatedShown`, every copy taken for an old one, the same; one without its raw file
+##   not let be, an IndexDefect;
 ## - in the watch: an open file not reported while its folder is away, "folder away:
 ##   not said gone", or not as changed when back, "not read again"; one gone before
 ##   its first look not reported, "at once: not said gone"; one of no known
@@ -71,13 +87,14 @@
 ## Not on Windows: a file that is open mapped cannot be removed, emptied or
 ##   replaced there.
 
-import std/[assertions, atomics, importutils, locks, options, os, sequtils, strutils, tables, times]
+import std/[assertions, atomics, importutils, locks, math, options, os, sequtils, strutils, tables,
+  times]
 import viewSEG/core/[appstate, jobs, references, watch]
 import viewSEG/core/state {.all.}
 from viewSEG/core/flows/base import show, watchOpen
 from viewSEG/remote/stateparts import pictureOf
 from viewSEG/remote/toolargs import Frontend
-import utils/[faultyfs, fixtures, sigfiles, waiting]
+import utils/[faultyfs, fixtures, sigfiles, steps, waiting]
 from std/posix import nil
 
 privateAccess(AppState)
@@ -755,6 +772,209 @@ proc watchReports(fx: Fixtures) =
   doAssert reports[7].changing and not reports[8].changing
   watcher.stop()
 
+type
+  Anew = enum
+    ## What is written in place of the file of a correlated copy.
+    anSamples = "other samples"
+    anInterval = "another interval" ## than the reference's: it cannot be correlated
+    anSaysSo = "says correlated"    ## its header does
+    anCut = "cut short"             ## inside its only trace
+
+  FoundBy = enum
+    ## How the new file is found, its raw file open or closed before.
+    fbWatch = "watch"
+    fbOpening = "raw file closed, opened"
+
+const
+  ArchiveStep = "reading the reference archive"
+  CorrelateStep = "correlating"
+  IntervalRefused = "the project's reference is 2 ms, this file is 4 ms"
+  SaysSo = "is already correlated (its header says so)"
+
+proc drawn(st: var AppState): seq[float32] =
+  ## Every sample the Seismic window draws of a file of one trace, with no gain.
+  template p: untyped = st.panels[st.findPanel(MainPanel)]
+  doAssert st.settle(p.laidOut)
+  var display = p.layers[0].display
+  (display.gain, display.mode) = (dgNone, dmDensity)
+  st.apply Command(kind: ckDisplay, panel: MainPanel, display: display)
+  st.apply Command(kind: ckView, panel: MainPanel,
+    view: p.layout.fitAll(640, 2 * p.layout.samples))
+  let k = st.findPanel(MainPanel)
+  doAssert st.settle(p.laidOut and p.pending.gen == p.requestGen and st.tiles(k).len > 0 and
+    st.tiles(k)[^1].request == p.pending), "the plot was not drawn"
+  doAssert st.tiles(k)[^1].request.decimation == 1
+  st.tiles(k)[^1].data
+
+func tone(scale: float32): seq[float32] =
+  for i in 0 ..< LongSamples: result.add scale * float32(sin(0.3 * float64(i)))
+
+proc onShow(st: AppState): Session =
+  let i = st.shownFile(st.findPanel(MainPanel))
+  if i >= 0: st.sessions[i] else: nil
+
+proc copyOnShow(fx: Fixtures; name: string; limit = MaxPrepareBytes; watched = false): AppState =
+  ## `name`.sgy, of the samples `tone(1)`, shown correlated with its first 100 ms: a copy,
+  ## or a view on demand when it is over `limit` bytes.
+  let path = canonical(fx.tracesSegy(name & ".sgy", [tone(1)]))
+  setLastModificationTime(path, Stamp)
+  result = initAppState(watchEvery = if watched: Look else: initDuration(hours = 1))
+  var settings = result.settings
+  settings.files.prepareNext = false
+  result.apply Command(kind: ckSettings, settings: settings)
+  result.rememberFilesIn(fx.dir / (name & " config"))
+  result.setCorrelateLimit(limit)
+  result.showIt(path)
+  template st: untyped = result
+  doAssert st.settle(st.referencesLoaded)
+  st.apply Command(kind: ckStoreReference, refStore: StoredReference(name: "sweep",
+    trace: st.sessions[0].base, fromMs: 0, toMs: 100))
+  doAssert st.settle(st.references.entries.anyIt(it.name == "sweep"))
+  st.apply Command(kind: ckSelectReference,
+    refId: st.references.entries.filterIt(it.name == "sweep")[0].id)
+  st.apply Command(kind: ckCorrelate, panel: MainPanel, correlate: true)
+  doAssert st.settle(st.onShow.derived and st.panel(MainPanel).laidOut and st.jobsIdle),
+    "not correlated"
+  doAssert st.onShow.isCorrelatedView == (limit == 1)
+
+proc bytesOf(fx: Fixtures; change: Anew): string =
+  ## The file written in place of the copy's.
+  let path = fx.tracesSegy("anew.sgy", [tone(2)], dtMs = if change == anInterval: 2 * DtMs
+    else: DtMs)
+  result = readFile(path)
+  case change
+  of anSaysSo: result[3249] = char(2) # bytes 3249-3250 of the binary header
+  of anCut: result.setLen(result.len - LongSamples * 2)
+  of anSamples, anInterval: discard
+
+proc writtenAnew(fx: Fixtures; change: Anew; found: FoundBy; limit: int64) =
+  ## What the plot draws once the file of the copy on show was written again.
+  let what = "written anew, " & $change & ", " & $found & (if limit == 1: ", view" else: ", copy")
+  createDir(fx.dir / "anew")
+  let name = "anew" / what
+  var st = fx.copyOnShow(name, limit, watched = found == fbWatch)
+  let path = canonical(fx.dir / (name & ".sgy"))
+  let old = st.onShow.id
+  let before = st.drawn
+  if found == fbOpening:
+    st.apply Command(kind: ckClose, file: st.sessions[st.originIndex(path)].id)
+    doAssert st.settle(st.jobsIdle and st.sessions.len == 1 and st.onShow.id == old), what
+  put(path, fx.bytesOf(change), Stamp + initDuration(seconds = 5))
+  if found == fbOpening: st.apply Command(kind: ckShowFile, panel: MainPanel, path: path)
+  doAssert st.settle(st.originIndex(path) >= 0 and st.jobsIdle and st.onShow != nil and
+    int(st.sessions[st.originIndex(path)].id) > int(old) and
+    (change == anCut or st.panel(MainPanel).laidOut)),
+    what & ": not read again: " & st.log.mapIt(it.text).join(" / ")
+  case change
+  of anSamples:
+    let now = st.drawn
+    doAssert st.onShow.derived and now.len == before.len, what & ": not correlated again"
+    for i in 0 ..< now.len:
+      doAssert abs(now[i] - 2 * before[i]) <= 1e-3 * abs(before.max), what & ": the old samples"
+  of anInterval, anSaysSo:
+    doAssert st.drawn == tone(2), what & ": the plot does not draw the raw file"
+    doAssert st.sessions.len == 1, what & ": the old copy is still open"
+    doAssert st.said(if change == anInterval: IntervalRefused else: SaysSo) == 1, what
+  of anCut:
+    doAssert not st.onShow.derived and st.onShow.len == 0 and st.sessions.len == 1,
+      what & ": the old copy is still on show"
+    doAssert st.said("the file has no traces") == 1, what
+  # (a correlation started and failed turns it off, one that cannot start does not)
+  doAssert st.correlateOn == (change != anCut), what & ": Correlate is " & $st.correlateOn
+  discard st.shutdown()
+
+type Unmade = enum
+  ## Why an old copy, its raw file read anew, gets no new one after a while.
+  unArchive = "archive read"           ## it was still being read; the file has another interval
+  unCancelled = "correlation cancelled"
+  unReference = "reference deselected" ## while the correlation runs
+  unDeleted = "reference deleted"      ## while the correlation runs
+  unCut = "cut short meanwhile"        ## the file, while the correlation runs
+
+proc keptForAWhile(fx: Fixtures; why: Unmade) =
+  ## The old copy stays while a new one may come, and goes when none will.
+  let what = "kept for a while, " & $why
+  createDir(fx.dir / "while")
+  let name = "while" / what
+  var st = fx.copyOnShow(name)
+  let path = canonical(fx.dir / (name & ".sgy"))
+  let old = st.onShow.id
+  let before = st.drawn
+  installSteps()
+  defer: setJobHook(nil)
+  let step = if why == unArchive: ArchiveStep else: CorrelateStep
+  holdStep(step)
+  defer: releaseStep(step)
+  if why == unArchive:
+    st.refsLoaded = false # as another project's archive is taken into use
+    st.apply Command(kind: ckListReferences)
+    doAssert st.settle(inStep(step).len == 1)
+  st.apply Command(kind: ckClose, file: st.sessions[st.originIndex(path)].id)
+  doAssert st.settle(st.sessions.len == 1 and st.onShow.id == old), what
+  put(path, fx.bytesOf(if why == unArchive: anInterval else: anSamples),
+    Stamp + initDuration(seconds = 5))
+  st.apply Command(kind: ckShowFile, panel: MainPanel, path: path)
+  doAssert st.settle(st.originIndex(path) >= 0 and
+    int(st.sessions[st.originIndex(path)].id) > int(old) and inStep(step).len == 1 and
+    not st.opening.anyIt(it.path == path)), what & ": not read again"
+  doAssert st.onShow.id == old, what & ": the old copy went at once"
+  doAssert st.drawn == before, what & ": the old copy is not drawn"
+  case why
+  of unArchive: discard
+  of unCancelled: st.apply Command(kind: ckCancelJob, job: inStep(step)[0])
+  of unReference: st.apply Command(kind: ckSelectReference, refId: "")
+  of unDeleted:
+    st.apply Command(kind: ckDeleteReference, refId: st.references.entries[0].id)
+    doAssert st.settle(st.references.entries.len == 0)
+  of unCut:
+    writeFile(path, readFile(path)[0 ..< 3400])
+    st.apply Command(kind: ckCorrelate, panel: MainPanel, correlate: true)
+  if why in {unReference, unDeleted, unCut}:
+    doAssert not st.onShow.derived, what & ": the old copy stayed"
+    doAssert st.said(if why == unCut: "cut short" elif why == unDeleted: "deleted"
+      else: "No reference is chosen") > 0, what
+  releaseStep(step)
+  doAssert st.settle(st.jobsIdle)
+  doAssert st.onShow.id != old and st.findSession(old) < 0, what & ": the old copy stayed"
+  case why
+  of unArchive, unCancelled:
+    doAssert st.drawn == tone(2), what & ": the plot does not draw the raw file"
+    doAssert st.correlateOn == (why == unArchive), what & ": Correlate"
+    doAssert st.said(if why == unArchive: IntervalRefused else: "was cancelled") == 1, what
+  of unReference, unDeleted, unCut: discard # (the correlation under way is of the new file)
+  discard st.shutdown()
+
+proc currentStays(fx: Fixtures) =
+  ## A copy of the file as it was read stays when no new one is made.
+  createDir(fx.dir / "current")
+  var st = fx.copyOnShow("current" / "raw")
+  let old = st.onShow.id
+  let before = st.drawn
+  st.apply Command(kind: ckStoreReference, refStore: StoredReference(name: "short",
+    trace: st.sessions[0].base, fromMs: 0, toMs: 60))
+  doAssert st.settle(st.references.entries.anyIt(it.name == "short"))
+  installSteps()
+  defer: setJobHook(nil)
+  holdStep(CorrelateStep)
+  defer: releaseStep(CorrelateStep)
+  st.apply Command(kind: ckSelectReference,
+    refId: st.references.entries.filterIt(it.name == "short")[0].id)
+  doAssert st.settle(inStep(CorrelateStep).len == 1)
+  st.apply Command(kind: ckCancelJob, job: inStep(CorrelateStep)[0])
+  releaseStep(CorrelateStep)
+  doAssert st.settle(st.jobsIdle)
+  doAssert st.onShow.id == old and st.correlateOn, "a cancel took the current copy away"
+  st.apply Command(kind: ckSelectReference, refId: "")
+  doAssert st.settle(st.jobsIdle)
+  doAssert st.onShow.id == old and st.correlateOn, "a deselect took the current copy away"
+  st.apply Command(kind: ckClose, file: st.sessions[st.originIndex(canonical(fx.dir / "current" /
+    "raw.sgy"))].id)
+  st.apply Command(kind: ckListReferences)
+  doAssert st.settle(st.jobsIdle)
+  doAssert st.onShow.id == old and st.drawn == before,
+    "the copy went as the archive was read with its raw file closed"
+  discard st.shutdown()
+
 type Leaving = enum
   ## When, in one look at a folder, it goes away.
   leFirst = "before the first file"
@@ -973,6 +1193,11 @@ proc main*() =
     for how in Preparation: preparedFile(fx, how)
     for how in Renewal: renewedIndex(fx, how)
     for change in CopyChange: correlatedCopy(fx, change)
+    for change in Anew:
+      for found in FoundBy:
+        for limit in [MaxPrepareBytes, 1'i64]: writtenAnew(fx, change, found, limit)
+    for why in Unmade: keptForAWhile(fx, why)
+    currentStays(fx)
     watchReports(fx)
     for files in [1, 4000]:
       for recursive in [false, true]: goesDuringLook(fx, files, recursive)

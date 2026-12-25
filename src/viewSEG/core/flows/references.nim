@@ -13,7 +13,7 @@ from ../reads/spectra import pilotKeyOf
 from ../reads/survey import derivedShown, originIndex, pilotKey, refsWritable, shownDtMs,
   shownRecord
 from base import commitKept, ignore
-from files import startCorrelate
+from files import outdatedShown, startCorrelate
 from plots import fileClosed, showCorrelationProblem
 from survey import projectChanged
 
@@ -185,6 +185,15 @@ proc clearGoneChoice(state: var AppState; id, name: string): bool =
       state.plots[w].result.note = state.plots[w].goneNote
       inc state.plots[w].revision
 
+proc replaceOutdated(state: var AppState) =
+  ## The archive is known anew: a correlated view older than its raw file, kept on show
+  ## meanwhile, is made again, or the raw file is shown when it cannot be.
+  for i in 0 ..< state.sessions.len:
+    let path = state.sessions[i].diskPath
+    if state.outdatedShown(path):
+      state.startCorrelate(state.originIndex(path), keepView = true)
+      break
+
 proc takeReferences*(state: var AppState; m: sink Msg) =
   ## Applies archive replies, sparing record references on deletion. Logs even closed View failures.
   let n = m.refNews
@@ -237,6 +246,7 @@ proc takeReferences*(state: var AppState; m: sink Msg) =
     state.refs = n.index
     state.refsLoaded = true
     inc state.refsRev
+    state.replaceOutdated()
   var clearedChoice = false
   if n.act == raRenamed:
     for w in state.refViews.mitems:

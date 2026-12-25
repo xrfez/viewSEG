@@ -21,6 +21,11 @@ once".
 If the reference cannot be used, or a trace of the file cannot be read, the button goes off,
 the raw record is shown again, and Messages says why.
 
+When another program writes the file again, the picture stays until the new correlation is
+ready. If the new file cannot be correlated (its sample interval is not the reference's, or
+its header says it is correlated already), its raw record is shown and Messages says why; the
+button stays on. If you cancel that correlation, the button goes off and the raw record is shown.
+
 The copy of a SEG-D file is SEG-D Rev 3, whatever the file's own revision; each trace keeps the
 kind of its channel set (seismic, time break, up hole and so on).
 

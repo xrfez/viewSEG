@@ -1190,7 +1190,8 @@ of the raw samples, for every window of that file. It is lit while on. With no
 reference chosen it stays dim, and its tooltip says to choose one. The plot's time
 axis ends at the listen time (the record length minus the sweep). Turning it off
 shows the raw record again at once. A change of the reference, or of the file on
-disk, runs the correlation again and keeps the picture until the new one is ready.
+disk, runs the correlation again and keeps the picture until the new one is ready. A
+changed file that cannot be correlated is shown raw, and Messages says why.
 The next file in the folder is correlated too when it has a reference. First-break
 picks made on the raw record are kept but not drawn, and the status line says so
 once. The window title says "correlating" while the job runs and "correlated" when

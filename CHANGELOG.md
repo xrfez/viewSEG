@@ -26,6 +26,10 @@ again, and so is one replaced while it was being opened; before, the old samples
 show. A file left empty or broken for a while comes back to its window, and to the FFT
 window that follows it, once it is whole.
 
+A correlated file that another program writes again with a sample interval the reference does
+not have is shown raw, and Messages says why; before, the old correlated picture stayed on
+show under the new file's name.
+
 The Files window keeps its rows when a drive goes away just while its folder is being
 looked at; before, some or all of them left the list, and came back marked as new.
 

@@ -268,7 +268,7 @@ const
   IncludedLong: array[0, (string, string, int)] = []
   ## The same for the modules of core/flows/: (file below src/viewSEG, name, length).
   FlowLong = [
-    ("core/flows/references.nim", "takeReferences", 80),
+    ("core/flows/references.nim", "takeReferences", 81),
     ("core/flows/shotlog.nim", "selectShotRows", 64),
     ("core/flows/records.nim", "treatAs", 67),
     ("core/flows/records.nim", "stationMove", 77),
@@ -295,7 +295,8 @@ const
     ("core/flows/plots.nim", "showPlot", 185),
     ("core/flows/plots.nim", "repick", 88),
     ("core/flows/plots.nim", "stepTrace", 61),
-    ("core/flows/files.nim", "startCorrelate", 63),
+    ("core/flows/files.nim", "startCorrelate", 66),
+    ("core/flows/files.nim", "takeCorrelate", 60),
     ("core/flows/files.nim", "carryOver", 71),
     ("core/flows/files.nim", "adoptOpened", 140),
     ("core/flows/mapqc.nim", "followFirstBreaks", 85),

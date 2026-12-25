@@ -43,7 +43,8 @@
 ## - on a correlated copy, SEG-D or SEG-Y, and on a view correlated on demand: the raw file's
 ##   answer (24 receivers 40 m off), joined before Correlate or after it, in a project or not,
 ##   in the filter, the summary and the Headers column; not judged, with the
-##   words, once the raw file is closed or is one of another number of traces;
+##   words, once the raw file is closed or, while the old copy is still on show, is one of
+##   another number of traces;
 ## - a signature file and a file whose layer was cancelled: the words, and no header read;
 ## - a record whose samples cannot be read, or whose read hangs, keeps its geometry filter.
 ##
@@ -61,7 +62,9 @@
 ## 24 and found 0 off (SEG-D, whose headers are written from the joined keys) or judged none
 ## (SEG-Y). With the raw file's stations or
 ## positions not held for the job, "nothing keeps" them. With a view keeping a keys' revision
-## of its own, "the move changed nothing": its check never ended. With the job not naming the raw file in its reads, "the
+## of its own, "the move changed nothing": its check never ended. Without the `correlateRef`
+## reset when a file is read again, "the old copy is not closed". Without the trace-count check
+## of `positionSourceOf`, an IndexDefect, "index 12 not in 0 .. 11". With the job not naming the raw file in its reads, "the
 ## check does not hold the raw file"; with its keys' revision left out of what the check was
 ## asked, "changed raw keys did not ask again".
 ## With the words left out where there is no layer, a signature file and a cancelled layer said
@@ -1256,9 +1259,7 @@ proc main*() =
   block copyWithoutItsRawFile:
     # the check of a copy holds the raw file and follows its keys; closed, or another file of
     # another number of traces under its name, the copy is not judged; reopened under that
-    # name, the old copy is closed and the new copy is not judged, with "no survey is imported".
-    # Taking out the trace-count check of `positionSourceOf` fails no test: a close and a reopen
-    # both drop the copy before it is read.
+    # name, the old copy is closed and the new copy is not judged, with "no survey is imported"
     withFixtures fx:
       const Why = "a view held in memory has no recorded positions"
       let sps = fx.lineSurvey("line", 24)
@@ -1301,6 +1302,50 @@ proc main*() =
       doAssert st.settle(st.checked)
       doAssert st.recordQc.key.file == st.sessions[1].id, "the copy is not on show"
       doAssert st.notJudged(NoSurveyWhy), "the copy is judged: " & $st.filterHits[mfPositionOff]
+
+  block copyBesideAShorterRawFile:
+    # the raw file is read again with half its traces while the reference archive is read: the
+    # old copy stays on show meanwhile and is not judged by the new file's keys; then the new
+    # copy is judged
+    const ArchiveStep = "reading the reference archive"
+    privateAccess(AppState)
+    withFixtures fx:
+      let sps = fx.lineSurvey("line", 24)
+      let path = fx.lineShot("half.sgy", shifted(24, 40, 0))
+      var st = initAppState()
+      defer: st.shutdown()
+      st.rememberFilesIn(fx.dir / "home")
+      st.shown path
+      st.withGeometry
+      st.correlated(MaxPrepareBytes)
+      let copy = st.sessions[1].id
+      installSteps()
+      defer: setJobHook(nil)
+      holdStep(ArchiveStep)
+      defer: releaseStep(ArchiveStep)
+      st.refsLoaded = false # as another project's archive is taken into use
+      st.apply Command(kind: ckListReferences)
+      st.apply Command(kind: ckClose, file: st.sessions[0].id)
+      doAssert st.settle(st.sessions.len == 1 and inStep(ArchiveStep).len == 1)
+      discard fx.lineShot("half.sgy", shifted(12, 40, 0))
+      st.apply Command(kind: ckShowFile, panel: MainPanel, path: path)
+      doAssert st.settle(st.sessions.len == 2 and st.checked)
+      let raw = if st.sessions[0].id == copy: 1 else: 0
+      doAssert st.sessions[raw].len == 12 and st.sessions[1 - raw].id == copy
+      st.apply Command(kind: ckJoin, joinFile: st.sessions[raw].id,
+        joinFiles: @[JoinFile(path: sps.s, kind: jkSps), JoinFile(path: sps.r, kind: jkSps),
+        JoinFile(path: sps.x, kind: jkSps)], joinOptions: JoinOptions(coordinates: hcReplace),
+        joinUnits: JoinUnits(survey: suMetres))
+      doAssert st.settle(st.joins.len == 1 and st.joinUnderWay.job == NoJob and st.checked)
+      doAssert st.recordQc.key.file == copy, "the old copy is not on show"
+      doAssert st.notJudged("a view held in memory has no recorded positions"),
+        "the old copy is judged by the new file: " & $st.filterHits[mfPositionOff]
+      releaseStep(ArchiveStep)
+      doAssert st.settle(st.jobs.active.len == 0 and st.checked)
+      doAssert st.sessions.len == 2 and st.sessions.allIt(it.id != copy and it.len == 12),
+        "the old copy stayed: " & $st.sessions.mapIt((it.id, it.len))
+      doAssert st.recordQc.geometry.positionsJudged == 12 and
+        st.recordQc.geometry.receiversOff == 12, "the new copy: " & $st.filterHits[mfPositionOff]
 
   block layerHeldWhileItIsRead:
     # the job that renews the station links reads the positions of the layer in place

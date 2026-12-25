@@ -703,9 +703,19 @@ proc planReference(state: AppState; i: int): RefPlan =
   result = state.planReferenceOf(i)
   result.refId.add marksKey(result.marked)
 
+proc outdatedShown*(state: AppState; path: string): bool =
+  ## Whether the Seismic window shows a correlated view older than the open raw file at
+  ## `path`: it was made from what that file held before it was read again.
+  if state.derivedShown(path):
+    let raw = state.originIndex(path)
+    if raw >= 0:
+      let shown = state.shownFile(state.findPanel(MainPanel))
+      result = int(state.sessions[shown].id) < int(state.sessions[raw].id)
+
 proc startCorrelate*(state: var AppState; originIndex: int; keepView: bool) =
   ## Correlates open raw session `originIndex` with the chosen reference.
-  ## `keepView`: leave a derived view of that file shown until the new one is ready.
+  ## `keepView`: leave a derived view of that file shown until the new one is ready. An
+  ## outdated one (`outdatedShown`) is not left when there will be no new one.
   if not state.correlateOn: return
   if originIndex notin 0 ..< state.sessions.len: return
   let s = state.sessions[originIndex]
@@ -714,7 +724,8 @@ proc startCorrelate*(state: var AppState; originIndex: int; keepView: bool) =
   try:
     already = alreadyCorrelated(s.filePtr)
   except SegTruncatedError as e:
-    if not keepView or not state.derivedShown(s.diskPath): state.showRawOf(s.diskPath)
+    if not keepView or not state.derivedShown(s.diskPath) or state.outdatedShown(s.diskPath):
+      state.showRawOf(s.diskPath)
     state.sayCorrelate(s.name & ": " & readProblem(e), failure = true)
     return
   if already:
@@ -733,7 +744,8 @@ proc startCorrelate*(state: var AppState; originIndex: int; keepView: bool) =
       state.correlateOn = false
       state.dropHold()
       state.showRawOf(s.diskPath)
-    elif not keepView or not state.derivedShown(s.diskPath):
+    elif not keepView or not state.derivedShown(s.diskPath) or
+        (state.refsLoaded and state.outdatedShown(s.diskPath)):
       state.showRawOf(s.diskPath)
     state.sayCorrelate(plan.why)
     return
@@ -1111,7 +1123,8 @@ proc notePicks(state: var AppState; origin: string) =
 
 proc takeCorrelate*(state: var AppState; job: JobInfo): bool =
   ## A correlation job ended. True when `job` was one: a stale or cancelled result is
-  ## dropped, a failure turns the toggle off, and a result is shown.
+  ## dropped, a failure turns the toggle off, and a result is shown. A cancelled one that was
+  ## to replace an outdated view (`outdatedShown`) counts as a failure.
   var hold: CorrelateHold = nil
   var current = false
   if not state.correlate.isNil and state.correlate.job == job.id:
@@ -1126,14 +1139,16 @@ proc takeCorrelate*(state: var AppState; job: JobInfo): bool =
     if not hold.isNil: state.correlateRetired = kept
   if hold.isNil: return false
   result = true
+  let cancelled = job.state == jsCancelled or hold.result.cancelled
   let stale = not current or not state.correlateOn or hold.gen != state.correlateGen or
-    job.state == jsCancelled or hold.result.cancelled
+    (cancelled and not state.outdatedShown(hold.origin))
   if stale:
     state.discardHold(hold)
     return
-  if job.state != jsDone or not hold.result.ok or
+  if cancelled or job.state != jsDone or not hold.result.ok or
       (hold.result.opened.isNil and not hold.result.onDemand):
-    let why = if hold.result.failure.len > 0: hold.result.failure
+    let why = if cancelled: "the correlation was cancelled"
+              elif hold.result.failure.len > 0: hold.result.failure
               elif job.error.len > 0: job.error
               else: "the correlation failed"
     state.correlateOn = false
