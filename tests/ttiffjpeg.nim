@@ -22,13 +22,16 @@
 ## the limits allow", not by its size); a stream without an Adobe segment under
 ## photometric 2 given the YCbCr transform (t_rgb_noadobe differed by 255); the Adobe
 ## segment ignored (the RGB stream under photometric 6 was converted as YCbCr).
-
 ##
-## A bad code: the decoder's guesses behind it are transparent. Seen to fail by removing
-## each `clearGuesses` call (the guesses showed, opaque), its test of `jsDamaged` (a cut
-## stream with restart markers showed nothing), of `progressive` (a progressive stream with
-## one bad interval showed nothing), of `mcus < mcusTotal` (a stream with a wrong restart
-## marker and every MCU good showed nothing) and of the restart interval (guesses showed).
+## A bad code: the decoder's guesses behind it are transparent, and so is what takes in
+## their colour. Seen to fail with `reachX` or `reachY` left at 0 (visible pixels differed),
+## without `min(.., h - 1)` (good pixels of the last row hidden), without `max(0, ..)`
+## (index out of bounds) and with a grey MCU taken as 8 x 8 (768 pixels shown, not 3072).
+## Seen to fail by removing each `clearGuesses` call (the guesses showed, opaque), its test
+## of `jsDamaged` (a cut stream with restart markers showed nothing), of `progressive` (a
+## progressive stream with one bad interval showed nothing), of `mcus < mcusTotal` (a stream
+## with a wrong restart marker and every MCU good showed nothing) and of the restart
+## interval (guesses showed).
 
 import std/[strutils, sequtils]
 import nimJPEGio
@@ -193,6 +196,71 @@ proc opaque(rgba: openArray[byte]): int =
     else:
       doAssert rgba[4 * i .. 4 * i + 3] == @[0'u8, 0, 0, 0]
 
+proc greyEncoded(side: int; sampling: byte): seq[byte] =
+  ## A grey JPEG whose frame header claims `sampling` (h in the high half, v in the low).
+  ## The coded data of one component is the same for every sampling.
+  var grey = newSeq[byte](side * side)
+  for i in 0 ..< grey.len:
+    grey[i] = byte((i mod side + i div side) * 2)
+  result = @[]
+  let st = encodeJpeg(grey, side, side, result,
+    JpegEncodeOptions(quality: 90, layout: jlGrey))
+  doAssert st == jsOk, $st
+  var sof = 0
+  while not (result[sof] == 0xFF and result[sof + 1] == 0xC0):
+    inc sof
+  result[sof + 11] = sampling
+
+proc strip(stream: seq[byte]; w, h, samples: int): (PieceResult, seq[byte]) =
+  ## `stream` read as the one strip of a grey or YCbCr picture.
+  var p = picture(w, h, 8, samples, if samples == 1: 1 else: 6)
+  p.rowsPerStrip = h
+  p.compression = 7
+  p.content = @[stream]
+  var tf = openMade(one(p))
+  var bufs: PieceBuffers
+  var rgba = newSeq[byte](w * h * 4)
+  let r = readPiece(tf, 0, 0, 0, w, h, rgba, bufs)
+  (r, rgba)
+
+proc sweep(w, h: int; sub: JpegSubsampling; reachX, reachY: int) =
+  ## Bad codes all along the coded data: a pixel shows exactly when neither it nor a
+  ## neighbour the upsampling takes in is in a guess, and then as the whole stream has it.
+  var rgb = newSeq[byte](w * h * 3)
+  for i in 0 ..< w * h:
+    rgb[3 * i] = byte(i mod w * 3)
+    rgb[3 * i + 1] = byte(i div w * 3)
+    rgb[3 * i + 2] = byte((i mod w div 4 + i div w div 4) mod 2 * 250)
+  var whole: seq[byte] = @[]
+  doAssert encodeJpeg(rgb, w, h, whole,
+    JpegEncodeOptions(quality: 90, subsampling: sub)) == jsOk
+  let (wr, want) = strip(whole, w, h, 3)
+  doAssert wr.damaged == 0, wr.note
+  let mcuW = if sub == jss444: 8 else: 16
+  let mcuH = if sub == jss420: 16 else: 8
+  let across = (w + mcuW - 1) div mcuW
+  var dec: JpegDecoder
+  var res = newSeq[byte](w * h * 3)
+  var damaged = 0
+  for at in countup(scanStart(whole), whole.len - 20, 7):
+    var bad = whole
+    spoil(bad, at)
+    let d = decodeJpeg(dec, bad, res, JpegOptions())
+    if d.status == jsDamaged and d.mcus < d.mcusTotal:
+      inc damaged
+      let (_, got) = strip(bad, w, h, 3)
+      for y in 0 ..< h:
+        for x in 0 ..< w:
+          # the last neighbour in raster order is the first to be a guess
+          let n = min(y + reachY, h - 1) div mcuH * across + min(x + reachX, w - 1) div mcuW
+          let i = 4 * (y * w + x)
+          let label = $sub & " " & $w & " x " & $h & ", bad code at " & $at &
+            ", pixel " & $x & "," & $y
+          doAssert (got[i + 3] == 255) == (n < d.mcus), label
+          if n < d.mcus:
+            doAssert maxDiff(got[i .. i + 3], want[i .. i + 3]) <= 1, label
+  doAssert damaged > 10, $damaged
+
 proc main*() =
   block a_bad_code_shows_only_the_mcus_before_it:
     # 4:4:4 in 8 x 8 MCUs and 4:2:0 in 16 x 16: the MCUs before the bad code as the whole
@@ -209,13 +277,30 @@ proc main*() =
       var dec: JpegDecoder
       let good = decodeJpeg(dec, bad, res, JpegOptions()).mcus
       doAssert good > 0 and good < 16, $good
-      doAssert opaque(got) == good * mcu * mcu, $opaque(got)
+      # 4:2:0 also hides the column left of a guess and the row above one
+      let reach = if sub == jss420: 1 else: 0
       for i in 0 ..< side * side:
-        let n = i div side div mcu * (side div mcu) + i mod side div mcu
+        let x = min(i mod side + reach, side - 1)
+        let y = min(i div side + reach, side - 1)
+        let n = y div mcu * (side div mcu) + x div mcu
         doAssert (got[4 * i + 3] == 255) == (n < good), "pixel " & $i
-        # beside a guess, 4:2:0 upsampling takes in its chroma: compared in 4:4:4 only
-        if n < good and sub == jss444:
+        if n < good:
           doAssert got[4 * i .. 4 * i + 3] == want[4 * i .. 4 * i + 3], "pixel " & $i
+
+  block a_guess_colour_reaches_no_visible_pixel:
+    sweep(64, 64, jss420, 1, 1)
+    sweep(61, 48, jss420, 1, 1)
+    sweep(61, 48, jss422, 1, 0)
+    sweep(61, 48, jss444, 0, 0)
+
+  block grey_mcus_follow_the_frames_sampling:
+    # a bad code at three quarters of 64 x 64: 12 of 16 MCUs of 16 x 16 are 3072 pixels
+    for sampling in [0x11'u8, 0x22, 0x21, 0x12]:
+      var bad = greyEncoded(64, sampling)
+      spoil(bad, scanStart(bad) + (bad.len - scanStart(bad)) * 3 div 4)
+      let (r, got) = strip(bad, 64, 64, 1)
+      doAssert r.damaged == 1 and r.note == Damaged, r.note
+      doAssert opaque(got) == 3072, $sampling & ": " & $opaque(got)
 
   block a_bad_code_in_a_tall_last_strip:
     let c = jpegCase("s_fulllast")

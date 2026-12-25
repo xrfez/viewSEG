@@ -49,8 +49,9 @@
 ## as its limit, so a small block that claims a huge frame costs nothing. A cut or damaged
 ## stream gives the part that decoded (the rest transparent) and the block counts as
 ## damaged with a note; such a block is not kept in the cache. The decoder's guesses behind
-## a bad code are not shown: with restart markers, where good parts after it cannot be told
-## from guesses, such a block is transparent whole. A progressive stream whose
+## a bad code in a sequential stream are not shown, nor the pixels that take in their colour;
+## with restart markers, where good parts after it cannot be told from guesses, such a block
+## is transparent whole. A damaged progressive block may show wrong detail. A progressive stream whose
 ## script ends early (whole scans, then the end of image) shows its coarser picture whole,
 ## with a note and no damage, not kept. The horizontal predictor tag is ignored for JPEG.
 ##
@@ -403,22 +404,32 @@ proc jpegTables(bufs: var PieceBuffers; tf: TiffFile; level: int): int =
 proc clearGuesses(pixels: var openArray[byte]; r: JpegResult) =
   ## Makes transparent what a damaged sequential block only guesses at: `pixels` is the
   ## frame's RGBA8, and the MCUs behind a bad code are decoded all the same, as opaque as
-  ## good ones. The good ones are the first `r.mcus`. With restart markers good MCUs may
-  ## follow guesses and cannot be told apart, so the whole frame is cleared.
+  ## good ones. The good ones are the first `r.mcus`. Where a colour is halved, the pixel
+  ## column left of a guess and the row above it take in the guess's colour, so they are
+  ## cleared too. With restart markers good MCUs may follow guesses and cannot be told
+  ## apart, so the whole frame is cleared.
   if r.status == jsDamaged and not r.info.progressive and r.mcus < r.mcusTotal:
     let w = r.info.width
+    let h = r.info.height
     let n = r.info.components
-    let mcuW = if n == 1: 8 else: 8 * max(r.info.hSamp.toOpenArray(0, n - 1))
-    let mcuH = if n == 1: 8 else: 8 * max(r.info.vSamp.toOpenArray(0, n - 1))
+    let hMax = max(r.info.hSamp.toOpenArray(0, n - 1))
+    let vMax = max(r.info.vSamp.toOpenArray(0, n - 1))
+    let mcuW = 8 * int(hMax)
+    let mcuH = 8 * int(vMax)
+    var reachX, reachY = 0 # how far the upsampling filter takes in a neighbour
+    for i in 0 ..< n:
+      if 2 * r.info.hSamp[i] == hMax: reachX = 1
+      if 2 * r.info.vSamp[i] == vMax: reachY = 1
     let across = (w + mcuW - 1) div mcuW
     let good = if r.info.restartInterval > 0: 0 else: r.mcus
-    for y in 0 ..< r.info.height:
-      let row = y div mcuH
-      let first =
+    for y in 0 ..< h:
+      let row = min(y + reachY, h - 1) div mcuH
+      var first =
         if row < good div across: w
         elif row == good div across: min(w, good mod across * mcuW)
         else: 0
       if first < w:
+        first = max(0, first - reachX)
         zeroMem(addr pixels[4 * (y * w + first)], 4 * (w - first))
 
 proc decodeJpegBlock(p: Plan; stored: openArray[byte]; dst: var openArray[byte];
