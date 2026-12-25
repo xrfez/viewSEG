@@ -657,6 +657,8 @@ proc correlatedCopy(fx: Fixtures; change: CopyChange) =
   let copy = st.sessions[st.shownFile(0)].id
   case change
   of ccClosed:
+    st.watch.stop() # the looks below are the test's
+    discard st.drainInbox()
     var look = WatchedFile(path: path, exists: true, kind: fkSegy, size: 4000,
       modified: getTime(), changing: true)
     st.mailbox.post Msg(kind: mkWatched, watched: @[look])
