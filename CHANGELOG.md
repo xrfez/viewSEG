@@ -6,10 +6,6 @@
 left out of Missing traces and Trace quality, which say how many they left out. It was taken for
 a shot gather, so one stacked file among receiver gathers left the folder without figures.
 
-A record too large for a correlated copy in memory, shown correlated on demand, is drawn
-from its correlation. The plot drew the raw record under the correlated one's name. Compare
-copied the raw trace from such a plot too, and now copies the correlated one.
-
 Killed traces that are hidden, and traces left out by "Only traces in the template", stay off
 the plot after a survey import, a station move or a leap-second change. They came back until
 the record was shown again.
@@ -39,9 +35,6 @@ looked at; before, some or all of them left the list, and came back marked as ne
 
 **Process > CMP gather...** collects a fold-map bin from the listed seismic files,
 with all components or one sensor kind, and opens the traces in offset order.
-
-First breaks on a record with unreadable traces: the model line no longer takes a good
-trace for an unreadable one, and killed and unreadable traces get no model time.
 
 Two multiplexed SEG-D files opened at the same moment, as a folder job does, no longer read
 each other's samples.
@@ -97,3 +90,12 @@ Correlate works on a SEG-D record with auxiliary traces after a survey import mo
 source, and on a SEG-D file that states no unit for its coordinates. A SEG-D file that Output
 builds from the trace keys is written in the first case too. The auxiliary traces take the
 source of the record's seismic traces. See [Correlate](docs/user/correlate.md).
+
+## 0.6.3
+
+A record too large for a correlated copy in memory, shown correlated on demand, is drawn
+from its correlation. The plot drew the raw record under the correlated one's name. Compare
+copied the raw trace from such a plot too, and now copies the correlated one.
+
+First breaks on a record with unreadable traces: the model line no longer takes a good
+trace for an unreadable one, and killed and unreadable traces get no model time.
