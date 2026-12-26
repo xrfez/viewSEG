@@ -4,12 +4,13 @@
 ## points as dense as a survey gets, the worst case for drawing them), is
 ## read, made into a layer with its levels of detail on a worker, and drawn;
 ## then the map is panned with the arrow keys and zoomed with the wheel, a
-## step a frame, and the frames are timed: moving the map costs little
-## more than an idle frame and stays under 33 ms, the floor for software
-## OpenGL (the times are printed; an optimised build's are in
-## docs/plot-window.md). The receivers are
-## drawn (their colour at a receiver's pixel), and each frame draws far
-## fewer points than the layer has.
+## step a frame. The test checks processor time on the frame thread.
+## POSIX uses per-frame medians. Windows averages across each stretch
+## of frames because GetThreadTimes advances in ticks of about 16 ms.
+## CPU time excludes work on software OpenGL's worker threads. Elapsed
+## times are printed too (see docs/plot-window.md for an optimised build).
+## The receivers are drawn (their colour at a receiver's pixel), and each
+## frame draws far fewer points than the layer has.
 ##
 ## Then a box over most of the map selects hundreds of thousands of points,
 ## and their highlight is drawn about one a pixel and a half, not each; the
@@ -24,12 +25,15 @@
 ## Seen to fail: with every point drawn whatever the scale (`levelFor`
 ## always -1), "few points drawn" found 1 000 000 drawn at fit; with the
 ## highlight never thinned (`ThinAbove` fifty million), "highlighted" found
-## 842 000 of 842 000; with the map's view models looping over the survey's
-## layers by value (a copy of every layer, 100 MB, each frame), "the map
-## lags" found 73 ms frames.
+## 842 000 of 842 000. With the map's view models looping over the survey's
+## layers by value, moving used about 16 ms of CPU time per frame, above
+## the 12 ms cap. Drawing every point stayed near 4 ms on the frame thread
+## with software OpenGL, so the point-count check covers that regression.
 ##
-## Runs alone: it bounds the frame times while the map moves (under 33 ms, and
-## at most 15 ms over an idle frame).
+## The elapsed-time check failed on a busy host at 36.4 ms zooming and
+## 39.3 ms panning.
+##
+## Runs alone: it bounds the frame thread's CPU time while the map moves.
 ##
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
 
@@ -37,12 +41,13 @@ import std/[algorithm, math, monotimes, options, os, strutils, times]
 import viewSEG/core/[geometry, state]
 import viewSEG/ui/imgui/app
 import viewSEG/view/maplayers
-import utils/[fixtures, waiting]
+import utils/[cputime, fixtures, waiting]
 
 const
   Lines = 1000
   Points = 1000
   Spacing = 5.0
+  MaxMotionCpuMs = 12.0
 
 func same(a, b: Rgba): bool =
   ## Within 2 of each other: the smoothed edges of discs drawn over one
@@ -54,6 +59,20 @@ func median(xs: seq[float64]): float64 =
   let s = xs.sorted
   s[s.len div 2]
 
+type FrameTimes = object
+  elapsed, cpu: seq[float64]
+
+proc add(t: var FrameTimes; elapsed, cpu: float64) =
+  t.elapsed.add elapsed
+  t.cpu.add cpu
+
+func cpuPerFrame(t: FrameTimes): float64 =
+  when defined(windows):
+    # Summing consecutive deltas cancels the rounding at interior boundaries.
+    t.cpu.sum / float64(t.cpu.len)
+  else:
+    median(t.cpu)
+
 proc runMain() =
   withFixtures fx:
     let t0 = getMonoTime()
@@ -62,11 +81,12 @@ proc runMain() =
     var stage = 0
     var wait = 0
     var last = getMonoTime()
+    var lastCpu = threadCpuTime()
     var loadStart = getMonoTime()
     var loadMs = 0'i64
-    var idle, panning, zooming: seq[float64]
+    var idle, panning, zooming: FrameTimes
     var drawnAtFit, drawnClose, selectedPoints, selectedDrawn = 0
-    var selectedFrames, closeFrames: seq[float64]
+    var selectedFrames, closeFrames: FrameTimes
     var lastPerPixel = 0.0
     var still = 0
     var closest = 0.0
@@ -78,9 +98,13 @@ proc runMain() =
     let preset = currentSourcePath().parentDir.parentDir / "assets" / "layouts" /
       "Plot and map.nif"
     proc onFrame(f: FrameInfo) =
+      # Adjacent callbacks bracket one frame, including input dispatch and swap.
       let now = getMonoTime()
+      let cpuNow = threadCpuTime()
       let ms = float64((now - last).inMicroseconds) / 1000
+      let cpuMs = float64((cpuNow - lastCpu).inNanoseconds) / 1_000_000
       last = now
+      lastCpu = cpuNow
       inc wait
       case stage
       of 0:
@@ -99,7 +123,7 @@ proc runMain() =
       of 1: # focus the map, then idle frames
         if wait == 3: f.pressMouse(at, true)
         if wait == 5: f.pressMouse(at, false)
-        if wait in 20 ..< 50: idle.add ms
+        if wait in 20..<50: idle.add(ms, cpuMs)
         if wait == 50:
           drawnAtFit = f.mapWindow.mapPointsDrawn
           let ink = mapInk(f.theme, pcPaper)
@@ -117,13 +141,13 @@ proc runMain() =
                 coloured = true
           (stage, wait) = (2, 0)
       of 2: # zoom in and out, a notch a frame
-        if wait > 1: zooming.add ms
+        if wait > 1: zooming.add(ms, cpuMs)
         f.scrollWheel(at, (if wait < 30: 1 else: -1))
         if wait == 60: (stage, wait) = (3, 0)
       of 3: # zoomed in a little, pan a tenth of the view a frame
         if wait == 1: f.scrollWheel(at, 3)
         if wait > 4:
-          if wait > 5: panning.add ms
+          if wait > 5: panning.add(ms, cpuMs)
           f.pressKey(skRight, true)
           f.pressKey(skRight, false)
         if wait == 64:
@@ -143,14 +167,14 @@ proc runMain() =
         of 34: f.pressMouse(b, false)
         of 35: f.pressKey(skShift, false)
         else: discard
-        if wait in 40 ..< 70: selectedFrames.add ms
+        if wait in 40..<70: selectedFrames.add(ms, cpuMs)
         if wait == 70:
           (selectedPoints, selectedDrawn) = (f.core.selection.points.len,
             f.mapWindow.mapSelectedDrawn)
           (stage, wait) = (5, 0)
       of 5, 7: # zoom in (5) or out (7), a notch a frame, as far as the map goes
         let pp = f.mapWindow.mapShown.perPixel
-        if wait > 1: closeFrames.add ms
+        if wait > 1: closeFrames.add(ms, cpuMs)
         if pp == lastPerPixel: inc still
         else: still = 0
         lastPerPixel = pp
@@ -189,28 +213,33 @@ proc runMain() =
       indexCacheDir: some(fx.dir / "cache"), onFrame: onFrame))
     doAssert code == 0
     doAssert stage == 7, "stopped at stage " & $stage
-    let (mi, mz, mp) = (median(idle), median(zooming), median(panning))
+    let (mi, mz, mp) = (median(idle.elapsed), median(zooming.elapsed), median(panning.elapsed))
     echo "tguimapload: ", Lines * Points, " points on a ", int(mapSize.x), " x ", int(mapSize.y),
       " map: file written in ", written, " ms, loaded ",
-      "and drawn in ", loadMs, " ms; frames idle ", formatFloat(mi, ffDecimal, 1),
+      "and drawn in ", loadMs, " ms; elapsed frames idle ", formatFloat(mi, ffDecimal, 1),
       " ms, zooming median ", formatFloat(mz, ffDecimal, 1), " (slowest ",
-      formatFloat(zooming.max, ffDecimal, 1), "), panning median ",
-      formatFloat(mp, ffDecimal, 1), " (slowest ", formatFloat(panning.max, ffDecimal, 1),
+      formatFloat(zooming.elapsed.max, ffDecimal, 1), "), panning median ",
+      formatFloat(mp, ffDecimal, 1), " (slowest ", formatFloat(panning.elapsed.max, ffDecimal, 1),
       "); points drawn at fit ", drawnAtFit, ", zoomed in ", drawnClose, "; ", selectedPoints,
       " selected, ", selectedDrawn, " of them highlighted, frames ",
-      formatFloat(median(selectedFrames), ffDecimal, 1), " ms; zoomed in on them to ",
+      formatFloat(median(selectedFrames.elapsed), ffDecimal, 1), " ms; zoomed in on them to ",
       closest, " a pixel and out: ", drawnClosest, " highlighted at the closest on a receiver, ",
       drawnAway, " two views away, ", drawnPanned, " back, ", drawnRefit, " at fit again, ",
       "frames median ",
-      formatFloat(median(closeFrames), ffDecimal, 1), " ms (slowest ",
-      formatFloat(closeFrames.max, ffDecimal, 1), ")"
+      formatFloat(median(closeFrames.elapsed), ffDecimal, 1), " ms (slowest ",
+      formatFloat(closeFrames.elapsed.max, ffDecimal, 1), ")"
+    let (idleCpu, zoomCpu, panCpu) = (idle.cpuPerFrame, zooming.cpuPerFrame, panning.cpuPerFrame)
+    echo "tguimapload: frame thread CPU ms per frame, idle ", formatFloat(idleCpu, ffDecimal, 3),
+      ", zooming ", formatFloat(zoomCpu, ffDecimal, 3),
+      ", panning ", formatFloat(panCpu, ffDecimal, 3),
+      ", highlighted ", formatFloat(selectedFrames.cpuPerFrame, ffDecimal, 3),
+      ", closest zoom and back ", formatFloat(closeFrames.cpuPerFrame, ffDecimal, 3)
     doAssert coloured, "no receiver drawn three quarters of the way into the survey"
     doAssert drawnAtFit < Lines * Points div 4, "few points drawn: " & $drawnAtFit
-    # The suite runs files side by side, so a frame's time is noisy: what is
-    # held is that moving the map costs little more than an idle frame, and
-    # stays within the floor for software OpenGL (33 ms).
-    doAssert mz < mi + 15 and mp < mi + 15 and mz < 33 and mp < 33, "the map lags: zooming " &
-      $mz & " ms, panning " & $mp & " ms a frame, idle " & $mi
+    doAssert zoomCpu < idleCpu + 15 and panCpu < idleCpu + 15 and
+        zoomCpu < MaxMotionCpuMs and panCpu < MaxMotionCpuMs,
+      "the map lags (frame thread CPU): zooming " & $zoomCpu & " ms, panning " & $panCpu &
+      " ms a frame, idle " & $idleCpu
     # A selection of hundreds of thousands of points is highlighted about one
     # a pixel and a half, not every one of them.
     doAssert selectedPoints > 100_000, $selectedPoints & " points selected"
