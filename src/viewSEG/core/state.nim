@@ -4422,7 +4422,8 @@ proc newSource(state: var AppState; k: int) =
       elif state.jobs.hold(s.path):
         src = ReaderSource(gen: p.sourceGen, file: s.filePtr, session: s.id, path: s.path,
           size: s.size, traces: s.gathers[g].traces, filter: p.layers[0].filter,
-          order: p.layers[0].order, hidden: p.hidden, traceNames: s.traceNames)
+          order: p.layers[0].order, hidden: p.hidden, traceNames: s.traceNames,
+          view: s.correlatedView)
         state.heldBack.keepItIf(it != p.id)
       elif s.path == state.joining.path and state.joining.step == jpJoining:
         busy = true # shown once the join is done
@@ -9124,7 +9125,7 @@ proc resumeReaders(state: var AppState) =
         inc p.revision
         state.readers[k].show(ReaderSource(gen: p.sourceGen, file: s.filePtr, session: s.id,
           path: s.path, size: s.size, traces: s.gathers[g].traces, filter: p.layers[0].filter,
-          order: p.layers[0].order))
+          order: p.layers[0].order, view: s.correlatedView))
       else:
         state.newSource(k)
   state.joining.paused.setLen 0
@@ -9163,7 +9164,7 @@ proc resumeMoveReaders(state: var AppState) =
         inc p.revision
         state.readers[k].show(ReaderSource(gen: p.sourceGen, file: s.filePtr, session: s.id,
           path: s.path, size: s.size, traces: s.gathers[g].traces, filter: p.layers[0].filter,
-          order: p.layers[0].order))
+          order: p.layers[0].order, view: s.correlatedView))
       else:
         state.newSource(k)
   state.movesPaused.setLen 0
@@ -13109,7 +13110,7 @@ proc resumeLeapReaders(state: var AppState) =
         inc p.revision
         state.readers[k].show(ReaderSource(gen: p.sourceGen, file: s.filePtr, session: s.id,
           path: s.path, size: s.size, traces: s.gathers[g].traces, filter: p.layers[0].filter,
-          order: p.layers[0].order))
+          order: p.layers[0].order, view: s.correlatedView))
       else:
         state.newSource(k)
   state.leapPaused.setLen 0
@@ -16202,7 +16203,7 @@ proc setCompareTrace(state: var AppState; cmd: Command) =
   let shiftMs = state.editsAt(s.path).shiftOf(local)
   let job = state.jobs.submit(JobSpec(title: "Copy a trace for compare", lane: jlInteractive,
     reads: @[s.path]), compareTraceWork(s.filePtr, s.path, s.size, local, filt, reversed,
-    shiftMs, gen, state.inbox.poster))
+    shiftMs, gen, state.inbox.poster, s.correlatedView))
   state.compare.setCompareJob(cmd, job)
 
 proc setCompareRef(state: var AppState; cmd: Command) =

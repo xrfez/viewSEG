@@ -14,7 +14,8 @@ dim, with a tooltip, while no reference is chosen. Turning it off shows the raw 
 
 A correlated copy of a whole file is kept in memory. When that copy would be more than the
 program may hold at once (2 GiB), the file is not copied: it is **correlated on demand**, a
-view that correlates the traces you ask for as you look at them. The picture is the same. The Messages window says so:
+view that correlates the traces you ask for as you look at them. The picture is the same, and
+Compare > Set as A and Set as B copy the correlated trace. The Messages window says so:
 "Correlated on demand: the correlated copy would be (the size), more than fits in memory at
 once".
 
