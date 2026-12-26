@@ -344,8 +344,9 @@ proc breaksOfRecord*(file: ptr SeismicFile; path: string; traces: Slice[int];
   for i in 0 ..< n: everyRow[i] = true
   runPass(@[(FirstBreakParams(windowMs: FirstPassWindowMs), everyRow)], picks, 0, false)
   stopIfCut()
-  dead.sort()
-  dead = deduplicate(dead, isSorted = true)
+  # The rows not live once the first pass has read them all, ascending. The fit's meta borrows
+  # this list; `dead` may move, since each later pass adds the rows it cannot read.
+  let settled = deduplicate(sorted(dead), isSorted = true)
   for i in 0 ..< n:
     result.pickMs[i] = picks[i].timeMs
     result.confidence[i] = picks[i].confidence
@@ -378,7 +379,7 @@ proc breaksOfRecord*(file: ptr SeismicFile; path: string; traces: Slice[int];
   for i in 0 ..< n:
     result.offsetAbs[i] = if keys[i].isSeismic and not keys[i].offset.isNaN: abs(keys[i].offset)
                           else: NaN
-  for r in dead:
+  for r in settled:
     if r in 0 ..< n: result.offsetAbs[r] = NaN # a killed trace has no bars
   result.picks = picks
   result.skipped = why
@@ -429,7 +430,7 @@ proc breaksOfRecord*(file: ptr SeismicFile; path: string; traces: Slice[int];
       if side.len > 0: lines.add side
     result.geometry.lines = lines
   let zeros = newSeq[int](n)
-  let meta = initChunkMeta(rowsOf(keys, zeros), dt, 0, dead)
+  let meta = initChunkMeta(rowsOf(keys, zeros), dt, 0, settled)
 
   proc trimOf(src: seq[FirstBreakPick]): tuple[tr: Trimmed; fit: ShotFit] =
     ## The model of `src`'s picks that noise picks do not set (`trimmedModel`): processSEG's
