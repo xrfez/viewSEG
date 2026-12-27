@@ -11,7 +11,7 @@
 ## activity ignored, "event did not bring the full rate back".
 ## With the refresh period forced to 0, the fastest outside screen did not
 ## set the period. Removing SDL_DelayPrecise ended the wait before its deadline.
-## With the interval
+## With any rate above 0 taken, "a rate of 0.5 was used". With the interval
 ## remembered whether or not SDL took it, "a refused interval 0 was not tried
 ## again". With the deadline dropped at once, "no vsync and no deadline".
 ##
@@ -96,6 +96,10 @@ proc main*() =
     doAssert refreshPeriodNs([50'f32], some(0'f32)) == 16_666_667,
       "unknown main refresh did not use 60 Hz"
 
+    for hz in [-60'f32, 0.5, 19.9, 1000.5, Inf, NaN]:
+      doAssert refreshPeriodNs([hz], none(float32)) == 16_666_667, "a rate of " & $hz & " was used"
+    doAssert refreshPeriodNs([20'f32], none(float32)) == 50_000_000, "20 Hz was not used"
+    doAssert refreshPeriodNs([1000'f32], none(float32)) == 1_000_000, "1000 Hz was not used"
 
   block refreshDeadline:
     doAssert refreshWaitNs(20, 25, 16, false) == 11, "refresh wait did not count frame work"

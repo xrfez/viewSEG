@@ -44,11 +44,11 @@ type
 const Concealed = SDL_WINDOW_HIDDEN or SDL_WINDOW_MINIMIZED
 
 func knownRefresh(hz: float32): float32 =
-  if hz > 0: hz else: 60'f32
+  if hz in 20'f32..1000'f32: hz else: 60'f32
 
 func refreshPeriodNs*(outsideHz: openArray[float32]; mainHz: Option[float32]): uint64 =
   ## Returns the period of the fastest shown window's display, rounded up to
-  ## nanoseconds. An unknown rate uses 60 Hz. An absent main
+  ## nanoseconds. A rate outside 20 to 1000 Hz counts as 60 Hz. An absent main
   ## window contributes no rate. With no outside windows, returns 0 to use the
   ## main window's vsync.
   if outsideHz.len > 0:
