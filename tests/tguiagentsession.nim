@@ -15,7 +15,9 @@
 ## - a second run lists only the user's file on its start screen; a click
 ##   opens it as the user left the plot (the user's mode, gain, order and
 ##   display header). The same changes as the agent's, made through the
-##   windows, and the agent's file shown from Files, are saved when it quits.
+##   windows, and the agent's file shown from Files, are saved when it quits;
+## - a third run, its frames slowed: a picture asked for while the start still
+##   hides the window is answered from the hidden draw, not refused.
 ##
 ## Seen to fail: with `keeps` true for agents, "the agent changed the
 ## settings kept"; the same with the command tool not marking its commands
@@ -23,7 +25,8 @@
 ## open (`adoptOpened` taking every open as a window's); with `ckDisplay` keeping
 ## the whole display, "the agent's gain was saved: normalized" (through the
 ## user's click on a mode); with `keeps` false for windows, "the user's file
-## is not among the recent files kept: @[]".
+## is not among the recent files kept: @[]". With the hidden draw of the start
+## served as a hidden window, "a picture asked for during the start".
 ##
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
 
@@ -63,6 +66,15 @@ proc connected(c: var AgentClient; socket: string): bool =
 type Scenario = tuple[socket, file: string]
 
 var results: Channel[(string, string)] ## what the agent found, for the main thread
+
+proc earlyAgent(socket: string) {.thread.} =
+  ## Asks for a picture as soon as the socket is there; sends the answer.
+  var c = AgentClient(fd: -1)
+  defer: c.close()
+  if waitUntil(c.connected(socket)) and c.initialize() != nil:
+    results.send(("answer", $c.call("screenshot")))
+  else:
+    results.send(("problem", "no connection"))
 
 proc agent(s: Scenario) {.thread.} =
   ## The client: ("problem", why) ends it early, ("done", the panel's
@@ -249,6 +261,31 @@ proc main*() =
     doAssert second.recentFiles == @[theirs, mine] and folder in second.recentFolders,
       $second.recentFiles & " " & $second.recentFolders
     echo "tguiagentsession: the same changes through the windows saved; ok"
+
+    block pictureDuringTheStart:
+      let early = fx.socketPath("early")
+      var answer = ("", "")
+      results.open()
+      defer: results.close()
+      # The project's open is taken a frame after it was asked for: the call is
+      # queued by then. A late call only makes the picture an ordinary one.
+      putEnv("VIEWSEG_FRAME_SLEEP_MS", "300")
+      defer: delEnv("VIEWSEG_FRAME_SLEEP_MS")
+      var thread: Thread[string]
+      createThread(thread, earlyAgent, early)
+      let since = getMonoTime()
+      proc onFrame(f: FrameInfo) =
+        let (some, got) = results.tryRecv()
+        if some: answer = got
+        if some or overdue(f.index, 60, since): f.stop()
+      let code = run(RunOptions(windowSize: (1000, 700), theme: forceDark,
+        userThemeDir: some(fx.dir / "no-user-themes"), indexCacheDir: some(fx.dir / "cache"),
+        persist: true, configDir: some(fx.dir / "early"), logDir: some(logs), agent: true,
+        agentSocket: early, onFrame: onFrame))
+      joinThread(thread)
+      doAssert code == 0 and answer[0] == "answer", $code & " " & answer[1]
+      doAssert "\"image\"" in answer[1], "a picture asked for during the start: " &
+        answer[1][0..<min(answer[1].len, 200)]
 
 when isMainModule:
   main()

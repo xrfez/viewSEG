@@ -10,8 +10,10 @@
 ## outside windows as shown left it at 0. Suspending drawing with outside
 ## windows still shown slept past the worker note with the main window hidden.
 ## Removing the GL context restore left a frame hook in an outside context.
+## Serving agents as awake while the main window was hidden gave them a blank
+## picture ("a picture of the hidden main window").
 
-import std/[assertions, monotimes, options, os, strutils, times]
+import std/[assertions, json, monotimes, options, os, strutils, times]
 import imguin/cimgui
 import sdl3_nim
 import viewSEG/core/[geometry, inbox, jobs, log]
@@ -76,8 +78,12 @@ proc lineShown(f: FrameInfo; text: string): bool =
   result = false
 
 type Step = enum
-  sMain, sApart, sHideApart, sShowApart, sNote, sAfterNote, sJob, sEnd, sTray, sDialog, sSystem,
-  sWatch, sCommand, sNord, sKey, sList, sOff, sBack, sDone
+  sMain, sApart, sHideApart, sShowApart, sNote, sAfterNote, sShot, sJob, sEnd, sTray, sDialog,
+  sSystem, sWatch, sCommand, sNord, sKey, sList, sOff, sBack, sDone
+
+proc toolCall(name: string; arguments: JsonNode): string =
+  $ %*{"jsonrpc": "2.0", "id": 2, "method": "tools/call",
+    "params": {"name": name, "arguments": arguments}} & "\n"
 
 proc checkInterval(expected: cint; where: string) =
   var interval: cint
@@ -133,6 +139,13 @@ proc main*() =
       case step
       of sNote: core.mailbox.post(inbox.Msg(job: NoJob, kind: mkLog, entry: LogEntry(time: getTime(),
         severity: sevInfo, source: "note", text: "idle worker note")))
+      of sShot:
+        when not defined(windows):
+          doAssert agent.running, "no listener at " & socket
+          client = connectAgent(socket)
+          doAssert client.fd >= 0 and client.initialize() != nil
+          doAssert client.sendRaw(toolCall("screenshot", %*{"window": "window"})) and
+            waitUntil(agent.callsWaiting)
       of sJob:
         job = core.jobs.submit(JobSpec(title: "Idle progress", lane: jlBackground), pacingJob)
         doAssert waitUntil(core.jobs.info(job).get.progress.done == 1), "no job progress"
@@ -146,12 +159,8 @@ proc main*() =
         doAssert waitUntil(core.mailWaiting), "watch did not post"
       of sCommand:
         when not defined(windows):
-          doAssert agent.running, "no listener at " & socket
-          client = connectAgent(socket)
-          doAssert client.fd >= 0 and client.initialize() != nil
-          let request = "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\"," &
-            "\"params\":{\"name\":\"command\",\"arguments\":{\"kind\":\"theme\",\"theme\":\"nord\"}}}\n"
-          doAssert client.sendRaw(request) and waitUntil(agent.callsWaiting)
+          doAssert client.sendRaw(toolCall("command", %*{"kind": "theme", "theme": "nord"})) and
+            waitUntil(agent.callsWaiting)
       of sKey:
         var sim: SimInput
         sim.pressKey(window, skF1, true)
@@ -219,8 +228,19 @@ proc main*() =
         advance()
       of sAfterNote:
         doAssert f.lineShown("idle worker note")
-        doAssert SDL_ShowWindow(SDL_GL_GetCurrentWindow())
         advance()
+      of sShot:
+        when defined(windows):
+          let answered = true # no local socket server
+        else:
+          let answered = injected
+          if answered:
+            let answer = client.readLine()
+            doAssert "the window is minimized" in answer,
+              "a picture of the hidden main window: " & answer[0..<min(answer.len, 200)]
+        if answered:
+          doAssert SDL_ShowWindow(SDL_GL_GetCurrentWindow())
+          advance()
       of sJob:
         if injected:
           doAssert f.core.jobs.info(job).get.progress.done == 1

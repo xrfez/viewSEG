@@ -1135,8 +1135,8 @@ proc runWindow(opts: RunOptions; start: SessionStart): int =
       glClearColor(bg.r.float32 / 255, bg.g.float32 / 255, bg.b.float32 / 255, 1)
       glClear(GL_COLOR_BUFFER_BIT)
       ImGui_Impl_OpenGL3_RenderDrawData(igGetDrawData())
-      ui.mark "agents" # what agents asked, answered from this frame
-      ui.agent.serve(ui.core, awake)
+      ui.mark "agents" # what agents asked, answered from this frame (no picture of it if concealed)
+      ui.agent.serve(ui.core, if concealed and not show.warm: asleep else: awake)
       let warming = show.warm
       if not warming and opts.onFrame != nil:
         ui.mark("test hook", idle = true) # not the program's own work
