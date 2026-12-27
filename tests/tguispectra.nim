@@ -40,6 +40,7 @@
 ## waveform". With the analysis span shaded over the whole trace too, "the whole trace is marked". Without
 ## the lines at its ends, or with them under the trace, "no line at the span's start in
 ## Everforest Dark". With the trace cleared on close, "the closed file's trace went".
+## With the collapsed FFT parked over the main window's left edge, "the FFT is a window of its own".
 ##
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
 
@@ -206,10 +207,13 @@ proc main*() =
     # the plot's menu over a selected trace: the selection's FFT
     var fftAt: ImVec2_c
     step("clear the Seismic plot for its menu", proc (f: FrameInfo) =
-      # collapsed and out of the way: its title bar would lie over the plot's top
-      let pos = f.markOf("fft 1").pos
-      fftAt = ImVec2_c(x: pos.x, y: pos.y)
-      igSetWindowPos_Str("###fft-1", ImVec2_c(x: 0, y: 870), ImGui_Cond_Always.cint)
+      # collapsed and out of the way: its title bar would lie over the plot's top. Wholly
+      # inside the main window, or it becomes a window of its own and on Linux stays one
+      # (Dear ImGui's positions are the screen's, the marks' the main window's)
+      fftAt = igFindWindowByName("###fft-1").Pos
+      let origin = igGetMainViewport().Pos
+      igSetWindowPos_Str("###fft-1", ImVec2_c(x: origin.x, y: origin.y + 870),
+        ImGui_Cond_Always.cint)
       igSetWindowCollapsed_Str("###fft-1", true, ImGui_Cond_Always.cint),
       proc (f: FrameInfo): bool = f.markOf("fft 1.trace.data").size.x == 0)
     step("focus the Seismic plot for its menu", proc (f: FrameInfo) =
@@ -404,6 +408,8 @@ proc main*() =
     proc spanLinesDrawn(f: FrameInfo; t: Theme): bool =
       ## False until the strip is drawn in theme `t`. Then checks the line at each end of the
       ## span from the bottom to the top of the strip, over a trace dense enough to fill it.
+      doAssert addr(igFindWindowByName("###fft-1").Viewport.internal_ImGuiViewport) ==
+        igGetMainViewport(), "the FFT is a window of its own: its pixels are not the main window's"
       let span = f.markOf("fft 1.trace.span")
       let (top, bottom) = (int(span.pos.y), int(span.pos.y + span.size.y))
       let ground = t.roles[rlPlotBackground]
