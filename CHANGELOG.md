@@ -14,6 +14,10 @@ local midnight.
 On large records the program draws with less work: the strip above the plot no longer reads
 every trace in every frame to say which have their own filter, a reversal or a shift.
 
+An FFT window and the Spectrum panel take much less of each frame: their curves are
+computed when they change, and a long recorded trace is drawn from its extremes in each
+pixel column. Their curves also take a new theme's colours at once.
+
 Selected toolbar and plot icon buttons keep their usual icon and label colours.
 A soft fill and a thin outline show which buttons are on, including Freeze.
 

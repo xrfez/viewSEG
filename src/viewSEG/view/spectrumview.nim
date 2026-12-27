@@ -22,6 +22,21 @@ func curveColours*(t: Theme): array[3, Rgba] =
   ## runs along.
   [t.roles[rlTextDim], t.roles[rlAccent], t.series[1]]
 
+type
+  PlotKey* = object
+    ## Everything of a window and a theme that its plots are made from: while it stays
+    ## equal, `spectrumPlot`, `phasePlot` and `fftTracePlot` give the same again.
+    gen: uint64 ## names the answer: no two that hold curves share one
+    display: SpectrumDisplay
+    waiting, traced: bool ## with `problem`, what an empty plot's note says
+    problem: string
+    colours: array[3, Rgba]
+
+func plotKey*(w: SpectrumWindow; t: Theme): PlotKey =
+  ## The key of `w`'s plots in theme `t`.
+  PlotKey(gen: w.spectrum.gen, display: w.display, waiting: w.waiting,
+    traced: w.traces.len > 0, problem: w.spectrum.problem, colours: curveColours(t))
+
 func responseCurve(sp: Spectrum; db: bool; reference: float64; ink: Rgba): Curve =
   ## The response, under the data: a thin faint line in the response
   ## colour over a fainter shade down to the floor (its pass band reads as

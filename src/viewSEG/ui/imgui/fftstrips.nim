@@ -7,10 +7,19 @@ import ../../view/[curveplot, spectrumview, theme]
 import explainmenu, marks, style
 
 type
+  TraceView = tuple[lo, hi: float64; columns: int] ## the time on show and its pixels
+
   FftStripsUi* = object
-    ## The recorded trace axes kept between draws of an FFT window.
+    ## The recorded trace and its axes, kept between draws of an FFT window.
     trace: tuple[session, index: int]
     bounds, time, amplitude: Span
+    key: PlotKey         ## what `plot` was made from
+    plot: CurvePlot      ## every sample
+    fitted: Span         ## its value limits
+    screen: seq[Curve]   ## what ImPlot is handed: `plot` thinned to the pixel columns
+    screenOf: TraceView  ## the view `screen` was made for
+    made*, thinned*: int ## times `plot` and `screen` were made (tests)
+    points*: int         ## points of the trace handed to ImPlot last (tests)
 
 const
   EdgeWidth = 2'f32 ## pixels of the line inside each end of the analysis span
@@ -32,7 +41,14 @@ proc drawTrace*(ui: var FftStripsUi; w: SpectrumWindow; t: Theme; name: string; 
     marks: var Marks) =
   ## Draws the recorded trace, the samples entering the FFT marked when they are part of it.
   template sp: untyped = w.spectrum
-  let p = fftTracePlot(sp, t)
+  let key = plotKey(w, t)
+  if ui.key != key:
+    ui.key = key
+    ui.plot = fftTracePlot(sp, t)
+    ui.fitted = ui.plot.yLimits
+    ui.screenOf.columns = 0 # the screen copy is of the plot that went
+    inc ui.made
+  template p: untyped = ui.plot
   if p.curves.len > 0:
     template c: untyped = p.curves[0]
     let bounds = p.xLimits
@@ -45,8 +61,7 @@ proc drawTrace*(ui: var FftStripsUi; w: SpectrumWindow; t: Theme; name: string; 
     if ImPlot_BeginPlot(title.cstring, size, StripFlags):
       ImPlot_SetupAxes(p.xLabel.cstring, p.yLabel.cstring, 0, 0)
       ui.linkTime(bounds)
-      var peak: float64
-      let amplitude = p.yLimits(peak)
+      let amplitude = ui.fitted
       if ui.amplitude != amplitude:
         ImPlot_SetupAxisLimits(ImAxis_Y1.cint, amplitude.lo, amplitude.hi, ImPlot_Cond_Always.cint)
         ui.amplitude = amplitude
@@ -61,9 +76,20 @@ proc drawTrace*(ui: var FftStripsUi; w: SpectrumWindow; t: Theme; name: string; 
         first = pixelAt(span.get.lo)
         last = pixelAt(span.get.hi)
         fillTime(first, last, pos, endPos, withAlpha(t.roles[rlAccent], 38))
-      ImPlot_SetNextLineStyle(vec4(c.colour), 1)
-      ImPlot_PlotLine_doublePtrdoublePtr("##trace", addr p.xs[0], addr c.ys[0], cint(p.xs.len),
-        0, 0, cint(sizeof(float64)))
+      let seen = ImPlot_GetPlotLimits(ImAxis_X1.cint, ImAxis_Y1.cint).X
+      let view: TraceView = (float64(seen.Min), float64(seen.Max),
+        max(1, int(area.x * igGetIO_Nil().DisplayFramebufferScale.x)))
+      if ui.screenOf != view:
+        ui.screenOf = view
+        # two points a column, its minimum and its maximum; a sample beyond each end, so that
+        # zoomed in between two samples their line still crosses
+        ui.screen = p.forScreen(view.lo - sp.dtMs, view.hi + sp.dtMs, 2 * view.columns)
+        inc ui.thinned
+      ui.points = ui.screen[0].ys.len
+      if ui.points > 0:
+        ImPlot_SetNextLineStyle(vec4(c.colour), 1)
+        ImPlot_PlotLine_doublePtrdoublePtr("##trace", addr ui.screen[0].xs[0],
+          addr ui.screen[0].ys[0], cint(ui.points), 0, 0, cint(sizeof(float64)))
       if span.isSome:
         # over the trace: a dense one fills the strip and would cover them
         fillTime(first, first + EdgeWidth, pos, endPos, t.spanInk)

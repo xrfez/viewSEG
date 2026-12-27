@@ -28,11 +28,21 @@ const
   FftSize = (720'f32, 600'f32) ## an FFT window's first size, at 100 %
 
 type
+  KeptPlot = object
+    ## A plot kept between frames, made again when its key changes.
+    key: PlotKey
+    plot: CurvePlot
+    made: int ## times it was made (tests)
+
+  KeptPlots = object
+    amplitude, phase: KeptPlot
+
   SpectraUi* = object
     ## The spectrum windows' state between frames.
     strips: Table[int, FftStripsUi]       ## only the floating FFT windows
     plots: Table[int, CurvePlotUi]        ## per window id
     phase: CurvePlotUi                    ## the live panel's phase plot
+    kept: Table[int, KeptPlots]           ## per window id
     readout*: Table[int, string]          ## per window id: what the pointer read last frame (tests)
     readAt*: Table[int, int]              ## per window id: the bin it read; -1 for none (tests)
     widths: Table[int, array[4, float32]] ## per window id: the control groups, as drawn last frame
@@ -227,6 +237,13 @@ proc cursorKeys(w: SpectrumWindow; p: CurvePlot; o: CurveOutput; res: var Spectr
   elif w.cursor.held and (once(ImGui_Key_Escape.cint) or (o.hovered and o.moved)):
     res.commands.add Command(kind: ckSpectrumCursor, spectrum: w.id) # let go
 
+template keep(kept: var KeptPlot; current: PlotKey; make: CurvePlot) =
+  ## Evaluates `make` only when `kept` was made from another key.
+  if kept.key != current:
+    kept.key = current
+    kept.plot = make
+    inc kept.made
+
 proc drawBody(ui: var SpectraUi; st: AppState; w: SpectrumWindow; t: Theme; marks: var Marks;
     res: var SpectraOutput) =
   ## A window's contents: its controls, its words (with a click that
@@ -247,7 +264,10 @@ proc drawBody(ui: var SpectraUi; st: AppState; w: SpectrumWindow; t: Theme; mark
   igPopStyleColor(1)
   marks.mark(name & ".summary")
   drawFilterAux(st, w, name, marks, res)
-  let p = w.spectrumPlot(t)
+  let current = plotKey(w, t)
+  discard ui.kept.hasKeyOrPut(w.id, KeptPlots())
+  keep(ui.kept[w.id].amplitude, current, w.spectrumPlot(t))
+  template p: untyped = ui.kept[w.id].amplitude.plot
   let lineH = igGetTextLineHeightWithSpacing()
   let avail = igGetContentRegionAvail()
   template sp: untyped = w.spectrum
@@ -277,12 +297,17 @@ proc drawBody(ui: var SpectraUi; st: AppState; w: SpectrumWindow; t: Theme; mark
   explainMenu(name & ".explain", o.plotPos, t, marks, st.explainSpectrum(w, false))
   var text = p.readoutText(o.reading)
   if phased:
-    let q = w.phasePlot(t)
+    keep(ui.kept[w.id].phase, current, w.phasePlot(t))
+    template q: untyped = ui.kept[w.id].phase.plot
+    var held = PlotCursor()
+    if w.cursor.held:
+      # found by a loop: `mapIt` would copy the kept curves in every frame
+      held = PlotCursor(held: true, x: w.cursor.x)
+      for i in 0 ..< q.curves.len:
+        if q.curves[i].name == $w.cursorCurve: held.y = i
     let po = ui.phase.drawCurvePlot(name & ".phase", q, t,
       ImVec2_c(x: avail.x, y: max(60'f32, h - round(h * 0.6) - gap)),
-      key, marks, (if w.cursor.held: PlotCursor(held: true, x: w.cursor.x,
-                     y: max(q.curves.mapIt(it.name).find($w.cursorCurve), 0))
-      else: PlotCursor()), follow = false)
+      key, marks, held, follow = false)
     explainMenu(name & ".explain 2", po.plotPos, t, marks, st.explainSpectrum(w, true))
     if po.hovered: text = q.readoutText(po.reading)
     elif q.aside.len > 0 and text.find(q.aside) < 0: text.add "   " & q.aside
@@ -321,7 +346,9 @@ proc drawFfts*(ui: var SpectraUi; st: AppState; t: Theme; scale: float32; marks:
   ## number is shown, beside the middle of the main window, a step lower
   ## and to the right for each number, inside it (`placement`).
   var ids: seq[int]
-  for w in st.spectra:
+  for i in 0 ..< st.spectra.len:
+    # by index: a `for` over `st.spectra` copies every window and its answer in every frame
+    template w: untyped = st.spectra[i]
     if w.id != LiveSpectrum:
       ids.add w.id
       placeNext(w.id, FftSize, scale)
@@ -339,10 +366,18 @@ proc drawFfts*(ui: var SpectraUi; st: AppState; t: Theme; scale: float32; marks:
     if id != LiveSpectrum and id notin ids: gone.add id
   for id in gone:
     ui.strips.del id
+    ui.kept.del id
     ui.plots.del id
     ui.readout.del id
     ui.readAt.del id
     ui.widths.del id
+
+func workOf*(ui: SpectraUi; id: int): tuple[amplitude, phase, trace, thinned, points: int] =
+  ## How often window `id`'s amplitude, phase and recorded trace plots and the trace's
+  ## thinned copy were made, and the points of the trace drawn last (tests).
+  let kept = ui.kept.getOrDefault(id)
+  let strip = ui.strips.getOrDefault(id)
+  (kept.amplitude.made, kept.phase.made, strip.made, strip.thinned, strip.points)
 
 func readoutOf*(ui: SpectraUi; id: int): (string, int) =
   ## What window `id`'s pointer read last frame, and the bin; "" and -1

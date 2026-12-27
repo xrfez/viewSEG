@@ -90,10 +90,11 @@ proc noteAxes*(id: string; seen: (Span, Span); zoomed: (bool, bool)) =
   shownZoom[id] = zoomed
 
 func stampOf(p: CurvePlot): Hash =
-  ## A cheap fingerprint of the data: the curves' lengths and a few of their values.
+  ## A cheap fingerprint of the data: the curves' lengths, colours (the screen copy
+  ## carries them) and a few of their values.
   var h: Hash = 0
   for c in p.curves:
-    h = h !& hash(c.name) !& hash(c.ys.len)
+    h = h !& hash(c.name) !& hash(c.ys.len) !& hash(c.colour)
     if c.ys.len > 0:
       for k in 0 .. 15: h = h !& hash(c.ys[k * (c.ys.len - 1) div 15])
   h = h !& hash(p.xs.len) !& hash(p.dense.count)
