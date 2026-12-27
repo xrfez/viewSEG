@@ -55,6 +55,10 @@
   view where it is and only moves the limits (a view that showed the whole record
   shows the whole of it again, margins included); the scroll bars, the scale boxes,
   the display header, the pick and the cursor line stay on the traces.
+- **A few traces stand in the middle.** A fitted view draws a trace at most 80 screen
+  pixels wide, in every display mode: where the record has too few traces to fill the
+  plot, they stand in the middle with blank plot on both sides. Zooming in by hand goes
+  as far as ever; zoomed in, the scroll bar along the traces reaches the blank too.
 - **The time axis shows tick values only**, no title: the unit is in the ms/in box and
   in the status bar. Every label is as wide as the longest the record can have (its
   first or last time, with the decimals of the finest step a view of it can show), so
@@ -100,7 +104,7 @@
   record, from the same corner, with scroll bars for the rest; a larger one shows more,
   as a sheet of paper would. Only when the plot becomes larger than the whole record
   at that scale does the scale grow, as far as fills the plot (never a view past the
-  data).
+  data and the blank beside a few traces).
 - **Display header along the top** (beside the plot, at its left, when time is across):
   rows of trace header values over the traces (columns beside them), thinned so labels
   never overlap. Any trace header field can be a row (among them the component

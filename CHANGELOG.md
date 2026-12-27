@@ -5,6 +5,10 @@
 Selected toolbar and plot icon buttons keep their usual icon and label colours.
 A soft fill and a thin outline show which buttons are on, including Freeze.
 
+A file, record or filter of only a few traces no longer stretches them over the whole plot:
+a trace is at most 80 pixels wide when all are shown, and they stand in the middle. Zooming
+in goes as far as before.
+
 "Let viewSEG choose" gives a CMP gather AGC, as other gathers before stack. A stacked file is
 left out of Missing traces and Trace quality, which say how many they left out. It was taken for
 a shot gather, so one stacked file among receiver gathers left the folder without figures.

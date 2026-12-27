@@ -7,7 +7,8 @@
 ## No gesture ever shows anything past the data: wheel and key zooms, pans,
 ## drags, box zooms, typed scales, a new plot size and the scroll bars all
 ## stop at the first and last trace and at the record's start and end, and
-## zoomed out as far as it goes the data fills the plot exactly. A new plot
+## zoomed out as far as it goes the data fills the plot exactly, except
+## that a few traces stand in the middle at `MaxFitPixels` each. A new plot
 ## size always keeps the scale and the top-left corner (the scale grows only
 ## where the plot becomes larger than all the data); the scroll bars'
 ## thumbs show the share in view and move the view with them.
@@ -24,7 +25,11 @@
 ## one trace too); density has no such margin; a new mode or overlap keeps
 ## the view, or shows the whole record again where it did.
 ##
-## Seen to fail: with `resized` keeping the whole record along an axis that
+## Seen to fail: with `viewLimits` adding no blank positions beside few
+## traces, the one-trace record's fit was -1 .. 1, not -5 .. 5; with them
+## added whether or not there is room, `wiggleMargin` lost its margins; with
+## the narrowest view widened too, a one-trace record could be zoomed no
+## further than 4 positions. With `resized` keeping the whole record along an axis that
 ## showed it (as it did), `resizeKeepsTheScale` found 0 .. 4000 ms on a plot
 ## half as tall. With no margin (`traceMargin` 0, as before), `wiggleMargin`
 ## found 0 for overlap 1; with `relimited` keeping every span where it was,
@@ -377,12 +382,37 @@ proc main*() =
     # a one-trace record shows whole: its trace swings to both edges of the plot
     let one = PanelLayout(traces: 1, samples: 200, dtMs: 2)
     let ol = viewLimits(one, DisplaySettings(), 800)
-    doAssert fitted(ol, 800, 600).traces == Span(lo: -1, hi: 1)
-    doAssert ol[axTraces].least == 2, "the narrowest view is the whole of it: " & $ol[axTraces]
+    doAssert fitted(ol, 800, 600).traces == Span(lo: -5, hi: 5) # fewTracesStandInTheMiddle
+    doAssert ol[axTraces].least == 2, "zooming in goes down to the trace's swing: " & $ol[axTraces]
     # the margin counts towards the widest view (the plot's columns)
     let wide = viewLimits(layout, DisplaySettings(overlap: 2), 800)
     doAssert wide[axTraces].bounds.lo == -2 and wide[axTraces].most == 800
     doAssert fitted(wide, 800, 600).traces == Span(lo: -2, hi: 798)
+
+  block fewTracesStandInTheMiddle:
+    # a fitted view draws a trace at most `MaxFitPixels` wide: the traces in
+    # the middle, blank plot on both sides; many traces are fitted as ever
+    for mode in DisplayMode:
+      let d = DisplaySettings(mode: mode)
+      for (traces, width) in [(1, 12.5), (4, 12.5), (500, 500.0 + 2 * d.traceMargin)]:
+        let few = PanelLayout(traces: traces, samples: 200, dtMs: 2)
+        let fit = fitted(viewLimits(few, d, 1000), 1000, 600).traces
+        doAssert fit.width == width and fit.lo + fit.hi == float64(traces - 1),
+          $mode & ", " & $traces & " traces: " & $fit
+      # zooming in by hand goes as far as ever, and a plot of no known size has
+      # no such limit
+      let one = PanelLayout(traces: 1, samples: 200, dtMs: 2)
+      let extent = 1 + 2 * d.traceMargin
+      doAssert viewLimits(one, d, 1000)[axTraces].least == extent, $mode
+      doAssert viewLimits(one, d, 0)[axTraces].bounds.width == extent, $mode
+    # a plot that grows or shrinks keeps the trace in the middle
+    let one = PanelLayout(traces: 1, samples: 200, dtMs: 2)
+    let d = DisplaySettings()
+    let fit = fitted(viewLimits(one, d, 1000), 1000, 600)
+    for columns in [2000, 600]:
+      let now = fit.resized(columns, 600, viewLimits(one, d, columns)).traces
+      doAssert now.width == float64(columns) / MaxFitPixels and now.lo + now.hi == 0,
+        $columns & " columns: " & $now
 
   block relimitedKeepsTheView:
     # a new mode or overlap: the view stays where it is, unless it showed the

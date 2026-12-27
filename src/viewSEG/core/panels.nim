@@ -864,15 +864,25 @@ func traceMargin*(d: DisplaySettings): float64 =
   ## an overlap that keeps every lobe within its trace's cell.
   if d.drawsWiggles: max(0.0, d.effectiveOverlap - 0.5) else: 0.0
 
+const MaxFitPixels* = 80.0 ## the widest a trace is drawn in a fitted view, in plot pixels
+
 func viewLimits*(layout: PanelLayout; d: DisplaySettings; columns: int): ViewLimits =
   ## The limits (`core/zoom`) of a view of a layer of `layout` drawn with
   ## `d` on a plot `columns` pixels long along the positions
   ## (`Viewport.columns`, whichever way it is turned): the data's, reaching
   ## `traceMargin` past the first and last trace, and in the wiggle modes
   ## no more traces than `columns / MinTracePixels`, so every trace in view
-  ## is drawn. A plot whose size is not known yet (0) has no such limit.
+  ## is drawn. Traces too few to fill the plot at `MaxFitPixels` each get
+  ## blank positions on both sides, so the widest view holds them in the
+  ## middle; zooming in goes as far as without them. A plot whose size is
+  ## not known yet (0) has neither limit.
   let widest = if d.drawsWiggles and columns > 0: float64(columns) / MinTracePixels else: Inf
-  limitsOf(layout, widest, d.traceMargin)
+  result = limitsOf(layout, widest, d.traceMargin)
+  let room = (float64(columns) / MaxFitPixels - result[axTraces].bounds.width) / 2
+  if room > 0:
+    let roomy = limitsOf(layout, widest, d.traceMargin + room)[axTraces]
+    result[axTraces].bounds = roomy.bounds
+    result[axTraces].most = roomy.most
 
 func viewLimits*(p: Panel; layout: PanelLayout; columns: int): ViewLimits =
   ## The limits of a view of `layout` (`p.layout`, or the gather it showed

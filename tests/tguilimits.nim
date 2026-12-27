@@ -35,8 +35,8 @@
 ##   another overlap leaves the view where it is;
 ## - at either end of the scroll bar the edge trace swings whole;
 ## - density has no margin;
-## - a record of one trace shows whole: its swing reaches within a pixel of
-##   both edges of the plot.
+## - a record of one trace stands in the middle, `MaxFitPixels` a trace
+##   spacing, blank plot on both sides.
 ##
 ## Seen to fail: with the 4-pixel hand-over to density put back in the
 ## frame the plot draws (density where `pixelsPerTrace < 4`), "opens at
@@ -50,7 +50,10 @@
 ## it was), "Enter did not happen" (the left edge moved). With no margin
 ## (`traceMargin` 0, as before), "opens with the margins" found the fit at
 ## -0.5 .. 23.5; with `relimited` keeping the view at a new overlap whatever
-## it showed, "overlap 2 from fit: all of it did not happen".
+## it showed, "overlap 2 from fit: all of it did not happen"; with no blank
+## positions beside few traces (`viewLimits`), the one-trace step found
+## -1 .. 1; with the first size keeping the view fitted without one, "one
+## trace given at the start" found -1 .. 1.
 ##
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
 ##
@@ -510,26 +513,29 @@ proc edges() =
           let (bad, seen) = f.capture.mismatches(step = 2)
           doAssert bad == 0, "density: " & $bad & " of " & $seen & " pixels off the reference")
 
-    step("a record of one trace shows whole", proc (f: FrameInfo) =
+    step("a record of one trace stands in the middle", proc (f: FrameInfo) =
       f.display(dmWiggle, 1)
       f.apply(Command(kind: ckOpen, paths: @[one])), proc (f: FrameInfo): bool =
         let s = f.core.findSession(f.panel.layers[0].source.file)
         result = s >= 0 and f.core.sessions[s].path.endsWith("one-trace.sgy") and f.settled
         if result:
           let v = f.tracePanel.drawnView
-          doAssert v.traces == Span(lo: -1, hi: 1), $v
+          let half = float64(v.columns) / MaxFitPixels / 2
+          doAssert v.traces == Span(lo: -half, hi: half), $v
           let sh = f.capture
           let (bad, seen) = sh.mismatches(step = 2)
           doAssert bad == 0, "one trace: " & $bad & " of " & $seen & " pixels off the reference"
-          # the sine's peaks reach the clip: its fill and line swing to
-          # within a pixel of both edges, and no further
+          # the sine's peaks reach the clip: its fill and line swing a
+          # spacing (`MaxFitPixels`) to each side of the middle, and no further
           var lo, hi = -1
           for j in 0 ..< sh.h:
             for i in 0 ..< sh.w:
               if not close(sh.at(i, j), sh.ink.background):
                 if lo < 0 or i < lo: lo = i
                 hi = max(hi, i)
-          doAssert lo <= 1 and hi >= sh.w - 2, "the swing reaches " & $lo & " .. " & $hi &
+          let swing = sh.w / v.columns * MaxFitPixels
+          doAssert abs(lo.float - (sh.w / 2 - swing)) <= 2 and
+            abs(hi.float - (sh.w / 2 + swing)) <= 2, "the swing reaches " & $lo & " .. " & $hi &
             " of " & $sh.w & " columns")
 
     proc onFrame(f: FrameInfo) =
@@ -561,11 +567,31 @@ proc edges() =
     doAssert at == steps.len, "stopped at " & steps[min(at, steps.high)].name
     echo "tguilimits: ", steps.len, " steps of the margins"
 
+proc launched() =
+  ## A record of one trace given at the start is fitted before the plot has a
+  ## size; the first size puts it in the middle.
+  withFixtures fx:
+    var frames = 0
+    var view: Viewport
+    let started = getMonoTime()
+    let code = run(RunOptions(openPaths: @[fx.oneTraceSegy()], windowSize: (1280, 900),
+      theme: forceDark, userThemeDir: some(fx.dir / "no-user-themes"),
+      indexCacheDir: some(fx.dir / "cache"), onFrame: proc (f: FrameInfo) =
+      view = f.tracePanel.drawnView
+      if view.columns > 0: inc frames
+      if frames >= 5 or overdue(frames, 400, started): f.stop()))
+    doAssert code == 0, "run() exit code " & $code
+    let half = float64(view.columns) / MaxFitPixels / 2
+    doAssert view.columns > 0 and view.traces == Span(lo: -half, hi: half),
+      "one trace given at the start: " & $view
+
 proc main*() =
 
   runMain()
 
   edges()
+
+  launched()
 
 when isMainModule:
   main()

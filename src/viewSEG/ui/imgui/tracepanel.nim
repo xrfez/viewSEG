@@ -1325,7 +1325,10 @@ proc drawPlot(tp: var TracePanelUi; st: AppState; k: int; t: Theme; fonts: Fonts
     # along time by the display header (other fields, the edits' band, time
     # across another gather's values): the time span chosen stays whole.
     let limNow = p.viewLimits(view.columns)
-    var after = if turn.orientation != tp.turned or headerExtent != tp.headerExtent:
+    # The plot's first size: a view fitted without one, showing all the data,
+    # shows all of it within the limits on that size.
+    var after = if next.columns == 0: relimited(view, p.viewLimits(0), limNow)
+      elif turn.orientation != tp.turned or headerExtent != tp.headerExtent:
         keptFrom(view, limNow)
       elif view.columns != next.columns or view.rows != next.rows:
         next.resized(view.columns, view.rows, limNow)

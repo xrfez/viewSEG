@@ -12,7 +12,9 @@
 ##   fills the plot exactly. The one exception is `margin`: the wiggle modes
 ##   reach past the first and last trace by the swing the trace overlap
 ##   allows (`core/panels.viewLimits`), so those traces' outer lobes are
-##   shown whole, and nothing else is drawn there;
+##   shown whole, and nothing else is drawn there. `viewLimits` widens it
+##   for a record of few traces, which then stands in the middle of the
+##   fitted view;
 ## - never narrower than `MinTraces` positions or `MinSamples` samples;
 ## - never wider than the data, nor than `widest` positions (the wiggle
 ##   modes: the plot's pixels along the positions, so every trace in view
