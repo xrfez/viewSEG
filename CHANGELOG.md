@@ -2,7 +2,8 @@
 
 ## Unreleased
 
-With Agent control on, viewSEG checks what is busy only while a `wait` call is pending.
+Agent control no longer slows drawing down while no agent is calling. With a 65 MB record a
+frame took 10 to 12 ms longer for it.
 
 Selected toolbar and plot icon buttons keep their usual icon and label colours.
 A soft fill and a thin outline show which buttons are on, including Freeze.
