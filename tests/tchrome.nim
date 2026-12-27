@@ -30,7 +30,9 @@
 ## cleanup calls findWindowEx"; with
 ## `guardUnhandled` not
 ## installing its hook, "the cleanup did not run for a worker's Defect"; with the
-## limit in `noteOpened` removed, "1000 windows noted: 1000".
+## limit in `noteOpened` removed, "1000 windows noted: 1000"; with the crash child's
+## `limitCoreFile()` removed, or its `setrlimit` in utils/corelimit.nim, "core file
+## is not limited to 1 byte: core limit -1 -1".
 ##
 ## Without the outline draw, the selected outline has deltaE 0.0.
 ## With the outline drawn unconditionally, an off button has outline ink.
@@ -43,6 +45,7 @@ import imguin/cimgui
 import viewSEG/platform/[chrome, trayguard]
 import viewSEG/ui/imgui/[chrome, frames, style]
 import viewSEG/view/theme
+import utils/corelimit
 
 proc onDeath() {.nimcall, gcsafe, raises: [].} =
   try:
@@ -73,6 +76,10 @@ proc main*() =
 
   if paramCount() == 1 and paramStr(1) == "crash":
     guardFatalSignals(onDeath)
+    limitCoreFile() # the crash is meant: its core would be a notice on the desktop
+    when defined(linux):
+      let (soft, hard) = coreFileLimit()
+      echo "core limit ", soft, " ", hard
     discard c_raise(SIGSEGV)
     echo "still alive"
     quit 0
@@ -260,6 +267,9 @@ proc main*() =
     # the signal number alone.
     when not defined(windows) and not defined(addressSanitizer):
       let (output, code) = execCmdEx(quoteShell(getAppFilename()) & " crash")
+      when defined(linux):
+        doAssert "core limit 1 1" in output,
+          "the crashing child's core file is not limited to 1 byte:\n" & output
       doAssert code != 0, "the program lived on: " & output
       doAssert "still alive" notin output, output
       let cleaned = output.find("cleaned")
