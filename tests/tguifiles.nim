@@ -25,6 +25,7 @@
 ## Seen to fail when the Files option table gave the agent only Follow's help text
 ## instead of its tooltip: "the agent and the Files tooltip differ for files.follow".
 ## With the file text rebuilt on every draw, the stable Kind rows changed the text count.
+## With the row tooltip's hover check removed, "built row tooltips away from the rows".
 ##
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
 ## `VIEWSEG_SCREENSHOTS=<dir>` saves files-<name>.png there, with the example
@@ -122,11 +123,17 @@ proc main*() =
       let shown = f.shownPath
       case stage
       of 0: # the command line's folder: listed, its first file shown
+        let row = f.markOf("files.row shot10.sgy")
         if not f.core.fileList.scanning and shown == dir / "Shot1.sgd" and f.laidOut and
-            f.markOf("files.row shot10.sgy").size.x > 0:
-          at = f.markOf("files.row shot10.sgy").centre
-          f.moveMouse(at)
-          f.next "listed"
+            row.size.x > 0:
+          let builds = f.markNames("files.row tooltip build")
+          if at.x == 0:
+            doAssert builds.len == 0, "built row tooltips away from the rows"
+            at = row.centre
+            f.moveMouse(at)
+          elif f.markNames("files.tooltip " & dir / "shot10.sgy" & "\n").len > 0:
+            doAssert builds.len == 1, "expected only the hovered row's tooltip to be built"
+            f.next "listed"
       of 1: # a click on shot10: the first brings the window forward only
         if wait == 3: f.pressMouse(at, true)
         if wait == 5: f.pressMouse(at, false)

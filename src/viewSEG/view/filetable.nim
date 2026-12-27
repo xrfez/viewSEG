@@ -10,38 +10,9 @@ import std/[algorithm, math, options, os, strutils, tables, times, unicode]
 import ../core/[filefilters, filelist, recordingkind, sigtypes, treatas]
 import ./recordingwords
 
-when defined(windows):
-  type
-    SystemTime {.importc: "SYSTEMTIME", header: "<windows.h>", bycopy.} = object
-      wYear, wMonth, wDayOfWeek, wDay, wHour, wMinute, wSecond, wMilliseconds: uint16
-    WindowsZone {.importc: "DYNAMIC_TIME_ZONE_INFORMATION", header: "<windows.h>", bycopy.} =
-      object
-        Bias: int32
-        StandardName: array[32, uint16]
-        StandardDate: SystemTime
-        StandardBias: int32
-        DaylightName: array[32, uint16]
-        DaylightDate: SystemTime
-        DaylightBias: int32
-        TimeZoneKeyName: array[128, uint16]
-        DynamicDaylightTimeDisabled: uint8
-
-  proc getDynamicTimeZoneInformation(zone: var WindowsZone): uint32 {.
-      importc: "GetDynamicTimeZoneInformation", header: "<windows.h>", stdcall.}
-  proc refreshCrtZone() {.importc: "_tzset", header: "<time.h>", cdecl.}
-
 export SweepFilter, SweepFacts, sweepFacts
 
 type
-  LocalZone = object
-    env: string
-    when defined(windows):
-      rules: WindowsZone
-    else:
-      hasEnv: bool
-      id: tuple[device: DeviceId, file: FileId]
-      written, changed: Time
-
   RowTextKey = object
     modified: Time
     bytes: int64
@@ -109,8 +80,8 @@ type
     texts: Table[string, FileRowText]
     textGen: uint64
     textRev: int
-    zone: LocalZone
     day: tuple[year, ordinal: int]
+    utcOffset: int
     textBuilds: int
 
 const SweepColumns* = {fcTrigger .. fcLimits}
@@ -552,20 +523,6 @@ func kindText*(e: FileEntry): string =
   elif e.kindState in {ksNotKnown, ksMultiplexed}: "?"
   else: ""
 
-proc localZone(): LocalZone =
-  # Zone rules can differ even when their offset at the current time is the same.
-  result.env = getEnv("TZ")
-  when defined(windows):
-    discard getDynamicTimeZoneInformation(result.rules)
-  else:
-    result.hasEnv = existsEnv("TZ") # An empty override means UTC on POSIX.
-    try:
-      let info = getFileInfo("/etc/localtime")
-      (result.id, result.written, result.changed) = (info.id, info.lastWriteTime, info.creationTime)
-    except OSError:
-      # Some systems have no zone file and use UTC or a TZ override.
-      discard
-
 proc mayHaveRemoved(list: FileList; since: int): bool =
   let missed = list.entriesRev - since
   result = missed < 0 or missed > list.changes.len
@@ -574,13 +531,10 @@ proc mayHaveRemoved(list: FileList; since: int): bool =
       if list.changes[i].kind == ecRemoved: return true
 
 proc prepareRowText*(t: var FileTable; list: FileList; now = getTime()) =
-  ## Snapshots the system calendar once, before drawing the table's rows.
-  let zone = localZone()
-  let zoneChanged = zone != t.zone
-  when defined(windows):
-    if zoneChanged: refreshCrtZone()
-  let day = now.local.calendarDay
-  if t.textGen != list.gen or zoneChanged or t.day != day:
+  ## Drops cached row texts when the listing generation, local day or current UTC offset changes.
+  let current = now.local
+  let day = current.calendarDay
+  if t.textGen != list.gen or t.day != day or t.utcOffset != current.utcOffset:
     t.texts.clear()
   elif list.mayHaveRemoved(t.textRev):
     var gone: seq[string] = @[]
@@ -589,8 +543,8 @@ proc prepareRowText*(t: var FileTable; list: FileList; now = getTime()) =
     for path in gone: t.texts.del(path)
   t.textGen = list.gen
   t.textRev = list.entriesRev
-  t.zone = zone
   t.day = day
+  t.utcOffset = current.utcOffset
 
 proc rowText*(t: var FileTable; e: FileEntry): lent FileRowText =
   ## Borrows the strings for `e` until the next row lookup or preparation.

@@ -26,6 +26,7 @@
 ## scratch at its first insertion.
 ## With the row text formatted unconditionally, `fileRowText` failed with
 ## "steady frames rebuilt file text".
+## With the UTC offset comparison removed, "a new UTC offset kept stale row dates".
 ##
 ## Runs alone: it compares the time of a merge with that of a sort.
 
@@ -151,7 +152,7 @@ proc main*() =
       doAssert t.rowText(list.entries[0]).size == "100 B", "returning to the folder kept old text"
 
   when defined(posix):
-    block zonesWithTheSameCurrentOffset:
+    block utcOffsetChange:
       let hadZone = existsEnv("TZ")
       let saved = getEnv("TZ")
       defer:
@@ -159,45 +160,17 @@ proc main*() =
         else: delEnv("TZ")
       putEnv("TZ", "UTC0")
       let now = dateTime(2026, mJan, 5, 12, 0, zone = utc()).toTime
-      let modified = dateTime(2025, mJun, 1, 23, 30, zone = utc()).toTime
+      let modified = dateTime(2026, mJan, 5, 10, 30, zone = utc()).toTime
       let file = entry("shot.sgy", fkSegy, 100, modified.toUnix)
       let list = FileList(entries: @[file])
       var t: FileTable
       t.prepareRowText(list, now)
-      doAssert t.rowText(file).fullDate == "2025-06-01 23:30"
-      putEnv("TZ", "UTC0DST,M3.2.0,M11.1.0")
-      doAssert now.local.utcOffset == 0
-      t.prepareRowText(list, now)
-      let text = t.rowText(file)
-      doAssert text.date == "2025-06-02" and text.fullDate == "2025-06-02 00:30",
-        "a different time zone with the same current offset kept the old file date"
-      delEnv("TZ")
-      t.prepareRowText(list, now)
-      discard t.rowText(file)
-      let builds = t.rowTextBuilds
-      putEnv("TZ", "")
-      t.prepareRowText(list, now)
-      doAssert t.rowText(file).fullDate == "2025-06-01 23:30"
-      doAssert t.rowTextBuilds == builds + 1, "an empty TZ override reused the system zone's text"
-  elif defined(windows):
-    block windowsZoneChange:
-      let hadZone = existsEnv("TZ")
-      let saved = getEnv("TZ")
-      defer:
-        if hadZone: putEnv("TZ", saved)
-        else: delEnv("TZ")
-      let now = dateTime(2026, mJan, 5, 12, 0, zone = utc()).toTime
-      let modified = dateTime(2025, mJun, 1, 12, 30, zone = utc()).toTime
-      let file = entry("shot.sgy", fkSegy, 100, modified.toUnix)
-      let list = FileList(entries: @[file])
-      var t: FileTable
-      putEnv("TZ", "UTC0")
-      t.prepareRowText(list, now)
-      doAssert t.rowText(file).fullDate == "2025-06-01 12:30"
+      doAssert t.rowText(file).fullDate == "2026-01-05 10:30"
       putEnv("TZ", "PST8")
       t.prepareRowText(list, now)
-      doAssert t.rowText(file).fullDate == "2025-06-01 04:30",
-        "the Windows runtime used its previous time zone"
+      let text = t.rowText(file)
+      doAssert text.date == "02:30" and text.fullDate == "2026-01-05 02:30",
+        "a new UTC offset kept stale row dates"
 
   block whitespaceIsNoNameFilter:
     var t: FileTable

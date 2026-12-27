@@ -9,7 +9,7 @@ Large records scroll and zoom smoothly. The plot copied the samples it shows thr
 every frame: with a 65 MB record a frame now takes less than half the time.
 
 The Files window reuses row text between draws and updates its Modified column at
-local midnight or when the system time zone changes.
+local midnight.
 
 Selected toolbar and plot icon buttons keep their usual icon and label colours.
 A soft fill and a thin outline show which buttons are on, including Freeze.

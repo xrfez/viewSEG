@@ -161,8 +161,6 @@ const
     ("core/versions.nim", "fileExists", "the libraries' nimble files, at compile time"),
     ("platform/trayhost.nim", "getFileInfo",
       "the session bus's socket in $XDG_RUNTIME_DIR, a local in-memory folder"),
-    ("view/filetable.nim", "getFileInfo",
-      "the system time zone's identity, once before drawing Files rows"),
     ("core/store/db.nim", "expandFilename fileExists getFileInfo readBuffer readFile " &
       "symlinkExists tryRemoveFile open",
       "the database layer looks at its own files by stat; it opens the header of a lone " &

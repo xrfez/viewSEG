@@ -692,14 +692,17 @@ proc drawRows(ui: var FileListUi; st: AppState; f: FileList; t: Theme; marks: va
       if r == chosenRow and ui.follow:
         if not igIsItemVisible(): igSetScrollHereY(0.5)
         ui.follow = false
-      tip(e.path & "\n" & text.size & ", modified " & text.fullDate &
-        (if kindTip(e).len > 0: "\n" & kindTip(e) else: "") &
-        (if orderTip(e).len > 0: "\n" & orderTip(e) else: "") & markText(e) &
-        (if survey: surveyText(e, st)
-        elif e.kind == fkUnknown: "\nThis is neither a seismic nor a survey file."
-        else: openedText(e, st)) &
-        (if failed: "\nIt could not be " & (if survey: "loaded" else: "opened") &
-          ": Messages says why." else: ""), marks)
+      if igIsItemHovered(ImGui_HoveredFlags_ForTooltip.cint or
+          ImGui_HoveredFlags_AllowWhenDisabled.cint):
+        marks.mark("files.row tooltip build")
+        tip(e.path & "\n" & text.size & ", modified " & text.fullDate &
+          (if kindTip(e).len > 0: "\n" & kindTip(e) else: "") &
+          (if orderTip(e).len > 0: "\n" & orderTip(e) else: "") & markText(e) &
+          (if survey: surveyText(e, st)
+          elif e.kind == fkUnknown: "\nThis is neither a seismic nor a survey file."
+          else: openedText(e, st)) &
+          (if failed: "\nIt could not be " & (if survey: "loaded" else: "opened") &
+            ": Messages says why." else: ""), marks)
       # The mark and the name, over the row's selectable.
       igSameLine(0, 0)
       igSetCursorPosX(x)
