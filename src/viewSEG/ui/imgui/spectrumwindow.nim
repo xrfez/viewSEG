@@ -25,7 +25,7 @@ from windows import awSpectrum, beginClosable
 
 const
   SpectrumWindowTitle* = IconPulse & "  Spectrum###spectrum"
-  FftSize = (720'f32, 480'f32) ## an FFT window's first size, at 100 %
+  FftSize = (720'f32, 600'f32) ## an FFT window's first size, at 100 %
 
 type
   SpectraUi* = object
@@ -264,7 +264,7 @@ proc drawBody(ui: var SpectraUi; st: AppState; w: SpectrumWindow; t: Theme; mark
   let h = max(80'f32, avail.y - lineH)
   const TraceMin = 118'f32
   const CurveMin = 110'f32
-  let traceH = max(TraceMin, round((h - gap) * 0.25))
+  let traceH = max(TraceMin, round((h - gap) * 0.4))
   let spectrumH = max(CurveMin, h - gap - traceH)
   let aligned = not live and ImPlot_BeginAlignedPlots(name.cstring, true)
   if not live:

@@ -126,6 +126,8 @@ proc main*() =
       let curve = f.markOf("fft 1.data")
       let readout = f.markOf("fft 1.readout")
       doAssert trace.size.x > 0 and trace.pos.y < curve.pos.y, "the trace is missing above the FFT"
+      doAssert trace.size.y >= 90 and curve.size.y >= 150,
+        "a plot is squashed at the first size: " & $(trace.size.y, curve.size.y)
       doAssert readout.size.y > 0 and abs(readout.pos.y - curve.pos.y - curve.size.y) < 60,
         "the FFT curve does not reach the readout"
       privateAccess(AppState)
@@ -202,7 +204,12 @@ proc main*() =
       proc (f: FrameInfo): bool = f.answered and not f.core.spectra[1].waiting and
         f.core.spectra[1].processing.notches.len == 0)
     # the plot's menu over a selected trace: the selection's FFT
+    var fftAt: ImVec2_c
     step("clear the Seismic plot for its menu", proc (f: FrameInfo) =
+      # collapsed and out of the way: its title bar would lie over the plot's top
+      let pos = f.markOf("fft 1").pos
+      fftAt = ImVec2_c(x: pos.x, y: pos.y)
+      igSetWindowPos_Str("###fft-1", ImVec2_c(x: 0, y: 870), ImGui_Cond_Always.cint)
       igSetWindowCollapsed_Str("###fft-1", true, ImGui_Cond_Always.cint),
       proc (f: FrameInfo): bool = f.markOf("fft 1.trace.data").size.x == 0)
     step("focus the Seismic plot for its menu", proc (f: FrameInfo) =
@@ -356,6 +363,7 @@ proc main*() =
       f.showView(part), after(5))
     step("remember the whole trace's analysis", proc (f: FrameInfo) =
       doAssert f.panel.view.timeMs.width < 1100, $f.panel.view.timeMs
+      igSetWindowPos_Str("###fft-1", fftAt, ImGui_Cond_Always.cint)
       igSetWindowCollapsed_Str("###fft-1", false, ImGui_Cond_Always.cint)
       igSetWindowFocus_Str("###fft-1"),
       proc (f: FrameInfo): bool =
