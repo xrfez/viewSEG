@@ -23,6 +23,9 @@
 ## its tabs to undo the protection, and resizing took the whole group in.
 ## Bring all left an already-covered FFT outside without an explicit return.
 ## Reset restored the dock layout but left the detached FFT outside.
+## With Reset fitting the windows into the main window's rectangle at its new place,
+## the FFT above its top came in under the menu bar: "Reset left fft-3 outside the main
+## window's work area".
 ## With the fullscreen hook disabled, the restored Map had no raise request at startup.
 ## With each fullscreen decision removed, the assertions for that decision fail.
 
@@ -565,6 +568,53 @@ proc growOverFft() =
     else: discard)
   doAssert checked, "the FFT under a growing main window was not checked"
 
+proc resetOffScreen() =
+  ## Positions are relative to the main window, which starts off every screen.
+  const places = [vec2(150, 120), vec2(1500, 100), vec2(200, -60)]
+  const mainAt = vec2(3000, 80)
+  var checked = false
+  withFft((1400, 900), proc (f: FrameInfo; at: int) =
+    case at
+    of 1:
+      f.apply Command(kind: ckSpectrum, spectrumOf: MainPanel, spectrumTraces: @[1])
+      f.apply Command(kind: ckSpectrum, spectrumOf: MainPanel, spectrumTraces: @[2])
+    of 6: f.moveMainWindow(mainAt.x.int, mainAt.y.int)
+    of 14:
+      doAssert f.mainWindowRect.pos == mainAt, "the main window did not leave the screens"
+      for i, place in places:
+        let win = igFindWindowByName(cstring("###fft-" & $(i + 1)))
+        doAssert win != nil, "no FFT window " & $(i + 1)
+        igSetWindowPos_WindowPtr(win, ImVec2_c(x: mainAt.x + place.x, y: mainAt.y + place.y),
+          ImGui_Cond_Always.cint)
+    of 22:
+      doAssert not f.windowPlace("fft-1").apart,
+        "the first FFT is not inside: " & $f.windowPlace("fft-1").rect
+      doAssert f.windowPlace("fft-2").apart, "the second FFT is not outside"
+      let above = f.windowPlace("fft-3")
+      doAssert above.apart and above.rect.pos.y < mainAt.y, "the third FFT is not above the top"
+      f.pressKey(skCtrl, true, {smCtrl})
+      f.pressKey(skShift, true, {smCtrl, smShift})
+    of 25:
+      f.pressKey(skR, true, {smCtrl, smShift})
+      f.pressKey(skR, false, {smCtrl, smShift})
+    of 27:
+      f.pressKey(skShift, false, {smCtrl})
+      f.pressKey(skCtrl, false)
+    of 40:
+      doAssert f.mainWindowRect.inside(f.screens[0]), "Reset left the main window off the screen"
+      let vp = igGetMainViewport()
+      let work = Rect(pos: vec2(vp.WorkPos.x, vp.WorkPos.y),
+        size: vec2(vp.WorkSize.x, vp.WorkSize.y))
+      for id in ["fft-1", "fft-2", "fft-3"]:
+        let fft = f.windowPlace(id)
+        doAssert fft.shown and not fft.apart and fft.rect.inside(work),
+          "Reset left " & id & " outside the main window's work area: " & $fft.rect & " in " &
+          $work
+      checked = true
+      f.stop()
+    else: discard)
+  doAssert checked, "Reset with the main window off the screen was not checked"
+
 proc drawNewPartOutside() =
   var checked = false
   withFft((1500, 900), proc (f: FrameInfo; at: int) =
@@ -663,6 +713,7 @@ proc main*() =
   for pin in [false, true]:
     linuxDesktop = pin
     growOverFft()
+    resetOffScreen()
     drawNewPartOutside()
     checkMap()
     keepFftOutside()

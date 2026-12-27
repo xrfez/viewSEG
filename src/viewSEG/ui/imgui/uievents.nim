@@ -6,7 +6,7 @@
 import std/[math, os]
 import sdl3_nim
 import imguin/[cimgui, impl_sdl3, impl_opengl]
-import ../../core/state
+import ../../core/[geometry, state]
 import ../../platform/paths
 import ../../remote/control
 import aboutbox, agentshot, clearjobcounts, clearshotlog, clearsurvey, cmpgatherui, cutgatherdialog,
@@ -195,8 +195,12 @@ proc resetWindows(ui: var Ui) =
   ui.memory.placeAgain()
   ui.projectDbs.placeAgain()
   ui.refs.placeAgain()
-  let main = ui.layout.placeMain(ui.window, wholly = false)
-  discard bringAllInto(main)
+  discard ui.layout.placeMain(ui.window, wholly = false)
+  # Into the work area as it is now: Dear ImGui carries the main viewport's windows
+  # along when the main window arrives at its new place.
+  let vp = igGetMainViewport()
+  discard bringAllInto(Rect(pos: vec2(vp.WorkPos.x, vp.WorkPos.y),
+    size: vec2(vp.WorkSize.x, vp.WorkSize.y)))
   ui.say("The windows are back as at a first start.")
 
 proc projectsHome(): string =
