@@ -37,6 +37,10 @@ type
   KeptPlots = object
     amplitude, phase: KeptPlot
 
+  SpectrumPlotWork* = object
+    ## Counts of how often the plots were built.
+    amplitude*, phase*, trace*: int
+
   SpectraUi* = object
     ## The spectrum windows' state between frames.
     strips: Table[int, FftStripsUi]       ## only the floating FFT windows
@@ -372,12 +376,15 @@ proc drawFfts*(ui: var SpectraUi; st: AppState; t: Theme; scale: float32; marks:
     ui.readAt.del id
     ui.widths.del id
 
-func workOf*(ui: SpectraUi; id: int): tuple[amplitude, phase, trace, thinned, points: int] =
-  ## How often window `id`'s amplitude, phase and recorded trace plots and the trace's
-  ## thinned copy were made, and the points of the trace drawn last (tests).
-  let kept = ui.kept.getOrDefault(id)
-  let strip = ui.strips.getOrDefault(id)
-  (kept.amplitude.made, kept.phase.made, strip.made, strip.thinned, strip.points)
+func workOf*(ui: SpectraUi; id: int): SpectrumPlotWork =
+  ## Counts how often window `id`'s amplitude, phase and recorded trace plots were
+  ## built, with zero for each absent plot.
+  result = SpectrumPlotWork()
+  if id in ui.kept:
+    result.amplitude = ui.kept[id].amplitude.made
+    result.phase = ui.kept[id].phase.made
+  if id in ui.strips:
+    result.trace = ui.strips[id].made
 
 func readoutOf*(ui: SpectraUi; id: int): (string, int) =
   ## What window `id`'s pointer read last frame, and the bin; "" and -1

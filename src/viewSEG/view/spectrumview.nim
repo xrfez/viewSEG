@@ -24,16 +24,15 @@ func curveColours*(t: Theme): array[3, Rgba] =
 
 type
   PlotKey* = object
-    ## Everything of a window and a theme that its plots are made from: while it stays
-    ## equal, `spectrumPlot`, `phasePlot` and `fftTracePlot` give the same again.
-    gen: uint64 ## names the answer: no two that hold curves share one
+    ## The window and theme inputs used by its amplitude and phase plots.
+    gen: uint64           ## identifies the spectrum answer
     display: SpectrumDisplay
     waiting, traced: bool ## with `problem`, what an empty plot's note says
     problem: string
     colours: array[3, Rgba]
 
 func plotKey*(w: SpectrumWindow; t: Theme): PlotKey =
-  ## The key of `w`'s plots in theme `t`.
+  ## The key of `w`'s amplitude and phase plots in theme `t`.
   PlotKey(gen: w.spectrum.gen, display: w.display, waiting: w.waiting,
     traced: w.traces.len > 0, problem: w.spectrum.problem, colours: curveColours(t))
 

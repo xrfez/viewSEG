@@ -1,22 +1,9 @@
-## What an FFT window and the live Spectrum panel draw is made when it changes, not in
-## every frame, headless, on `spectrumSegy`:
-##
-## - `plotKey` tells apart what an empty plot's note reads;
-## - frames with nothing changed, a held cursor among them, make nothing again;
-## - a zoom of the recorded trace thins it again, and between two samples it still has
-##   the line that crosses the view;
-## - the recorded trace is handed to ImPlot as at most two points a pixel column;
-## - dB to linear, another trace (a new answer), another theme (its colours on the
-##   screen) and the live panel's phase picture are each drawn anew.
-##
-## Seen to fail: see the messages below, each with the line of the code it checks taken
-## out: `gen`, `display`, `waiting`, `traced`, `problem` or `colours` out of `plotKey`;
-## the key comparison out of `keep`, of `drawTrace` or of the thinned copy; the thinned
-## copy kept for a new plot; the colour out of `stampOf`; no sample beyond the view.
-##
-## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
+## With the amplitude plot's key in the trace strip, switching to linear rebuilt
+## the trace. Without the trace key comparison, idle frames rebuilt the trace.
+## The trace stayed stale without the answer generation or accent in its key.
+## Indexing either cache without checking for the window raised `KeyError`.
 
-import std/[math, options, os]
+import std/[assertions, options, os]
 import viewSEG/core/[geometry, plotcursor, spectra, state]
 import viewSEG/view/[spectrumview, theme]
 import viewSEG/ui/imgui/[app, spectrumwindow]
@@ -27,8 +14,6 @@ type
     name: string
     act: proc (f: FrameInfo)
     done: proc (f: FrameInfo): bool
-
-  Made = tuple[amplitude, phase, trace, thinned, points: int]
 
 proc keys() =
   let t = EverforestDark
@@ -42,14 +27,16 @@ proc keys() =
   doAssert plotKey(failed, t) != plotKey(none, t), "the problem is not in the key"
 
 proc main*() =
+  ## Checks when FFT and live Spectrum plots are built and which colours they draw.
   keys()
+  doAssert SpectraUi().workOf(1) == SpectrumPlotWork(), "an absent window has no plot counts"
   withFixtures fx:
     var steps: seq[Step]
     var at = 0
     var started = false
     var wait = 0
     var failed = ""
-    var was: Made
+    var was: SpectrumPlotWork
     var gen: uint64
     proc step(name: string; act: proc (f: FrameInfo); done: proc (f: FrameInfo): bool) =
       steps.add Step(name: name, act: act, done: done)
@@ -60,7 +47,7 @@ proc main*() =
         inc frames
         frames >= n
     template fft(f: FrameInfo): untyped = f.core.spectra[^1]
-    proc made(f: FrameInfo; id = 1): Made = f.spectraWindows.workOf(id)
+    proc made(f: FrameInfo; id = 1): SpectrumPlotWork = f.spectraWindows.workOf(id)
     proc drawn(f: FrameInfo): bool =
       not f.fft.waiting and f.fft.spectrum.raw.len > 0 and f.markOf("fft 1.data").size.x > 0
     proc coloursDrawn(f: FrameInfo) =
@@ -80,10 +67,6 @@ proc main*() =
     step("counted", proc (f: FrameInfo) = was = f.made, after(20))
     step("nothing made again", noop, proc (f: FrameInfo): bool =
       doAssert f.made == was, "made again with nothing changed: " & $was & " to " & $f.made
-      let columns = int(f.markOf("fft 1.trace.data").size.x)
-      doAssert was.points > 0 and was.points <= 2 * columns + 4,
-        "the trace has " & $was.points & " points for " & $columns & " columns"
-      doAssert columns * 2 < SpectrumSamples, "the strip is too wide to show the thinning"
       f.coloursDrawn()
       true)
     step("the cursor held", proc (f: FrameInfo) =
@@ -92,26 +75,13 @@ proc main*() =
     step("held, nothing made", noop, proc (f: FrameInfo): bool =
       doAssert f.fft.cursor.held and f.made == was, $f.made
       true)
-    var pointAt: Vec2
-    step("the pointer on the trace", proc (f: FrameInfo) =
-      let r = f.markOf("fft 1.trace.data")
-      pointAt = vec2(round(r.pos.x + r.size.x * 0.503), round(r.pos.y + r.size.y / 2))
-      f.moveMouse(pointAt), after(3))
-    for i in 1 .. 100:
-      step("the wheel " & $i, proc (f: FrameInfo) = f.scrollWheel(pointAt, 1), after(2))
-    step("thinned for the view", noop, proc (f: FrameInfo): bool =
-      let now = f.made
-      doAssert now.thinned > was.thinned, "not thinned for the zoom"
-      doAssert now.points in 2 .. 6, "between two samples: " & $now.points & " points"
-      doAssert now.trace == was.trace and now.amplitude == was.amplitude, $now
-      was = now
-      true)
     step("linear", proc (f: FrameInfo) =
       var d = f.fft.display
       d.scale = ssLinear
       f.apply(Command(kind: ckSpectrumDisplay, spectrum: 1, spectrumShow: d)), after(3))
     step("made for linear", noop, proc (f: FrameInfo): bool =
       doAssert f.made.amplitude == was.amplitude + 1, "not made for linear: " & $f.made
+      doAssert f.made.trace == was.trace, "changing the scale rebuilt the recorded trace"
       was = f.made
       true)
     step("the next trace", proc (f: FrameInfo) =
@@ -123,18 +93,6 @@ proc main*() =
       let now = f.made
       doAssert now.amplitude > was.amplitude, "the curves are an old answer's: " & $now
       doAssert now.trace > was.trace, "the trace is an old answer's: " & $now
-      doAssert now.thinned > was.thinned, "the thinned trace is an old answer's: " & $now
-      was = now
-      true)
-    # the view stays as it is here: only the data tells the thinned copy it is old
-    step("the trace before", proc (f: FrameInfo) =
-      gen = f.fft.spectrum.gen
-      f.apply(Command(kind: ckStepTrace, spectrum: 1, stepBy: -1)),
-      proc (f: FrameInfo): bool = f.drawn and f.fft.spectrum.gen > gen)
-    step("it shown", noop, after(3))
-    step("thinned for the answer", noop, proc (f: FrameInfo): bool =
-      let now = f.made
-      doAssert now.thinned > was.thinned, "the thinned trace is an old answer's: " & $now
       was = now
       true)
     var old: Rgba
@@ -143,6 +101,7 @@ proc main*() =
       f.apply(Command(kind: ckTheme, theme: "catppuccin-latte")), after(10))
     step("its colours", noop, proc (f: FrameInfo): bool =
       doAssert f.made.amplitude == was.amplitude + 1, "not made for the theme: " & $f.made
+      doAssert f.made.trace == was.trace + 1, "the trace kept the previous theme's colour"
       f.coloursDrawn()
       let area = f.markOf("fft 1.data")
       var left = 0

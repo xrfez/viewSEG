@@ -18,6 +18,9 @@ An FFT window and the Spectrum panel take much less of each frame: their curves 
 computed when they change, and a long recorded trace is drawn from its extremes in each
 pixel column. Their curves also take a new theme's colours at once.
 
+FFT windows keep the recorded trace and amplitude plots between frames. The Spectrum
+panel keeps its amplitude and phase plots. Their curves take a new theme's colours at once.
+
 Selected toolbar and plot icon buttons keep their usual icon and label colours.
 A soft fill and a thin outline show which buttons are on, including Freeze.
 
