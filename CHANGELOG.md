@@ -35,6 +35,8 @@ viewSEG, with 60 Hz for a display that reports no usable rate.
 Detached panels on Linux with X11 or Xwayland float as borderless utility windows.
 Detached windows stay separate when the main window moves or grows over them.
 Drag them back by their viewSEG title bars or use Reset the windows or Bring all windows onto this screen in the Window menu.
+On Linux with X11 or Xwayland, visible detached panels on the same monitor stay in
+front when the main window enters full screen and keyboard focus returns to the main window.
 
 "Let viewSEG choose" gives a CMP gather AGC, as other gathers before stack. A stacked file is
 left out of Missing traces and Trace quality, which say how many they left out. It was taken for

@@ -46,6 +46,52 @@ type OpenedWindow* = object
   x11UtilityHint*: bool
     ## SDL's X11 window type hint requested a utility window
 
+const FullscreenStepFrames = 3
+
+type
+  FullscreenStep {.pure.} = enum
+    Idle, RaisePanels, ActivateMain, RestorePointer
+  FullscreenRaise = object
+    wasFullscreen: bool
+    framesLeft: int
+    pointerBefore: Vec2
+    raised: seq[SDL_WindowID]
+    wakeEvent: uint32
+
+var fullscreenRaises: seq[SDL_WindowID] ## SDL raise requests in order (tests)
+when defined(linux):
+  var fullscreenRaise: FullscreenRaise
+
+func fullscreenStep(s: var FullscreenRaise; fullscreen, buttonHeld: bool): FullscreenStep =
+  result = Idle
+  if not fullscreen or buttonHeld:
+    s.framesLeft = 0
+    s.raised.setLen(0)
+  elif not s.wasFullscreen:
+    result = RaisePanels
+  elif s.framesLeft > 0:
+    dec s.framesLeft
+    case s.framesLeft
+    of FullscreenStepFrames: result = ActivateMain
+    of 0: result = RestorePointer
+    else: discard
+  s.wasFullscreen = fullscreen
+
+func fullscreenPanel(mainDisplay, display: uint32; flags: uint64; transient: bool): bool =
+  mainDisplay != 0 and display == mainDisplay and
+    (flags and (SDL_WINDOW_HIDDEN or SDL_WINDOW_MINIMIZED)) == 0 and not transient
+
+func pointerMovedToCenter(before, now, center: Vec2): bool =
+  let dx = now.x - center.x
+  let dy = now.y - center.y
+  result = now != before and dx * dx + dy * dy <= 9
+
+func fullscreenRaiseSupported(driver: cstring): bool =
+  defined(linux) and driver == cstring("x11")
+
+func shownFullscreen(flags: uint64): bool =
+  (flags and (SDL_WINDOW_FULLSCREEN or SDL_WINDOW_HIDDEN)) == SDL_WINDOW_FULLSCREEN
+
 var
   look: ChromeLook
   haveLook = false
@@ -142,6 +188,10 @@ proc installFrames*(mainWindow: ptr SDL_Window) =
   ## windows. On Windows and macOS detached panels get a system frame.
   igGetIO_Nil().ConfigViewportsNoDecoration = defined(linux)
   mainWindowId = SDL_GetWindowID(mainWindow)
+  when defined(linux):
+    fullscreenRaise = FullscreenRaise()
+    if fullscreenRaiseSupported(SDL_GetCurrentVideoDriver()):
+      fullscreenRaise.wakeEvent = SDL_RegisterEvents(1)
   version = windowsVersion()
   let pio = igGetPlatformIO_Nil()
   if pio.Platform_CreateWindow != nil and pio.Platform_CreateWindow != onCreateWindow:
@@ -150,9 +200,76 @@ proc installFrames*(mainWindow: ptr SDL_Window) =
     backendFocus = pio.Platform_GetWindowFocus
     pio.Platform_GetWindowFocus = onGetWindowFocus
 
+when defined(linux):
+  proc requestFullscreenRaise(window: ptr SDL_Window) =
+    if fullscreenRaises.len < MaxOpened:
+      fullscreenRaises.add SDL_GetWindowID(window)
+    discard SDL_RaiseWindow(window)
+
+  proc raiseFullscreenPanels(s: var FullscreenRaise; main: ptr SDL_Window) =
+    let display = SDL_GetDisplayForWindow(main)
+    let viewports = igGetPlatformIO_Nil().Viewports
+    let vps = cast[ptr UncheckedArray[ptr ImGuiViewport]](viewports.Data)
+    for i in 0..<viewports.Size:
+      let vp = vps[i]
+      let window = windowOf(vp)
+      if window != nil and window != main:
+        if fullscreenPanel(display, SDL_GetDisplayForWindow(window), SDL_GetWindowFlags(window),
+            isTransient(vp)):
+          requestFullscreenRaise(window)
+          s.raised.add SDL_GetWindowID(window)
+
+  proc pointerNearCenter(window: ptr SDL_Window; before, now: Vec2): bool =
+    var x, y, w, h: cint
+    result = false
+    if window != nil:
+      if SDL_GetWindowPosition(window, addr x, addr y):
+        if SDL_GetWindowSize(window, addr w, addr h):
+          result = pointerMovedToCenter(before, now, vec2(x.float32 + w.float32 / 2,
+            y.float32 + h.float32 / 2))
+
+  proc restoreFullscreenPointer(s: FullscreenRaise; main: ptr SDL_Window; now: Vec2) =
+    var restore = pointerNearCenter(main, s.pointerBefore, now)
+    if not restore:
+      for id in s.raised:
+        if pointerNearCenter(SDL_GetWindowFromID(id), s.pointerBefore, now):
+          restore = true
+          break
+    if restore:
+      discard SDL_WarpMouseGlobal(s.pointerBefore.x, s.pointerBefore.y)
+
+  proc keepFullscreenPanels(s: var FullscreenRaise; main: ptr SDL_Window) =
+    # The saved layout's detached windows may still be opening in the hidden startup frame.
+    let fullscreen = shownFullscreen(SDL_GetWindowFlags(main))
+    var x, y: cfloat
+    let buttonHeld = fullscreen and (not s.wasFullscreen or s.framesLeft > 0) and
+      SDL_GetGlobalMouseState(addr x, addr y) != 0
+    case fullscreenStep(s, fullscreen, buttonHeld)
+    of Idle: discard
+    of RaisePanels:
+      s.raiseFullscreenPanels(main)
+      if s.raised.len > 0:
+        s.pointerBefore = vec2(x, y)
+        # Give the desktop three frames to process each raise and any focus warp.
+        s.framesLeft = 2 * FullscreenStepFrames
+    of ActivateMain:
+      requestFullscreenRaise(main)
+    of RestorePointer:
+      s.restoreFullscreenPointer(main, vec2(x, y))
+      s.raised.setLen(0)
+    if s.framesLeft > 0:
+      # A queued event keeps the frame loop awake for the remaining steps.
+      var event = SDL_Event(type_field: s.wakeEvent)
+      discard SDL_PushEvent(addr event)
+
 proc keepDetachedViewports*() =
   ## Keeps detached windows in their own viewports until a mouse drag can return them.
+  ## On Linux with X11, raises visible panels on the main window's display once on
+  ## fullscreen entry, then returns focus to the main window and reverses a focus warp.
   ## Call before Dear ImGui starts the frame and checks for viewport merges.
+  when defined(linux):
+    if fullscreenRaise.wakeEvent != 0:
+      fullscreenRaise.keepFullscreenPanels(SDL_GetWindowFromID(mainWindowId))
   const noMerge = ImGui_ViewportFlags_NoAutoMerge.cint
   var count: cint
   var moving: ptr ImGuiWindow

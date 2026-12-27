@@ -19,14 +19,17 @@
 ## its tabs to undo the protection, and resizing took the whole group in.
 ## Bring all left an already-covered FFT outside without an explicit return.
 ## Reset restored the dock layout but left the detached FFT outside.
+## With the fullscreen hook disabled, the restored Map had no raise request at startup.
+## With each fullscreen decision removed, the assertions for that decision fail.
 
-import std/[assertions, options, os]
+import std/[assertions, importutils, options, os]
 when defined(linux):
   import std/[osproc, strutils]
 import imguin/cimgui
 import sdl3_nim
 import viewSEG/core/[geometry, screens, state]
-import viewSEG/ui/imgui/[app, frames, shell]
+import viewSEG/ui/imgui/[app, shell]
+import viewSEG/ui/imgui/frames {.all.}
 from viewSEG/ui/imgui/windows import awMap
 import utils/fixtures
 
@@ -73,6 +76,74 @@ proc checkMapFrame(w: OpenedWindow; window: ptr SDL_Window) =
     doAssert (w.sdlFlags and SDL_WINDOW_RESIZABLE) != 0, "detached Map is not resizable"
     doAssert (w.sdlFlags and SDL_WINDOW_BORDERLESS) == 0, "detached Map is borderless"
 
+proc reportFullscreen(id: SDL_WindowID; fullscreen: bool) =
+  when defined(linux):
+    # Xvfb leaves the window manager's answer to SDL_SetWindowFullscreen up to the test.
+    let xid = SDL_GetNumberProperty(SDL_GetWindowProperties(SDL_GetWindowFromID(id)),
+      SDL_PROP_WINDOW_X11_WINDOW_NUMBER, 0)
+    let state = if fullscreen: "_NET_WM_STATE_FULLSCREEN" else: "_NET_WM_STATE_SKIP_PAGER"
+    let (output, code) = execCmdEx(quoteShell(findExe("xprop")) & " -id " & $xid &
+      " -f _NET_WM_STATE 32a -set _NET_WM_STATE " & state)
+    doAssert code == 0, "could not report fullscreen through X11: " & output
+
+proc mousePosition(): Vec2 =
+  var x, y: cfloat
+  discard SDL_GetGlobalMouseState(addr x, addr y)
+  result = vec2(x, y)
+
+proc checkFullscreenDecisions() =
+  block driver:
+    doAssert fullscreenRaiseSupported("x11") == defined(linux), "wrong platform for X11 raises"
+    doAssert not fullscreenRaiseSupported("wayland"), "Wayland would raise panels"
+  block startup:
+    doAssert shownFullscreen(SDL_WINDOW_FULLSCREEN), "visible fullscreen was missed"
+    doAssert not shownFullscreen(SDL_WINDOW_FULLSCREEN or SDL_WINDOW_HIDDEN),
+      "hidden startup frame counted as fullscreen"
+    doAssert not shownFullscreen(0), "windowed frame counted as fullscreen"
+  block panels:
+    doAssert fullscreenPanel(1, 1, 0, false), "same-screen panel excluded"
+    doAssert not fullscreenPanel(1, 2, 0, false), "another screen's panel included"
+    doAssert not fullscreenPanel(0, 0, 0, false), "unknown screen's panel included"
+    doAssert not fullscreenPanel(1, 1, SDL_WINDOW_HIDDEN, false), "hidden panel included"
+    doAssert not fullscreenPanel(1, 1, SDL_WINDOW_MINIMIZED, false), "minimized panel included"
+    doAssert not fullscreenPanel(1, 1, 0, true), "transient panel included"
+    var count = 0
+    for display in [1'u32, 2, 1]:
+      if fullscreenPanel(1, display, 0, false):
+        inc count
+    doAssert count == 2, "both same-screen panels should be included"
+  block frames:
+    type Step = FullscreenStep
+    privateAccess(FullscreenRaise)
+    var s: FullscreenRaise
+    doAssert fullscreenStep(s, false, false) == Step.Idle, "raised without fullscreen"
+    doAssert fullscreenStep(s, true, false) == Step.RaisePanels, "missed fullscreen entry"
+    doAssert fullscreenStep(s, true, false) == Step.Idle and s.framesLeft == 0,
+      "continued the sequence with no panels"
+    doAssert fullscreenStep(s, false, false) == Step.Idle
+    doAssert fullscreenStep(s, true, true) == Step.Idle, "raised while a button was held"
+    doAssert fullscreenStep(s, true, false) == Step.Idle, "a skipped entry raised on release"
+    doAssert fullscreenStep(s, false, false) == Step.Idle
+    doAssert fullscreenStep(s, true, false) == Step.RaisePanels, "missed fullscreen re-entry"
+    s.framesLeft = 6
+    for expected in [Step.Idle, Step.Idle, Step.ActivateMain,
+        Step.Idle, Step.Idle, Step.RestorePointer, Step.Idle]:
+      doAssert fullscreenStep(s, true, false) == expected, "wrong fullscreen step timing"
+    s.framesLeft = 4
+    doAssert fullscreenStep(s, false, false) == Step.Idle and s.framesLeft == 0,
+      "left fullscreen with work pending"
+    doAssert fullscreenStep(s, true, false) == Step.RaisePanels
+    s.framesLeft = 1
+    doAssert fullscreenStep(s, true, true) == Step.Idle and s.framesLeft == 0,
+      "restored the pointer under a drag"
+  block pointer:
+    let before = vec2(12, 18)
+    let center = vec2(300, 250)
+    doAssert pointerMovedToCenter(before, vec2(302, 248), center), "missed the center tolerance"
+    doAssert not pointerMovedToCenter(before, before, before), "restored an unmoved pointer"
+    doAssert not pointerMovedToCenter(before, vec2(330, 280), center),
+      "restored a pointer away from the center"
+
 proc checkMap() =
   withFixtures fx:
     opened.setLen(0)
@@ -83,6 +154,7 @@ proc checkMap() =
     var title: Vec2
     var beforeDress, beforeRender: int
     var quitFrame = -1
+    var x11 = false
     proc mapFocused(): bool {.inline, nimcall.} =
       igIsInNavFocusRoute(igFindWindowByName("###map").ID)
     proc windowOf(vp: ptr ImGuiViewport): ptr SDL_Window {.inline, nimcall.} =
@@ -97,6 +169,8 @@ proc checkMap() =
       if f.markOf("saving").size.x == 0: quitFrame = f.index
       case f.index
       of 1:
+        x11 = defined(linux) and SDL_GetCurrentVideoDriver() == cstring("x11") and
+          findExe("xprop").len > 0
         f.moveMainWindow(80, 80)
         postShellEvent(ShellEvent(kind: seThemeChanged, theme: stDark))
       of 8:
@@ -194,8 +268,39 @@ proc checkMap() =
 
     var checkedClose = false
     opened.setLen(0)
+    fullscreenRaises.setLen(0)
+    if x11:
+      opts.fullscreen = some((0, 0))
+      opts.keepPace = true
+    var mainId: SDL_WindowID
+    let pointerBefore = vec2(30, 40)
+    let pointerAway = vec2(60, 70)
+    const noFocus = ImGui_ViewportFlags_NoFocusOnAppearing.cint or
+      ImGui_ViewportFlags_NoFocusOnClick.cint
+    proc checkWake(wanted: bool) =
+      when defined(linux):
+        privateAccess(FullscreenRaise)
+        doAssert SDL_HasEvent(fullscreenRaise.wakeEvent) == wanted, "wrong fullscreen wake"
     opts.onFrame = proc (f: FrameInfo) =
       case f.index
+      of 0:
+        if x11:
+          mainId = SDL_GetWindowID(SDL_GL_GetCurrentWindow())
+          reportFullscreen(mainId, true)
+      of 1:
+        if x11:
+          mapId = mapWindowId()
+          doAssert fullscreenRaises == @[mapId], "startup did not raise just the restored Map"
+          checkWake(true)
+      of 4:
+        if x11:
+          doAssert fullscreenRaises == @[mapId, mainId], "fullscreen did not reactivate main"
+          checkWake(true)
+          doAssert SDL_WarpMouseGlobal(pointerAway.x, pointerAway.y)
+      of 7:
+        if x11:
+          checkWake(false)
+          doAssert mousePosition() == pointerAway, "fullscreen moved a pointer away from center"
       of 8:
         let map = f.windowPlace("map")
         doAssert map.shown and map.apart and map.rect == expected,
@@ -203,11 +308,76 @@ proc checkMap() =
         doAssert opened.len == 1, "expected one restored window, got " & $opened.len
         mapId = mapWindowId()
         checkMapFrame(opened[0], SDL_GetWindowFromID(mapId))
+        if x11:
+          doAssert fullscreenRaises == @[mapId, mainId], "fullscreen requests repeated"
+          reportFullscreen(mainId, false)
+      of 9, 20, 31:
+        if x11:
+          doAssert not shownFullscreen(SDL_GetWindowFlags(SDL_GetWindowFromID(mainId))),
+            "X11 did not report leaving fullscreen"
+      of 12:
+        if x11:
+          doAssert SDL_WarpMouseGlobal(pointerBefore.x, pointerBefore.y)
+          reportFullscreen(mainId, true)
+      of 13:
+        if x11:
+          doAssert fullscreenRaises == @[mapId, mainId, mapId],
+            "re-entry did not raise the Map on its first fullscreen frame"
+      of 16:
+        if x11:
+          let vp = mapViewport()
+          doAssert SDL_WarpMouseGlobal(vp.Pos.x + vp.Size.x / 2, vp.Pos.y + vp.Size.y / 2)
+      of 19:
+        if x11:
+          doAssert fullscreenRaises == @[mapId, mainId, mapId, mainId],
+            "fullscreen re-entry did not raise the Map once"
+          doAssert mousePosition() == pointerBefore,
+            "pointer did not return from the raised Map's center"
+          reportFullscreen(mainId, false)
+      of 23:
+        if x11:
+          doAssert SDL_HideWindow(SDL_GetWindowFromID(mapId))
+          reportFullscreen(mainId, true)
+      of 24:
+        if x11:
+          doAssert shownFullscreen(SDL_GetWindowFlags(SDL_GetWindowFromID(mainId))),
+            "X11 did not report fullscreen with a hidden panel"
+          checkWake(false)
+      of 30:
+        if x11:
+          doAssert fullscreenRaises == @[mapId, mainId, mapId, mainId],
+            "hidden Map triggered fullscreen raises"
+          doAssert SDL_ShowWindow(SDL_GetWindowFromID(mapId))
+          reportFullscreen(mainId, false)
+      of 34:
+        if x11:
+          doAssert mapWindowId() == mapId, "Map was not detached before testing transient flags"
+          let vp = mapViewport()
+          vp.Flags = vp.Flags or noFocus
+          reportFullscreen(mainId, true)
+      of 35:
+        if x11:
+          doAssert shownFullscreen(SDL_GetWindowFlags(SDL_GetWindowFromID(mainId))),
+            "X11 did not report fullscreen with a transient panel"
+          let vp = mapViewport()
+          vp.Flags = vp.Flags and not noFocus
+      of 41:
+        if x11:
+          doAssert fullscreenRaises == @[mapId, mainId, mapId, mainId],
+            "transient Map triggered fullscreen raises"
+          reportFullscreen(mainId, false)
+      of 46:
+        if x11:
+          # The temporary transient flags let ImGui merge the Map into the main viewport.
+          doAssert f.moveFloatingWindow("Map", expected.pos.x, expected.pos.y), "no floating Map"
+      of 54:
+        mapId = mapWindowId()
+        doAssert f.windowPlace("map").apart, "Map was not detached before testing its OS close"
         var event: SDL_Event
         event.window = struct_SDL_WindowEvent(type_field: SDL_EVENT_WINDOW_CLOSE_REQUESTED,
           windowID: mapId)
         doAssert SDL_PushEvent(addr event), "could not send an OS close event to the Map"
-      of 14:
+      of 60:
         doAssert awMap in f.hiddenWindows and not f.windowPlace("map").shown,
           "the Map's OS close event did not hide it"
         doAssert SDL_GetWindowFromID(mapId) == nil, "the closed Map still has an SDL window"
@@ -372,6 +542,7 @@ proc keepDockGroupOutside() =
     doAssert run(opts) == 0 and checked, "the detached dock group was not checked"
 
 proc main*() =
+  checkFullscreenDecisions()
   checkMap()
   keepFftOutside()
   keepDockGroupOutside()

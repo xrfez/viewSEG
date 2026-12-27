@@ -19,6 +19,11 @@ or enters full screen. Drag a detached window back by its viewSEG title bar or u
 Window > Bring all windows onto this screen. Window > Reset the windows restores
 the default docking layout and brings floating windows into the main window.
 
+When the main window enters full screen on Linux with X11 or Xwayland, visible
+detached panels on its monitor are brought forward once. Keyboard focus returns
+to the main window. If the desktop moved the pointer to the center of an affected
+window, viewSEG puts it back. A held mouse button skips the adjustment.
+
 ### The title bar and the frame (`platform/chrome`, `ui/imgui/frames`)
 
 viewSEG themes native frames through DWM window attributes on each window's `HWND`.
