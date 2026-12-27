@@ -567,13 +567,16 @@ proc bringAllWindows*(frame: FrameInfo) =
 
 proc fail(opts: RunOptions; step: StartupStep; reason: string; window: ptr SDL_Window = nil): int =
   ## Reports a failed start-up step everywhere the user may look; returns the
-  ## exit code, 1.
+  ## exit code, 1. Finishes the crash log before the message box.
   let dir = if opts.logDir.isSome: opts.logDir.get
             else: currentContext().logDir
   var f = StartupFailure(step: step, reason: reason)
   let glLibrary = $SDL_GetHint(SDL_HINT_OPENGL_LIBRARY)
   f.logFile = writeFailureLog(dir, failureText(step, reason, dir / failureLogName, glLibrary))
   f.text = failureText(step, reason, f.logFile, glLibrary)
+  # The box waits for the user, who may end the program or the session instead of
+  # closing it: a crash file still open then stays behind, empty.
+  finishCrashLog()
   writeDiagnostic(f.text.replace("\n\n", "\n  "))
   if window != nil and step == ssProject:
     f.text = wrapStartupDialog(f.text, window)

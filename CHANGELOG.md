@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+A start that fails for want of OpenGL 3.3, at any step, now begins with what to do: update
+the graphics driver, or start viewSEG on the computer itself and not in a remote session. A
+crash file is no longer left empty when the program is ended while that message is open.
+
 Agent control no longer slows drawing down while no agent is calling. With a 65 MB record a
 frame took 10 to 12 ms longer for it.
 

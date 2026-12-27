@@ -8,6 +8,11 @@
 ## failed start cleaned up after itself, and then a real failure (an unknown
 ## SDL video driver).
 ##
+## Every step that fails for the graphics driver begins with what to do, and the
+## crash log is finished before the message. Seen to fail: without `ssImguiGl`
+## among the OpenGL steps its message began "viewSEG cannot start"; without
+## `finishCrashLog` in `fail` the warning was marked told at the message.
+##
 ## A warning the saved Messages filter hid was marked seen when the body began
 ## (seen to fail with the mark set at the window, not the row).
 ## Seen to fail: with the result of `ImGui_ImplSDL3_InitForOpenGL` discarded
@@ -86,6 +91,7 @@ import viewSEG
 import viewSEG/core/[filesystem, jobs, persist, projectnif, settingsnif, state]
 from viewSEG/core/geometry import vec2
 from viewSEG/core/log import sevWarning
+from viewSEG/core/crashlogs import noteCrashDrawn
 import viewSEG/core/app/[dbfind, defaultproject, relaunch]
 import viewSEG/platform/paths
 import viewSEG/ui/imgui/app {.all.}
@@ -262,10 +268,40 @@ proc main*() =
 
     block messageWording:
       let t = failureText(ssGlContext, "GLX: no matching config", "/x/startup-failure.log")
-      doAssert t.startsWith("viewSEG cannot start: it could not create an OpenGL 3.3 core context.")
-      doAssert "GLX: no matching config" in t and "update it" in t
+      doAssert t.startsWith("viewSEG needs OpenGL 3.3. This computer's graphics driver, or a " &
+        "remote session, does not offer it. Update the graphics driver or start viewSEG on " &
+        "the computer itself.\n\n"), t
+      doAssert "\n\nviewSEG cannot start: it could not create an OpenGL 3.3 core context." &
+        "\n\nGLX: no matching config\n\n" in t, t
       doAssert t.endsWith("This message is saved in /x/startup-failure.log")
       doAssert "saved in" notin failureText(ssVideo, "", "") # no log file: not mentioned
+
+    block driverStepsSayWhatToDo:
+      for step in [ssGlContext, ssGlFunctions, ssImguiGl, ssDrawing]:
+        var failures: seq[StartupFailure]
+        discard start({step}, failures)
+        doAssert failures.len == 1
+        let text = failures[0].text
+        doAssert text.startsWith("viewSEG needs OpenGL 3.3.") and
+          "start viewSEG on the computer itself" in text, text
+
+    block crashLogFinishedBeforeTheBox:
+      # Only a Windows desktop start makes a crash file, so this asks the crash
+      # log itself: once it is finished, a row drawn no longer marks the
+      # earlier run's warning as told.
+      let folder = tmp / "box-logs"
+      createDir(folder)
+      let crash = folder / "viewSEG-20200101-000000-9.crash"
+      writeFile(crash, "Error: boom\n")
+      var asked = 0
+      discard run(RunOptions(persist: true, configDir: some(tmp / "box-config"),
+        logDir: some(folder), userThemeDir: some(tmp / "no-user-themes"),
+        onFailure: proc (f: StartupFailure) =
+        inc asked
+        noteCrashDrawn("An earlier run ended unexpectedly. " & crash & " — Error: boom")
+      ).simulating({ssImguiGl}))
+      doAssert asked == 1
+      doAssert fileExists(crash), "the crash log was still open at the message"
 
     block windowWordsByReason:
       for reason in ["GLX is not supported", "Could not load EGL library",

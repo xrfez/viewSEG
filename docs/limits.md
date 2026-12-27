@@ -56,7 +56,7 @@
 
 | Error or status | What happened | What to do |
 |---|---|---|
-| “viewSEG needs OpenGL 3.3.” | The graphics driver cannot provide the required context or drawing functions. | Update the graphics driver. On Windows, see [software OpenGL](user/QUICKSTART.md#no-graphics-card-or-an-old-driver-windows). |
+| “viewSEG needs OpenGL 3.3.” | The graphics driver cannot provide the required context or drawing functions. | Update the graphics driver, or start viewSEG on the computer itself and not in a remote session. On Windows, see [software OpenGL](user/QUICKSTART.md#no-graphics-card-or-an-old-driver-windows). |
 | “No vendor map decodes a block of this file.” | The available maps did not decode a proprietary header block. | Check the project's vendor map, or add a map for the block and reload it. See [vendor header maps](user/vendor-maps.md). |
 | “No seismic trace was matched to the survey.” | The survey join found no matching pair of stations. | Read the join details and check the source and receiver keys or the relation file's record and channel numbers. See [import a survey](user/QUICKSTART.md#import-a-survey). |
 | “Survey work is running: try again when it ends” | Survey work is still active. | Wait for it in [Jobs](user/QUICKSTART.md#jobs) and try again. |
