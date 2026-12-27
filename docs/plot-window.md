@@ -46,8 +46,9 @@
   the swing that the overlap allows beyond those cells (half a trace spacing on each
   side at overlap 1). That space shows the outer lobes of the edge traces. A view
   narrower than the bounds stays within them. A view as wide as the bounds or wider
-  stays centred. Changing the mode or overlap keeps the view within the new limits.
-  A fitted view stays fitted.
+  stays centred. Changing the mode or overlap keeps the view within the new limits;
+  where that changes the limits, a view of the whole record is fitted again. Any other
+  display change (the gain, the fills) leaves the view as it is.
 - **A few traces stand in the middle.** A fitted view draws a trace at most 80 screen
   pixels wide in every display mode. When the traces fit with room to spare, the
   remaining space is blank on both sides. Panning and scrolling stop at the record

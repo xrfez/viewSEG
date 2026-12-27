@@ -261,12 +261,14 @@ func resized*(v: Viewport; columns, rows: int; lim: ViewLimits): Viewport =
 
 func relimited*(v: Viewport; was, now: ViewLimits): Viewport =
   ## `v`, a view within `was`, within new limits `now` of the same data (the
-  ## display mode, trace overlap or plot size changed). An axis that showed
-  ## the whole record fits again. The other axes keep their position and
-  ## scale as far as the new limits allow.
+  ## display mode, trace overlap or plot size changed). An axis whose limits
+  ## changed and that showed the whole record fits again. The other axes keep
+  ## their position and scale as far as the new limits allow.
   result = v
   for a in Axis:
-    if v.showsAll(a, was):
+    # A gain or fill change comes here with equal limits: the user's zoom on a
+    # few traces, which still shows them all, must survive it.
+    if was[a] != now[a] and v.showsAll(a, was):
       result.setSpan(a, keptFrom(whole(now[a].bounds, now[a].most), now[a]))
     else: result.setSpan(a, keptFrom(v.span(a), now[a]))
 

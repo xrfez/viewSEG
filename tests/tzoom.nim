@@ -36,6 +36,8 @@
 ## half as tall. With no margin (`traceMargin` 0, as before), `wiggleMargin`
 ## found 0 for overlap 1; with `relimited` keeping every span where it was,
 ## `relimitedKeepsTheView` found the fit at overlap 1 kept at overlap 2.
+## With `relimited` refitting at equal limits too, `oneTraceStaysInView`
+## found the zoomed -5 .. 5 back at the fit's -7.5 .. 7.5.
 ## With `viewLimits` giving the wiggle modes no widest view
 ## (as before), `wiggleLimit` found the wiggle mode's widest view 10 000
 ## traces on 800 columns; with `ckDisplay` not narrowing the view to the
@@ -464,6 +466,8 @@ proc main*() =
     let widerOverlap = viewLimits(one, DisplaySettings(overlap: 1.5), 1200)
     doAssert zoomed.relimited(small, widerOverlap).traces ==
       fitted(widerOverlap, 1200, 267).traces, "overlap change should refit the whole trace"
+    doAssert zoomed.relimited(small, small) == zoomed,
+      "equal limits should keep the zoom, got " & $zoomed.relimited(small, small).traces
     let smaller = viewLimits(one, d, 900)
     doAssert zoomed.resized(900, 267, smaller).showsAll(axTraces, smaller),
       "resize should keep the whole trace in view"

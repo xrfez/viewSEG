@@ -38,7 +38,8 @@
 ## - a record of one trace stands in the middle, `MaxFitPixels` a trace
 ##   spacing, blank plot on both sides, including when turned between
 ##   time across and time down; one press of + leaves the trace in view
-##   without a trace scroll bar.
+##   without a trace scroll bar, and a gain step or another fill then keeps
+##   the zoom.
 ##
 ## Seen to fail: with the 4-pixel hand-over to density put back in the
 ## frame the plot draws (density where `pixelsPerTrace < 4`), "opens at
@@ -59,6 +60,8 @@
 ## the view from core and the turn keeping that clipped span, "turn fitted
 ## trace time down" found -2.10625 .. 2.10625 on 578 columns. With
 ## `showsAll` requiring the fitted padding, + left a trace scroll bar.
+## With `relimited` refitting at equal limits too, the gain step, and the
+## fill alone, put the view zoomed with + back at the fit.
 ##
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
 ##
@@ -561,6 +564,23 @@ proc edges() =
         result = f.settled and near(pixelsPerTrace(v), MaxFitPixels * KeyStep)
         if result:
           doAssert f.markOf("plot.bar.traces").size.x == 0, "a trace scroll bar after +")
+
+    proc keepsZoom(name: string; gainDb: float64; fills: set[WiggleFill]) =
+      ## A display change that leaves the limits as they are leaves the view.
+      var zoomed: Viewport
+      step(name, proc (f: FrameInfo) =
+        zoomed = f.tracePanel.drawnView
+        var d = f.panel.layers[0].display
+        (d.gainDb, d.fills) = (gainDb, fills)
+        f.apply(Command(kind: ckDisplay, panel: MainPanel, display: d)),
+        proc (f: FrameInfo): bool =
+          let d = f.panel.layers[0].display
+          result = f.settled and d.gainDb == gainDb and d.fills == fills
+          if result:
+            let v = f.tracePanel.drawnView
+            doAssert v == zoomed, name & ": " & $v.traces & " after " & $zoomed.traces)
+    keepsZoom("a gain step after +", 3, {wfPositive})
+    keepsZoom("another fill after +", 3, {wfPositive, wfNegative})
 
     step("turn after +", proc (f: FrameInfo) = f.turn(orTimeAcross), proc (f: FrameInfo): bool =
       result = f.settled and f.panel.layers[0].display.orientation == orTimeAcross
