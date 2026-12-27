@@ -12,6 +12,10 @@ in goes as far as before.
 Fit centres a file, record or filter with only a few traces at up to 80 pixels per trace.
 Panning and scrolling stay within the normal record bounds.
 
+The FFT window shows the recorded trace above the amplitude curve, which fills the rest
+of the window. Phase and its picture are available in the live Spectrum panel. The
+Spectrogram is available under New plot.
+
 "Let viewSEG choose" gives a CMP gather AGC, as other gathers before stack. A stacked file is
 left out of Missing traces and Trace quality, which say how many they left out. It was taken for
 a shot gather, so one stacked file among receiver gathers left the folder without figures.

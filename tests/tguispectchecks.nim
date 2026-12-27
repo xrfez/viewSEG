@@ -10,10 +10,6 @@
 ##   the Response tooltip says no filter is on in the plot (seen to fail as
 ##   "This trace's filters have no pass band or notch to draw").
 ##
-## Phase, when the spectrum is not of one trace, is the same: drawn unticked
-## while disabled, the stored choice kept. The New plot windows have no
-## checkbox that is disabled while still showing a stored tick.
-##
 ## Seen to fail: with the disabled box still given the stored flag (`shown =
 ## stored` instead of `enabled and stored`), "processed drawn ticked while
 ## no filter is on".

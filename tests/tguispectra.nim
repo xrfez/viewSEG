@@ -24,32 +24,29 @@
 ## menu the focusing click missed the plot (the Analysis menu had moved it)
 ## and "killed did not happen"; with the pin's click not flipping `frozen` (the caller's
 ## `frozen = not frozen` left out), "fft 1 frozen did not happen"; with Freeze
-## still a checkbox at the end of the line, "freeze
-## not on the first row"; with Phase still after Visible time, "phase is not
-## with the curves". With the `F` key left out of `editKeys`, "F over trace 1
+## still a checkbox at the end of the line, "freeze not on the first row". With the `F` key left out of `editKeys`, "F over trace 1
 ## did not happen"; with the readout taken at the pointer's other axis,
 ## "the readout at 24.41 Hz: 0 Hz   raw -60.1 dB"; with the panel's
 ## on-screen report left out (`drawLive` sending nothing), "the panel
 ## hidden did not happen"; with the toolbar's FFT dispatch left out of the
 ## app, "a click on FFT with no selection opens an empty window did not happen".
 ##
+## With the FFT Phase tick restored, "the FFT offers a Phase tick".
+## With phase plot eligibility restored, "a stored Phase setting drew an FFT phase plot".
+## With the FFT asking the analysis reader, "opening an FFT started an analysis reader".
 ## Seen to fail with the original amplitude-only window: "the FFT trace strip is missing".
-## With both lower plots drawn, "Phase left the image showing". Without the visibility check,
-## "a collapsed FFT requested an image". Without FFT reply routing, the Spectrogram never drew.
-## Without the plot's clip check, "a clipped strip requested an image".
-## Without the minimum size, the window shrank to 32 by 32. Without finite-row selection,
-## "a trace excluded for a NaN hid the usable trace". Without the axis links, "the FFT time axes
-## zoom independently". With waveform preparation enabled for the live panel, "the live
-## Spectrum computed an FFT waveform".
-## With the analysis span shaded over the whole trace too, "the whole trace is marked". Without
+## With a 365-pixel minimum height, "the small FFT clips its readout".
+## With waveform preparation enabled for the live panel, "the live Spectrum computed an FFT
+## waveform". With the analysis span shaded over the whole trace too, "the whole trace is marked". Without
 ## the lines at its ends, or with them under the trace, "no line at the span's start in
-## Everforest Dark". With a closed file's finished image dropped, "the closed file's image went".
+## Everforest Dark". With the trace cleared on close, "the closed file's trace went".
 ##
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
 
 import support/viewmenu
 import imguin/cimgui
-import std/[assertions, math, monotimes, options, os, strutils]
+import std/[assertions, importutils, math, monotimes, options, os, strutils]
+from viewSEG/core/analysisreader import isNil
 import viewSEG/core/[geometry, state]
 import viewSEG/view/[curveplot, spectrumview, theme]
 import viewSEG/ui/imgui/[app, icons]
@@ -120,22 +117,44 @@ proc main*() =
     step("F over trace 1", noop, proc (f: FrameInfo): bool =
       f.core.spectra.len == 2 and f.markOf("fft 1.data").size.x > 0 and
         not f.core.spectra[1].waiting and f.core.spectra[1].spectrum.raw.len > 0)
-    step("freeze at the right, phase with the curves", noop, proc (f: FrameInfo): bool =
+    step("the one-trace FFT shows two plots", noop, proc (f: FrameInfo): bool =
+      doAssert f.markOf("fft 1.phase").size.x == 0, "the FFT offers a Phase tick"
+      doAssert f.markOf("fft 1.phase picture").size.x == 0, "the FFT offers a Phase picture"
+      doAssert f.markOf("fft 1.phase.data").size.x == 0, "the FFT draws a phase plot"
+      doAssert f.markOf("fft 1.image.data").size.x == 0, "the FFT draws a Spectrogram"
+      let trace = f.markOf("fft 1.trace.data")
+      let curve = f.markOf("fft 1.data")
+      let readout = f.markOf("fft 1.readout")
+      doAssert trace.size.x > 0 and trace.pos.y < curve.pos.y, "the trace is missing above the FFT"
+      doAssert readout.size.y > 0 and abs(readout.pos.y - curve.pos.y - curve.size.y) < 60,
+        "the FFT curve does not reach the readout"
+      privateAccess(AppState)
+      doAssert f.core.analysisReader.isNil, "opening an FFT started an analysis reader"
+      true)
+    step("a stored Phase setting still draws the amplitude curve", proc (f: FrameInfo) =
+      var display = f.core.spectra[1].display
+      display.phase = true
+      f.apply(Command(kind: ckSpectrumDisplay, spectrum: 1, spectrumShow: display)),
+      proc (f: FrameInfo): bool =
+        doAssert f.markOf("fft 1.phase.data").size.x == 0,
+          "a stored Phase setting drew an FFT phase plot"
+        f.markOf("fft 1.data").size.x > 0)
+    step("restore the FFT display settings", proc (f: FrameInfo) =
+      f.apply(Command(kind: ckSpectrumDisplay, spectrum: 1, spectrumShow: SpectrumDisplay())),
+      after(3))
+    step("freeze at the right, time after the curves", noop, proc (f: FrameInfo): bool =
       let win = f.markOf("fft 1")
       let pin = f.markOf("fft 1.freeze")
       let db = f.markOf("fft 1.db")
-      let phase = f.markOf("fft 1.phase")
-      let raw = f.markOf("fft 1.raw")
+      let response = f.markOf("fft 1.response")
       let time = f.markOf("fft 1.time")
-      result = pin.size.x > 0 and db.size.x > 0 and phase.size.x > 0 and time.size.x > 0
+      result = pin.size.x > 0 and db.size.x > 0 and response.size.x > 0 and time.size.x > 0
       if result:
         doAssert abs(pin.pos.y - db.pos.y) <= 8, "freeze not on the first row"
         doAssert pin.pos.x + pin.size.x > win.pos.x + win.size.x - 28, "freeze not at the right"
         doAssert db.pos.x + db.size.x < pin.pos.x, "a scale control reaches the freeze place"
         doAssert pin.size.x > 2 * pin.size.y, "the freeze pin has no word: " & $pin.size
-        doAssert abs(phase.pos.y - raw.pos.y) <= 2 and phase.pos.x > raw.pos.x,
-          "phase is not with the curves"
-        doAssert time.pos.y > phase.pos.y + 2 or phase.pos.x < time.pos.x,
+        doAssert time.pos.y > response.pos.y + 2 or response.pos.x < time.pos.x,
           "visible time is not after the curves")
     step("its title", noop, proc (f: FrameInfo): bool =
       doAssert f.windowName("fft-1").startsWith(IconPulse & "  FFT: trace 1 · FFID 5 · " &
@@ -158,116 +177,12 @@ proc main*() =
           let plot = w.spectrumPlot(builtinTheme(tmDark))
           let db = plot.curves[0].ys[k]
           doAssert text == plot.xText(hz) & " Hz   raw " & yText(db, "dB") & " dB", text)
-    var imageGen: uint64
-    var image: AnalysisImage
-    var imageTime: string
     let notch = Processing(notches: @[NotchFilter(hz: 60, widthHz: 2, harmonics: 3)])
-    step("the FFT draws its trace strip", noop, proc (f: FrameInfo): bool =
-      doAssert f.markOf("fft 1.trace.data").size.x > 0, "the FFT trace strip is missing"
+    step("the whole trace is visible", noop, proc (f: FrameInfo): bool =
       doAssert f.markOf("fft 1.trace.span").size.x == 0, "the whole trace is marked"
+      if shots.len > 0:
+        doAssert f.savePng(shots / "fft-1920x1080.png"), "could not save the FFT window"
       true)
-    step("the FFT draws its spectrogram", noop,
-      proc (f: FrameInfo): bool =
-      result = f.markOf("fft 1.image.data").size.x > 0
-      if result:
-        let trace = f.markOf("fft 1.trace.data")
-        let spectrum = f.markOf("fft 1.data")
-        let spectrogram = f.markOf("fft 1.image.data")
-        doAssert trace.pos.y < spectrum.pos.y and spectrum.pos.y < spectrogram.pos.y,
-          "the FFT strips are out of order"
-        image = f.core.fftImage(f.core.spectra[1]).image
-        imageGen = f.core.fftImage(f.core.spectra[1]).gen
-        if shots.len > 0:
-          doAssert f.savePng(shots / "fft-1920x1080.png"), "could not save the FFT window")
-    proc moveToImage(f: FrameInfo) =
-      let r = f.markOf("fft 1.image.data")
-      f.moveMouse(vec2(round(r.pos.x + r.size.x * 0.75), r.centre.y))
-    step("read time in the FFT spectrogram", moveToImage, proc (f: FrameInfo): bool =
-      imageTime = f.spectraWindows.readoutOf(1)[0]
-      " ms " in imageTime)
-    step("zoom in time on the waveform", proc (f: FrameInfo) =
-      let r = f.markOf("fft 1.trace.data")
-      pointAt = vec2(round(r.pos.x + r.size.x * 0.25), r.centre.y)
-      f.moveMouse(pointAt), after(3))
-    step("zoom one notch", proc (f: FrameInfo) = f.scrollWheel(pointAt, 1), after(3))
-    step("the image follows the waveform's time zoom", moveToImage, proc (f: FrameInfo): bool =
-      let current = f.spectraWindows.readoutOf(1)[0]
-      result = " ms " in current
-      if result:
-        doAssert current.split(' ', maxsplit = 1)[0] != imageTime.split(' ', maxsplit = 1)[0],
-          "the FFT time axes zoom independently")
-    click("fft 1.phase")
-    step("Phase replaces the spectrogram", noop, proc (f: FrameInfo): bool =
-      result = f.markOf("fft 1.phase.data").size.x > 0
-      if result:
-        doAssert f.markOf("fft 1.image.data").size.x == 0, "Phase left the image showing"
-        doAssert f.markOf("fft 1.trace.data").size.x > 0, "Phase hid the trace")
-    step("change a filter while Phase is shown", proc (f: FrameInfo) =
-      f.apply(Command(kind: ckProcessing, panel: MainPanel, processing: notch)),
-      proc (f: FrameInfo): bool = not f.core.spectra[1].waiting and
-        f.core.spectra[1].processing.notches.len == 1)
-    step("Phase leaves the new spectrogram unrequested", noop, after(20))
-    step("no image was made for the new spectrum while Phase was on", noop,
-      proc (f: FrameInfo): bool =
-      doAssert f.core.fftImage(f.core.spectra[1]).gen == 0, "Phase requested a hidden image"
-      true)
-    click("fft 1.phase")
-    step("the FFT draws the new image", noop, proc (f: FrameInfo): bool =
-      result = f.markOf("fft 1.image.data").size.x > 0
-      if result:
-        let answer = f.core.fftImage(f.core.spectra[1])
-        doAssert answer.gen > imageGen and answer.image != image, "the image ignored the filter")
-    step("collapse the FFT window", proc (f: FrameInfo) =
-      igSetWindowCollapsed_Str("###fft-1", true, ImGui_Cond_Always.cint),
-      proc (f: FrameInfo): bool = f.markOf("fft 1.trace.data").size.x == 0)
-    step("change a filter while the FFT is collapsed", proc (f: FrameInfo) =
-      f.apply(Command(kind: ckProcessing, panel: MainPanel, processing: Processing())),
-      proc (f: FrameInfo): bool = not f.core.spectra[1].waiting and
-        f.core.spectra[1].processing.notches.len == 0)
-    step("the collapsed FFT leaves the new image unrequested", noop, after(20))
-    step("reopen the FFT window", proc (f: FrameInfo) =
-      doAssert f.core.fftImage(f.core.spectra[1]).gen == 0, "a collapsed FFT requested an image"
-      f.keepInMainWindow()
-      igSetWindowCollapsed_Str("###fft-1", false, ImGui_Cond_Always.cint), after(3))
-    var fftPosition: ImVec2_c
-    step("move the lower strip outside the display", proc (f: FrameInfo) =
-      let pos = f.markOf("fft 1").pos
-      fftPosition = ImVec2_c(x: pos.x, y: pos.y)
-      igSetWindowPos_Str("###fft-1", ImVec2_c(x: pos.x, y: float32(f.height - 100)),
-        ImGui_Cond_Always.cint),
-      proc (f: FrameInfo): bool =
-      f.markOf("fft 1").pos.y >= float32(f.height - 120) and
-        f.markOf("fft 1.image.data").size.x == 0)
-    step("change the filter with the lower strip clipped", proc (f: FrameInfo) =
-      f.apply(Command(kind: ckProcessing, panel: MainPanel, processing: notch)),
-      proc (f: FrameInfo): bool = not f.core.spectra[1].waiting and
-        f.core.spectra[1].processing.notches.len == 1)
-    step("the clipped strip leaves the image unrequested", noop, after(20))
-    step("move the lower strip back into the display", proc (f: FrameInfo) =
-      doAssert f.core.fftImage(f.core.spectra[1]).gen == 0, "a clipped strip requested an image"
-      igSetWindowPos_Str("###fft-1", fftPosition, ImGui_Cond_Always.cint),
-      proc (f: FrameInfo): bool = f.markOf("fft 1.image.data").size.x > 0)
-    step("open Spectrogram for the same trace", proc (f: FrameInfo) =
-      f.apply(Command(kind: ckOpenPlot, plotView: avSpectrogram, plotTraces: @[0])),
-      proc (f: FrameInfo): bool = f.core.plots.len > 0 and not f.core.plots[0].waiting)
-    step("remember non-default Spectrogram options", proc (f: FrameInfo) =
-      f.apply(Command(kind: ckPlotDisplay, plot: f.core.plots[0].id,
-        plotParams: AnalysisParams(windowMs: 96, overlap: 50, floorDb: -42))),
-      proc (f: FrameInfo): bool =
-        result = not f.core.plots[0].waiting and f.core.plots[0].result.image.lo == -42 and
-          f.core.fftImage(f.core.spectra[1]).image.lo == -42
-        if result:
-          doAssert f.core.fftImage(f.core.spectra[1]).image == f.core.plots[0].result.image,
-            "the FFT image differs from the Spectrogram for the same trace and options")
-    step("close Spectrogram", proc (f: FrameInfo) =
-      f.apply(Command(kind: ckClosePlot, plot: f.core.plots[0].id))
-      f.apply(Command(kind: ckProcessing, panel: MainPanel, processing: Processing())),
-      proc (f: FrameInfo): bool =
-        result = f.core.plots.len == 0 and f.core.fftImage(f.core.spectra[1]).gen > imageGen and
-          not f.core.spectra[1].waiting and f.core.spectra[1].processing.notches.len == 0
-        if result:
-          imageGen = f.core.fftImage(f.core.spectra[1]).gen
-          image = f.core.fftImage(f.core.spectra[1]).image)
     # the FFT window's Freeze pin: a click turns it on and off. Frozen, it keeps
     # the filters it went through when the plot's change; unfrozen, it follows them
     click("fft 1.freeze")
@@ -277,13 +192,11 @@ proc main*() =
     step("frozen, fft 1 keeps its filters", noop, proc (f: FrameInfo): bool =
       doAssert f.core.spectra[1].processing.notches.len == 0,
         "a frozen FFT window followed the filters"
-      doAssert f.core.fftImage(f.core.spectra[1]).gen == imageGen,
-        "a frozen image followed the filters"
       true)
     click("fft 1.freeze")
     step("fft 1 follows the filters again", noop, proc (f: FrameInfo): bool =
       result = not f.core.spectra[1].frozen and f.core.spectra[1].processing.notches.len == 1 and
-        not f.core.spectra[1].waiting and f.core.fftImage(f.core.spectra[1]).gen > imageGen)
+        not f.core.spectra[1].waiting)
     step("the plot's filters back", proc (f: FrameInfo) =
       f.apply(Command(kind: ckProcessing, panel: MainPanel, processing: Processing())),
       proc (f: FrameInfo): bool = f.answered and not f.core.spectra[1].waiting and
@@ -301,12 +214,14 @@ proc main*() =
       proc (f: FrameInfo): bool = f.core.selection.selectedCount == 3)
     step("over trace 4", proc (f: FrameInfo) = f.moveMouse(f.traceX(3)),
       proc (f: FrameInfo): bool = f.pick.found and f.pick.position == 3)
-    step("the menu", proc (f: FrameInfo) =
-      pointAt = f.traceX(3)
-      f.pressMouse(pointAt, true, 3)
-      f.pressMouse(pointAt, false, 3),
-      proc (f: FrameInfo): bool = f.markOf("plot.menu.newplot").size.x > 0)
-    click("plot.menu.newplot")
+    proc openNewPlotMenu() =
+      step("the menu", proc (f: FrameInfo) =
+        pointAt = f.traceX(3)
+        f.pressMouse(pointAt, true, 3)
+        f.pressMouse(pointAt, false, 3),
+        proc (f: FrameInfo): bool = f.markOf("plot.menu.newplot").size.x > 0)
+      click("plot.menu.newplot")
+    openNewPlotMenu()
     step("New plot lists the FFT", noop, proc (f: FrameInfo): bool =
       result = f.markOf("plot.menu.newplot.fft").size.x > 0
       if result:
@@ -317,11 +232,13 @@ proc main*() =
     step("the selection's FFT", noop, proc (f: FrameInfo): bool =
       result = f.core.spectra.len == 3 and not f.core.spectra[2].waiting and
         f.core.spectra[2].spectrum.averaged == 3 and
-        f.markOf("fft 2.image.data").size.x > 0
+        f.markOf("fft 2.trace.data").size.x > 0
       if result:
         doAssert f.core.spectra[2].title.startsWith("FFT 2: 3 traces"), f.core.spectra[2].title
         doAssert f.core.spectra[2].spectrum.trace.index == 2,
-          "the averaged FFT's image is not of the first trace it used"
+          "the averaged FFT's strip is not of the first trace it used"
+        doAssert f.markNames("fft 2.image").len == 0 and f.markNames("fft 2.phase").len == 0,
+          "the averaged FFT has extra plots or controls"
         asks = f.core.spectra[2].asks)
     step("its window", noop, proc (f: FrameInfo): bool = f.markOf("fft 2.linear").size.x > 0)
     click("fft 2.linear")
@@ -332,6 +249,14 @@ proc main*() =
       f.apply(Command(kind: ckCloseSpectrum, spectrum: 2)),
       proc (f: FrameInfo): bool =
         f.core.spectra.len == 2 and f.markOf("fft 2").size.x == 0)
+    openNewPlotMenu()
+    click("plot.menu.newplot." & $avSpectrogram)
+    step("the separate Spectrogram plot", noop, proc (f: FrameInfo): bool =
+      f.core.plots.len == 1 and not f.core.plots[0].waiting and
+        not f.core.plots[0].result.image.isEmpty)
+    step("close the separate Spectrogram plot", proc (f: FrameInfo) =
+      f.apply(Command(kind: ckClosePlot, plot: f.core.plots[0].id)),
+      proc (f: FrameInfo): bool = f.core.plots.len == 0)
     step("clear the selection", proc (f: FrameInfo) =
       f.apply(Command(kind: ckClearSelection)), after(2))
     # the toolbar's FFT button, as the menu's FFT: enabled with no trace selected,
@@ -347,7 +272,10 @@ proc main*() =
       if result:
         let w = f.core.spectra[^1]
         doAssert w.traces.len == 0, "the empty FFT window has traces"
-        doAssert f.markOf("fft " & $w.id).size.x > 0, "its window is not shown")
+        let name = "fft " & $w.id
+        doAssert f.markOf(name).size.x > 0, "its window is not shown"
+        doAssert f.markNames(name & ".image").len == 0 and f.markNames(name & ".phase").len == 0,
+          "the empty FFT has extra plots or controls")
     step("three selected for the toolbar", proc (f: FrameInfo) =
       f.apply(Command(kind: ckSelect, traces: @[2, 3, 4], mode: smReplace)),
       proc (f: FrameInfo): bool = f.core.selection.selectedCount == 3)
@@ -442,27 +370,24 @@ proc main*() =
       let w = f.core.spectra[1]
       let sp = w.spectrum
       result = w.display.time == stVisible and not w.waiting and sp.gen > wholeGen and
-        sp.windowLen < wholeSamples and f.markOf("fft 1.image.data").size.x > 0
+        sp.windowLen < wholeSamples and f.markOf("fft 1.trace.span").size.x > 0
       if result:
         doAssert abs(sp.fromMs - f.panel.view.timeMs.lo) <= sp.dtMs and
           abs(sp.toMs - f.panel.view.timeMs.hi) <= sp.dtMs, w.summaryText
         let width = f.markOf("fft 1.trace.span").size.x
         doAssert width > 0 and width < f.markOf("fft 1.trace.data").size.x * 0.5,
-          "the marked span is not the visible time: " & $width
-        doAssert f.core.fftImage(w).image.cols == image.cols,
-          "Visible time shortened the Spectrogram")
+          "the marked span is not the visible time: " & $width)
     step("resize the FFT to its minimum", proc (f: FrameInfo) =
       igSetWindowSize_Str("###fft-1", ImVec2_c(x: 1, y: 1), ImGui_Cond_Always.cint), after(5))
-    step("the small FFT shows all three strips", noop, proc (f: FrameInfo): bool =
+    step("the small FFT shows the trace and curve", noop, proc (f: FrameInfo): bool =
       let win = f.markOf("fft 1")
       let top = f.markOf("fft 1.trace.data")
-      let middle = f.markOf("fft 1.data")
-      let bottom = f.markOf("fft 1.image.data")
+      let curve = f.markOf("fft 1.data")
       let readout = f.markOf("fft 1.readout")
-      doAssert win.size.x in 500'f32..525'f32 and win.size.y in 580'f32..600'f32,
+      doAssert win.size.x in 500'f32..525'f32 and win.size.y in 450'f32..470'f32,
         "the FFT did not reach its minimum size: " & $win.size
-      doAssert min(top.size.y, min(middle.size.y, bottom.size.y)) >= 28,
-        "the small FFT has no room for a plot: " & $(top.size.y, middle.size.y, bottom.size.y)
+      doAssert min(top.size.y, curve.size.y) >= 28,
+        "the small FFT has no room for a plot: " & $(top.size.y, curve.size.y)
       doAssert not igFindWindowByName("###fft-1").ScrollbarY and readout.size.y > 0 and
         readout.pos.y + readout.size.y <= win.pos.y + win.size.y,
         "the small FFT clips its readout: " & $(igFindWindowByName("###fft-1").ScrollMax.y,
@@ -499,19 +424,20 @@ proc main*() =
       f.apply(Command(kind: ckTheme, theme: "")), after(10))
     click("fft 1.time")
     let survey = fx.surveySegy()
+    var recordGen: uint64
     step("open a survey with several records", proc (f: FrameInfo) =
       f.apply(Command(kind: ckShowFile, panel: MainPanel, path: survey)),
       proc (f: FrameInfo): bool =
         result = f.core.spectra[1].file == survey.extractFilename and not f.core.spectra[
             1].waiting and
-          not f.core.fftImage(f.core.spectra[1]).image.isEmpty
-        if result: imageGen = f.core.fftImage(f.core.spectra[1]).gen)
+          f.markOf("fft 1.trace.data").size.x > 0
+        if result: recordGen = f.core.spectra[1].spectrum.gen)
     step("the FFT follows the next record", proc (f: FrameInfo) =
       f.apply(Command(kind: ckGather, panel: MainPanel, gather: 1)),
       proc (f: FrameInfo): bool =
         let w = f.core.spectra[1]
-        result = not w.waiting and ("FFID " & $(FirstRecord + 1)) in w.title and f.core.fftImage(
-            w).gen > imageGen)
+        result = not w.waiting and ("FFID " & $(FirstRecord + 1)) in w.title and
+          w.spectrum.gen > recordGen)
     step("show a file with a non-finite trace", proc (f: FrameInfo) =
       f.apply(Command(kind: ckCloseSpectrum, spectrum: 1))
       f.apply(Command(kind: ckShowFile, panel: MainPanel, path: fx.deadAndNotANumberSegy())),
@@ -523,7 +449,7 @@ proc main*() =
         let w = f.core.spectra[1]
         result = not w.waiting and w.spectrum.failed == 1
         if result:
-          doAssert w.spectrum.trace.samples.len == 0 and f.core.fftImage(w).gen == 0,
+          doAssert w.spectrum.trace.samples.len == 0,
             "a trace excluded for a NaN was used for the FFT strips")
     step("a NaN first trace leaves the next trace for the strips", proc (f: FrameInfo) =
       let base = f.core.sessions[^1].base
@@ -533,18 +459,16 @@ proc main*() =
         let w = f.core.spectra[1]
         if not w.waiting:
           doAssert w.spectrum.trace.index == 7, "a trace excluded for a NaN hid the usable trace"
-          result = not f.core.fftImage(w).image.isEmpty)
-    step("its image is drawn", noop, proc (f: FrameInfo): bool =
-      f.markOf("fft 1.image.data").size.x > 0)
-    step("the closed file's finished image stays on the strip", proc (f: FrameInfo) =
+          result = f.markOf("fft 1.trace.data").size.x > 0)
+    step("the closed file's plots stay", proc (f: FrameInfo) =
       doAssert not f.core.spectra[1].frozen
-      imageGen = f.core.fftImage(f.core.spectra[1]).gen
+      recordGen = f.core.spectra[1].spectrum.gen
       f.apply(Command(kind: ckClose, file: f.core.sessions[^1].id)), proc (f: FrameInfo): bool =
       result = f.core.findSession(SessionId(f.core.spectra[1].spectrum.trace.session)) < 0
       if result:
         doAssert f.markOf("fft 1.trace.data").size.x > 0, "the closed file's trace went"
-        doAssert f.markOf("fft 1.image.data").size.x > 0 and
-          f.core.fftImage(f.core.spectra[1]).gen == imageGen, "the closed file's image went")
+        doAssert f.markOf("fft 1.data").size.x > 0 and
+          f.core.spectra[1].spectrum.gen == recordGen, "the closed file's curve went")
 
     var at = 0
     var started = false
@@ -571,7 +495,7 @@ proc main*() =
             let w = f.core.spectra[1]
             failed.add " (" & w.title & ", " & w.summaryText & ", " &
               $w.display.time & ", plot time " & $f.panel.view.timeMs & ", " &
-              f.core.fftImage(w).problem & ", FFT position " & $f.markOf("fft 1").pos & ")"
+              "FFT position " & $f.markOf("fft 1").pos & ")"
           f.stop()
     let code = run(RunOptions(openPaths: @[fx.spectrumSegy()],
       windowSize: evidenceSize, theme: forceDark, userThemeDir: some(fx.dir / "no-user-themes"),

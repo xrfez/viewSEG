@@ -2,6 +2,9 @@
 ## tool (`runCommand`), as agent control gives them. Most changes last for the
 ## session; the values in `KeepReached` are saved at the keep level.
 ##
+## - With the FFT option refusal removed, "FFT accepted a phase option" fails.
+##   With phase fields restored in the FFT state, "FFT state offers phase fields" fails.
+##
 ## - every setting decided: the settings the settings file holds (every
 ##   field of `Settings`, a new plot's display field by field) are those
 ##   listed in `Reached`, each with the command an agent gives that changes
@@ -161,9 +164,9 @@ const Reached = {
   "componentColours": "component colours",
   "spectrum.window.scale": "open spectrum", "spectrum.window.logFrequency": "open spectrum",
   "spectrum.window.time": "open spectrum", "spectrum.window.raw": "open spectrum",
-  "spectrum.window.processed": "open spectrum", "spectrum.window.phase": "open spectrum",
+  "spectrum.window.processed": "open spectrum", "spectrum.window.phase": "",
   "spectrum.window.response": "open spectrum",
-  "spectrum.window.phasePicture": "open spectrum",
+  "spectrum.window.phasePicture": "",
   "spectrum.live.response": "spectrum display",
   "spectrum.live.phasePicture": "spectrum display",
   "spectrum.live.phase": "spectrum display", "spectrum.live.scale": "spectrum display",
@@ -279,7 +282,7 @@ const Keys = @[SortKey(field: hfOffset, descending: true), SortKey(field: hfChan
 const Header = HeaderChoice(auto: false, fields: @[hfSrcLine, hfChannel])
 const
   FftShown = SpectrumDisplay(scale: ssLinear, logFrequency: true, time: stVisible, raw: false,
-    processed: false, response: false, phase: true, phasePicture: ppSigned)
+    processed: false, response: false)
     ## an FFT window shown otherwise than by default
   LiveShown = SpectrumDisplay(scale: ssLinear, logFrequency: true, time: stWhole, raw: false,
     processed: false, response: false, phase: true, phasePicture: ppMagnitude)
@@ -571,9 +574,28 @@ proc main*() =
       st.agent(%*{"kind": "headers shown", "inspect": ["trace headers", "trace samples"]})
       doAssert st.inspection.answer.traces.len == 1, "the Headers window's reader read nothing"
       st.agent(%*{"kind": "headers shown", "inspect": []})
-      st.agent(%*{"kind": "open spectrum", "spectrumShow": toJson(FftShown)})
+      var fftShow = toJson(FftShown)
+      fftShow.delete("phase")
+      fftShow.delete("phasePicture")
+      st.agent(%*{"kind": "open spectrum", "spectrumShow": fftShow})
       doAssert st.spectra.len == 2 and st.spectra[1].spectrum.averaged == 1,
         "the agent's FFT window: " & $st.spectra.len
+      for kind in ["open spectrum", "spectrum display"]:
+        for show in [%*{"phase": true}, %*{"phase": false}, %*{"phasePicture": "Unwrapped"}]:
+          var applied = false
+          var request = %*{"kind": kind, "spectrumShow": show}
+          if kind == "spectrum display": request["spectrum"] = %st.spectra[1].id
+          let answer = st.runCommand(fe, $request, applied)
+          doAssert not applied and "live Spectrum panel" in answer,
+            "FFT accepted a phase option: " & answer
+      let reply = parseJson(st.stateReport(fe, """{"parts": ["spectra"]}"""))
+      let spectra = parseJson(reply["content"][0]["text"].getStr)["spectra"]
+      let fftDisplay = spectra[1]["display"]
+      doAssert not (fftDisplay.hasKey("phase") or fftDisplay.hasKey("phasePicture")),
+        "FFT state offers phase fields"
+      let liveDisplay = spectra[0]["display"]
+      doAssert liveDisplay.hasKey("phase") and liveDisplay.hasKey("phasePicture"),
+        "the live Spectrum state lost its phase fields"
       st.agent(%*{"kind": "spectrum panel"})
       doAssert st.spectra[0].shown and st.spectra[0].spectrum.averaged > 0
       st.agent(%*{"kind": "spectrum display", "spectrum": 0, "spectrumShow": toJson(LiveShown),

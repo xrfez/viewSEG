@@ -255,8 +255,7 @@ func spectrumText(f: ExplainFacts): string =
                else: "One trace, or the power average of several"
   let strips = if f.fftWindow or not f.live:
     "In an FFT window over part of the trace, two lines on the recorded trace mark the " &
-      "analysis span, with the time between them shaded. The Spectrogram shows the full " &
-      "first trace used, on the same time axis. Tick Phase to see phase instead of the image."
+      "analysis span, with the time between them shaded."
   else: ""
   join4(part("Shows", "Frequency (Hz) across, from 0 Hz to Nyquist" &
       (if known(f.nyquistHz): " (" & num(f.nyquistHz) & " Hz)" else: "") & ", and " & scale &
@@ -845,21 +844,15 @@ func explainFftTrace*(w: SpectrumWindow): string =
   else: "The spectrum uses the whole trace.")),
     part("Careful", "The spectrum can average several traces. The waveform shows one."))
 
-func explainFftImage*(sp: Spectrum; params: AnalysisParams): string =
-  ## What the time-frequency strip shows, in its current Spectrogram settings.
-  explain(pkSpectrogram, ExplainFacts(live: true, count: 1,
-    label: "trace " & $(sp.trace.index + 1), windowMs: params.windowMs, overlap: params.overlap,
-    floorDb: params.floorDb, filters: sp.filters))
-
 func explainSpectrumWindow*(w: SpectrumWindow; units: UnitSystem): string =
   ## What every plot `w` draws tells you, each under its name: the agents'
-  ## `explain`. Its phase plot is there only while it is drawn.
+  ## `explain`. Includes phase while the live panel draws it.
   result = explainSpectrum(w, units, false)
-  if w.display.phase and w.spectrum.rawPhase.len > 0:
+  if w.id == LiveSpectrum and w.display.phase and w.hasPhase:
     result.add "\n\n" & $pkSpectrumPhase & "\n" & explainSpectrum(w, units, true)
 
 func kindsOfSpectrum*(): seq[PlotKind] =
-  ## The plots of a spectrum window, top first.
+  ## The plots available in the live Spectrum panel, top first.
   @[pkSpectrum, pkSpectrumPhase]
 
 func seismicFacts*(st: AppState; k: int): ExplainFacts =

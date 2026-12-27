@@ -3908,12 +3908,15 @@ proc main*() =
         not st.spectra[2].waiting and st.spectra[2].spectrum.raw.len > 0),
         "the stored FFT windows were not answered"
       let answer = st.stateReport(Frontend(), """{"parts":["spectrumOptions"]}""")
-      const first = ["db", "linear", "log", "raw", "processed", "response", "phase",
-        "phase.picture", "time"]
+      const first = ["db", "linear", "log", "raw", "processed", "response"]
       var expected: seq[string]
       for id in 0..2:
         let prefix = "spectrum." & $id & "."
         for suffix in first: expected.add prefix & suffix
+        if id == 0:
+          expected.add prefix & "phase"
+          expected.add prefix & "phase.picture"
+        expected.add prefix & "time"
         if id != 0: expected.add prefix & "reset"
         expected.add prefix & "freeze"
         if id == 2: expected.add prefix & "filter-aux"

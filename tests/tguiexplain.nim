@@ -708,7 +708,7 @@ proc main*() =
       doAssert f.markOf(mark & ".summary").size.y > 0, label & " summary missing"
       checkNotInExplain(note, explains, label)
 
-    # --- an FFT window, its phase, and the live Spectrum panel
+    # --- an FFT window and the live Spectrum panel
     step("two traces selected", proc (f: FrameInfo) =
       let b = f.core.sessions[0].base
       f.apply(Command(kind: ckSelect, traces: @[b, b + 1, b + 2, b + 3, b + 4],
@@ -727,16 +727,6 @@ proc main*() =
       f.core.explainSpectrum(f.core.spectra[1], false), "explain-spectrum.png")
     hover("fft 1.trace.explain", proc (f: FrameInfo): string =
       explainFftTrace(f.core.spectra[1]))
-    step("the FFT spectrogram", noop, proc (f: FrameInfo): bool =
-      f.markOf("fft 1.image.explain").size.x > 0)
-    hoverHas("fft 1.image.explain", ["trace 1", "Reading it: "])
-    step("its phase", proc (f: FrameInfo) =
-      var d = f.core.spectra[1].display
-      d.phase = true
-      f.apply(Command(kind: ckSpectrumDisplay, spectrum: 1, spectrumShow: d)),
-      proc (f: FrameInfo): bool = f.markOf("fft 1.explain 2").size.x > 0)
-    hover("fft 1.explain 2", proc (f: FrameInfo): string =
-      f.core.explainSpectrum(f.core.spectra[1], true))
     step("the FFT window closes", proc (f: FrameInfo) =
       f.apply(Command(kind: ckCloseSpectrum, spectrum: 1)),
       proc (f: FrameInfo): bool = f.core.spectra.len == 1)

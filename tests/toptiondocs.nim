@@ -78,6 +78,7 @@
 ## Binding the Processed widget to the Response row fails the Spectrum draw check.
 ## Drawing Files rows through a private sweep filter fails the shared filter check.
 ## Changing the shortcut filter hint fails the label check for shortcuts.filter.
+## With the FFT phase rows restored, "FFT or live controls are out of order".
 
 import std/[assertions, importutils, json, options, os, sequtils, sets, strutils]
 from parseSEG import skSegd, skSegy, skUnknown
@@ -1058,9 +1059,9 @@ proc main*() =
       "spectrum.0.processed", "spectrum.0.response", "spectrum.0.phase",
       "spectrum.0.phase.picture", "spectrum.0.time", "spectrum.0.freeze", "spectrum.1.db",
       "spectrum.1.linear", "spectrum.1.log", "spectrum.1.raw", "spectrum.1.processed",
-      "spectrum.1.response", "spectrum.1.phase", "spectrum.1.phase.picture",
+      "spectrum.1.response",
       "spectrum.1.time", "spectrum.1.reset", "spectrum.1.freeze"],
-      "Reset is for FFT windows: " & $order
+      "FFT or live controls are out of order: " & $order
     let reset = rows.rowOf("spectrum.1.reset")
     doAssert reset.label == ResetLabel and
       reset.explain == "Back to the built-in options for an FFT window. They are then what " &

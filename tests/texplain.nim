@@ -31,6 +31,7 @@
 ## match" in the correlation's text, "a match under 0.3 is said never to be clear".
 ## With the Envelope's note "choose a reference to compare." alone, "the note's "choose a
 ## reference to compare" is in the Explain of pane 1".
+## With phase Explain restored for an FFT window, "Explain offers phase for the FFT window".
 
 import std/[assertions, json, math, options, os, sets, strutils]
 import parseSEG
@@ -140,6 +141,14 @@ proc main*() =
         doAssert kindOfPane(v, "") in v.viewKinds
         doAssert explain(k).len > 0
     doAssert kindsOfSpectrum().len == 2
+    var w = SpectrumWindow(id: 1, display: SpectrumDisplay(phase: true),
+      spectrum: Spectrum(rawPhase: @[0.0], averaged: 1))
+    doAssert $pkSpectrumPhase notin w.explainSpectrumWindow(usMetric),
+      "Explain offers phase for the FFT window"
+    w.id = LiveSpectrum
+    doAssert $pkSpectrumPhase in w.explainSpectrumWindow(usMetric),
+      "Explain lost the live panel's phase"
+
 
   block the_panes_of_real_results_are_the_kinds_of_their_views:
     let dt = 2.0

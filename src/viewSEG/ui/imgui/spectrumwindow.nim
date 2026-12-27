@@ -5,10 +5,10 @@
 ##
 ## Each shows a line of controls in three groups (the scale: dB or linear and
 ## a logarithmic frequency axis; the curves: raw, processed, the filters'
-## response and the phase; then the whole trace or the time the plot showed),
+## response; then the whole trace or the time the plot showed),
 ## with Freeze, a pin at the right of the first row. Then what the spectrum
 ## is of and what was left out, the plots, and what the pointer reads. The FFT
-## places the recorded waveform and the Spectrogram around its spectrum.
+## places the recorded waveform above its amplitude spectrum. The live panel offers phase.
 ## The windows read `core` and issue `Command`s: `ckSpectrumDisplay` for a
 ## control, `ckCloseSpectrum` when an FFT window is closed,
 ## `ckSpectrumPanel` when the live panel comes on screen or leaves it (it
@@ -16,24 +16,23 @@
 
 import std/[math, sequtils, strutils, tables]
 import imguin/cimgui
-import ../../core/[explain, optiondocs, plotoptions, spectrumdocs, state]
+import ../../core/[explain, optiondocs, spectrumdocs, state]
 export responseTip
 import ../../view/[curveplot, spectrumview, theme]
-import chrome, curveplot as curves, explainmenu, fftstrips, heatplot, icons, marks, overflow,
+import chrome, curveplot as curves, explainmenu, fftstrips, icons, marks, overflow,
     placement, style
 from windows import awSpectrum, beginClosable
 
 const
   SpectrumWindowTitle* = IconPulse & "  Spectrum###spectrum"
-  FftSize = (720'f32, 650'f32) ## an FFT window's first size, at 100 %
+  FftSize = (720'f32, 480'f32) ## an FFT window's first size, at 100 %
 
 type
   SpectraUi* = object
     ## The spectrum windows' state between frames.
     strips: Table[int, FftStripsUi]       ## only the floating FFT windows
-    maps: HeatMaps
     plots: Table[int, CurvePlotUi]        ## per window id
-    phases: Table[int, CurvePlotUi]       ## per window id: its phase plot
+    phase: CurvePlotUi                    ## the live panel's phase plot
     readout*: Table[int, string]          ## per window id: what the pointer read last frame (tests)
     readAt*: Table[int, int]              ## per window id: the bin it read; -1 for none (tests)
     widths: Table[int, array[4, float32]] ## per window id: the control groups, as drawn last frame
@@ -133,23 +132,24 @@ proc drawControls(w: SpectrumWindow; name: string; t: Theme;
     if lockedCheck(responseRow.label, d.response, responseRow.available, name & ".response",
         marks): changed = true
     tip(responseRow.explain)
-    igSameLine(0, -1)
-    let phaseRow = row(soPhase)
-    if lockedCheck(phaseRow.label, d.phase, phaseRow.available, name & ".phase",
-        marks): changed = true
-    tip(phaseRow.explain)
-    igSameLine(0, -1)
-    let pictureW = round(igCalcTextSize("Magnitude 0-180", nil, false, -1).x +
-      igGetFrameHeight() + 2 * igGetStyle().FramePadding.x)
-    igSetNextItemWidth(pictureW)
-    if igBeginCombo("##phase picture", ($d.phasePicture).cstring, 0):
-      for v in PhasePicture:
-        if igSelectable_Bool(($v).cstring, v == d.phasePicture, 0, ImVec2_c(x: 0, y: 0)) and
-            v != d.phasePicture:
-          (d.phasePicture, changed) = (v, true)
-      igEndCombo()
-    marks.mark(name & ".phase picture")
-    tip(row(soPhasePicture).explain)
+    if w.id == LiveSpectrum:
+      igSameLine(0, -1)
+      let phaseRow = row(soPhase)
+      if lockedCheck(phaseRow.label, d.phase, phaseRow.available, name & ".phase",
+          marks): changed = true
+      tip(phaseRow.explain)
+      igSameLine(0, -1)
+      let pictureW = round(igCalcTextSize("Magnitude 0-180", nil, false, -1).x +
+        igGetFrameHeight() + 2 * igGetStyle().FramePadding.x)
+      igSetNextItemWidth(pictureW)
+      if igBeginCombo("##phase picture", ($d.phasePicture).cstring, 0):
+        for v in PhasePicture:
+          if igSelectable_Bool(($v).cstring, v == d.phasePicture, 0, ImVec2_c(x: 0, y: 0)) and
+              v != d.phasePicture:
+            (d.phasePicture, changed) = (v, true)
+        igEndCombo()
+      marks.mark(name & ".phase picture")
+      tip(row(soPhasePicture).explain)
   group(2):
     let timeRow = row(soTime)
     var visible = d.time == stVisible
@@ -260,15 +260,13 @@ proc drawBody(ui: var SpectraUi; st: AppState; w: SpectrumWindow; t: Theme; mark
   let key = (if live: $w.display.scale & $w.display.logFrequency & $w.display.phasePicture
     else: $w.display) & $p.isEmpty & $sp.nfft & $sp.binHz &
     (if w.display.scale == ssLinear and live: $sp.gen else: "")
-  let phased = w.display.phase and w.hasPhase
+  let phased = live and w.display.phase and w.hasPhase
   let gap = igGetStyle().ItemSpacing.y
   let h = max(80'f32, avail.y - lineH)
-  const TimePlotMin = 118'f32
-  const SpectrumPlotMin = 110'f32
-  let extra = max(0'f32, h - 4 * gap - 2 * TimePlotMin - SpectrumPlotMin)
-  let traceH = TimePlotMin + round(extra * 0.25)
-  let spectrumH = SpectrumPlotMin + round(extra * 0.5)
-  let lowerH = max(TimePlotMin, h - 4 * gap - traceH - spectrumH)
+  const TraceMin = 118'f32
+  const CurveMin = 110'f32
+  let traceH = max(TraceMin, round((h - gap) * 0.25))
+  let spectrumH = max(CurveMin, h - gap - traceH)
   let aligned = not live and ImPlot_BeginAlignedPlots(name.cstring, true)
   if not live:
     ui.strips.mgetOrPut(w.id, FftStripsUi()).drawTrace(w, t, name & ".trace",
@@ -281,23 +279,14 @@ proc drawBody(ui: var SpectraUi; st: AppState; w: SpectrumWindow; t: Theme; mark
   var text = p.readoutText(o.reading)
   if phased:
     let q = w.phasePlot(t)
-    let po = ui.phases.mgetOrPut(w.id, CurvePlotUi()).drawCurvePlot(name & ".phase", q, t,
-      ImVec2_c(x: avail.x, y: (if live: max(60'f32, h - round(h * 0.6) - gap) else: lowerH)),
+    let po = ui.phase.drawCurvePlot(name & ".phase", q, t,
+      ImVec2_c(x: avail.x, y: max(60'f32, h - round(h * 0.6) - gap)),
       key, marks, (if w.cursor.held: PlotCursor(held: true, x: w.cursor.x,
                      y: max(q.curves.mapIt(it.name).find($w.cursorCurve), 0))
-      else: PlotCursor()), follow = not live)
+      else: PlotCursor()), follow = false)
     explainMenu(name & ".explain 2", po.plotPos, t, marks, st.explainSpectrum(w, true))
     if po.hovered: text = q.readoutText(po.reading)
     elif q.aside.len > 0 and text.find(q.aside) < 0: text.add "   " & q.aside
-  elif not live:
-    let size = ImVec2_c(x: avail.x, y: lowerH)
-    if igIsRectVisible_Nil(size): res.images.add w.id
-    let params = st.settings.plotOptions.applied(avSpectrogram, AnalysisParams())
-    let cmap = ImPlotColormap(ui.maps.colourMapOf(params.colourMap))
-    let fileOpen = st.findSession(SessionId(sp.trace.session)) >= 0
-    let reading = ui.strips[w.id].drawSpectrogram(sp, st.fftImage(w), params, cmap, fileOpen,
-      name & ".image", size, t, marks)
-    if reading.len > 0 and not w.cursor.held: text = reading
   if aligned: ImPlot_EndAlignedPlots()
   if w.cursor.held and text.len > 0: text = HeldNote & text
   ui.readout[w.id] = text
@@ -337,7 +326,7 @@ proc drawFfts*(ui: var SpectraUi; st: AppState; t: Theme; scale: float32; marks:
     if w.id != LiveSpectrum:
       ids.add w.id
       placeNext(w.id, FftSize, scale)
-      igSetNextWindowSizeConstraints(ImVec2_c(x: 510 * scale, y: 590 * scale),
+      igSetNextWindowSizeConstraints(ImVec2_c(x: 510 * scale, y: 460 * scale),
         ImVec2_c(x: high(cint).float32, y: high(cint).float32), nil, nil)
       var open = true
       if igBegin(w.fftTitle.cstring, addr open, 0):
@@ -352,7 +341,6 @@ proc drawFfts*(ui: var SpectraUi; st: AppState; t: Theme; scale: float32; marks:
   for id in gone:
     ui.strips.del id
     ui.plots.del id
-    ui.phases.del id
     ui.readout.del id
     ui.readAt.del id
     ui.widths.del id

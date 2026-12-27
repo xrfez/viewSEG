@@ -90,9 +90,7 @@ func responseTip*(w: SpectrumWindow): string =
 func phaseTip(w: SpectrumWindow): string =
   # The Phase box's tooltip.
   if w.hasPhase:
-    let place = if w.id == LiveSpectrum: "under its amplitude"
-      else: "in place of the Spectrogram"
-    "The phase of this trace, " & place & ". " & PhaseHelp
+    "The phase of this trace, under its amplitude. " & PhaseHelp
   else: "The phase is drawn for the spectrum of one trace"
 
 func timeTip(w: SpectrumWindow): string =
@@ -178,10 +176,12 @@ func auxOffered*(st: AppState; w: SpectrumWindow): bool =
     result = k >= 0 and st.panels[k].layers.len > 0 and not st.panels[k].layers[0].processing.aux
 
 func spectrumRows*(st: AppState; w: SpectrumWindow): seq[OptionDoc] =
-  ## The controls window `w` draws, in draw order: Reset only for an FFT window, the Aux
-  ## button only while it is offered.
+  ## The controls window `w` draws, in draw order. Phase and Phase picture are live-panel
+  ## controls. Reset is for FFT windows and the Aux button appears while offered.
   for o in SpectrumOption:
-    if (o != soReset or w.id != LiveSpectrum) and (o != soAux or st.auxOffered(w)):
+    if (o != soReset or w.id != LiveSpectrum) and
+        (o notin {soPhase, soPhasePicture} or w.id == LiveSpectrum) and
+        (o != soAux or st.auxOffered(w)):
       result.add w.spectrumRow(o)
 
 proc spectrumDocs*(st: AppState): seq[OptionDoc] =

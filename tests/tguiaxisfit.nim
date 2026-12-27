@@ -6,7 +6,7 @@
 ##   amplitude axis holds the new curve and the curve fills a good part of it
 ##   (it stayed at the first trace's limits);
 ## - the same window set to dB, then back: the curve lies inside its limits;
-## - the FFT window, its phase picture changed: the phase plot's
+## - the live Spectrum panel, its phase picture changed: the phase plot's
 ##   limits hold the new curve;
 ## - a vibrator signature window, its highest harmonic changed: every plot's
 ##   limits hold its curves;
@@ -107,20 +107,6 @@ proc main*() =
           let (_, y) = axisLimitsOf("fft 1")
           result = y.lo < 0 # dB values are negative here
           if result: fits("fft 1", f.core.spectra[1].spectrumPlot(f.theme), "dB"))
-    step("unwrapped FFT phase", proc (f: FrameInfo) =
-      var display = f.core.spectra[1].display
-      display.phase = true
-      f.apply(Command(kind: ckSpectrumDisplay, spectrum: 1, spectrumShow: display)),
-      proc (f: FrameInfo): bool = f.markOf("fft 1.phase.data").size.x > 0)
-    step("magnitude FFT phase", proc (f: FrameInfo) =
-      var display = f.core.spectra[1].display
-      display.phasePicture = ppMagnitude
-      f.apply(Command(kind: ckSpectrumDisplay, spectrum: 1, spectrumShow: display)),
-      proc (f: FrameInfo): bool =
-        result = f.core.spectra[1].display.phasePicture == ppMagnitude and
-          not f.core.spectra[1].waiting and f.markOf("fft 1.phase.data").size.x > 0
-        if result:
-          fits("fft 1.phase", f.core.spectra[1].phasePlot(f.theme), "the phase picture", 0.0))
     step("a vibrator signature", proc (f: FrameInfo) =
       f.apply(Command(kind: ckOpenPlot, plotView: avVibrator, plotTraces: @[0, 1, 2, 3])),
       proc (f: FrameInfo): bool =
@@ -176,6 +162,24 @@ proc main*() =
           doAssert axisLimitsOf("spectrum") == live,
             "the live panel's limits moved with its data: " & $live & " then " &
             $axisLimitsOf("spectrum"))
+    step("unwrapped Spectrum phase", proc (f: FrameInfo) =
+      var display = f.core.spectra[0].display
+      display.phase = true
+      f.apply(Command(kind: ckSpectrumDisplay, spectrum: LiveSpectrum, spectrumShow: display)),
+      proc (f: FrameInfo): bool =
+        result = f.markOf("spectrum.phase.data").size.x > 0
+        if result:
+          doAssert f.markOf("spectrum.phase").size.x > 0, "the live Phase tick is missing"
+          doAssert f.markOf("spectrum.phase picture").size.x > 0, "the live Phase picture is missing")
+    step("magnitude Spectrum phase", proc (f: FrameInfo) =
+      var display = f.core.spectra[0].display
+      display.phasePicture = ppMagnitude
+      f.apply(Command(kind: ckSpectrumDisplay, spectrum: LiveSpectrum, spectrumShow: display)),
+      proc (f: FrameInfo): bool =
+        result = f.core.spectra[0].display.phasePicture == ppMagnitude and
+          not f.core.spectra[0].waiting and f.markOf("spectrum.phase.data").size.x > 0
+        if result:
+          fits("spectrum.phase", f.core.spectra[0].phasePlot(f.theme), "the phase picture", 0.0))
     step("settle", noop, after(5))
     step("no id conflict", noop, proc (f: FrameInfo): bool =
       doAssert not f.idConflict

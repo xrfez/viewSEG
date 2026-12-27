@@ -2724,15 +2724,16 @@ survey files on the map.
 
 **FFT** (right-click a trace > New plot > FFT, or `F` over it) opens its amplitude
 spectrum in a window named for what it shows ("FFT: trace 12 · FFID 1 · shots.sgy");
-over a selected trace, the selection's, averaged ("FFT 2: 12 traces ..."). Open as many
+over a selected trace, the selection's, averaged ("FFT 2: 12 traces ..."). The recorded trace
+sits above the amplitude curve. When the FFT uses part of the trace, two lines mark its sample span.
+Open as many
 as you like and dock them anywhere. Unless **Freeze** is on, a window follows the Seismic
 plot: it shows the traces it was opened on until the plot changes, then the selection in
 the record on show, or the traces in view when nothing is selected, and a new record or
 file. Freeze keeps those traces and that file; the title names them ("Frozen · trace 12 ·
 FFID 1 · shots.sgy"). Unfreezing follows at once.
 Each kind of graph window remembers the options you set in it, and a new window of that kind
-opens with them, also after a restart: an FFT window's scale, log frequency, curves and
-phase picture, a spectrogram's frame, overlap, floor and colour map, a cross-correlation's lags; a vibrator signature's masses, harmonics
+opens with them, also after a restart: an FFT window's scale, log frequency, curves and time, a spectrogram's frame, overlap, floor and colour map, a cross-correlation's lags; a vibrator signature's masses, harmonics
 and limits; an f-k's floor, colour map and Raw; an envelope's phase. Windows already open keep their own. What is
 not an option is not remembered: the traces, the vibrator's roles, the f-k's time box,
 Freeze, the zoom. **Reset options** (on the window's control line) puts the built-in options
@@ -2778,15 +2779,13 @@ are on one scale (0 dB at the larger peak, whose amplitude the window's line of 
 gives, so that two windows compare); **Linear** shows the amplitude itself (a sine of
 amplitude A reads A). **Log frequency** spreads the low frequencies out. **Visible time**
 takes the spectrum over the time the plot shows, instead of the whole trace (frozen,
-over the time it was frozen on). For one trace, **Phase** (with the curves) draws its
-phase under its amplitude. The picture is **Unwrapped** at first (the phase joined up
+over the time it was frozen on). In the live Spectrum panel, **Phase** draws a single trace’s phase under its amplitude. The picture is **Unwrapped** at first (the phase joined up
 along frequency); **Magnitude 0-180** (the absolute value, on a fixed 0 to 180 axis),
 **Signed +-180** and **Delay removed** are the other choices. Where the amplitude is
 more than 60 dB below the peak the phase is left out, so the noise outside a sweep's
 band is not drawn. A sweep's phase climbs steeply because its delay grows with
 frequency; for vibrator QC, read the phase against the recorded reference in the vibrator signature
-plot. The same line, in the same order, is on an FFT window and on the live Spectrum
-panel; the **Freeze** pin sits at the right of its first row. Its tooltip is "Freeze:
+plot. The **Freeze** pin sits at the right of the first row in both windows. Its tooltip is "Freeze:
 keep these traces while the plot moves on". Point at the plot: the line under it reads
 the frequency and each curve's level, and, when the phase picture is not the signed
 one, the signed value in brackets. The wheel zooms, a drag pans, a double click shows

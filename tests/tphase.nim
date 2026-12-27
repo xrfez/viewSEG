@@ -1,4 +1,4 @@
-## Phase pictures (`core/phasepicture`, and the FFT window that draws
+## Phase pictures (`core/phasepicture`, and the Spectrum panel that draws
 ## them): the unwrapped line by default, the absolute value, the signed
 ## value, and that line with its delay taken off.
 ##
@@ -7,7 +7,7 @@
 ##   from the last drawn value, and does not follow a jump that sits in the
 ##   gap;
 ## - magnitude stays in 0 to 180; signed is the wrapped value, with the
-##   gaps; the default picture is unwrapped (the FFT window's);
+##   gaps; the default picture is unwrapped (the Spectrum panel's);
 ## - an impulse's unwrapped phase follows its arrival time and a long sweep keeps
 ##   falling past half the FFT length. The FFT floor masks a band-limited pulse.
 ## - an impulse's delay-removed phase is flat, and the delay it reports is
@@ -36,7 +36,7 @@ func wrap(p: float64): float64 =
 proc oneTrace(x: seq[float32]; dtMs: float64): SpectrumWindow =
   var sum = initSpectrumSum(dtMs, x.len)
   let fine = sum.phaseOf(x)
-  SpectrumWindow(id: 1, display: SpectrumDisplay(phase: true), spectrum: Spectrum(
+  SpectrumWindow(id: LiveSpectrum, display: SpectrumDisplay(phase: true), spectrum: Spectrum(
     binHz: sum.binHz, raw: fine.amp.atBins(sum.bins), rawPhase: fine.phase.atBins(sum.bins),
     rawFine: fine, averaged: 1))
 

@@ -1,18 +1,16 @@
-## The FFT window's time plots share one horizontal range. Their source images
-## and recorded samples are already prepared by the background readers.
+## The FFT window's recorded trace uses samples prepared by the spectrum reader.
 
 import std/[math, options]
 import imguin/cimgui
-import ../../core/[analysis, explain, geometry, spectra]
-import ../../view/[analysisview, curveplot, spectrumview, theme]
-import explainmenu, heatplot, marks, style
+import ../../core/[explain, geometry, spectra]
+import ../../view/[curveplot, spectrumview, theme]
+import explainmenu, marks, style
 
 type
   FftStripsUi* = object
-    ## The time zoom and reduced Spectrogram image kept between draws of an FFT window.
+    ## The recorded trace axes kept between draws of an FFT window.
     trace: tuple[session, index: int]
-    bounds, time, amplitude, frequency: Span
-    heat: HeatCache
+    bounds, time, amplitude: Span
 
 const
   EdgeWidth = 2'f32 ## pixels of the line inside each end of the analysis span
@@ -79,51 +77,3 @@ proc drawTrace*(ui: var FftStripsUi; w: SpectrumWindow; t: Theme; name: string; 
   elif ImPlot_BeginPlot(("Recorded trace###" & name).cstring, size, StripFlags):
     ImPlot_SetupAxes("Time (ms)", "Amplitude", 0, 0)
     ImPlot_EndPlot()
-
-proc drawSpectrogram*(ui: var FftStripsUi; sp: Spectrum; answer: AnalysisResult;
-    params: AnalysisParams; cmap: ImPlotColormap; fileOpen: bool; name: string;
-    size: ImVec2_c; t: Theme; marks: var Marks): string =
-  ## Draws the packet's Spectrogram on the trace's time axis and returns its hover readout.
-  let title = if sp.trace.samples.len > 0:
-    "Spectrogram · trace " & $(sp.trace.index + 1)
-  else:
-    "Spectrogram"
-  if ImPlot_BeginPlot((title & "###" & name).cstring, size, StripFlags):
-    template img: untyped = answer.image
-    ImPlot_SetupAxes("Time (ms)", "Frequency (Hz)", 0, 0)
-    if sp.trace.samples.len > 0:
-      ui.linkTime(ui.bounds)
-    var pos, area: ImVec2_c
-    if not img.isEmpty:
-      let lo = img.y0 - img.dy / 2
-      let hi = img.yOf(img.rows - 1) + img.dy / 2
-      let frequency = Span(lo: lo, hi: hi)
-      if ui.frequency != frequency:
-        ImPlot_SetupAxisLimits(ImAxis_Y1.cint, lo, hi, ImPlot_Cond_Always.cint)
-        ui.frequency = frequency
-      ImPlot_SetupAxisLimitsConstraints(ImAxis_Y1.cint, lo, hi)
-      pos = ImPlot_GetPlotPos()
-      area = ImPlot_GetPlotSize()
-      let shift = sp.trace.firstMs - sp.trace.fileStartMs
-      ImPlot_PushColormap_PlotColormap(cmap)
-      ui.heat.drawHeat(img, answer.gen, area, shift)
-      ImPlot_PopColormap(1)
-      marks.markRect(name & ".data", pos, ImVec2_c(x: pos.x + area.x, y: pos.y + area.y))
-      if ImPlot_IsPlotHovered():
-        let m = ImPlot_GetPlotMousePos(ImAxis_X1.cint, ImAxis_Y1.cint)
-        let cell = img.cellAt(m.x - shift, m.y)
-        if cell.x >= 0:
-          result = valueText(img.xOf(cell.x) + shift) & " ms   " &
-            valueText(img.yOf(cell.y)) & " Hz   " & valueText(img.valueAt(cell.x, cell.y)) & " dB"
-    else:
-      let words = if answer.problem.len > 0: answer.problem
-        elif sp.trace.samples.len == 0: "No usable trace"
-        elif not fileOpen: "The trace's file is closed"
-        else: "Computing spectrogram..."
-      let box = ImPlot_GetPlotLimits(ImAxis_X1.cint, ImAxis_Y1.cint)
-      ImPlot_PlotText(words.cstring, (box.X.Min + box.X.Max) / 2, (box.Y.Min + box.Y.Max) / 2,
-        ImVec2_c(), 0)
-    ImPlot_EndPlot()
-    if not img.isEmpty:
-      notePlot(pos, area)
-      explainMenu(name & ".explain", pos, t, marks, explainFftImage(sp, params))
