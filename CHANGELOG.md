@@ -38,6 +38,7 @@ shrinking it pushed them out. On Windows and macOS, fully covered windows return
 Drag them back by their viewSEG title bars or use Reset the windows or Bring all windows onto this screen in the Window menu.
 On Linux with X11 or Xwayland, visible detached panels on the same monitor stay in
 front when the main window enters full screen and keyboard focus returns to the main window.
+The pointer is put back where it was.
 
 "Let viewSEG choose" gives a CMP gather AGC, as other gathers before stack. A stacked file is
 left out of Missing traces and Trace quality, which say how many they left out. It was taken for

@@ -25,8 +25,8 @@ the main window fully covers may open inside it.
 
 When the main window enters full screen on Linux with X11 or Xwayland, visible
 detached panels on its monitor are brought forward once. Keyboard focus returns
-to the main window. If the desktop moved the pointer to the center of an affected
-window, viewSEG puts it back. A held mouse button skips the adjustment.
+to the main window, and the pointer is put back where it was. A held mouse button
+skips the adjustment.
 
 ### The title bar and the frame (`platform/chrome`, `ui/imgui/frames`)
 

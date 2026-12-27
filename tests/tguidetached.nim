@@ -26,6 +26,8 @@
 ## With Reset fitting the windows into the main window's rectangle at its new place,
 ## the FFT above its top came in under the menu bar: "Reset left fft-3 outside the main
 ## window's work area".
+## Without the pointer's return, "pointer did not return from a place away from every
+## window's center".
 ## With the fullscreen hook disabled, the restored Map had no raise request at startup.
 ## With each fullscreen decision removed, the assertions for that decision fail.
 
@@ -144,13 +146,6 @@ proc checkFullscreenDecisions() =
     s.framesLeft = 1
     doAssert fullscreenStep(s, true, true) == Step.Idle and s.framesLeft == 0,
       "restored the pointer under a drag"
-  block pointer:
-    let before = vec2(12, 18)
-    let center = vec2(300, 250)
-    doAssert pointerMovedToCenter(before, vec2(302, 248), center), "missed the center tolerance"
-    doAssert not pointerMovedToCenter(before, before, before), "restored an unmoved pointer"
-    doAssert not pointerMovedToCenter(before, vec2(330, 280), center),
-      "restored a pointer away from the center"
 
 proc clickMenu(f: FrameInfo; name: string) =
   let item = f.markOf(name)
@@ -305,6 +300,7 @@ proc checkMap() =
       of 0:
         if x11:
           mainId = SDL_GetWindowID(SDL_GL_GetCurrentWindow())
+          doAssert SDL_WarpMouseGlobal(pointerBefore.x, pointerBefore.y)
           reportFullscreen(mainId, true)
       of 1:
         if x11:
@@ -319,7 +315,8 @@ proc checkMap() =
       of 7:
         if x11:
           checkWake(false)
-          doAssert mousePosition() == pointerAway, "fullscreen moved a pointer away from center"
+          doAssert mousePosition() == pointerBefore,
+            "pointer did not return from a place away from every window's center"
       of 8:
         let map = f.windowPlace("map")
         doAssert map.shown and map.apart and map.rect == expected,
