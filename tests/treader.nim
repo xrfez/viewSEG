@@ -398,5 +398,5 @@ proc main*() =
         for j in 10 ..< 40:
           doAssert over.data[row * 40 + j] == 0'f32, "overhang tail " & $row & "," & $j
 
-  when isMainModule:
-    main()
+when isMainModule:
+  main()

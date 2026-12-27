@@ -12,5 +12,6 @@ proc tracePixel*(f: FrameInfo; position: int; timeFraction: float64): Vec2 =
   ## `timeFraction` of the plot's height, time down, from the plot's left edge.
   let r = f.markOf("plot.data")
   let v = f.tracePanel.drawnView
-  vec2(round(r.pos.x + float32((float64(position) - v.traces.lo) / v.traces.width) * r.size.x),
+  result = vec2(
+    round(r.pos.x + float32((float64(position) - v.traces.lo) / v.traces.width) * r.size.x),
     round(r.pos.y + float32(timeFraction) * r.size.y))

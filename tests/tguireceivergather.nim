@@ -113,7 +113,7 @@ proc main*() =
           f.apply Command(kind: ckEdit, panel: MainPanel, edit: teKilled, edited: all, on: true)
       of 1:
         if not f.core.fileList.scanning and f.core.fileList.folder == dir and wait > 5:
-          # the shot's 30 traces: position 9 is the one that 0.3 of the width used to reach
+          # the shot's 30 traces: position 9 is a chosen inner trace (the click used to hit 8)
           at = f.tracePixel(9, 0.3)
           f.moveMouse(at)
           next 2

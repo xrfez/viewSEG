@@ -1353,8 +1353,9 @@ proc main*() =
       doAssert st.settle(st.sessions.len == 2 and
         st.sessions.allIt(it.id != copy and it.len == 12)),
         "the old copy stayed: " & $st.sessions.mapIt((it.id, it.len))
-      doAssert st.settle(st.jobs.active.len == 0 and st.checked and
-        st.recordQc.geometry.positionsJudged == 12 and
+      doAssert st.settle(st.sessions.len == 2 and
+        st.sessions.allIt(it.id != copy and it.len == 12) and st.jobs.active.len == 0 and
+        st.checked and st.recordQc.geometry.positionsJudged == 12 and
         st.recordQc.geometry.receiversOff == 12), "the new copy: " &
         $st.recordQc.geometry.positionsJudged & " positions judged, " &
         $st.recordQc.geometry.receiversOff & " receivers off: " & $st.filterHits[mfPositionOff]

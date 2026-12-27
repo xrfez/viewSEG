@@ -273,8 +273,13 @@ proc main*() =
         inc frames
         let took = now - since
         if frames >= 3 and took >= initDuration(seconds = 1):
-          # Half as many again as the screen shows: a loaded machine only draws fewer.
-          let most = 1.5 * knownRefresh(displayHz(mainWindow)) * took.inMilliseconds.float32 / 1000
+          # Half as many again as the fastest shown screen: a loaded machine only draws fewer.
+          var fastest = knownRefresh(displayHz(mainWindow))
+          for id in Detached:
+            let w = outsideWindow(id)
+            if (SDL_GetWindowFlags(w) and SDL_WINDOW_HIDDEN) == 0:
+              fastest = max(fastest, knownRefresh(displayHz(w)))
+          let most = 1.5 * fastest * took.inMilliseconds.float32 / 1000
           echo "tguiidledraw: detached and never idle, ", frames, " frames in ", took, ", at most ",
             most
           doAssert frames.float32 <= most, "drew past the screen's rate: " & $frames &
