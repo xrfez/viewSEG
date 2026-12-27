@@ -31,8 +31,6 @@ where they were recorded.
 
 ![Sweep phase, force, frequency and distortion in Vibrator QC](docs/images/vibrator.png)
 
-The [FFT window](docs/user/QUICKSTART.md#spectra) shows the recorded trace above its amplitude spectrum.
-
 ![Spectrum and spectrogram showing 60 Hz noise](docs/images/spectrum.png)
 
 ## Get it
