@@ -28,8 +28,8 @@
 ## positions and times, or all of it along an axis that showed all of the
 ## gather before.
 ##
-## **Scroll bars.** A plot has a scroll bar along each axis zoomed in
-## from the whole record (`showsAll` is false). Its thumb (`thumbOf`) is
+## **Scroll bars.** A plot has a scroll bar along each axis where part of
+## the record is outside the view (`showsAll` is false). Its thumb (`thumbOf`) is
 ## as long as the share of the data in view and lies where the view lies;
 ## dragging it (`scrolled`) or clicking the track (`paged`) pans.
 ##
