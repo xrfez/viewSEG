@@ -38,10 +38,12 @@
 ## time" is not said for a rule or a move from 1e300; with the hidden traces, the first breaks'
 ## key or the reversal words searching the keys each frame, "a frame searched N traces";
 ## without `rulesRevision` bumped when a project is opened, made or left, "the made project's
-## rules" (the kept effective edits are keyed on it alone); with the rules and moves made
+## rules" (the kept effective edits are keyed on it alone); with `shownWordsKey` leaving
+## out the traces laid out, "the traces cleared are not in the key", and the rules' edits
+## on hand, "the rules' edits on hand are not in the key"; with the rules and moves made
 ## with no project open dropped unsaid when a project is opened, "is dropped" not said.
 
-import std/[math, options, os, sequtils, strutils]
+import std/[importutils, math, options, os, sequtils, strutils, tables]
 import parseSEG
 import viewSEG/core/[edits, processing, project, projectnif, state, stationindex, stationmoves,
   tracerules]
@@ -441,6 +443,20 @@ proc main*() =
       discard st.ownLine(p)
       discard st.gatherEdited(0)
     doAssert ruleLookups == looked, "a frame searched " & $(ruleLookups - looked) & " traces"
+    # the key a window keeps these words under changes with them: a filter change clears
+    # the traces before the reader answers, and the rules' edits may not be on hand
+    var kept = st.shownWordsKey(st.panel(MainPanel))
+    var filter = st.panel(MainPanel).layers[0].filter
+    filter.auxiliary = not filter.auxiliary
+    st.apply Command(kind: ckFilter, panel: MainPanel, filter: filter)
+    doAssert st.ownLine(st.panel(MainPanel)) == "" and
+      st.shownWordsKey(st.panel(MainPanel)) != kept, "the traces cleared are not in the key"
+    doAssert st.settle(st.answered)
+    kept = st.shownWordsKey(st.panel(MainPanel))
+    privateAccess(AppState)
+    st.effective.clear()
+    doAssert st.ownLine(st.panel(MainPanel)) == "" and
+      st.shownWordsKey(st.panel(MainPanel)) != kept, "the rules' edits on hand are not in the key"
     st.shutdown()
 
   block projectSwitch:

@@ -607,6 +607,26 @@ func cachedEffective*(state: AppState; k: int): lent EffectiveEdits =
     return state.effective[int(state.panels[k].id)].data
   state.noEffective
 
+type ShownWordsKey* = object
+  ## What the words said of a panel's traces are made from (`shownWordsKey`): two keys are
+  ## equal while those words hold.
+  shownGen: uint64
+  traces, ruled: int
+  made: array[7, int]
+
+func shownWordsKey*(state: AppState; p: Panel): ShownWordsKey =
+  ## What the words said of the traces `p` shows are made from (`ownLine`, `reverseLine`,
+  ## `shiftLine`, `shownKinds`), for a window that keeps them: the traces in their order, how
+  ## many the reader laid out, the rules' edits on hand and `effectiveKey`. Walks no trace.
+  result.shownGen = p.shownGen
+  result.traces = p.layout.traces
+  let pk = state.findPanel(p.id)
+  if pk >= 0:
+    let (i, traces) = state.shownTraces(pk)
+    if i >= 0:
+      result.ruled = state.cachedEffective(pk).ruled.len
+      result.made = state.effectiveKey(i, traces)
+
 func templateTraces*(state: AppState; k: int): (bool, seq[int], int) =
   ## What the template of the record `panels[k]` shows says of its traces, when its check
   ## (`recordQc`) is of that record as it is now and found the traces' stations: whether it

@@ -11,6 +11,9 @@ every frame: with a 65 MB record a frame now takes less than half the time.
 The Files window reuses row text between draws and updates its Modified column at
 local midnight.
 
+On large records the program draws with less work: the strip above the plot no longer reads
+every trace in every frame to say which have their own filter, a reversal or a shift.
+
 Selected toolbar and plot icon buttons keep their usual icon and label colours.
 A soft fill and a thin outline show which buttons are on, including Freeze.
 

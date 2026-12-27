@@ -9,6 +9,7 @@ import ../../core/[components, geometry, state, wiggle]
 from ../../core/app/pickstate import markedIn
 from ../../core/records/pickstore import PickMark
 from ../../core/numbertext import toFloatGuarded
+from ../../core/processing import reach
 import ../../view/[breakbars, plotink, strip, theme]
 import breakdraw, chrome, dpi, geophonegroup, icons, paneloutput, plotfilters, plotgain, plotgear,
   plotsort, style, symbols
@@ -33,6 +34,14 @@ type
     problem: string           ## why the last number typed went nowhere
     shown: bool               ## the popup is drawn and remains open this frame
 
+  StripWords = object
+    ## The words and counts of the traces a plot shows, each a walk over all of them, kept
+    ## until what they are made of changes.
+    key: ShownWordsKey ## what they were made from
+    edits: string ## own filters, reversals and shifts, a line each
+    seismic, aux: int ## the traces shown of each kind
+    walks: int ## the times they were made
+
   TraceStripUi* = object                    ## Keeps the strip's inputs and layout between
                                             ## frames, and the gear and Go to popups' state.
     traceBox, timeBox: ScaleBox
@@ -43,7 +52,7 @@ type
     stripWidths: array[StripGroup, float32] ## the strip's groups as drawn last frame
     gearWidth: float32                      ## the gear button's width as drawn last frame
     goto: GoToUi
-    filterEdits: string                     ## the filter tooltip's edit summary as drawn
+    words: StripWords
     filterReach: FilterReach                ## the filter tooltip's reach as drawn
     lowEnd: LowEndView                      ## the low-end choice as last tallied
     monitor: MonitorInfo                    ## the monitor of the last draw
@@ -66,7 +75,7 @@ proc seismicInputs*(s: TraceStripUi): SeismicInputs =
     result.ffid = $cast[cstring](addr s.goto.ffid[0])
   result.traceScale = s.traceBox.typed
   result.timeScale = s.timeBox.typed
-  result.filterEdits = s.filterEdits
+  result.filterEdits = s.words.edits
   result.filterReach = s.filterReach
   if s.sortKeys.open:
     result.sortDraft = some(s.sortKeys.draft)
@@ -196,6 +205,19 @@ func templateCaption*(v: TemplateView): string =
   elif v.known: "template only: " & $v.shown & " of " & $v.total
   elif v.waiting: "template only: checking"
   else: "no template for this record: every trace shown"
+
+proc refresh(w: var StripWords; st: AppState; p: Panel) =
+  ## Brings `w` up to date with `p`, in the frame that changes it.
+  let key = st.shownWordsKey(p)
+  if key != w.key:
+    w.key = key
+    inc w.walks
+    w.edits = st.ownLine(p)
+    for line in [st.reverseLine(p), st.shiftLine(p)]:
+      if line.len > 0:
+        if w.edits.len > 0: w.edits.add "\n"
+        w.edits.add line
+    (w.seismic, w.aux) = st.shownKinds(p)
 
 proc drawControls*(s: var TraceStripUi; st: AppState; p: Panel; t: Theme; marks: var Marks;
     res: var PanelOutput; ask: var ViewAsk; ppi: float64; mon: MonitorInfo; view: Viewport;
@@ -340,19 +362,11 @@ proc drawControls*(s: var TraceStripUi; st: AppState; p: Panel; t: Theme; marks:
       s.stripWidths[g] = max(s.stripWidths[g], needed)
     of sgFilters:
       s.stripGroup(g, firstEdge, fullRight, 14, lift, started, onFirst):
-        var named = st.ownLine(p)
-        let rev = st.reverseLine(p)
-        if rev.len > 0:
-          if named.len > 0: named.add "\n"
-          named.add rev
-        let shifted = st.shiftLine(p)
-        if shifted.len > 0:
-          if named.len > 0: named.add "\n"
-          named.add shifted
-        s.filterEdits = named
-        s.filterReach = st.filterReach(p)
+        s.words.refresh(st, p)
+        marks.mark("plot.filters words walks " & $s.words.walks)
+        s.filterReach = p.layers[0].processing.reach(s.words.seismic, s.words.aux)
         drawFilterControls(st, p, s.lowEnd, seismicHasAux(st, p), s.filterReach, t, marks,
-          res.commands, res.showSensors, named)
+          res.commands, res.showSensors, s.words.edits)
     of sgSort:
       s.stripGroup(g, firstEdge, fullRight, 14, lift, started, onFirst):
         s.sortShown = sortLabel(p.layers[0].order, st.settings.sortPresets)

@@ -292,7 +292,7 @@ export readFiles.ruleEditsOf, readFiles.traceFileEdits, readFiles.traceEdits,
   readFiles.shownOwnAt, readFiles.shiftLine, readFiles.traceIsSeismic, readFiles.seismicIds,
   readFiles.shownShift, readFiles.firstAux, readFiles.ownChangesSamples, readFiles.hasEditAt,
   readFiles.editsOf, readFiles.compareOnGather, readFiles.keptEffectives, readFiles.ownLine,
-  readFiles.gatherEdited
+  readFiles.gatherEdited, readFiles.shownWordsKey, readFiles.ShownWordsKey
 export readSettings.keeps, readSettings.stores
 export readSettings.hasVibProfileInEffect, readSettings.vibProfileInEffect
 export readPanels.auxEmptyText, readFiles.gatherOf, readFiles.auxPositionOf,
