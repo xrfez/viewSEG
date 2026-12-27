@@ -121,17 +121,17 @@ plot tells you which trace to click. Rest the pointer on a button for its name
 and shortcut, where available.
 
 Next come the windows from **View > Windows** and **View > Grids**. Seismic is
-always shown, so it has no button. A softly filled button matches a tick in View,
-even when another tab covers the window. Its icon and count keep their usual colours.
+always shown, so it has no button. A soft fill and a thin outline on a button match a tick
+in View, even when another tab covers the window. Its icon and count keep their usual colours.
 Click to bring a hidden or covered window forward,
 or to hide a window in sight. **Jobs** counts running and queued jobs. On a narrow
 screen, click **»** for the remaining windows.
 
 The right end of the toolbar shows the open project's icon and name. A long name is
 shortened in the middle, and at a narrow window the name gives way and the icon stays.
-Click it for the same items as the Project menu. Rest the pointer on it for the
-project's folder and, in one line, how many survey files and data folders it holds. The
-theme is changed from **Window > Theme** and **Window > Light / dark**, not from the
+Click it for the same items as the Project menu. A soft fill and a thin outline mark
+the button while its menu is open. Rest the pointer on it for the project's folder
+and, in one line, how many survey files and data folders it holds. The theme is changed from **Window > Theme** and **Window > Light / dark**, not from the
 toolbar. **Project > Generate a reference...** makes and stores a sweep.
 **View > Grids > Reference archive** keeps the project's references for the plots that need
 one ([References](references.md)).

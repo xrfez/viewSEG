@@ -83,9 +83,12 @@ proc tooltip(text, shortcut: string; t: Theme; marks: ptr Marks = nil; markName 
     if not marks.isNil and markName.len > 0: marks[].mark(markName)
     igEndTooltip()
 
+# Keeps at least deltaE 10 against the toolbar and plot backgrounds in every bundled theme.
+const SelectionOutlineStrength = 0.33'f32
+
 proc toolButton(id: string; size: float32; selected: bool; t: Theme;
     width = 0.0'f32): (bool, ImVec2_c) =
-  ## A square, frameless button with hover, pressed and selection backgrounds.
+  ## A square button with hover and pressed fills and a thin outline while selected.
   ## `width`, when given, makes it that wide (`size` high). Returns whether it
   ## was clicked and its top-left corner.
   let pos = igGetCursorScreenPos()
@@ -96,9 +99,17 @@ proc toolButton(id: string; size: float32; selected: bool; t: Theme;
            elif igIsItemHovered(0): t.roles[rlHover]
            elif selected: selection.withAlpha(selection.a div 2)
            else: Rgba()
+  let corner = ImVec2_c(x: pos.x + w, y: pos.y + size)
+  let dl = igGetWindowDrawList()
+  let rounding = igGetStyle().FrameRounding
   if bg.a > 0:
-    ImDrawList_AddRectFilled(igGetWindowDrawList(), pos,
-      ImVec2_c(x: pos.x + w, y: pos.y + size), u32(bg), igGetStyle().FrameRounding, 0)
+    ImDrawList_AddRectFilled(dl, pos, corner, u32(bg), rounding, 0)
+  if selected:
+    # Keep the selection visible through both interaction fills.
+    let text = t.roles[rlText]
+    let outline = text.withAlpha(uint8(round(text.a.float32 * SelectionOutlineStrength)))
+    let scale = igGetFontSize() / t.metrics.fontSize
+    ImDrawList_AddRect(dl, pos, corner, u32(outline), rounding, max(1'f32, round(scale)), 0)
   (clicked, pos)
 
 proc iconButton*(icon, text, shortcut: string; size: float32; t: Theme;
@@ -110,7 +121,7 @@ proc iconButton*(icon, text, shortcut: string; size: float32; t: Theme;
   ## `markName` replaces the mark "tool." and `text`. `badge` draws a small
   ## warning sign at its corner (a finding the button's popover holds); it is
   ## marked `markName` and " warning". A nonempty `count` labels the top right
-  ## corner. Selection adds a soft fill behind the usual glyph and count.
+  ## corner. Selection adds a soft fill and a thin outline around the usual glyph and count.
   if not enabled: igBeginDisabled(true)
   let (clicked, pos) = toolButton("##" & text, size, selected, t)
   if not enabled: igEndDisabled()
@@ -179,7 +190,7 @@ proc fitsBefore*(line: ControlLine; width, gap: float32): bool =
 proc drawFreeze*(line: ControlLine; id, tipText, mark: string; frozen: bool; t: Theme;
     marks: var Marks): bool =
   ## The pin at the right end of the first row, its icon and the word
-  ## "Freeze", with a soft fill while `frozen` and the supplied `tipText`.
+  ## "Freeze", with a soft fill and a thin outline while `frozen` and the supplied `tipText`.
   ## Leaves the cursor at the left below the line.
   let after = igGetCursorScreenPos()
   let width = freezeWidth(line.size)
@@ -206,7 +217,7 @@ proc symbolButton*(sym: Symbol; size: float32; t: Theme; marks: var Marks;
     selected = false; note = ""; markPrefix = "tool."; turned = false): bool =
   ## A tool button showing a seismic symbol, for a plot window's own controls,
   ## `turned` with a plot whose time runs across; its mark is `markPrefix`
-  ## and the symbol's name. Selection adds a soft fill behind the usual symbol.
+  ## and the symbol's name. Selection adds a soft fill and a thin outline around the symbol.
   let (clicked, pos) = toolButton("##" & $sym, size, selected, t)
   marks.mark(markPrefix & $sym)
   let inset = round(size * 0.17)
@@ -319,8 +330,9 @@ func projectTip(p: ProjectBar): string =
 proc drawProjectButton(p: ProjectBar; size: float32; t: Theme; marks: var Marks;
     input: MenuInput; res: var ToolbarResult) =
   ## The right end of the toolbar: the project, or dim "No project". A click
-  ## opens the Project menu's items. A long name is shortened in the middle;
-  ## at the narrowest the icon stays and the name goes. Never wider than the
+  ## opens the Project menu's items and the button stays outlined while open.
+  ## A long name is shortened in the middle. At the narrowest the icon stays
+  ## and the name goes. Never wider than the
   ## room left after the other buttons, so it neither moves nor covers them.
   igSameLine(0, GroupGap)
   let room = igGetContentRegionAvail().x

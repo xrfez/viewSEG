@@ -10,7 +10,7 @@
 ## - a theme's colours as `COLORREF`s (`0x00BBGGRR`), and which theme roles
 ##   the frame takes (`frames.lookOf`): the menu bar's colour for the title
 ##   bar, so the two read as one band;
-## - the contrast between selected, hovered and off buttons in bundled themes;
+## - the selected button outline and its contrast in bundled themes;
 ## - the icon sizes for a window's DPI;
 ## - elsewhere than Windows nothing is set and the version is unknown;
 ## - a fatal signal runs the cleanup (which takes the tray icon away on
@@ -32,12 +32,16 @@
 ## installing its hook, "the cleanup did not run for a worker's Defect"; with the
 ## limit in `noteOpened` removed, "1000 windows noted: 1000".
 ##
+## Without the outline draw, the selected outline has deltaE 0.0.
+## With the outline drawn unconditionally, an off button has outline ink.
+##
 ## Seen to fail under -d:addressSanitizer: with the fatal signal block run there, "UNKNOWN SIGNAL
 ## ... pc 0x000000000000" in the child.
 
 import std/[assertions, os, osproc, strutils]
+import imguin/cimgui
 import viewSEG/platform/[chrome, trayguard]
-import viewSEG/ui/imgui/frames
+import viewSEG/ui/imgui/[chrome, frames, style]
 import viewSEG/view/theme
 
 proc onDeath() {.nimcall, gcsafe, raises: [].} =
@@ -169,20 +173,58 @@ proc main*() =
     doAssert not light.dark
     doAssert light.caption == ChromeRgb(r: 0xf4, g: 0xf0, b: 0xd9)
 
-  block selectedButtonFill:
+  block selectedButtonOutline:
     let dir = currentSourcePath().parentDir.parentDir / "assets" / "themes"
     let themes = themeFiles([dir])
     doAssert themes.len > 0, "no bundled themes"
+    let ctx = igCreateContext(nil)
+    defer: igDestroyContext(ctx)
+    let io = igGetIO_Nil()
+    io.IniFilename = nil
+    io.DisplaySize = ImVec2_c(x: 300, y: 200)
+    io.DeltaTime = 1.0 / 60
+    io.BackendFlags = ImGui_BackendFlags_RendererHasTextures.cint
+    proc frame(t: Theme; selected: bool): tuple[alpha: uint8; hovered, pressed: bool] =
+      var marks: Marks
+      igNewFrame()
+      igSetNextWindowPos(ImVec2_c(), ImGui_Cond_Always.cint, ImVec2_c())
+      igSetNextWindowSize(io.DisplaySize, ImGui_Cond_Always.cint)
+      discard igBegin("Buttons", nil, 0)
+      igSetCursorScreenPos(ImVec2_c(x: 80, y: 80))
+      let dl = igGetWindowDrawList()
+      let first = dl.VtxBuffer.Size
+      discard iconButton("", "Button", "", 30, t, marks, selected = selected)
+      result.hovered = igIsItemHovered(0)
+      result.pressed = igIsItemActive()
+      let ink = u32(t.roles[rlText]) and 0x00ffffff'u32
+      let vertices = cast[ptr UncheckedArray[ImDrawVert]](dl.VtxBuffer.Data)
+      for i in first..<dl.VtxBuffer.Size:
+        let col = vertices[i].col
+        if (col and 0x00ffffff'u32) == ink:
+          result.alpha = max(result.alpha, uint8(col shr 24))
+      igEnd()
+      igRender()
+
     for file in themes:
-      let roles = file.theme.roles
-      let selection = roles[rlSelection]
-      let hover = roles[rlHover]
-      for role in [rlBar, rlWindow]:
-        let off = roles[role]
-        let selected = mix(off, selection, (selection.a div 2).float64 / 255)
-        let hovered = mix(off, hover, hover.a.float64 / 255)
-        doAssert distance(selected, off) >= 6 and distance(selected, hovered) >= 6,
-          file.name & " " & $role & ": selected fill blends into off or hover"
+      let t = file.theme
+      ImGuiIO_AddMousePosEvent(io, 0, 0)
+      let off = frame(t, false)
+      doAssert off.alpha == 0, file.name & ": an off button has outline ink"
+      let idle = frame(t, true)
+      ImGuiIO_AddMousePosEvent(io, 95, 95)
+      let hover = frame(t, true)
+      ImGuiIO_AddMouseButtonEvent(io, 0, true)
+      let press = frame(t, true)
+      ImGuiIO_AddMouseButtonEvent(io, 0, false)
+      discard frame(t, true)
+      doAssert hover.hovered and press.pressed, "the pointer did not hover and press the button"
+      for state in [idle, hover, press]:
+        for role in [rlBar, rlWindow]:
+          let bg = t.roles[role]
+          let outline = mix(bg, t.roles[rlText], state.alpha.float64 / 255)
+          let contrast = deltaE(outline, bg)
+          doAssert contrast >= 10,
+            file.name & " " & $role & ": selected outline has deltaE " & $contrast
 
   block trayIds:
     # SDL's ids for tray icons and menu entries share one counter: our menu
