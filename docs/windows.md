@@ -19,7 +19,10 @@ those pushed out when you shrank it and those the desktop's own move puts over i
 On Windows and macOS, a detached window returns inside when the main window fully covers it.
 Drag a detached window back by its viewSEG title bar or use
 Window > Bring all windows onto this screen. Window > Reset the windows restores
-the default docking layout and brings floating windows into the main window.
+the default docking layout (Ctrl+Shift+R does the same). Both commands first fit
+the main window onto its screen, using the primary screen if its title bar is
+out of reach. They then fit floating windows into the main window's work area,
+below the menu bar, as soon as the desktop reports its new place and size.
 Loading a layout places windows where you saved them. A window that comes up anew
 (at startup, from a loaded layout or when opened again) where the main window fully
 covers it may open inside it.

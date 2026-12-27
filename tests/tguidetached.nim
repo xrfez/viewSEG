@@ -26,6 +26,8 @@
 ## With Reset fitting the windows into the main window's rectangle at its new place,
 ## the FFT above its top came in under the menu bar: "Reset left fft-3 outside the main
 ## window's work area".
+## Gathering before an oversized main window arrived left the FFT on the remaining
+## screen outside the main window's work area.
 ## Without the pointer's return, "pointer did not return from a place away from every
 ## window's center".
 ## With a held button skipping the entry as before, "an entry under a held button was
@@ -605,15 +607,18 @@ proc moveOverMainWindow() =
 
 proc resetOffScreen() =
   ## Positions are relative to the main window, which starts off every screen.
-  const places = [vec2(150, 120), vec2(1500, 100), vec2(200, -60)]
-  const mainAt = vec2(3000, 80)
+  const places = [vec2(150, 120), vec2(2700, 100), vec2(200, -60), vec2(3520, 140)]
+  const mainAt = vec2(-3000, 80)
   var checked = false
   withFft((1400, 900), proc (f: FrameInfo; at: int) =
     case at
     of 1:
       f.apply Command(kind: ckSpectrum, spectrumOf: MainPanel, spectrumTraces: @[1])
       f.apply Command(kind: ckSpectrum, spectrumOf: MainPanel, spectrumTraces: @[2])
-    of 6: f.moveMainWindow(mainAt.x.int, mainAt.y.int)
+      f.apply Command(kind: ckSpectrum, spectrumOf: MainPanel, spectrumTraces: @[3])
+    of 6:
+      f.resizeWindow(2600, 1100)
+      f.moveMainWindow(mainAt.x.int, mainAt.y.int)
     of 14:
       doAssert f.mainWindowRect.pos == mainAt, "the main window did not leave the screens"
       for i, place in places:
@@ -627,6 +632,9 @@ proc resetOffScreen() =
       doAssert f.windowPlace("fft-2").apart, "the second FFT is not outside"
       let above = f.windowPlace("fft-3")
       doAssert above.apart and above.rect.pos.y < mainAt.y, "the third FFT is not above the top"
+      let onScreen = f.windowPlace("fft-4")
+      doAssert onScreen.apart and onScreen.rect.inside(f.screens[0]),
+        "the fourth FFT is not on the remaining screen"
       f.pressKey(skCtrl, true, {smCtrl})
       f.pressKey(skShift, true, {smCtrl, smShift})
     of 25:
@@ -635,16 +643,19 @@ proc resetOffScreen() =
     of 27:
       f.pressKey(skShift, false, {smCtrl})
       f.pressKey(skCtrl, false)
-    of 40:
+    of 34:
       doAssert f.mainWindowRect.inside(f.screens[0]), "Reset left the main window off the screen"
       let vp = igGetMainViewport()
       let work = Rect(pos: vec2(vp.WorkPos.x, vp.WorkPos.y),
         size: vec2(vp.WorkSize.x, vp.WorkSize.y))
-      for id in ["fft-1", "fft-2", "fft-3"]:
+      for id in ["fft-4", "fft-1", "fft-2", "fft-3"]:
         let fft = f.windowPlace(id)
         doAssert fft.shown and not fft.apart and fft.rect.inside(work),
           "Reset left " & id & " outside the main window's work area: " & $fft.rect & " in " &
           $work
+      for entry in f.core.log:
+        doAssert not entry.text.startsWith("Brought onto this screen:"),
+          "Reset also logged Bring all"
       checked = true
       f.stop()
     else: discard)
@@ -743,6 +754,17 @@ proc keepDockGroupOutside() =
         for id in ["map", "files"]:
           doAssert f.windowPlace(id).apart == linuxDesktop,
             "wrong viewport for the loaded layout's dock group"
+        f.bringAllWindows()
+      of 112:
+        let vp = igGetMainViewport()
+        let work = Rect(pos: vec2(vp.WorkPos.x, vp.WorkPos.y),
+          size: vec2(vp.WorkSize.x, vp.WorkSize.y))
+        for id in ["map", "files"]:
+          let place = f.windowPlace(id)
+          doAssert not place.apart and not place.docked and place.rect.inside(work),
+            "Bring all left part of the dock group outside the work area: " & id
+        doAssert igFindWindowByName("###map").DockNode == igFindWindowByName("###files").DockNode,
+          "Bring all split the floating dock group"
         checked = true
         f.stop()
       else: discard

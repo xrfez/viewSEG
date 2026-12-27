@@ -6,7 +6,7 @@
 import std/[math, os]
 import sdl3_nim
 import imguin/[cimgui, impl_sdl3, impl_opengl]
-import ../../core/[geometry, state]
+import ../../core/state
 import ../../platform/paths
 import ../../remote/control
 import aboutbox, agentshot, clearjobcounts, clearshotlog, clearsurvey, cmpgatherui, cutgatherdialog,
@@ -187,20 +187,15 @@ proc onShellEvent*(ui: var Ui; ev: ShellEvent) =
 proc resetWindows(ui: var Ui) =
   ## Window > Reset the windows: the default layout next frame (the windows
   ## docked as at a first start; one closed until asked stays closed), floating
-  ## windows brought in, and "Import survey" at its first place. The main window
-  ## is brought onto a screen when it is off every one.
+  ## windows brought in after the main window is placed on its screen, and
+  ## "Import survey" at its first place.
   ui.windows.showAll()
   ui.layout.clearDone()
   ui.join.placeAgain()
   ui.memory.placeAgain()
   ui.projectDbs.placeAgain()
   ui.refs.placeAgain()
-  discard ui.layout.placeMain(ui.window, wholly = false)
-  # Into the work area as it is now: Dear ImGui carries the main viewport's windows
-  # along when the main window arrives at its new place.
-  let vp = igGetMainViewport()
-  discard bringAllInto(Rect(pos: vec2(vp.WorkPos.x, vp.WorkPos.y),
-    size: vec2(vp.WorkSize.x, vp.WorkSize.y)))
+  ui.layout.bringWindows(ui.window, ui.core, announce = false)
   ui.say("The windows are back as at a first start.")
 
 proc projectsHome(): string =

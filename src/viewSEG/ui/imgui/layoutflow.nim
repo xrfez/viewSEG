@@ -14,8 +14,14 @@ from spectrumwindow import SpectrumWindowTitle
 import icons, marks, messages, placement, style, windows
 
 type
+  Gather = object
+    target: Rect
+    frames: int
+    announce: bool
+
   LayoutFlow* = object
-    ## The docking layout, Save layout, and whether the main window moved.
+    ## The docking layout, Save layout, and window placement between frames.
+    gather: Gather
     checkPlaces: int
       ## frames left to bring back windows off every screen
     offScreen: seq[string]                     ## the windows brought back meanwhile
@@ -32,6 +38,8 @@ type
 
 const
   CheckFrames = 8 ## frames after a layout's arrival to look for windows off screen
+  GatherFrames = 4
+    ## Give the desktop a few frames to report the main window's new place.
   plotId = "plot" ## the main plot window's ImGui ID: "###plot"
   mapId = "map"   ## the map window's ImGui ID: "###map"
   headersTitle = IconTable & "  Headers###headers"
@@ -92,10 +100,9 @@ proc mainRect(window: ptr SDL_Window): Rect =
   discard SDL_GetWindowSize(window, addr w, addr h)
   rect(x.int, y.int, w.int, h.int)
 
-proc placeMain*(lay: var LayoutFlow; window: ptr SDL_Window; wholly: bool): Rect =
-  ## Brings the main window onto a screen: onto the primary one, at its
-  ## size, when it is off every screen; with `wholly`, also wholly onto the
-  ## one it is on when it hangs over an edge. Returns where it is then.
+proc placeMain(lay: var LayoutFlow; window: ptr SDL_Window): Rect =
+  ## Requests a place wholly on the main window's screen, or on the primary if stranded.
+  ## Returns the requested rectangle. The desktop may apply it after this call.
   ## A maximized or full-screen window is the desktop's to place.
   result = mainRect(window)
   let (screens, primary) = screensNow()
@@ -104,7 +111,7 @@ proc placeMain*(lay: var LayoutFlow; window: ptr SDL_Window; wholly: bool): Rect
     let was = result
     if not result.reachable(screens):
       result = result.size.centredOn(screens[max(primary, 0)])
-    elif wholly:
+    else:
       result = result.fitOnto(screens[result.homeScreen(screens, primary)])
     if result != was:
       if result.size != was.size:
@@ -112,30 +119,30 @@ proc placeMain*(lay: var LayoutFlow; window: ptr SDL_Window; wholly: bool): Rect
       discard SDL_SetWindowPosition(window, cint(result.pos.x), cint(result.pos.y))
       lay.placed = true
 
-proc bringWindows*(lay: var LayoutFlow; window: ptr SDL_Window; core: var AppState) =
-  ## Window > Bring all windows onto this screen: the main window wholly on
-  ## its screen, and every window outside it moved there.
-  let main = lay.placeMain(window, wholly = true)
-  let (screens, primary) = screensNow()
-  if screens.len == 0:
-    core.report(severityOf(mlWarning), "",
-      "The screens are not known: no window was moved.")
-  else:
-    # every floating window, from Dear ImGui's registry: into the main window's work area
-    # (the part of its work area that is on the screen: the main window may have been
-    # moved only a moment ago)
-    let vp = igGetMainViewport()
-    let work = Rect(pos: vec2(vp.WorkPos.x, vp.WorkPos.y),
-      size: vec2(vp.WorkSize.x, vp.WorkSize.y))
-    let home = screens[main.homeScreen(screens, primary)]
-    let (x0, y0) = (max(work.pos.x, home.pos.x), max(work.pos.y, home.pos.y))
-    let (x1, y1) = (min(work.pos.x + work.size.x, home.pos.x + home.size.x),
-      min(work.pos.y + work.size.y, home.pos.y + home.size.y))
-    let moved = bringAllInto(Rect(pos: vec2(x0, y0),
-      size: vec2(max(x1 - x0, 1), max(y1 - y0, 1))))
-    core.report(severityOf(mlInfo), "",
-      if moved.len > 0: "Brought onto this screen: " & moved.join(", ") & "."
-      else: "Every window is on this screen already.")
+proc gatherWhenPlaced(lay: var LayoutFlow; core: var AppState; expired: bool) =
+  let vp = igGetMainViewport()
+  let target = lay.gather.target
+  let desktopCoords = (igGetIO_Nil().ConfigFlags and ImGui_ConfigFlags_ViewportsEnable.cint) != 0
+  let atTarget = vec2(vp.Size.x, vp.Size.y) == target.size and
+    (not desktopCoords or vec2(vp.Pos.x, vp.Pos.y) == target.pos)
+  # ImGui translates windows in its main viewport when it sees the move.
+  if atTarget or expired:
+    let moved = bringAllInto(Rect(pos: vec2(vp.WorkPos.x, vp.WorkPos.y),
+      size: vec2(vp.WorkSize.x, vp.WorkSize.y)))
+    lay.gather.frames = 0
+    if lay.gather.announce:
+      core.report(severityOf(mlInfo), "",
+        if moved.len > 0: "Brought onto this screen: " & moved.join(", ") & "."
+        else: "Every window is on this screen already.")
+
+proc bringWindows*(lay: var LayoutFlow; window: ptr SDL_Window; core: var AppState;
+    announce = true) =
+  ## Places the main window on its screen, then brings floating windows into its work area.
+  ## Uses the reported viewport when the move arrives, or the current work area after four
+  ## frame checks. `announce` reports the result of gathering in the log.
+  let target = lay.placeMain(window)
+  lay.gather = Gather(target: target, frames: GatherFrames, announce: announce)
+  lay.gatherWhenPlaced(core, expired = false)
 
 proc noteDisplayGone*(lay: var LayoutFlow) =
   ## A monitor went: look again, for the same few frames as after a layout
@@ -144,9 +151,12 @@ proc noteDisplayGone*(lay: var LayoutFlow) =
   lay.checkPlaces = CheckFrames
 
 proc offScreenCheck*(lay: var LayoutFlow; window: ptr SDL_Window; core: var AppState) =
-  ## After a layout change or display removal, bring stranded windows back
-  ## for a few frames as their positions arrive, then log their names. Keep
-  ## the full check until outstanding layouts have been applied or failed.
+  ## Finishes gathering after the main viewport updates. After a layout change or display
+  ## removal, also brings stranded windows back as their positions arrive and logs their names.
+  ## Keeps the full off-screen check until outstanding layouts have been applied or failed.
+  if lay.gather.frames > 0:
+    dec lay.gather.frames
+    lay.gatherWhenPlaced(core, expired = lay.gather.frames == 0)
   if lay.checkPlaces > 0 and not core.layoutPending(lay.layoutLoads):
     dec lay.checkPlaces
     let (screens, primary) = screensNow()

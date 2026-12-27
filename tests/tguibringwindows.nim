@@ -8,11 +8,14 @@
 ## Seen to fail: with the command moving only the windows of the old list (the docked ones,
 ## "Import survey", memory, shortcuts, settings, the FFT windows), "new plot 1 is outside the
 ## main window".
+## Gathering against the old viewport after moving the main window left the FFT outside
+## or narrowed it to its minimum width. When the requested place never arrives, the frame
+## limit must gather into the reported work area and finish, so a later detachment stays out.
 ##
 ## Needs a display: run under the tester, which gives each file its own.
 
-import std/[monotimes, options, os]
-import viewSEG/core/[analysis, geometry, state]
+import std/[assertions, monotimes, options, os, strutils]
+import viewSEG/core/[analysis, geometry, screens, state]
 import viewSEG/ui/imgui/app
 import utils/[fixtures, waiting]
 
@@ -57,12 +60,56 @@ proc main*() =
       doAssert f.moveFloatingWindow("Spectrogram", -4000, -3000), "no spectrogram window"
       doAssert f.moveFloatingWindow("FFT", 6000, -2000), "no FFT window"
     step("put off the screen", putOff, after(10))
-    step("brought back", proc (f: FrameInfo) = f.bringAllWindows(), after(12))
+    step("brought back", proc (f: FrameInfo) =
+      f.bringAllWindows()
+      doAssert(not f.windowPlace("fft-1").apart, "Bring all waited with the main window in place"),
+      after(12))
     step("every window is in the main window", noop, proc (f: FrameInfo): bool =
       f.inside("new plot 1")
       f.inside("new plot 2")
       f.inside("fft 1")
       true)
+    var fftWidth: float32
+    step("main window off the screen", proc (f: FrameInfo) =
+      f.moveMainWindow(-2000, 80), after(5))
+    step("FFT on the remaining screen", proc (f: FrameInfo) =
+      doAssert f.mainWindowRect.pos == vec2(-2000, 80), "the main window did not move off screen"
+      doAssert(f.moveFloatingWindow("FFT", 520, 220), "no FFT window"), after(5))
+    step("bring all after losing a screen", proc (f: FrameInfo) =
+      let fft = f.windowPlace("fft-1")
+      doAssert fft.apart and fft.rect.inside(f.screens[0]), "the FFT is not on the remaining screen"
+      fftWidth = fft.rect.size.x
+      f.bringAllWindows(), after(5))
+    step("keep the FFT's width", noop, proc (f: FrameInfo): bool =
+      let fft = f.windowPlace("fft-1")
+      doAssert f.mainWindowRect.inside(f.screens[0]), "Bring all left the main window off screen"
+      doAssert fft.shown and not fft.apart, "Bring all left the FFT detached: " & $fft.rect
+      f.inside("fft 1")
+      doAssert fft.rect.size.x == fftWidth, "Bring all narrowed the FFT: " & $fft.rect
+      true)
+    step("detach after gathering", proc (f: FrameInfo) =
+      doAssert(f.moveFloatingWindow("FFT", 1700, 220), "no FFT window"), after(5))
+    step("gather has finished", proc (f: FrameInfo) =
+      doAssert f.windowPlace("fft-1").apart, "a completed gather took the FFT again"
+      f.moveMainWindow(-2000, 80), after(5))
+    step("desktop uses a different place", proc (f: FrameInfo) =
+      f.bringAllWindows()
+      f.moveMainWindow(80, 80), after(6))
+    step("gather even without the requested place", noop, proc (f: FrameInfo): bool =
+      doAssert f.mainWindowRect.pos == vec2(80, 80), "the desktop's different place did not arrive"
+      doAssert not f.windowPlace("fft-1").apart, "Bring all kept waiting for the requested place"
+      f.inside("fft 1")
+      true)
+    step("use coordinates local to the main window", proc (f: FrameInfo) =
+      f.keepInMainWindow(), after(4))
+    step("gather immediately in local coordinates", proc (f: FrameInfo) =
+      doAssert f.mainWindowRect.pos == vec2(0, 0), "the viewport still uses desktop coordinates"
+      let before = f.core.log.len
+      doAssert f.moveFloatingWindow("FFT", 4000, 3000), "no FFT window"
+      f.bringAllWindows()
+      doAssert(f.core.log.len == before + 1 and
+        f.core.log[before].text.startsWith("Brought onto this screen:"),
+        "Bring all waited with the viewport in local coordinates"), after(2))
 
     var at = 0
     var started = false
