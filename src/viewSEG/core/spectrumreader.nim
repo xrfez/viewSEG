@@ -285,14 +285,8 @@ func firstFftTrace(a: SpectrumAsk; part: openArray[int]; cache: Cache;
             break
         if finite:
           let h = cache.traces[t]
-          let start = a.file[].traceKeys(t).t0Ms
           result = FftTrace(session: a.session, index: t, firstMs: origin,
-            lastMs: origin + float64(h.samples.high) * dtMs,
-            fileStartMs: (if abs(start) < Inf: start else: 0.0),
-            processing: a.processing, reversed: a.reversed.binarySearch(t) >= 0,
-            shiftMs: shiftAt(a.shifts, t))
-          for f in a.own:
-            if f.trace == t: result.own.add f
+            lastMs: origin + float64(h.samples.high) * dtMs)
           template addSample(j: int) =
             result.times.add origin + float64(j) * dtMs
             result.samples.add (if abs(h.samples[j]) < Inf: float64(h.samples[j]) else: NaN)

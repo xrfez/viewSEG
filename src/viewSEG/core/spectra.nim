@@ -106,17 +106,11 @@ type
     amp*, phase*: seq[float64]
 
   FftTrace* = object
-    ## The first trace used by an FFT window, with its recorded samples and the edits
-    ## needed to show its Spectrogram from the same request.
+    ## The first trace used by an FFT window, with its recorded samples.
     session*: int
-    index*: int ## file-local trace index
-    firstMs*, lastMs*: float64 ## full trace on the FFT analysis time axis
-    fileStartMs*: float64 ## the trace's own start time on the Spectrogram's axis
+    index*: int                    ## file-local trace index
+    firstMs*, lastMs*: float64     ## full trace on the FFT analysis time axis
     times*, samples*: seq[float64] ## bounded to the recorded samples needed for drawing
-    processing*: Processing
-    own*: seq[FilterEntry]
-    reversed*: bool
-    shiftMs*: float64
 
   Spectrum* = object
     ## An answer: the averaged amplitude spectra of the traces asked about.

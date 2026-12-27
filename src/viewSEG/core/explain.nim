@@ -90,7 +90,7 @@ type
     allReversed*: bool
     # a spectrum
     db*: bool = true
-    fftWindow*: bool ## the F-key window, with the trace and time-frequency image
+    fftWindow*: bool ## the F-key window, with the recorded trace
     logFrequency*: bool
     curves*: set[SpectrumCurve] = {scRaw, scProcessed}
     wholeTrace*: bool = true

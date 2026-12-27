@@ -13,7 +13,6 @@ type
     ## An image cut down to the plot's pixels (`reduceImage`), kept while what it
     ## was made from (the answer, the view, the plot's size) is the same.
     gen: uint64
-    xShift: float64
     view: array[4, float64]
     pixels: array[2, int]
     cells*: ImageReduction ## Bins visible in the rendered plot.
@@ -31,19 +30,17 @@ proc colourMapOf*(maps: var HeatMaps; m: ColourMap): int =
     maps[m] = index + 1
   maps[m] - 1
 
-proc drawHeat*(cache: var HeatCache; img: AnalysisImage; gen: uint64; area: ImVec2_c;
-    xShift = 0.0) =
+proc drawHeat*(cache: var HeatCache; img: AnalysisImage; gen: uint64; area: ImVec2_c) =
   ## Draws the part in view, reduced to pixels and cached until the answer or view changes.
-  ## A time-axis offset moves the displayed cells without changing the source image.
   let lim = ImPlot_GetPlotLimits(ImAxis_X1.cint, ImAxis_Y1.cint)
   let view = [lim.X.Min, lim.X.Max, lim.Y.Min, lim.Y.Max]
   let pixels = [max(1, int(area.x)), max(1, int(area.y))]
-  if cache.gen != gen or cache.view != view or cache.pixels != pixels or cache.xShift != xShift:
-    cache = HeatCache(gen: gen, view: view, pixels: pixels, xShift: xShift,
-      cells: img.reduceImage(view[0] - xShift, view[1] - xShift, view[2], view[3],
+  if cache.gen != gen or cache.view != view or cache.pixels != pixels:
+    cache = HeatCache(gen: gen, view: view, pixels: pixels,
+      cells: img.reduceImage(view[0], view[1], view[2], view[3],
         pixels[0], pixels[1]))
   template cut: untyped = cache.cells
   if cut.cols > 0:
     ImPlot_PlotHeatmap_FloatPtr("##image", addr cut.values[0], cint(cut.rows), cint(cut.cols),
-      cdouble(img.lo), cdouble(img.hi), nil, ImPlotPoint_c(x: cut.xMin + xShift, y: cut.yMin),
-      ImPlotPoint_c(x: cut.xMax + xShift, y: cut.yMax), 0)
+      cdouble(img.lo), cdouble(img.hi), nil, ImPlotPoint_c(x: cut.xMin, y: cut.yMin),
+      ImPlotPoint_c(x: cut.xMax, y: cut.yMax), 0)

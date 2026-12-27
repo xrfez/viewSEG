@@ -1,7 +1,7 @@
 ## The compare window: two traces, A and B, overlaid for QC. One window.
 ## Stacked panels, not tabs: a field QC comparison wants the signal and the
-## phase on screen together, the same way an FFT window stacks its phase
-## under the amplitude. The window reads the state and issues commands.
+## phase on screen together, the same way the live Spectrum panel stacks
+## its phase under the amplitude. The window reads the state and issues commands.
 
 import std/[math, strutils]
 import imguin/cimgui

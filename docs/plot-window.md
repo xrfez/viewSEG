@@ -2381,17 +2381,12 @@ window's number is the lowest free one, so a window opened again takes the place
 layout kept for that number; a layout that names FFT windows not open loads without a
 word.
 
-The top strip shows the recorded waveform. When the FFT uses part of the trace, a line marks each
-end of that analysis span and the time between is lightly shaded. The bottom strip
-shows the Spectrogram of the first trace used in the spectrum and names that trace when several
-are averaged. The waveform and Spectrogram share a time axis for the full trace and pan and zoom
-together. The image uses the Seismic plot's filters and the last-used Spectrogram options, and is
-computed in the background when its strip is visible. Tick **Phase** to replace the image with
-the phase plot for a single trace. For a short window, scroll to bring the lower strip into view.
+The top strip shows the recorded waveform of the first trace used in the spectrum, and the
+amplitude curve is below it. When the FFT uses part of the trace, a line marks each end of
+that analysis span and the time between is lightly shaded.
 When the trace's file closes, also when another program changes the file, the window keeps
-its curves, waveform and any finished image, whether frozen or following the Seismic plot.
-Pending requests end and the updating indicator clears. An image still being computed
-gives way to the closed-file message.
+its curves and waveform, whether frozen or following the Seismic plot. Pending requests end
+and the updating indicator clears.
 
 **The live Spectrum panel** (View > Windows > Spectrum; a tab behind the map in the first
 layout) shows the same for what the Seismic window shows: the selected traces of the

@@ -7,7 +7,7 @@
 ## (`amplitudeInto`), decibels (`toDbInto`), a correlation coefficient
 ## (`crossCorrelateInto`), a sample shift (`timeShift`), a polarity flip
 ## (`reversePolarity`), an RMS (`traceStats`) and a scale (`scale`). The
-## phase picture is the one the FFT window already draws (`phasepicture`).
+## phase picture is the one the live Spectrum panel draws (`phasepicture`).
 ## Nothing here resamples. A shift is a whole number of samples, either
 ## sign: the samples move, the gap is zeros, and what moves off the end is
 ## left out. A typed time snaps to the nearest sample. A difference and a

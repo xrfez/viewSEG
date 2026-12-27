@@ -2958,7 +2958,7 @@ The panels are stacked, so the signal and the phase can be read together:
 - Signal: both on one time axis. Difference (B − A) is off until you ask for it.
 - Amplitude spectrum: both curves, in dB.
 - Phase: B minus A against frequency, unwrapped by default, with the same pictures as
-  an FFT window (magnitude, signed, delay removed) and the same amplitude floor.
+  the live Spectrum panel (magnitude, signed, delay removed) and the same amplitude floor.
 - Cross-correlation of A with B: the curve, and a line with the peak value, its time
   shift in ms, and the polarity (same or reversed).
 

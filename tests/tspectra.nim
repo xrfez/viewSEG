@@ -100,6 +100,7 @@
 ## band is the design's zero". With a request given up for a newer one
 ## however long it was served (as before), "the request served 200 ms was
 ## given up for the newer one (1 answer taken)".
+## With `blockSpectrum` keeping the old curve, "a window with no trace kept its curve".
 ## With the FFT's samples marked in the theme's highlight as it is, "the span's lines are hard to
 ## see". With the whole trace marked too, "a shorter trace used whole is marked"; with no trace
 ## asked for first, "a span without a trace is marked"; not held to a shorter trace's own ends,
@@ -1103,6 +1104,19 @@ proc main*() =
         if seen < InkContrast or apart < MarkApart:
           problems.add t.name & ": contrast " & $seen & ", from the trace " & $apart
       doAssert problems.len == 0, "the span's lines are hard to see:\n" & problems.join("\n")
+
+    block emptied:
+      # The plot shows no trace of the record: the window that follows it empties and says why.
+      var ten = initAppState()
+      ten.open(path)
+      let w = ten.fft(@[ten.sessions[0].base])
+      doAssert ten.answered(w)
+      ten.apply Command(kind: ckFilter, panel: MainPanel, filter: TraceFilter(seismic: false,
+          auxiliary: true))
+      doAssert ten.spectra[w].spectrum.problem == "the plot shows no trace",
+        ten.spectra[w].spectrum.problem
+      doAssert ten.spectra[w].spectrum.raw.len == 0, "a window with no trace kept its curve"
+      ten.shutdown()
 
     block keptServing:
       # A request already served `KeepServing` is finished when a newer one
