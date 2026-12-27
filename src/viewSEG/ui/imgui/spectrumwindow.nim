@@ -348,7 +348,9 @@ proc drawFfts*(ui: var SpectraUi; st: AppState; t: Theme; scale: float32; marks:
     res: var SpectraOutput) =
   ## The FFT windows, each with its close button; the first time one of a
   ## number is shown, beside the middle of the main window, a step lower
-  ## and to the right for each number, inside it (`placement`).
+  ## and to the right for each number, inside it (`placement`). Inside the main
+  ## viewport the minimum size gives way to its work area.
+  let main = igGetMainViewport()
   var ids: seq[int]
   for i in 0 ..< st.spectra.len:
     # by index: a `for` over `st.spectra` copies every window and its answer in every frame
@@ -356,10 +358,17 @@ proc drawFfts*(ui: var SpectraUi; st: AppState; t: Theme; scale: float32; marks:
     if w.id != LiveSpectrum:
       ids.add w.id
       placeNext(w.id, FftSize, scale)
-      igSetNextWindowSizeConstraints(ImVec2_c(x: 510 * scale, y: 460 * scale),
+      let title = w.fftTitle
+      let win = igFindWindowByName(title.cstring)
+      let inMain = if win == nil: true else: win.ViewportId == main.ID
+      var minimum = ImVec2_c(x: 510 * scale, y: 460 * scale)
+      if inMain:
+        minimum.x = min(minimum.x, main.WorkSize.x)
+        minimum.y = min(minimum.y, main.WorkSize.y)
+      igSetNextWindowSizeConstraints(minimum,
         ImVec2_c(x: high(cint).float32, y: high(cint).float32), nil, nil)
       var open = true
-      if igBegin(w.fftTitle.cstring, addr open, 0):
+      if igBegin(title.cstring, addr open, 0):
         ui.drawBody(st, w, t, marks, res)
         marks.markOverflow(w.markName)
       igEnd()

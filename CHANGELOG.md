@@ -67,6 +67,9 @@ shrinking it pushed them out or the desktop's own move put them over it. A windo
 comes up anew where the main window covers it may open inside.
 On Windows and macOS, fully covered windows return inside.
 Drag them back by their viewSEG title bars or use Reset the windows or Bring all windows onto this screen in the Window menu.
+Both commands now bring floating windows and movable dialogs into the main window's work
+area after moving it back onto a screen. FFT windows fit even when the main window is shorter
+than their usual minimum height.
 On Linux with X11 or Xwayland, visible detached panels on the same monitor stay in
 front when the main window enters full screen and keyboard focus returns to the main window.
 The pointer is put back where it was. While a mouse button is held, this waits until it is released.

@@ -28,6 +28,7 @@
 ## window's work area".
 ## Gathering before an oversized main window arrived left the FFT on the remaining
 ## screen outside the main window's work area.
+## Excluding all popups from gathering left About outside the main window after Reset.
 ## Without the pointer's return, "pointer did not return from a place away from every
 ## window's center".
 ## With a held button skipping the entry as before, "an entry under a held button was
@@ -661,6 +662,61 @@ proc resetOffScreen() =
     else: discard)
   doAssert checked, "Reset with the main window off the screen was not checked"
 
+proc resetAbout() =
+  withFixtures fx:
+    var checked = false
+    proc onFrame(f: FrameInfo) =
+      case f.index
+      of 1:
+        f.moveMainWindow(80, 80)
+        let style = igGetStyle()
+        style.HoverStationaryDelay = 0
+        style.HoverDelayShort = 0
+        style.HoverDelayNormal = 0
+      of 4: f.clickMenu("menu.Help")
+      of 8:
+        let item = f.markOf("menu.About viewSEG")
+        f.moveMouse(vec2(item.pos.x + item.size.x / 2, item.pos.y + item.size.y / 2))
+      of 12:
+        for name in ["###Menu_00", "##Tooltip_00"]:
+          let win = igFindWindowByName(name.cstring)
+          doAssert win != nil, "no window for " & name
+          doAssert win.Active, "window is not shown for " & name
+          let pos = win.Pos
+          igSetWindowPos_WindowPtr(win, ImVec2_c(x: 1500, y: 180), ImGui_Cond_Always.cint)
+          f.bringAllWindows()
+          doAssert win.Pos.x == 1500 and win.Pos.y == 180, "Bring all moved " & name
+          igSetWindowPos_WindowPtr(win, pos, ImGui_Cond_Always.cint)
+        f.clickMenu("menu.About viewSEG")
+      of 18:
+        let about = f.windowPlace("about")
+        doAssert about.shown and not about.apart, "About did not open inside"
+        doAssert f.moveFloatingWindow("About viewSEG", 1320, 180), "no About window"
+      of 24:
+        doAssert f.windowPlace("about").apart, "About did not detach"
+        f.pressKey(skCtrl, true, {smCtrl})
+        f.pressKey(skShift, true, {smCtrl, smShift})
+      of 27:
+        f.pressKey(skR, true, {smCtrl, smShift})
+        f.pressKey(skR, false, {smCtrl, smShift})
+      of 30:
+        f.pressKey(skShift, false, {smCtrl})
+        f.pressKey(skCtrl, false)
+      of 34:
+        let vp = igGetMainViewport()
+        let work = Rect(pos: vec2(vp.WorkPos.x, vp.WorkPos.y),
+          size: vec2(vp.WorkSize.x, vp.WorkSize.y))
+        let about = f.windowPlace("about")
+        doAssert about.shown and not about.apart and about.rect.inside(work),
+          "Reset left About outside the main window's work area: " & $about.rect
+        checked = true
+        f.stop()
+      else: discard
+    let opts = RunOptions(windowSize: (1100, 800), configDir: some(fx.dir / "config"),
+      logDir: some(fx.dir / "logs"), userThemeDir: some(fx.dir / "no-user-themes"),
+      onFrame: onFrame, maxFrames: 50)
+    doAssert run(opts) == 0 and checked, "the detached About box was not checked"
+
 proc drawNewPartOutside() =
   var checked = false
   withFft((1500, 900), proc (f: FrameInfo; at: int) =
@@ -802,6 +858,7 @@ proc main*() =
     growOverFft()
     moveOverMainWindow()
     resetOffScreen()
+    resetAbout()
     drawNewPartOutside()
     checkMap()
     keepFftOutside()

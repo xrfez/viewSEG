@@ -531,12 +531,12 @@ proc windowNames(): seq[string] =
       result.add line[9 ..< line.high]
 
 proc floatingWindows(): seq[(ptr ImGuiWindow, string)] =
-  ## Every window the program has on screen that is a window of its own: not a child, a
-  ## popup or a tooltip, not one that cannot be moved (the dock host, the menu bar, the
-  ## overlays). A window docked in a tree of its own stands for that tree. Found from
-  ## `windowNames`, so a new kind of window is covered without being listed anywhere.
-  const apart = ImGui_WindowFlags_ChildWindow.cint or ImGui_WindowFlags_Popup.cint or
+  ## Movable floating windows and modal dialogs from `windowNames`. A tab in a floating
+  ## dock tree stands for the whole tree. Transient popups, menus and tooltips stay out.
+  const excluded = ImGui_WindowFlags_ChildWindow.cint or
     ImGui_WindowFlags_Tooltip.cint or ImGui_WindowFlags_NoMove.cint
+  const popup = ImGui_WindowFlags_Popup.cint
+  const modal = ImGui_WindowFlags_Modal.cint
   const noInputs = ImGui_WindowFlags_NoInputs.cint # (a combination: all of its bits)
   for name in windowNames():
     var win = igFindWindowByName(("###" & name).cstring) # a window named by its ID alone
@@ -544,7 +544,9 @@ proc floatingWindows(): seq[(ptr ImGuiWindow, string)] =
     if win != nil and (win.Active or win.WasActive):
       let top = if win.DockIsActive and win.RootWindowDockTree != nil: win.RootWindowDockTree
                 else: win
-      if top != nil and (top.Flags and apart) == 0 and (top.Flags and noInputs) != noInputs and
+      let flags = top.Flags
+      let transient = (flags and popup) != 0 and (flags and modal) == 0
+      if not transient and (flags and excluded) == 0 and (flags and noInputs) != noInputs and
           not ($win.Name).startsWith("##"):
         var known = false
         for (w, _) in result:
@@ -552,11 +554,8 @@ proc floatingWindows(): seq[(ptr ImGuiWindow, string)] =
         if not known: result.add (top, titleText($win.Name))
 
 proc bringAllInto*(area: Rect): seq[string] =
-  ## Moves every floating window (`floatingWindows`: the analysis windows, the FFT windows,
-  ## the reference archive, About, the dialogs, and any window that is an OS window of its
-  ## own) wholly into `area`, made smaller when larger than it. Reattaches detached windows
-  ## to the main viewport, including those it already covers. Returns the names of the
-  ## windows moved.
+  ## Fits movable floating windows and modal dialogs wholly into `area`, shrinking them to
+  ## fit. Reattaches detached windows to the main viewport and returns the names moved.
   let main = cast[ptr ImGuiViewportP](igGetMainViewport())
   for (win, name) in floatingWindows():
     let r = win.rectOf

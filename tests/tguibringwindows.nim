@@ -11,6 +11,7 @@
 ## Gathering against the old viewport after moving the main window left the FFT outside
 ## or narrowed it to its minimum width. When the requested place never arrives, the frame
 ## limit must gather into the reported work area and finish, so a later detachment stays out.
+## Keeping the FFT's usual minimum height made it detach after gathering into a short window.
 ##
 ## Needs a display: run under the tester, which gives each file its own.
 
@@ -100,6 +101,22 @@ proc main*() =
       doAssert not f.windowPlace("fft-1").apart, "Bring all kept waiting for the requested place"
       f.inside("fft 1")
       true)
+    step("make the main window short", proc (f: FrameInfo) =
+      f.resizeWindow(800, 450), after(5))
+    step("gather into the short work area", proc (f: FrameInfo) =
+      doAssert f.windowPlace("fft-1").apart, "the short main window still holds the FFT"
+      f.bringAllWindows(), after(5))
+    var shortHeight: float32
+    step("detach the gathered FFT", proc (f: FrameInfo) =
+      let fft = f.windowPlace("fft-1")
+      doAssert fft.shown and not fft.apart, "the FFT did not fit the short work area: " & $fft.rect
+      f.inside("fft 1")
+      shortHeight = fft.rect.size.y
+      doAssert(f.moveFloatingWindow("FFT", 1000, 180), "no FFT window"), after(5))
+    step("use the usual minimum once detached", proc (f: FrameInfo) =
+      let fft = f.windowPlace("fft-1")
+      doAssert fft.apart and fft.rect.size.y > shortHeight, "the detached FFT kept the lower minimum"
+      f.bringAllWindows(), after(5))
     step("use coordinates local to the main window", proc (f: FrameInfo) =
       f.keepInMainWindow(), after(4))
     step("gather immediately in local coordinates", proc (f: FrameInfo) =
@@ -107,9 +124,10 @@ proc main*() =
       let before = f.core.log.len
       doAssert f.moveFloatingWindow("FFT", 4000, 3000), "no FFT window"
       f.bringAllWindows()
-      doAssert(f.core.log.len == before + 1 and
-        f.core.log[before].text.startsWith("Brought onto this screen:"),
-        "Bring all waited with the viewport in local coordinates"), after(2))
+      doAssert f.core.log.len == before + 1,
+        "Bring all waited with the viewport in local coordinates"
+      doAssert(f.core.log[before].text.startsWith("Brought onto this screen:"),
+        "Bring all did not log the moved windows"), after(2))
 
     var at = 0
     var started = false

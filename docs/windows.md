@@ -23,6 +23,8 @@ the default docking layout (Ctrl+Shift+R does the same). Both commands first fit
 the main window onto its screen, using the primary screen if its title bar is
 out of reach. They then fit floating windows into the main window's work area,
 below the menu bar, as soon as the desktop reports its new place and size.
+This includes movable dialogs such as About. FFT windows can shrink below their
+usual minimum size to fit a short main window. Dear ImGui places menus and tooltips independently.
 Loading a layout places windows where you saved them. A window that comes up anew
 (at startup, from a loaded layout or when opened again) where the main window fully
 covers it may open inside it.
