@@ -9,6 +9,9 @@ A file, record or filter of only a few traces no longer stretches them over the 
 a trace is at most 80 pixels wide when all are shown, and they stand in the middle. Zooming
 in goes as far as before.
 
+Fit centres a file, record or filter with only a few traces at up to 80 pixels per trace.
+Panning and scrolling stay within the normal record bounds.
+
 "Let viewSEG choose" gives a CMP gather AGC, as other gathers before stack. A stacked file is
 left out of Missing traces and Trace quality, which say how many they left out. It was taken for
 a shot gather, so one stacked file among receiver gathers left the folder without figures.

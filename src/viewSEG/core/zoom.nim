@@ -6,41 +6,30 @@
 ## whichever way the plot is turned (`core/orientation`). Every change
 ## keeps the view within `limitsOf(layout)`:
 ##
-## - its edges inside the data: from the first trace's outer edge to the
-##   last trace's, from the record's start to its last sample. Nothing
-##   past the data is ever shown, and zoomed out as far as it goes the data
-##   fills the plot exactly. The one exception is `margin`: the wiggle modes
-##   reach past the first and last trace by the swing the trace overlap
-##   allows (`core/panels.viewLimits`), so those traces' outer lobes are
-##   shown whole, and nothing else is drawn there. `viewLimits` widens it
-##   for a record of few traces, which then stands in the middle of the
-##   fitted view;
-## - never narrower than `MinTraces` positions or `MinSamples` samples;
-## - never wider than the data, nor than `widest` positions (the wiggle
-##   modes: the plot's pixels along the positions, so every trace in view
-##   is drawn; `core/panels.viewLimits`). Zoomed out as far as it goes, such a
-##   view shows `widest` positions of a larger record, and the scroll bar
-##   the rest. The time axis has no such limit.
+## - a view narrower than the bounds stays inside them. The bounds run
+##   from the first trace's outer edge to the last trace's and from the
+##   record's start to its last sample. Wiggle modes include the edge
+##   traces' outer lobes in the bounds (`core/panels.viewLimits`);
+## - the width ranges from `least` to `most`. In wiggle modes a large record fits as many
+##   traces as there are pixels along the positions. A few traces may fit
+##   with room to spare, in which case `most` exceeds the bounds' width.
+##   A span as wide as the bounds or wider stays centred on them.
 ##
 ## A zoom keeps the point it is about where it is on the screen; a zoom
 ## that reaches a limit stops there. A view that is already within the
 ## limits is left exactly as it is. `fitted` is the widest view the limits
-## allow, from the first trace.
+## allow, starting at the first trace's edge if only part of the record fits.
 ##
-## **A new plot size** (`resized`) always keeps the scale (data per pixel)
-## and the corner of the first position and the earliest time (the top-left
-## one): a smaller plot shows less, with scroll bars, a larger one more, as
-## a sheet of paper would. Only where the plot becomes larger than all the
-## data at that scale does the scale grow, as far as fills the plot. A view
-## that the limits make narrower (`keptFrom`) keeps its first position or
-## its earliest time.
+## **A new plot size** (`resized`) keeps the scale (data per pixel) as far as
+## the width limits allow. A view that spans the bounds stays centred. A
+## narrower view keeps its first position and earliest time where possible.
 ##
 ## **The next gather** (`carried`) is shown at the same scales: the same
 ## positions and times, or all of it along an axis that showed all of the
-## gather before (as much as the limits allow, from its start).
+## gather before.
 ##
-## **Scroll bars.** Along an axis where part of the data is out of view
-## (`showsAll` is false) the plot has a scroll bar. Its thumb (`thumbOf`) is
+## **Scroll bars.** A plot has a scroll bar along each axis zoomed in
+## from the whole record (`showsAll` is false). Its thumb (`thumbOf`) is
 ## as long as the share of the data in view and lies where the view lies;
 ## dragging it (`scrolled`) or clicking the track (`paged`) pans.
 ##
@@ -64,8 +53,8 @@ const
 
 type
   Limits* = object
-    ## What a view is kept within along one axis: its edges inside
-    ## `bounds`, its width from `least` to `most`.
+    ## The width ranges from `least` to `most`. A view narrower than
+    ## `bounds` stays within them. A wider view stays centred on them.
     bounds*: Span
     least*, most*: float64
 
@@ -97,12 +86,20 @@ func limitsOf*(layout: PanelLayout; widest = Inf; margin = 0.0): ViewLimits =
   result[axTime] = Limits(bounds: Span(lo: t0, hi: t0 + extent),
     least: min(MinSamples * dt, extent), most: extent)
 
+func whole(b: Span; w: float64): Span =
+  ## The bounds with room for a wider view centred on them.
+  if w > b.width:
+    let extra = (w - b.width) / 2
+    result = Span(lo: b.lo - extra, hi: b.hi + extra)
+  else:
+    result = b
+
 func fitted*(lim: ViewLimits; columns, rows: int): Viewport =
   ## The widest view `lim` allows on a plot of `columns` × `rows` pixels,
-  ## from the first trace and the record's start: all the data, unless a
-  ## wiggle mode's limit (`widest`) makes it narrower.
-  let b = lim[axTraces].bounds
-  Viewport(traces: Span(lo: b.lo, hi: b.lo + min(lim[axTraces].most, b.width)),
+  ## centred on the bounds if the record fits, or starting at the first trace's edge.
+  let w = lim[axTraces].most
+  let b = whole(lim[axTraces].bounds, w)
+  result = Viewport(traces: Span(lo: b.lo, hi: b.lo + min(w, b.width)),
     timeMs: lim[axTime].bounds, columns: columns, rows: rows)
 
 proc setSpan(v: var Viewport; a: Axis; s: Span) {.inline.} =
@@ -112,23 +109,23 @@ func coord(p: DataPoint; a: Axis): float64 {.inline.} =
   if a == axTraces: p.x else: p.tMs
 
 func placed(lo, w: float64; b: Span): Span =
-  ## A span `w` wide from `lo`, moved inside `b` where it is not; `b` itself,
-  ## exactly, when `w` is as wide as `b` or wider. The width is the one
+  ## Moves a span `w` wide from `lo` inside `b`, or centres it on `b`
+  ## when it is as wide or wider. The width is the one
   ## given, never taken back from a span made with it (`(lo + w) - lo` is
   ## not always `w`, and an optimised build that fuses `a - f * w` rounds
-  ## differently again), so the widest view is the bounds in every build.
-  if not (w < b.width): b
-  elif lo <= b.lo: Span(lo: b.lo, hi: min(b.lo + w, b.hi))
-  elif lo + w >= b.hi: Span(lo: max(b.hi - w, b.lo), hi: b.hi)
-  else: Span(lo: lo, hi: lo + w)
+  ## differently again), so a span as wide as the bounds equals them exactly.
+  if not (w < b.width): result = whole(b, w)
+  elif lo <= b.lo: result = Span(lo: b.lo, hi: min(b.lo + w, b.hi))
+  elif lo + w >= b.hi: result = Span(lo: max(b.hi - w, b.lo), hi: b.hi)
+  else: result = Span(lo: lo, hi: lo + w)
 
 func notFinite(s: Span): bool {.inline.} =
   s.lo.classify in {fcNan, fcInf, fcNegInf} or s.hi.classify in {fcNan, fcInf, fcNegInf}
 
 func kept*(s: Span; lim: Limits): Span =
-  ## `s` within `lim`: its width clamped about its centre, then moved inside
-  ## the bounds. Unchanged when it is within them already; a span that is
-  ## not a number becomes the widest one, centred.
+  ## Clamps the width about the span's centre, then places it against the bounds
+  ## or centres it if the whole record fits within it. A nonfinite span becomes
+  ## the widest one, centred.
   let b = lim.bounds
   if s.notFinite:
     let c = (b.lo + b.hi) / 2
@@ -147,16 +144,15 @@ func kept*(v: Viewport; lim: ViewLimits): Viewport =
 
 func keptFrom*(lo, width: float64; lim: Limits): Span =
   ## A span `width` wide from `lo` within `lim`: the width clamped, keeping
-  ## `lo`, then moved inside the bounds; the bounds exactly when it is as
-  ## wide as they are. `width` is taken as given (see `placed`).
+  ## `lo`, then placed at the bounds or centred if it is as wide or wider.
+  ## `width` is taken as given (see `placed`).
   if lo.classify in {fcNan, fcInf, fcNegInf} or width.classify in {fcNan, fcInf, fcNegInf}:
     return kept(Span(lo: lo, hi: lo + width), lim)
   placed(lo, clamp(width, lim.least, lim.most), lim.bounds)
 
 func keptFrom*(s: Span; lim: Limits): Span =
   ## `s` within `lim`, as `kept`, but a span too wide or too narrow keeps
-  ## its start (`lo`: the left or top edge), as a page does when its scale
-  ## changes, before it is moved inside the bounds.
+  ## its start (`lo`) before it is placed within the bounds or centred.
   if s.notFinite:
     return kept(s, lim)
   let b = lim.bounds
@@ -241,20 +237,17 @@ func boxed*(v: Viewport; a, b: DataPoint; axes: set[Axis]; lim: ViewLimits): Vie
   result = kept(result, lim)
 
 func showsAll*(v: Viewport; a: Axis; lim: ViewLimits): bool =
-  ## Whether `v` shows all the data along `a` (then the plot has no scroll
-  ## bar along it).
+  ## Whether `v` shows the whole record along `a`, including any space
+  ## beside a fitted view. The plot then has no scroll bar along it.
   let s = v.span(a)
-  let b = lim[a].bounds
-  let eps = 1e-9 * b.width
-  s.lo <= b.lo + eps and s.hi >= b.hi - eps
+  let b = whole(lim[a].bounds, lim[a].most)
+  let eps = 1e-9 * lim[a].bounds.width
+  result = s.lo <= b.lo + eps and s.hi >= b.hi - eps
 
 func resized*(v: Viewport; columns, rows: int; lim: ViewLimits): Viewport =
-  ## `v` on a plot of `columns` × `rows` pixels: along each axis it keeps
-  ## its scale (data per pixel) and its left or top edge, so more or less of
-  ## the data comes into view, never more than there is (then the scale
-  ## grows as far as fills the plot). Along an axis whose old or new size is
-  ## unknown (0) the span is only kept within the limits (`lim`: the limits
-  ## on the new size), from its left or top edge.
+  ## Rescales `v` to `columns` × `rows` pixels, preserving data per pixel
+  ## and the first position or earliest time where `lim` allows. When an
+  ## axis's old or new pixel size is zero, only the limits are applied.
   result = v
   result.columns = columns
   result.rows = rows
@@ -268,24 +261,24 @@ func resized*(v: Viewport; columns, rows: int; lim: ViewLimits): Viewport =
 
 func relimited*(v: Viewport; was, now: ViewLimits): Viewport =
   ## `v`, a view within `was`, within new limits `now` of the same data (the
-  ## display mode or the trace overlap changed): along an axis where it
-  ## showed all the data it shows all of it again (as much as `now` allows,
-  ## from its start); along the others it stays where it is, narrowed from
-  ## its left or top edge, or moved inside, only where `now` makes it.
+  ## display mode, trace overlap or plot size changed). An axis that showed
+  ## the whole record fits again. The other axes keep their position and
+  ## scale as far as the new limits allow.
   result = v
   for a in Axis:
-    if v.showsAll(a, was): result.setSpan(a, keptFrom(now[a].bounds, now[a]))
+    if v.showsAll(a, was):
+      result.setSpan(a, keptFrom(whole(now[a].bounds, now[a].most), now[a]))
     else: result.setSpan(a, keptFrom(v.span(a), now[a]))
 
 func carried*(v: Viewport; was, now: ViewLimits): Viewport =
   ## `v`, a view of data within `was`, on the next gather, within `now`, at
-  ## the same scales: along an axis where it showed all the data it shows
-  ## all of the new (as much as `now` allows, from its start); along the
-  ## others the same positions or times, kept within `now` (so they
-  ## compare, record after record). Its pixel size unchanged.
+  ## the same scales. An axis that showed the whole record fits the new
+  ## record. The other axes keep their positions or times within the new
+  ## limits for comparison across records. The pixel size stays the same.
   result = v
   for a in Axis:
-    if v.showsAll(a, was): result.setSpan(a, keptFrom(now[a].bounds, now[a]))
+    if v.showsAll(a, was):
+      result.setSpan(a, keptFrom(whole(now[a].bounds, now[a].most), now[a]))
     else: result.setSpan(a, kept(v.span(a), now[a]))
 
 func thumbOf*(v: Viewport; a: Axis; lim: ViewLimits; track, least: float64;

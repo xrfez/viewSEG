@@ -4,13 +4,10 @@
 ## fewer traces, zooming out for more, but never more than the plot has
 ## columns.
 ##
-## No gesture ever shows anything past the data: wheel and key zooms, pans,
-## drags, box zooms, typed scales, a new plot size and the scroll bars all
-## stop at the first and last trace and at the record's start and end, and
-## zoomed out as far as it goes the data fills the plot exactly, except
-## that a few traces stand in the middle at `MaxFitPixels` each. A new plot
-## size always keeps the scale and the top-left corner (the scale grows only
-## where the plot becomes larger than all the data); the scroll bars'
+## Narrow views stay within the record's bounds. Views as wide as the
+## bounds or wider are centred on them. At the widest view, a few traces
+## stand in the middle at `MaxFitPixels` each. A new plot size keeps the
+## scale and the top-left corner where the limits allow. The scroll bars'
 ## thumbs show the share in view and move the view with them.
 ##
 ## In the wiggle modes no view is wider than the plot has pixel columns
@@ -25,7 +22,12 @@
 ## one trace too); density has no such margin; a new mode or overlap keeps
 ## the view, or shows the whole record again where it did.
 ##
-## Seen to fail: with `viewLimits` adding no blank positions beside few
+## Seen to fail: with `viewLimits` widening the bounds, the 500- and 24-trace
+## carries put trace 0 off-centre, the 500-trace carry requested zero samples,
+## and a box, pan or scroll put the zoomed view in the blank. With `showsAll`
+## comparing to the record bounds, the four-position view returned to the
+## full 500-trace spread.
+## With `viewLimits` adding no blank positions beside few
 ## traces, the one-trace record's fit was -1 .. 1, not -5 .. 5; with them
 ## added whether or not there is room, `wiggleMargin` lost its margins; with
 ## the narrowest view widened too, a one-trace record could be zoomed no
@@ -58,7 +60,7 @@
 ## read-ahead cap removed from `requestFor`, `zoomChangesTheTracesRead`
 ## asked for 1205 traces on 800 columns.
 
-import std/[math, random]
+import std/[assertions, math, random]
 import viewSEG/core/[geometry, scales, viewport, zoom]
 import viewSEG/core/state {.all.}
 import utils/[fixtures, waiting]
@@ -379,10 +381,11 @@ proc main*() =
       doAssert vl[axTraces].most == 10_000 + 2 * m and vl[axTime] == lim[axTime]
       # fit shows it all, margins included
       doAssert fitted(vl, 800, 600).traces == vl[axTraces].bounds
-    # a one-trace record shows whole: its trace swings to both edges of the plot
+    # The overlap leaves room on both sides for the trace's swing.
     let one = PanelLayout(traces: 1, samples: 200, dtMs: 2)
     let ol = viewLimits(one, DisplaySettings(), 800)
     doAssert fitted(ol, 800, 600).traces == Span(lo: -5, hi: 5) # fewTracesStandInTheMiddle
+    doAssert ol[axTraces].bounds == Span(lo: -1, hi: 1)
     doAssert ol[axTraces].least == 2, "zooming in goes down to the trace's swing: " & $ol[axTraces]
     # the margin counts towards the widest view (the plot's columns)
     let wide = viewLimits(layout, DisplaySettings(overlap: 2), 800)
@@ -413,6 +416,47 @@ proc main*() =
       let now = fit.resized(columns, 600, viewLimits(one, d, columns)).traces
       doAssert now.width == float64(columns) / MaxFitPixels and now.lo + now.hi == 0,
         $columns & " columns: " & $now
+    let across = viewLimits(one, d, 267)
+    let down = viewLimits(one, d, 691)
+    let acrossFit = fitted(across, 267, 691)
+    let turned = acrossFit.relimited(across, down)
+    doAssert turned.traces == fitted(down, 691, 267).traces, $turned
+    doAssert turned.relimited(down, across).traces == acrossFit.traces, $turned
+
+  block oneTraceStaysInView:
+    let one = PanelLayout(traces: 1, samples: 200, dtMs: 2)
+    let d = DisplaySettings()
+    for (traces, first, columns) in [(500, 100.0, 1200), (24, 12.0, 691)]:
+      let many = PanelLayout(traces: traces, samples: one.samples, dtMs: one.dtMs)
+      let large = viewLimits(many, d, columns)
+      let small = viewLimits(one, d, columns)
+      var v = fitted(large, columns, 267)
+      v.traces = Span(lo: first, hi: first + 4)
+      let onOne = carried(v, large, small)
+      doAssert onOne.traces == Span(lo: -2, hi: 2),
+        $traces & " to one: trace 0 should be centred, got " & $onOne.traces
+      let r = requestFor(one, onOne, wiggles = true)
+      doAssert r.first == 0 and r.count == 1 and r.samples > 0,
+        $traces & " to one: trace 0 samples should be requested, got " & $r
+      let back = carried(onOne, small, large)
+      doAssert back.traces == Span(lo: -1, hi: 3),
+        $traces & " back: a four-position view should return within bounds, got " & $back.traces
+      let fit = fitted(small, columns, 267)
+      doAssert carried(fit, small, large).traces == large[axTraces].bounds, $fit
+      doAssert carried(fitted(large, columns, 267), large, small).traces == fit.traces, $fit
+    let small = viewLimits(one, d, 1200)
+    let full = fitted(small, 1200, 267)
+    let box = full.boxed(DataPoint(x: 3), DataPoint(x: 5), {axTraces}, small)
+    doAssert box.traces == Span(lo: -1, hi: 1),
+      "box in blank: trace 0 should stay in view, got " & $box.traces
+    let narrow = full.zoomed(100, full.centre, {axTraces}, small)
+    doAssert not narrow.showsAll(axTraces, small), "zoomed view should be narrower than fit"
+    doAssert narrow.thumbOf(axTraces, small, 1200, 20) == Thumb(start: 0, length: 1200)
+    for delta in [-100.0, 100.0]:
+      let pan = narrow.panned(delta, 0, small)
+      let scroll = narrow.scrolled(axTraces, small, 1200, 20, delta)
+      doAssert pan.traces == Span(lo: -1, hi: 1), "zoomed pan: " & $pan.traces
+      doAssert scroll.traces == Span(lo: -1, hi: 1), "zoomed scroll: " & $scroll.traces
 
   block relimitedKeepsTheView:
     # a new mode or overlap: the view stays where it is, unless it showed the

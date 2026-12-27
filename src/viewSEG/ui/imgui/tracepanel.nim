@@ -17,10 +17,10 @@
 ## only, Shift or the sideways wheel: across only), `+` / `-`, Ctrl + arrows
 ## for one axis, drag to pan (left or middle button), right drag to zoom to a
 ## box, arrows to pan, Ctrl + 0 to fit, Backspace for back (Alt + arrows
-## step through the record's traces), Esc to cancel a drag, and the scroll bars (`plotbars`) beside the plot
-## when part of the data is out of view. No view ever shows anything past
-## the data, and a new plot size keeps the scale from the top-left corner
-## (`core/zoom`). In the wiggle modes no view is zoomed out past one pixel a
+## step through the record's traces), Esc to cancel a drag, and the scroll
+## bars (`plotbars`). Narrow views stay inside the record bounds. A few
+## traces fit centred with blank space on both sides (`core/zoom`).
+## In the wiggle modes no view is zoomed out past one pixel a
 ## trace (`viewLimits`), so every trace in view is drawn as a wiggle;
 ## density, which shows a whole large record at once, is drawn only in the
 ## modes that name it. Each new view goes to `core` (`ckView`), which
@@ -1076,8 +1076,6 @@ proc drawPlot(tp: var TracePanelUi; st: AppState; k: int; t: Theme; fonts: Fonts
   template p: untyped = st.panels[k]
   template layer: untyped = st.panels[k].layers[0]
   template tiles: untyped = st.tiles(k)
-  # The limits on the plot's size last frame; `limNow` on this frame's.
-  let lim = p.viewLimits(tp.cur.columns)
   let fields = p.shownFields
   let ink = plotInk(t, layer.display)
   let turn = layer.display.turn # the one mapping between the data and the screen
@@ -1128,6 +1126,8 @@ proc drawPlot(tp: var TracePanelUi; st: AppState; k: int; t: Theme; fonts: Fonts
     tp.drag = Drag()
     tp.bars = ScrollBars()
   var next = tp.cur
+  # A view from core can already have its sizes swapped after a turn.
+  let lim = p.viewLimits(next.columns)
   if tp.want:
     next.traces = tp.wanted.traces
     next.timeMs = tp.wanted.timeMs
@@ -1320,16 +1320,13 @@ proc drawPlot(tp: var TracePanelUi; st: AppState; k: int; t: Theme; fonts: Fonts
     let hovered = igIsItemHovered(0)
     # A new plot size keeps the scale from the top left (the whole data where
     # the plot becomes larger than it), within the limits on the new size; a
-    # turn keeps the traces and times shown (narrowed from the first trace
-    # where the limits say), and so does a plot made shorter or longer
-    # along time by the display header (other fields, the edits' band, time
-    # across another gather's values): the time span chosen stays whole.
+    # turn keeps the traces and times shown or refits a fitted view. The
+    # display header can change the plot's length along time with the
+    # selected time span left in view.
     let limNow = p.viewLimits(view.columns)
-    # The plot's first size: a view fitted without one, showing all the data,
-    # shows all of it within the limits on that size.
-    var after = if next.columns == 0: relimited(view, p.viewLimits(0), limNow)
-      elif turn.orientation != tp.turned or headerExtent != tp.headerExtent:
-        keptFrom(view, limNow)
+    var after = if next.columns == 0 or turn.orientation != tp.turned:
+        relimited(view, lim, limNow)
+      elif headerExtent != tp.headerExtent: keptFrom(view, limNow)
       elif view.columns != next.columns or view.rows != next.rows:
         next.resized(view.columns, view.rows, limNow)
       else: view

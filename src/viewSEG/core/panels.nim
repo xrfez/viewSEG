@@ -872,17 +872,14 @@ func viewLimits*(layout: PanelLayout; d: DisplaySettings; columns: int): ViewLim
   ## (`Viewport.columns`, whichever way it is turned): the data's, reaching
   ## `traceMargin` past the first and last trace, and in the wiggle modes
   ## no more traces than `columns / MinTracePixels`, so every trace in view
-  ## is drawn. Traces too few to fill the plot at `MaxFitPixels` each get
-  ## blank positions on both sides, so the widest view holds them in the
-  ## middle; zooming in goes as far as without them. A plot whose size is
-  ## not known yet (0) has neither limit.
+  ## is drawn. When the traces fit at `MaxFitPixels` each with room to
+  ## spare, the widest view extends past the bounds on both sides.
+  ## A plot whose size is unknown (0) has neither pixel limit.
   let widest = if d.drawsWiggles and columns > 0: float64(columns) / MinTracePixels else: Inf
   result = limitsOf(layout, widest, d.traceMargin)
-  let room = (float64(columns) / MaxFitPixels - result[axTraces].bounds.width) / 2
-  if room > 0:
-    let roomy = limitsOf(layout, widest, d.traceMargin + room)[axTraces]
-    result[axTraces].bounds = roomy.bounds
-    result[axTraces].most = roomy.most
+  let fitWidth = float64(columns) / MaxFitPixels
+  if fitWidth > result[axTraces].bounds.width:
+    result[axTraces].most = fitWidth
 
 func viewLimits*(p: Panel; layout: PanelLayout; columns: int): ViewLimits =
   ## The limits of a view of `layout` (`p.layout`, or the gather it showed

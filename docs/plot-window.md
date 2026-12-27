@@ -41,24 +41,18 @@
   signals are drawn (see
   [Orientation](#orientation)). The Seismic window starts time down; every plot window,
   single traces and overlays among them, can be turned.
-- **Never past the data:** every way of moving the view (wheel, keys, drags, box zoom,
-  typed scales, the scroll bars, back, a new window size) stops at the first and last
-  trace and at the record's start and end. Zoomed out as far as it goes, the record
-  fills the plot exactly (in the wiggle modes, as many of its traces as the plot has
-  pixel columns: see the display mode below). **The one exception: the edge traces'
-  whole wave.** In the wiggle modes the trace axis reaches past the first and the last
-  trace by the swing the trace overlap allows beyond their own spacing (overlap 1: half
-  a trace spacing on each side; an overlap of a half or less: none), so their outer
-  lobes are never cut, and a record of one trace shows whole; fit shows it all.
-  Nothing but those lobes is drawn there: no density, no header value, no pick. In the
-  density mode there is no such margin. Changing the mode or the overlap keeps the
-  view where it is and only moves the limits (a view that showed the whole record
-  shows the whole of it again, margins included); the scroll bars, the scale boxes,
-  the display header, the pick and the cursor line stay on the traces.
+- **Record bounds.** The time axis stops at the record's start and end. Along the
+  traces, the bounds include the first and last trace cells and, in the wiggle modes,
+  the swing that the overlap allows beyond those cells (half a trace spacing on each
+  side at overlap 1). That space shows the outer lobes of the edge traces. A view
+  narrower than the bounds stays within them. A view as wide as the bounds or wider
+  stays centred. Changing the mode or overlap keeps the view within the new limits.
+  A fitted view stays fitted.
 - **A few traces stand in the middle.** A fitted view draws a trace at most 80 screen
-  pixels wide, in every display mode: where the record has too few traces to fill the
-  plot, they stand in the middle with blank plot on both sides. Zooming in by hand goes
-  as far as ever; zoomed in, the scroll bar along the traces reaches the blank too.
+  pixels wide in every display mode. When the traces fit with room to spare, the
+  remaining space is blank on both sides. Panning and scrolling stop at the record
+  bounds. For large records in the wiggle modes, fit shows as many traces as the plot
+  has pixels along the trace axis.
 - **The time axis shows tick values only**, no title: the unit is in the ms/in box and
   in the status bar. Every label is as wide as the longest the record can have (its
   first or last time, with the decimals of the finest step a view of it can show), so
@@ -88,23 +82,21 @@
   close (the user: "a box displaying the header like the one that gives the time would
   be nice for when not all headers are shown"). No vertical line: the trace's highlight
   marks the trace.
-- **Scroll bars** appear when part of the data is out of view: under the plot when not
-  every trace is shown, right of it when not all of the record's time is (when time is
-  across, the other way round: time under the plot, the traces right of it); none when
-  everything is in view. The thumb's length is the share in view. Dragging the thumb
+- **Scroll bars** appear along axes zoomed in from the whole record, including the
+  blank space beside a fitted view. The bars sit under the plot for traces and to
+  the right for time, with those positions swapped when time is across. The thumb fills
+  its track when the record bounds are in view. Otherwise its length is the share
+  of the record in view. Dragging the thumb
   pans; a click on the track pans by a whole view towards the click (held, it repeats
   until the thumb reaches the pointer); the wheel over a bar pans along it. They move
   the view like any other gesture, so "back" returns to the view before. They sit in
   their own gutters right of and below the plot, never over the data, and the gutters
   are always kept, so the plot does not move or change size (and the scales do not
   jump) when a bar comes or goes.
-- **A new window size always keeps the scale** (traces and ms per inch) **and the
-  top-left corner**, whatever changed the size (the window's own edge, a neighbour such
-  as the Files window, the main window, a layout): a smaller plot shows less of the
-  record, from the same corner, with scroll bars for the rest; a larger one shows more,
-  as a sheet of paper would. Only when the plot becomes larger than the whole record
-  at that scale does the scale grow, as far as fills the plot (never a view past the
-  data and the blank beside a few traces).
+- **Resizing** keeps the scale (traces and ms per inch) as far as the plot limits
+  allow. A view that spans the record bounds stays centred. A narrower view keeps
+  its top-left corner where possible. Scroll bars let you reach parts of the record
+  that fall outside a smaller window.
 - **Display header along the top** (beside the plot, at its left, when time is across):
   rows of trace header values over the traces (columns beside them), thinned so labels
   never overlap. Any trace header field can be a row (among them the component

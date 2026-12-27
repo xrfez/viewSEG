@@ -49,6 +49,9 @@ server, and it works without a network. Run `viewSEG` on Linux or
    The Seismic window opens field record 1 of 6 with 96 traces. Move the pointer
    over a trace to see its source and receiver light up on the map.
 
+Fit keeps a record with only a few traces centred at up to 80 pixels per trace.
+[Plot controls](docs/plot-window.md)
+
 ![The land sample showing its source and receiver lines](docs/images/land-map.png)
 
 ## Documentation

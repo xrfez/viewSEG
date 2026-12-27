@@ -1360,14 +1360,12 @@ Rev 2): neither is guessed at. The Headers window's Trace tab shows the number f
 ("19 (vibrator baseplate)"), and **trace ID code** (and, for SEG-D, **channel set**) is a field you can add to the status bar
 (right-click it).
 
-The view never goes past the data: panning and zooming stop at the first and last trace
-(in wiggles, past them by their swing) and at the record's start and end, and zoomed out
-as far as it goes the record fills the plot (in wiggles, as many traces as the plot has
-pixels). Whenever part of the record is out of view, a scroll bar shows how much and
-where: under the plot for the traces, right of it for the time. The time axis shows the
-times only; its unit is in the ms/in box (the gear's Scales tab) and in the status bar. Making the window larger
-or smaller keeps the scale and shows more or less of the record, from the same top-left
-corner, also when the whole record was in view.
+Fit centres a record with only a few traces at up to 80 pixels per trace. A scroll bar
+shows how much of the record is in view and where. Panning and scrolling stop at the
+record bounds, including the edge traces' swing in wiggle modes. The time axis shows
+the times. Its unit is in the ms/in box (the gear's Scales tab) and in the status bar.
+Resizing keeps the scale when there is room and keeps the top-left corner for a view
+narrower than the record bounds. [Plot controls](../plot-window.md)
 
 **Components.** In a SEG-Y file a trace's identification code is a component only when the
 file's revision makes it a sensor component: 11 to 17 (multicomponent and rotated sensors) in

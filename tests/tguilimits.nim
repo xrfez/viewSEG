@@ -36,7 +36,8 @@
 ## - at either end of the scroll bar the edge trace swings whole;
 ## - density has no margin;
 ## - a record of one trace stands in the middle, `MaxFitPixels` a trace
-##   spacing, blank plot on both sides.
+##   spacing, blank plot on both sides, including when turned between
+##   time across and time down.
 ##
 ## Seen to fail: with the 4-pixel hand-over to density put back in the
 ## frame the plot draws (density where `pixelsPerTrace < 4`), "opens at
@@ -53,7 +54,9 @@
 ## it showed, "overlap 2 from fit: all of it did not happen"; with no blank
 ## positions beside few traces (`viewLimits`), the one-trace step found
 ## -1 .. 1; with the first size keeping the view fitted without one, "one
-## trace given at the start" found -1 .. 1.
+## trace given at the start" found -1 .. 1. With the limits taken before
+## the view from core and the turn keeping that clipped span, "turn fitted
+## trace time down" found -2.10625 .. 2.10625 on 578 columns.
 ##
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
 ##
@@ -64,7 +67,7 @@
 ## pixels off the reference", one column tinted: 3 of 4 runs among the other
 ## tests, 1 of 8 alone under xvfb-run while other work loaded the machine).
 
-import std/[math, monotimes, options, os, strutils, times]
+import std/[assertions, math, monotimes, options, os, strutils, times]
 import viewSEG/core/[geometry, state, wiggle]
 import viewSEG/ui/imgui/app
 import utils/[fixtures, plotref, waiting]
@@ -405,6 +408,11 @@ proc edges() =
       (d.mode, d.overlap, d.gain) = (mode, overlap, dgNone)
       f.apply Command(kind: ckDisplay, panel: MainPanel, display: d)
 
+    proc turn(f: FrameInfo; orientation: Orientation) =
+      var d = f.panel.layers[0].display
+      d.orientation = orientation
+      f.apply Command(kind: ckDisplay, panel: MainPanel, display: d)
+
     proc whole(f: FrameInfo; what: string): bool =
       ## The image is the reference's, the first and last trace's full swing
       ## inside the view, and their lobes drawn in the margin past their
@@ -537,6 +545,26 @@ proc edges() =
           doAssert abs(lo.float - (sh.w / 2 - swing)) <= 2 and
             abs(hi.float - (sh.w / 2 + swing)) <= 2, "the swing reaches " & $lo & " .. " & $hi &
             " of " & $sh.w & " columns")
+
+    step("time across", proc (f: FrameInfo) = f.turn(orTimeAcross),
+      proc (f: FrameInfo): bool = f.settled and
+        f.panel.layers[0].display.orientation == orTimeAcross)
+    step("fit time across", proc (f: FrameInfo) =
+      let v = f.tracePanel.drawnView
+      f.showView(fitted(f.panel.viewLimits(v.columns), v.columns, v.rows)),
+      proc (f: FrameInfo): bool =
+        let v = f.tracePanel.drawnView
+        result = f.settled and near(pixelsPerTrace(v), MaxFitPixels))
+    proc turnFitted(target: Orientation) =
+      let name = "turn fitted trace " & $target
+      step(name, proc (f: FrameInfo) = f.turn(target), proc (f: FrameInfo): bool =
+        result = f.settled and f.panel.layers[0].display.orientation == target
+        if result:
+          let v = f.tracePanel.drawnView
+          let half = float64(v.columns) / MaxFitPixels / 2
+          doAssert near(v.traces.lo, -half) and near(v.traces.hi, half), name & ": " & $v)
+    turnFitted(orTimeDown)
+    turnFitted(orTimeAcross)
 
     proc onFrame(f: FrameInfo) =
       if f.tracePanel.imagesDrawn != images:
