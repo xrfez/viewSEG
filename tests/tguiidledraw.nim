@@ -11,10 +11,14 @@
 ## windows still shown slept past the worker note with the main window hidden.
 ## Removing the GL context restore left a frame hook in an outside context.
 ## Serving agents as awake while the main window was hidden gave them a blank
-## picture ("a picture of the hidden main window").
+## picture ("a picture of the hidden main window"). Without the loop's refresh
+## wait, "drew past the screen's rate: 141 frames", with 61 in its place.
+##
+## Not covered: the refresh wait of the frames drawn while the quit saves. The
+## disk wait asks for one about every 16 ms, so 60 Hz looks the same without it.
 
 import std/[assertions, json, monotimes, options, os, strutils, times]
-import imguin/cimgui
+import imguin/[cimgui, glad/gl]
 import sdl3_nim
 import viewSEG/core/[geometry, inbox, jobs, log]
 import viewSEG/core/state {.all.}
@@ -116,6 +120,7 @@ proc main*() =
       mainLayout: string
       mainWindow: ptr SDL_Window
       mainContext: SDL_GLContext
+      renderOutside: typeof(igGetPlatformIO_Nil().Renderer_RenderWindow) = nil
     finish.close()
     defer: finish.open()
 
@@ -259,12 +264,25 @@ proc main*() =
         f.apply Command(kind: ckIdleDraw, idleDraw: false)
         f.pressKey(skEscape, true)
         f.pressKey(skEscape, false)
+        # A software renderer on a busy machine paints fewer frames than the screen
+        # shows, limit or no limit: leave the pixels out for sOff.
+        glEnable(GL_RASTERIZER_DISCARD) # the main window's context
+        swap(renderOutside, igGetPlatformIO_Nil().Renderer_RenderWindow)
         advance()
       of sOff:
         inc frames
-        if frames >= 3 and now - since >= initDuration(seconds = 1):
+        let took = now - since
+        if frames >= 3 and took >= initDuration(seconds = 1):
+          # Half as many again as the screen shows: a loaded machine only draws fewer.
+          let most = 1.5 * knownRefresh(displayHz(mainWindow)) * took.inMilliseconds.float32 / 1000
+          echo "tguiidledraw: detached and never idle, ", frames, " frames in ", took, ", at most ",
+            most
+          doAssert frames.float32 <= most, "drew past the screen's rate: " & $frames &
+            " frames in " & $took & ", at most " & $most
           doAssert not f.core.settings.idleDraw
           checkInterval(0, "detached windows with idle drawing off")
+          glDisable(GL_RASTERIZER_DISCARD)
+          swap(renderOutside, igGetPlatformIO_Nil().Renderer_RenderWindow)
           f.arrangeWindows(mainLayout)
           advance()
       of sBack:
