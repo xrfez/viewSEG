@@ -43,6 +43,7 @@
 ##   what the reader is asked for"; the agent's nulls: "runs is not null";
 ## - the constant a half-typed component lacks (`constantsProblem`): "Type the geophone's
 ##   natural frequency and damping first" is said; `lacksConstants`: "no way to Sensors";
+## - using `gathers` for settings made `Gathers` nonempty on Windows, so New was refused;
 ## - the floor of the approximate time: "its first 0 s".
 
 import std/[complex, json, math, options, os, sequtils, strutils]
@@ -669,7 +670,7 @@ proc gathers(fx: Fixtures) =
     doAssert w.close().len == 0
   let sps = fx.mapSps()
   var st = initAppState()
-  st.readyArchive(fx.dir / "gathers")
+  st.readyArchive(fx.dir / "gather-settings")
   st.apply Command(kind: ckNewProject, projectPath: fx.dir / "Gathers", dataFolders: @[dir])
   doAssert st.settle(st.inProject and st.projectOpening.len == 0)
   st.apply Command(kind: ckLoadSurvey, paths: @[sps.s, sps.r, fx.mapXps()])
