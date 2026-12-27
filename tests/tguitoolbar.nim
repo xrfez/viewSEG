@@ -17,11 +17,13 @@
 ## once ("its edits wait") and "a trace killed did not happen"; with `selected`
 ## dropped on Imported Survey, "Imported Survey is dark"; with `selected` dropped
 ## on Reference archive, "Reference archive is dark".
+## With accent ink restored on selection, the Files glyph and density symbol
+## read closer to the accent than to the text colour while selected.
 ##
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
 
 import std/[assertions, monotimes, options, os, strutils]
-import viewSEG/core/[edits, geometry, state]
+import viewSEG/core/[edits, geometry, state, wiggle]
 import viewSEG/ui/imgui/app
 import viewSEG/view/theme
 import utils/[fixtures, waiting]
@@ -45,7 +47,24 @@ proc toolLit(f: FrameInfo; mark: string): bool =
   let r = f.markOf(mark)
   doAssert r.size.x > 0, "no " & mark
   let edge = f.readPixel(int(r.pos.x + 2), int(r.centre.y))
-  result = distance(edge, f.theme.roles[rlSelection]) < 5
+  let roles = f.theme.roles
+  let selection = roles[rlSelection]
+  let fill = mix(roles[rlBar], selection, (selection.a div 2).float64 / 255)
+  result = distance(edge, fill) <= 2
+
+proc textInk(f: FrameInfo; mark: string): int =
+  ## Positive when the closest pixel to text beats the closest pixel to accent.
+  ## Thin antialiased glyphs need not contain any pixel of fully opaque ink.
+  let r = f.markOf(mark)
+  doAssert r.size.x > 0, "no " & mark
+  var textDistance = 255
+  var accentDistance = 255
+  for y in int(r.pos.y)..<int(r.pos.y + r.size.y):
+    for x in int(r.pos.x)..<int(r.pos.x + r.size.x):
+      let pixel = f.readPixel(x, y)
+      textDistance = min(textDistance, distance(pixel, f.theme.roles[rlText]))
+      accentDistance = min(accentDistance, distance(pixel, f.theme.roles[rlAccent]))
+  result = accentDistance - textDistance
 
 proc click(f: FrameInfo; at: Vec2) =
   f.moveMouse(at)
@@ -64,6 +83,7 @@ proc run(fx: Fixtures; choice: ThemeChoice; file: string) =
   var steps: seq[Step]
   var wait = 0
   var got: seq[string]
+  var filesOn, filesOff, densityOn: int
   var since = getMonoTime()
   proc step(name: string; act: proc (f: FrameInfo); done: proc (f: FrameInfo): bool) =
     steps.add Step(name: name, act: act, done: done)
@@ -87,6 +107,31 @@ proc run(fx: Fixtures; choice: ThemeChoice; file: string) =
       if shots.len > 0:
         doAssert f.savePng(shots / file), "cannot save " & file
         if file == "toolbar-dark.png": doAssert f.savePng(shots / "toolbar-close.png"))
+  step("close Files", proc (f: FrameInfo) =
+    const files = "tool.Files"
+    filesOn = f.textInk(files)
+    f.click(f.markOf(files).centre), proc (f: FrameInfo): bool =
+    result = not f.windowPlace("files").shown)
+  step("select density", proc (f: FrameInfo) =
+    f.moveMouse(f.markOf("statusbar").centre), proc (f: FrameInfo): bool =
+    filesOff = f.textInk("tool.Files")
+    f.click(f.markOf("plot.Greyscale density").centre)
+    result = true)
+  step("density selected", proc (f: FrameInfo) =
+    f.moveMouse(f.markOf("statusbar").centre), proc (f: FrameInfo): bool =
+    result = f.core.panels[f.core.findPanel(MainPanel)].layers[0].display.mode == dmDensity
+    if result:
+      densityOn = f.textInk("plot.Greyscale density")
+      f.click(f.markOf("plot.Wiggle").centre))
+  step("selection keeps the foreground", proc (f: FrameInfo) =
+    f.moveMouse(f.markOf("statusbar").centre), proc (f: FrameInfo): bool =
+    result = f.core.panels[f.core.findPanel(MainPanel)].layers[0].display.mode == dmWiggle
+    if result:
+      let densityOff = f.textInk("plot.Greyscale density")
+      doAssert filesOn > 0 and filesOff > 0 and densityOn > 0 and densityOff > 0,
+        "text ink score, on/off: Files " & $filesOn & "/" & $filesOff &
+        ", density " & $densityOn & "/" & $densityOff
+      f.click(f.markOf("tool.Files").centre))
   step("Undo with nothing to undo", proc (f: FrameInfo) =
     doAssert f.edits.undoText.len == 0 and f.edits.redoText.len == 0
     f.click(f.markOf("tool.Undo").centre), proc (f: FrameInfo): bool =

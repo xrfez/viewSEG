@@ -376,11 +376,12 @@ proc main*() =
       doAssert s.mark("tool.Greyscale density").size.x == 0, "a display mode on the toolbar"
       let bar = s.mark("toolbar")
       doAssert density.pos.y > bar.pos.y + bar.size.y, "the mode buttons sit on the toolbar"
-      # the selected mode's button carries the selection colour behind its symbol
+      let selection = theme.roles[rlSelection]
+      let fill = mix(theme.roles[rlWindow], selection, (selection.a div 2).float64 / 255)
       var lit = 0
       for y in int(density.pos.y) ..< int(density.pos.y + density.size.y):
         for x in int(density.pos.x) ..< int(density.pos.x + density.size.x):
-          if distance(s.pixels[y * s.width + x], theme.roles[rlSelection]) <= 2: inc lit
+          if distance(s.pixels[y * s.width + x], fill) <= 2: inc lit
       doAssert lit > int(density.size.x * density.size.y / 4),
         "the selected mode is not marked: " & $lit & " pixels"
 

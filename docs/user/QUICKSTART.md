@@ -121,8 +121,9 @@ plot tells you which trace to click. Rest the pointer on a button for its name
 and shortcut, where available.
 
 Next come the windows from **View > Windows** and **View > Grids**. Seismic is
-always shown, so it has no button. A lit icon matches a tick in View, even when
-another tab covers the window. Click to bring a hidden or covered window forward,
+always shown, so it has no button. A softly filled button matches a tick in View,
+even when another tab covers the window. Its icon and count keep their usual colours.
+Click to bring a hidden or covered window forward,
 or to hide a window in sight. **Jobs** counts running and queued jobs. On a narrow
 screen, click **»** for the remaining windows.
 

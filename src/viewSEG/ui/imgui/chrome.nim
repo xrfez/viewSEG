@@ -85,15 +85,16 @@ proc tooltip(text, shortcut: string; t: Theme; marks: ptr Marks = nil; markName 
 
 proc toolButton(id: string; size: float32; selected: bool; t: Theme;
     width = 0.0'f32): (bool, ImVec2_c) =
-  ## A square, frameless button: the hover and selection backgrounds only.
+  ## A square, frameless button with hover, pressed and selection backgrounds.
   ## `width`, when given, makes it that wide (`size` high). Returns whether it
   ## was clicked and its top-left corner.
   let pos = igGetCursorScreenPos()
   let w = if width > 0: width else: size
   let clicked = igInvisibleButton(id.cstring, ImVec2_c(x: w, y: size), 0)
+  let selection = t.roles[rlSelection]
   let bg = if igIsItemActive(): t.roles[rlActive]
            elif igIsItemHovered(0): t.roles[rlHover]
-           elif selected: t.roles[rlSelection]
+           elif selected: selection.withAlpha(selection.a div 2)
            else: Rgba()
   if bg.a > 0:
     ImDrawList_AddRectFilled(igGetWindowDrawList(), pos,
@@ -109,8 +110,7 @@ proc iconButton*(icon, text, shortcut: string; size: float32; t: Theme;
   ## `markName` replaces the mark "tool." and `text`. `badge` draws a small
   ## warning sign at its corner (a finding the button's popover holds); it is
   ## marked `markName` and " warning". A nonempty `count` labels the top right
-  ## corner. An enabled, selected button uses the accent colour for the glyph
-  ## and count. The selected fill uses the selection colour.
+  ## corner. Selection adds a soft fill behind the usual glyph and count.
   if not enabled: igBeginDisabled(true)
   let (clicked, pos) = toolButton("##" & text, size, selected, t)
   if not enabled: igEndDisabled()
@@ -119,9 +119,7 @@ proc iconButton*(icon, text, shortcut: string; size: float32; t: Theme;
   # Codicons sit small in their em box: draw them at two thirds of the button
   let (font, px) = (igGetFont(), round(size * 0.68))
   let ts = ImFont_CalcTextSizeA(font, px, high(float32), 0, icon.cstring, nil, nil)
-  let col = if not enabled: t.roles[rlTextDim]
-            elif selected: t.roles[rlAccent]
-            else: t.roles[rlText]
+  let col = if not enabled: t.roles[rlTextDim] else: t.roles[rlText]
   ImDrawList_AddText_FontPtr(igGetWindowDrawList(), font, px,
     ImVec2_c(x: round(pos.x + (size - ts.x) / 2), y: round(pos.y + (size - ts.y) / 2)),
     u32(col), icon.cstring, nil, 0, nil)
@@ -181,7 +179,7 @@ proc fitsBefore*(line: ControlLine; width, gap: float32): bool =
 proc drawFreeze*(line: ControlLine; id, tipText, mark: string; frozen: bool; t: Theme;
     marks: var Marks): bool =
   ## The pin at the right end of the first row, its icon and the word
-  ## "Freeze", drawn selected while `frozen`, with the supplied `tipText`.
+  ## "Freeze", with a soft fill while `frozen` and the supplied `tipText`.
   ## Leaves the cursor at the left below the line.
   let after = igGetCursorScreenPos()
   let width = freezeWidth(line.size)
@@ -190,7 +188,7 @@ proc drawFreeze*(line: ControlLine; id, tipText, mark: string; frozen: bool; t: 
   marks.mark(mark)
   let (font, px) = (igGetFont(), round(line.size * 0.68))
   let ts = ImFont_CalcTextSizeA(font, px, high(float32), 0, IconPin.cstring, nil, nil)
-  let col = if frozen: t.roles[rlAccent] else: t.roles[rlText]
+  let col = t.roles[rlText]
   ImDrawList_AddText_FontPtr(igGetWindowDrawList(), font, px,
     ImVec2_c(x: round(pos.x + (line.size - ts.x) / 2), y: round(pos.y + (line.size - ts.y) / 2)),
     u32(col), IconPin.cstring, nil, 0, nil)
@@ -208,12 +206,12 @@ proc symbolButton*(sym: Symbol; size: float32; t: Theme; marks: var Marks;
     selected = false; note = ""; markPrefix = "tool."; turned = false): bool =
   ## A tool button showing a seismic symbol, for a plot window's own controls,
   ## `turned` with a plot whose time runs across; its mark is `markPrefix`
-  ## and the symbol's name.
+  ## and the symbol's name. Selection adds a soft fill behind the usual symbol.
   let (clicked, pos) = toolButton("##" & $sym, size, selected, t)
   marks.mark(markPrefix & $sym)
   let inset = round(size * 0.17)
   drawSymbol(igGetWindowDrawList(), sym, ImVec2_c(x: pos.x + inset, y: pos.y + inset),
-    size - 2 * inset, symbolColours(t, selected), turned)
+    size - 2 * inset, symbolColours(t), turned)
   tooltip($sym & note, "", t)
   clicked
 
@@ -476,7 +474,7 @@ proc drawToolbar*(t: Theme; marks: var Marks; input: MenuInput;
     project: ProjectBar): ToolbarResult =
   ## The icon toolbar under the menu bar: opening files and folders, undo and
   ## redo, plots of the Seismic selection, and the View windows except Seismic.
-  ## Lit icons follow the View ticks. Jobs counts running and queued work.
+  ## Soft button fills follow the View ticks. Jobs counts running and queued work.
   ## Extra windows go in the » popup to leave room at the right for
   ## the project that is open (or "No project"). A click on the project
   ## opens the Project menu's items. Plot buttons are greyed only while

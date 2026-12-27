@@ -132,7 +132,8 @@
   order shown, and a new gather is shown in the same order.
 - **The window's own controls**, in a slim strip at its top (nothing about a plot sits in
   the main toolbar). In a narrow window the strip wraps onto more lines; the window
-  itself never scrolls, so no window scroll bar ever covers the plot:
+  itself never scrolls, so no window scroll bar ever covers the plot. The display and
+  fill buttons show their selection with a soft background behind the usual symbol:
   - **display mode** (▒ ∿ ▒∿ above): density (grey, or the colour map chosen),
     wiggles, or wiggles over density, and two toggles for the wiggles' fills (◢ ◣): the **positive fill** (the
     lobes right of the trace, above it when time is across) and the **negative fill**
@@ -1163,7 +1164,8 @@ turns it off. An f-k's **Raw** leaves the plot's filters
 out and still applies each trace's own filter and a reversal. Killed traces and those marked dead are left out (said under the title). A trace sampled at another interval than the first
 one's is left out too, and counted "at another interval", as a spectrum window does; a
 trace with no sample interval of its own takes its file's, and is left out when it has
-none. Unless **Freeze** is on (the pin at the right of the first row of controls), a window
+none. A soft fill behind the **Freeze** pin and label shows when it is on. Unless
+**Freeze** is on (the pin at the right of the first row of controls), a window
 follows the Seismic plot it was opened from, as the Spectrum panel does: the selection in
 the record on show. With no selection, an envelope uses the first trace, an f-k uses
 the seismic traces, and a vibrator signature uses the recorded reference and the next channels. A new record, a sort, a kill or a restore, the plot's

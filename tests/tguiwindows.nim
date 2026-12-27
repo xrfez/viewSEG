@@ -410,7 +410,10 @@ proc main*() =
       let r = f.markOf("tool.Files")
       doAssert r.size.x > 0, "no Files icon"
       let edge = f.readPixel(int(r.pos.x + 2), int(r.centre.y))
-      result = distance(edge, f.theme.roles[rlSelection]) < 5
+      let roles = f.theme.roles
+      let selection = roles[rlSelection]
+      let fill = mix(roles[rlBar], selection, (selection.a div 2).float64 / 255)
+      result = distance(edge, fill) <= 2
 
     step("the Files tick lights the icon", proc (f: FrameInfo) =
       f.moveMouse(f.markOf("statusbar").centre), proc (f: FrameInfo): bool =

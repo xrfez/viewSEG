@@ -51,6 +51,9 @@ server, and it works without a network. Run `viewSEG` on Linux or
 
 ![The land sample showing its source and receiver lines](docs/images/land-map.png)
 
+Selected toolbar and plot icon buttons show a soft fill behind their usual icons.
+See the [Quick start](docs/user/QUICKSTART.md) for the toolbar and plot controls.
+
 ## Documentation
 
 Find the guide for the job you want to do or the code you want to change.

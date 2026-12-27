@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+Selected toolbar and plot icon buttons keep their usual icon and label colours.
+A soft fill shows which buttons are on, including Freeze.
+
 "Let viewSEG choose" gives a CMP gather AGC, as other gathers before stack. A stacked file is
 left out of Missing traces and Trace quality, which say how many they left out. It was taken for
 a shot gather, so one stacked file among receiver gathers left the folder without figures.

@@ -187,10 +187,6 @@ proc drawSymbol*(dl: ptr ImDrawList; sym: Symbol; topLeft: ImVec2_c; size: float
     line(dl, tb, 0.06, 0.82, 0.16, 0.94, line, thick)
     line(dl, tb, 0.26, 0.82, 0.16, 0.94, line, thick)
 
-func symbolColours*(t: Theme; selected = false): SymbolColours =
-  ## The theme's colours for a symbol: text-coloured strokes, accent fills; a
-  ## selected symbol is drawn in the accent colour.
-  if selected:
-    SymbolColours(line: t.roles[rlAccent], fill: t.roles[rlAccent])
-  else:
-    SymbolColours(line: t.roles[rlText], fill: t.roles[rlAccent])
+func symbolColours*(t: Theme): SymbolColours =
+  ## A symbol uses the theme's text for strokes and accent for fills.
+  SymbolColours(line: t.roles[rlText], fill: t.roles[rlAccent])

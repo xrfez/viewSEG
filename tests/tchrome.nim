@@ -10,6 +10,7 @@
 ## - a theme's colours as `COLORREF`s (`0x00BBGGRR`), and which theme roles
 ##   the frame takes (`frames.lookOf`): the menu bar's colour for the title
 ##   bar, so the two read as one band;
+## - the contrast between selected, hovered and off buttons in bundled themes;
 ## - the icon sizes for a window's DPI;
 ## - elsewhere than Windows nothing is set and the version is unknown;
 ## - a fatal signal runs the cleanup (which takes the tray icon away on
@@ -34,7 +35,7 @@
 ## Seen to fail under -d:addressSanitizer: with the fatal signal block run there, "UNKNOWN SIGNAL
 ## ... pc 0x000000000000" in the child.
 
-import std/[os, osproc, strutils]
+import std/[assertions, os, osproc, strutils]
 import viewSEG/platform/[chrome, trayguard]
 import viewSEG/ui/imgui/frames
 import viewSEG/view/theme
@@ -167,6 +168,21 @@ proc main*() =
     let light = lookOf(EverforestLight)
     doAssert not light.dark
     doAssert light.caption == ChromeRgb(r: 0xf4, g: 0xf0, b: 0xd9)
+
+  block selectedButtonFill:
+    let dir = currentSourcePath().parentDir.parentDir / "assets" / "themes"
+    let themes = themeFiles([dir])
+    doAssert themes.len > 0, "no bundled themes"
+    for file in themes:
+      let roles = file.theme.roles
+      let selection = roles[rlSelection]
+      let hover = roles[rlHover]
+      for role in [rlBar, rlWindow]:
+        let off = roles[role]
+        let selected = mix(off, selection, (selection.a div 2).float64 / 255)
+        let hovered = mix(off, hover, hover.a.float64 / 255)
+        doAssert distance(selected, off) >= 6 and distance(selected, hovered) >= 6,
+          file.name & " " & $role & ": selected fill blends into off or hover"
 
   block trayIds:
     # SDL's ids for tray icons and menu entries share one counter: our menu
