@@ -370,12 +370,12 @@ proc drawCurvePlot*(ui: var CurvePlotUi; id: string; p: CurvePlot; t: Theme; siz
     let cross = readableOn(t.roles[rlCrosshair], back)
     let at = result.reading.x
     ImDrawList_PushClipRect(dl, pos, ImVec2_c(x: pos.x + area.x, y: pos.y + area.y), true)
-    for i, c in p.curves:
+    for i in 0 ..< p.curves.len:
       let v = result.reading.drawn[i] # the dot on the curve as drawn
       if v.classify notin {fcNan, fcInf, fcNegInf}:
         let q = if turned: ImPlot_PlotToPixels_double(v, at, ImAxis_X1.cint, ImAxis_Y1.cint)
                 else: ImPlot_PlotToPixels_double(at, v, ImAxis_X1.cint, ImAxis_Y1.cint)
-        ImDrawList_AddCircleFilled(dl, q, 3 * width, u32(c.colour), 12)
+        ImDrawList_AddCircleFilled(dl, q, 3 * width, u32(p.curves[i].colour), 12)
     # From the cursor's point to each axis (the x axis's line the whole way
     # when its curve has no value there), a halo of the background under it.
     let v = if result.curve in 0 ..< result.reading.drawn.len: result.reading.drawn[result.curve]

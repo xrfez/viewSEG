@@ -313,10 +313,11 @@ func readoutText*(p: CurvePlot; r: Reading): string =
   ## curve has one); "" for none. The plot's `aside` follows, when it has one.
   if r.index < 0: return ""
   result = p.xText(r.x) & (if p.xUnit.len > 0: " " & p.xUnit else: "")
-  for i, c in p.curves:
-    if i < r.values.len and not c.overlay:
-      let unit = p.unitOf(c)
-      result.add "   " & (if c.short.len > 0: c.short else: c.name) & " " &
+  for i in 0 ..< p.curves.len:
+    if i < r.values.len and not p.curves[i].overlay:
+      let unit = p.unitOf(p.curves[i])
+      let label = if p.curves[i].short.len > 0: p.curves[i].short else: p.curves[i].name
+      result.add "   " & label & " " &
         yText(r.values[i], unit) &
         (if unit.len > 0 and not r.values[i].isNaN: " " & unit else: "")
       if i < r.brackets.len and not r.brackets[i].isNaN:

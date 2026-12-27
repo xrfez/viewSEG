@@ -496,21 +496,14 @@ func sizeText*(bytes: int64): string =
   elif x < 9.995: formatFloat(x, ffDecimal, 2) & " " & units[u]
   else: formatFloat(x, ffDecimal, 1) & " " & units[u]
 
-proc dateText*(t: Time): string =
-  ## The local date and time to the minute: "2026-10-20 08:03".
-  t.local.format("yyyy-MM-dd HH:mm")
-
 func calendarDay(d: DateTime): tuple[year, ordinal: int] {.inline.} =
   (d.year, d.yearday.int)
 
 proc shortDateText(d: DateTime; day: tuple[year, ordinal: int]): string =
-  if d.calendarDay == day: d.format("HH:mm")
-  else: d.format("yyyy-MM-dd")
-
-proc shortDateText*(t, now: Time): string =
   ## The time alone for a file of today ("08:03"), the date alone for older
   ## ones ("2026-10-20"), as file managers show them in a narrow column.
-  shortDateText(t.local, now.local.calendarDay)
+  if d.calendarDay == day: d.format("HH:mm")
+  else: d.format("yyyy-MM-dd")
 
 func typeText*(e: FileEntry): string = $e.kind
 

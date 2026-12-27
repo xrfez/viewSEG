@@ -87,6 +87,7 @@ type
     u0*, u1*, v0*, v1*: float64
 
 proc `=copy`*(dest: var Tile; src: Tile) {.error.}
+proc `=dup`*(src: Tile): Tile {.error.}
 
 proc dropBefore*(tiles: var seq[Tile]; gen: uint64) =
   ## Drops tiles from requests older than `gen`, preserving the order of those kept.
