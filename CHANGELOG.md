@@ -32,6 +32,9 @@ Detached plots and panels keep drawing when the main window is covered or on ano
 workspace. While an outside window is shown, drawing follows the fastest display showing
 viewSEG, with 60 Hz for a display that reports no usable rate.
 
+Detached windows show plain text in desktop titles. The title bars and tabs drawn by
+viewSEG keep their icons.
+
 Detached panels on Linux with X11 or Xwayland float as borderless utility windows.
 On Linux, windows stay separate when the main window grows over them, even if
 shrinking it pushed them out or the desktop's own move put them over it. A window that

@@ -33,15 +33,20 @@
 ## Without the pin, the desktop's own move over the main window took the FFT in on Linux.
 ## With the fullscreen hook disabled, the restored Map had no raise request at startup.
 ## With each fullscreen decision removed, the assertions for that decision fail.
+## Forwarding the raw title kept the Map's icon or padding.
+## Without skipping blanks after an icon, Map kept its padding.
+## Without the fallback, an all-icon title became empty.
+## Without the title callback, SDL reports the Map's icon in the desktop title.
 
-import std/[assertions, importutils, options, os]
+import std/[assertions, importutils, options, os, strutils]
 when defined(linux):
-  import std/[osproc, strutils]
+  import std/osproc
 import imguin/cimgui
 import sdl3_nim
 import viewSEG/core/[geometry, screens, state]
 import viewSEG/ui/imgui/[app, shell]
 import viewSEG/ui/imgui/frames {.all.}
+from viewSEG/ui/imgui/icons import IconMap, IconPulse
 from viewSEG/ui/imgui/windows import awMap
 from support/viewmenu import viewReady
 import utils/fixtures
@@ -207,6 +212,9 @@ proc checkMap() =
         mapId = mapWindowId()
         let window = SDL_GetWindowFromID(mapId)
         doAssert window != nil, "detached Map has no SDL window"
+        doAssert $SDL_GetWindowTitle(window) == "Map", "detached Map has an icon in its SDL title"
+        doAssert $igFindWindowByName("###map").Name == IconMap & "  Map###map",
+          "detaching Map changed its ImGui label"
         checkMapFrame(opened[0], window)
         doAssert SDL_SetWindowPosition(window, cint(expected.pos.x), cint(expected.pos.y))
         doAssert SDL_SetWindowSize(window, cint(expected.size.x), cint(expected.size.y))
@@ -493,7 +501,9 @@ proc keepFftOutside() =
       doAssert fft.shown and fft.apart, "the FFT did not get its own window"
       let win = igFindWindowByName("###fft-1")
       fftId = SDL_WindowID(cast[uint](win.Viewport.internal_ImGuiViewport.PlatformHandle))
-      doAssert SDL_GetWindowFromID(fftId) != nil, "the FFT has no SDL window"
+      let window = SDL_GetWindowFromID(fftId)
+      doAssert window != nil, "the FFT has no SDL window"
+      doAssert ($SDL_GetWindowTitle(window)).startsWith("FFT: "), "FFT has a wrong SDL title"
       f.resizeWindow(1700, 900)
     of 24:
       let fft = f.windowPlace("fft-1")
@@ -664,6 +674,8 @@ proc drawNewPartOutside() =
 proc keepDockGroupOutside() =
   withFixtures fx:
     var title, target: Vec2
+    var groupId: SDL_WindowID
+    var nextTitle = ""
     let outside = vec2(1000, 240)
     var saved = ""
     var checked = false
@@ -699,6 +711,15 @@ proc keepDockGroupOutside() =
       of 42:
         doAssert f.windowPlace("map").apart and f.windowPlace("files").apart,
           "dragging the dock group's title did not detach both tabs"
+        groupId = mapWindowId()
+        let window = SDL_GetWindowFromID(groupId)
+        let currentTitle = $SDL_GetWindowTitle(window)
+        doAssert currentTitle in ["Map", "Files"], "detached group has a wrong SDL title"
+        nextTitle = if currentTitle == "Map": "Files" else: "Map"
+        igSetWindowFocus_Str(if nextTitle == "Map": "###map" else: "###files")
+      of 46:
+        doAssert $SDL_GetWindowTitle(SDL_GetWindowFromID(groupId)) == nextTitle,
+          "detached group's SDL title did not follow the selected tab"
         saved = f.layoutText()
         f.resizeWindow(1600, 850)
       of 60: f.moveMouse(target)
@@ -730,7 +751,26 @@ proc keepDockGroupOutside() =
       userThemeDir: some(fx.dir / "no-user-themes"), onFrame: onFrame, maxFrames: 120)
     doAssert run(opts) == 0 and checked, "the detached dock group was not checked"
 
+proc checkDesktopTitle() =
+  block leadingIcon:
+    doAssert desktopTitle(IconMap & "  Map") == "Map", "Map title kept its icon or padding"
+  block innerIcon:
+    doAssert desktopTitle("Survey " & IconPulse & "  FFT") == "Survey FFT",
+      "title kept its inner icon or padding"
+  block plainTitle:
+    doAssert desktopTitle("  Seismic  plot ") == "  Seismic  plot ", "plain spacing changed"
+  block multilingualTitle:
+    const title = "地図 · Καταγραφή · 𐐀"
+    doAssert desktopTitle(IconMap & "  " & title) == title, "title lost Unicode text"
+  block supplementaryIcons:
+    doAssert desktopTitle("\u{F0001}\u{100001}  Plot") == "Plot",
+      "title kept supplementary private-use glyphs"
+  block allIcons:
+    doAssert desktopTitle(IconMap & "  " & IconPulse & "\t") == "viewSEG",
+      "all-icon title lost the viewSEG fallback"
+
 proc main*() =
+  checkDesktopTitle()
   checkFullscreenDecisions()
   let native = linuxDesktop
   defer: linuxDesktop = native

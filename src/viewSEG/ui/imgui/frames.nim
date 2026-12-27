@@ -10,6 +10,7 @@
 ## the title bar's mode itself). Frame theming applies on Windows. The count
 ## `dressed` says which windows were reached (tests).
 
+from std/unicode import runes, isWhiteSpace, add
 import sdl3_nim
 import imguin/cimgui
 import ../../core/geometry
@@ -98,6 +99,7 @@ var
   mainWindowId: SDL_WindowID
   backendCreate: proc (vp: ptr ImGuiViewport) {.cdecl.}
   backendFocus: proc (vp: ptr ImGuiViewport): bool {.cdecl.}
+  backendSetTitle: proc (vp: ptr ImGuiViewport; title: cstring) {.cdecl.}
   dressed*: int              ## windows given a look since the start (tests)
   opened*: seq[OpenedWindow] ## the first `MaxOpened` windows the backend opened since a
                              ## test last cleared it (tests)
@@ -178,9 +180,31 @@ proc onGetWindowFocus(vp: ptr ImGuiViewport): bool {.cdecl.} =
   # keyboard focus. Following it on release clears the item pressed underneath.
   backendFocus(vp) and (SDL_GetWindowFlags(windowOf(vp)) and SDL_WINDOW_NOT_FOCUSABLE) == 0
 
+func desktopTitle(title: string): string =
+  ## Removes private-use glyphs and their following blanks from a UTF-8 title.
+  ## Uses the app name if no text is left.
+  result = newStringOfCap(title.len)
+  var afterIcon = false
+  for rune in title.runes:
+    case rune.int
+    of 0xE000..0xF8FF, 0xF0000..0xFFFFD, 0x100000..0x10FFFD:
+      afterIcon = true
+    else:
+      if not afterIcon or not rune.isWhiteSpace:
+        result.add rune
+        afterIcon = false
+  if result.len == 0:
+    result = "viewSEG"
+
+proc onSetWindowTitle(vp: ptr ImGuiViewport; title: cstring) {.cdecl.} =
+  # Desktop fonts lack the icon glyphs that viewSEG draws in its own labels.
+  let text = desktopTitle($title)
+  backendSetTitle(vp, text.cstring)
+
 proc installFrames*(mainWindow: ptr SDL_Window) =
-  ## Wraps window creation and focus queries so only focusable windows can
-  ## take Dear ImGui's platform focus. Call once, after
+  ## Wraps window creation, titles and focus queries for detached viewports.
+  ## Desktop titles use plain text, and only focusable windows can take
+  ## Dear ImGui's platform focus. Call once, after
   ## `ImGui_ImplSDL3_InitForOpenGL` and before any viewport window is made:
   ## the backend's start opens none, and Dear ImGui reads this flag when a
   ## window's viewport is updated. Detached Linux panels are borderless X11 utility
@@ -199,6 +223,8 @@ proc installFrames*(mainWindow: ptr SDL_Window) =
     pio.Platform_CreateWindow = onCreateWindow
     backendFocus = pio.Platform_GetWindowFocus
     pio.Platform_GetWindowFocus = onGetWindowFocus
+    backendSetTitle = pio.Platform_SetWindowTitle
+    pio.Platform_SetWindowTitle = onSetWindowTitle
 
 when defined(linux):
   proc requestFullscreenRaise(window: ptr SDL_Window) =
