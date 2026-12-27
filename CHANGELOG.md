@@ -34,7 +34,9 @@ viewSEG, with 60 Hz for a display that reports no usable rate.
 
 Detached panels on Linux with X11 or Xwayland float as borderless utility windows.
 On Linux, windows stay separate when the main window grows over them, even if
-shrinking it pushed them out. On Windows and macOS, fully covered windows return inside.
+shrinking it pushed them out or the desktop's own move put them over it. A window that
+comes up anew where the main window covers it may open inside.
+On Windows and macOS, fully covered windows return inside.
 Drag them back by their viewSEG title bars or use Reset the windows or Bring all windows onto this screen in the Window menu.
 On Linux with X11 or Xwayland, visible detached panels on the same monitor stay in
 front when the main window enters full screen and keyboard focus returns to the main window.

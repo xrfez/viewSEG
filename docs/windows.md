@@ -15,13 +15,14 @@ On Linux with X11 or Xwayland, a detached panel opens as a borderless utility wi
 so tiling desktops can let it float at its own size. Drag it by its viewSEG title bar.
 
 On Linux, detached windows stay separate when the main window covers them, even
-those pushed out when you shrank it.
+those pushed out when you shrank it and those the desktop's own move puts over it.
 On Windows and macOS, a detached window returns inside when the main window fully covers it.
 Drag a detached window back by its viewSEG title bar or use
 Window > Bring all windows onto this screen. Window > Reset the windows restores
 the default docking layout and brings floating windows into the main window.
-Loading a layout places windows where you saved them. At startup, a window that
-the main window fully covers may open inside it.
+Loading a layout places windows where you saved them. A window that comes up anew
+(at startup, from a loaded layout or when opened again) where the main window fully
+covers it may open inside it.
 
 When the main window enters full screen on Linux with X11 or Xwayland, visible
 detached panels on its monitor are brought forward once. Keyboard focus returns

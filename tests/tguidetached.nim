@@ -30,6 +30,7 @@
 ## window's center".
 ## With a held button skipping the entry as before, "an entry under a held button was
 ## taken as seen".
+## Without the pin, the desktop's own move over the main window took the FFT in on Linux.
 ## With the fullscreen hook disabled, the restored Map had no raise request at startup.
 ## With each fullscreen decision removed, the assertions for that decision fail.
 
@@ -572,6 +573,26 @@ proc growOverFft() =
     else: discard)
   doAssert checked, "the FFT under a growing main window was not checked"
 
+proc moveOverMainWindow() =
+  var checked = false
+  withFft((1500, 900), proc (f: FrameInfo; at: int) =
+    let fft = f.windowPlace("fft-1")
+    case at
+    of 4: doAssert f.moveFloatingWindow("FFT", 1600, 250), "no FFT window"
+    of 12:
+      doAssert fft.apart, "the FFT did not get its own window"
+      let vp = addr igFindWindowByName("###fft-1").Viewport.internal_ImGuiViewport
+      let window = SDL_GetWindowFromID(SDL_WindowID(cast[uint](vp.PlatformHandle)))
+      doAssert SDL_SetWindowPosition(window, 800, 250) and SDL_SyncWindow(window)
+    of 22:
+      doAssert fft.rect.pos == vec2(800, 250) and fft.rect.inside(f.mainWindowRect),
+        "the desktop's move did not put the FFT over the main window"
+      doAssert fft.apart == linuxDesktop, "wrong viewport for the FFT after the desktop's move"
+      checked = true
+      f.stop()
+    else: discard)
+  doAssert checked, "the FFT moved by the desktop was not checked"
+
 proc resetOffScreen() =
   ## Positions are relative to the main window, which starts off every screen.
   const places = [vec2(150, 120), vec2(1500, 100), vec2(200, -60)]
@@ -717,6 +738,7 @@ proc main*() =
   for pin in [false, true]:
     linuxDesktop = pin
     growOverFft()
+    moveOverMainWindow()
     resetOffScreen()
     drawNewPartOutside()
     checkMap()
