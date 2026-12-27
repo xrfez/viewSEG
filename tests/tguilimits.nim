@@ -37,7 +37,8 @@
 ## - density has no margin;
 ## - a record of one trace stands in the middle, `MaxFitPixels` a trace
 ##   spacing, blank plot on both sides, including when turned between
-##   time across and time down.
+##   time across and time down; one press of + leaves the trace in view
+##   without a trace scroll bar.
 ##
 ## Seen to fail: with the 4-pixel hand-over to density put back in the
 ## frame the plot draws (density where `pixelsPerTrace < 4`), "opens at
@@ -56,7 +57,8 @@
 ## -1 .. 1; with the first size keeping the view fitted without one, "one
 ## trace given at the start" found -1 .. 1. With the limits taken before
 ## the view from core and the turn keeping that clipped span, "turn fitted
-## trace time down" found -2.10625 .. 2.10625 on 578 columns.
+## trace time down" found -2.10625 .. 2.10625 on 578 columns. With
+## `showsAll` requiring the fitted padding, + left a trace scroll bar.
 ##
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
 ##
@@ -546,15 +548,25 @@ proc edges() =
             abs(hi.float - (sh.w / 2 + swing)) <= 2, "the swing reaches " & $lo & " .. " & $hi &
             " of " & $sh.w & " columns")
 
-    step("time across", proc (f: FrameInfo) = f.turn(orTimeAcross),
-      proc (f: FrameInfo): bool = f.settled and
-        f.panel.layers[0].display.orientation == orTimeAcross)
-    step("fit time across", proc (f: FrameInfo) =
-      let v = f.tracePanel.drawnView
-      f.showView(fitted(f.panel.viewLimits(v.columns), v.columns, v.rows)),
-      proc (f: FrameInfo): bool =
+    step("focus the one-trace plot", proc (f: FrameInfo) =
+      let plot = f.markOf("plot.data")
+      let mid = vec2(round(plot.pos.x + plot.size.x / 2), round(plot.pos.y + plot.size.y / 2))
+      f.pressMouse(mid, true)
+      f.pressMouse(mid, false),
+      proc (f: FrameInfo): bool = true)
+    step("+ with one trace", proc (f: FrameInfo) =
+      f.pressKey(skEquals, true)
+      f.pressKey(skEquals, false), proc (f: FrameInfo): bool =
         let v = f.tracePanel.drawnView
-        result = f.settled and near(pixelsPerTrace(v), MaxFitPixels))
+        result = f.settled and near(pixelsPerTrace(v), MaxFitPixels * KeyStep)
+        if result:
+          doAssert f.markOf("plot.bar.traces").size.x == 0, "a trace scroll bar after +")
+
+    step("turn after +", proc (f: FrameInfo) = f.turn(orTimeAcross), proc (f: FrameInfo): bool =
+      result = f.settled and f.panel.layers[0].display.orientation == orTimeAcross
+      if result:
+        let v = f.tracePanel.drawnView
+        doAssert near(pixelsPerTrace(v), MaxFitPixels), "turn after +: " & $v.traces)
     proc turnFitted(target: Orientation) =
       let name = "turn fitted trace " & $target
       step(name, proc (f: FrameInfo) = f.turn(target), proc (f: FrameInfo): bool =

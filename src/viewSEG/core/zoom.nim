@@ -87,8 +87,8 @@ func limitsOf*(layout: PanelLayout; widest = Inf; margin = 0.0): ViewLimits =
     least: min(MinSamples * dt, extent), most: extent)
 
 func whole(b: Span; w: float64): Span =
-  ## The bounds with room for a wider view centred on them.
-  if w > b.width:
+  ## Centres a wider view on the bounds, preserving them within rounding tolerance.
+  if w > b.width * (1 + 1e-9):
     let extra = (w - b.width) / 2
     result = Span(lo: b.lo - extra, hi: b.hi + extra)
   else:
@@ -237,11 +237,11 @@ func boxed*(v: Viewport; a, b: DataPoint; axes: set[Axis]; lim: ViewLimits): Vie
   result = kept(result, lim)
 
 func showsAll*(v: Viewport; a: Axis; lim: ViewLimits): bool =
-  ## Whether `v` shows the whole record along `a`, including any space
-  ## beside a fitted view. The plot then has no scroll bar along it.
+  ## Whether `v` covers the record bounds along `a`. The plot then hides
+  ## that scroll bar, even if there is blank space beside the traces.
   let s = v.span(a)
-  let b = whole(lim[a].bounds, lim[a].most)
-  let eps = 1e-9 * lim[a].bounds.width
+  let b = lim[a].bounds
+  let eps = 1e-9 * b.width
   result = s.lo <= b.lo + eps and s.hi >= b.hi - eps
 
 func resized*(v: Viewport; columns, rows: int; lim: ViewLimits): Viewport =

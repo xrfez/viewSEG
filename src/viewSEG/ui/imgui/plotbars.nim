@@ -1,10 +1,10 @@
-## The plot window's scroll bars: one under the plot when not all the data
-## along the plot's width is in view, one right of it when not all along
-## its height is, none when everything is (`core/zoom`: `showsAll`,
-## `thumbOf`, `scrolled`, `paged`). Which data each bar scrolls is the
-## plot's `Turn`'s (`core/orientation`): the traces below and time at the
-## right when time is down, the other way round when it is across; a thumb
-## lies where the view lies along its bar, and follows the pointer.
+## The plot shows a scroll bar along an axis when some of the record is
+## outside the view (`core/zoom`: `showsAll`, `thumbOf`, `scrolled`, `paged`).
+## It is hidden when the whole record is in view, even with blank space
+## beside the traces. A grabbed bar stays visible until released. The plot's
+## `Turn` (`core/orientation`) puts the trace bar below and the time bar at
+## the right when time is down, and swaps them when time is across. A thumb
+## lies where the view lies along its bar and follows the pointer.
 ##
 ## The thumb is as long as the share of the data in view. Dragging it pans;
 ## a click on the track pans by a whole view towards the click, again and

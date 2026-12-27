@@ -25,8 +25,8 @@
 ## Seen to fail: with `viewLimits` widening the bounds, the 500- and 24-trace
 ## carries put trace 0 off-centre, the 500-trace carry requested zero samples,
 ## and a box, pan or scroll put the zoomed view in the blank. With `showsAll`
-## comparing to the record bounds, the four-position view returned to the
-## full 500-trace spread.
+## requiring the fitted padding, `oneTraceStaysInView` returned -1 .. 3.
+## With `whole` widening for rounding alone, `manyTraceFit` moved the left edge.
 ## With `viewLimits` adding no blank positions beside few
 ## traces, the one-trace record's fit was -1 .. 1, not -5 .. 5; with them
 ## added whether or not there is room, `wiggleMargin` lost its margins; with
@@ -384,7 +384,7 @@ proc main*() =
     # The overlap leaves room on both sides for the trace's swing.
     let one = PanelLayout(traces: 1, samples: 200, dtMs: 2)
     let ol = viewLimits(one, DisplaySettings(), 800)
-    doAssert fitted(ol, 800, 600).traces == Span(lo: -5, hi: 5) # fewTracesStandInTheMiddle
+    doAssert fitted(ol, 800, 600).traces == Span(lo: -5, hi: 5)
     doAssert ol[axTraces].bounds == Span(lo: -1, hi: 1)
     doAssert ol[axTraces].least == 2, "zooming in goes down to the trace's swing: " & $ol[axTraces]
     # the margin counts towards the widest view (the plot's columns)
@@ -423,6 +423,17 @@ proc main*() =
     doAssert turned.traces == fitted(down, 691, 267).traces, $turned
     doAssert turned.relimited(down, across).traces == acrossFit.traces, $turned
 
+  block manyTraceFit:
+    let many = PanelLayout(traces: 48, samples: 200, dtMs: 2)
+    let d = DisplaySettings(overlap: 1.3)
+    let lim = viewLimits(many, d, 578)
+    let fit = fitted(lim, 578, 600)
+    doAssert fit.traces == Span(lo: -1.3, hi: 48.3), "48-trace fit changed: " & $fit.traces
+    for hidden in [Span(lo: 0, hi: fit.traces.hi), Span(lo: fit.traces.lo, hi: 47)]:
+      var partial = fit
+      partial.traces = hidden
+      doAssert not partial.showsAll(axTraces, lim), "edge excluded from view: " & $hidden
+
   block oneTraceStaysInView:
     let one = PanelLayout(traces: 1, samples: 200, dtMs: 2)
     let d = DisplaySettings()
@@ -439,8 +450,8 @@ proc main*() =
       doAssert r.first == 0 and r.count == 1 and r.samples > 0,
         $traces & " to one: trace 0 samples should be requested, got " & $r
       let back = carried(onOne, small, large)
-      doAssert back.traces == Span(lo: -1, hi: 3),
-        $traces & " back: a four-position view should return within bounds, got " & $back.traces
+      doAssert back.traces == large[axTraces].bounds,
+        $traces & " back: expected the whole record, got " & $back.traces
       let fit = fitted(small, columns, 267)
       doAssert carried(fit, small, large).traces == large[axTraces].bounds, $fit
       doAssert carried(fitted(large, columns, 267), large, small).traces == fit.traces, $fit
@@ -449,8 +460,15 @@ proc main*() =
     let box = full.boxed(DataPoint(x: 3), DataPoint(x: 5), {axTraces}, small)
     doAssert box.traces == Span(lo: -1, hi: 1),
       "box in blank: trace 0 should stay in view, got " & $box.traces
+    let zoomed = full.zoomed(KeyStep, full.centre, {axTraces}, small)
+    let widerOverlap = viewLimits(one, DisplaySettings(overlap: 1.5), 1200)
+    doAssert zoomed.relimited(small, widerOverlap).traces ==
+      fitted(widerOverlap, 1200, 267).traces, "overlap change should refit the whole trace"
+    let smaller = viewLimits(one, d, 900)
+    doAssert zoomed.resized(900, 267, smaller).showsAll(axTraces, smaller),
+      "resize should keep the whole trace in view"
     let narrow = full.zoomed(100, full.centre, {axTraces}, small)
-    doAssert not narrow.showsAll(axTraces, small), "zoomed view should be narrower than fit"
+    doAssert narrow.showsAll(axTraces, small), "the record bounds are all in view"
     doAssert narrow.thumbOf(axTraces, small, 1200, 20) == Thumb(start: 0, length: 1200)
     for delta in [-100.0, 100.0]:
       let pan = narrow.panned(delta, 0, small)

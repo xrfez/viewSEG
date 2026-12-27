@@ -82,11 +82,11 @@
   close (the user: "a box displaying the header like the one that gives the time would
   be nice for when not all headers are shown"). No vertical line: the trace's highlight
   marks the trace.
-- **Scroll bars** appear along axes zoomed in from the whole record, including the
-  blank space beside a fitted view. The bars sit under the plot for traces and to
-  the right for time, with those positions swapped when time is across. The thumb fills
-  its track when the record bounds are in view. Otherwise its length is the share
-  of the record in view. Dragging the thumb
+- **Scroll bars** appear along axes where part of the record is outside the view.
+  When the whole record is in view along an axis, its scroll bar is hidden even
+  if there is blank space beside the traces. The bars sit under the plot for traces
+  and to the right for time, with those positions swapped when time is across.
+  The thumb's length is the share of the record in view. Dragging the thumb
   pans; a click on the track pans by a whole view towards the click (held, it repeats
   until the thumb reaches the pointer); the wheel over a bar pans along it. They move
   the view like any other gesture, so "back" returns to the view before. They sit in
