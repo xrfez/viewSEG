@@ -1069,8 +1069,10 @@ The main window uses vsync when it is the only window shown. While a panel, plot
 tooltip has a viewport window outside it, the main context uses swap interval 0. This lets
 the outside windows keep drawing when the main window is covered. The frame loop waits until
 one refresh period has elapsed since the last frame started. It uses the fastest display
-showing a window, with 60 Hz for a display that reports no rate. A slow frame starts the next
-period from its actual start. Closing or redocking the last outside window restores vsync.
+showing a window, with 60 Hz for a display that reports no rate. A slow
+frame starts the next period from its actual start. Closing or redocking the last outside window
+restores vsync. An interval SDL refuses is tried again each frame, and the deadline stays until
+vsync is back.
 
 **Window > Draw less often when idle** adds an interruptible wait after about half a second
 without activity. The refresh deadline includes time already spent waiting for idle work.

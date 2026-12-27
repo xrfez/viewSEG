@@ -11,6 +11,9 @@
 ## activity ignored, "event did not bring the full rate back".
 ## With the refresh period forced to 0, the fastest outside screen did not
 ## set the period. Removing SDL_DelayPrecise ended the wait before its deadline.
+## With the interval
+## remembered whether or not SDL took it, "a refused interval 0 was not tried
+## again". With the deadline dropped at once, "no vsync and no deadline".
 ##
 ## Taking and requeuing the first event reversed keys and drops and lost the
 ## theme and window changes. A timed-out slice also left a poll boundary
@@ -93,6 +96,7 @@ proc main*() =
     doAssert refreshPeriodNs([50'f32], some(0'f32)) == 16_666_667,
       "unknown main refresh did not use 60 Hz"
 
+
   block refreshDeadline:
     doAssert refreshWaitNs(20, 25, 16, false) == 11, "refresh wait did not count frame work"
     doAssert refreshWaitNs(20, 55, 16, false) == 0, "a late frame still waited"
@@ -114,6 +118,52 @@ proc main*() =
     doAssert not clock.followWindows(nil), "a viewport without a window disabled vsync"
     doAssert SDL_GetError().len == 0, "main-only pacing queried SDL for a display"
     doAssert displayHz(nil) == 0, "a missing display mode did not report an unknown rate"
+
+  block refusedInterval:
+    when defined(linux):
+      # Xvfb's GLX has no swap control. EGL reports the interval SDL sets.
+      doAssert SDL_SetHint(SDL_HINT_VIDEO_FORCE_EGL, "1")
+      defer: discard SDL_ResetHint(SDL_HINT_VIDEO_FORCE_EGL)
+    doAssert SDL_Init(SDL_INIT_VIDEO), $SDL_GetError()
+    defer: SDL_Quit_proc()
+    let window = SDL_CreateWindow("main", 64, 64, SDL_WINDOW_OPENGL)
+    let outside = SDL_CreateWindow("outside", 64, 64, SDL_WindowFlags(0))
+    doAssert window != nil and outside != nil, $SDL_GetError()
+    defer:
+      SDL_DestroyWindow(outside)
+      SDL_DestroyWindow(window)
+    let gl = SDL_GL_CreateContext(window)
+    doAssert gl != nil, $SDL_GetError()
+    defer: discard SDL_GL_DestroyContext(gl)
+    let context = igCreateContext(nil)
+    defer: igDestroyContext(context)
+    let platform = igGetPlatformIO_Nil()
+    let previous = platform.Viewports
+    var other = ImGuiViewport(PlatformHandle: cast[pointer](SDL_GetWindowID(outside).uint))
+    var viewports = [igGetMainViewport(), addr other]
+    platform.Viewports.Data = addr viewports[0]
+    defer: platform.Viewports = previous
+
+    privateAccess(RefreshClock)
+    var clock: RefreshClock
+    proc follow(windows: int; current: bool): bool =
+      # SDL refuses an interval while no context is current.
+      doAssert SDL_GL_MakeCurrent(window, if current: gl else: nil), $SDL_GetError()
+      platform.Viewports.Size = windows.cint
+      result = clock.followWindows(window)
+    proc interval(): cint =
+      doAssert SDL_GL_GetSwapInterval(addr result), $SDL_GetError()
+
+    doAssert SDL_GL_SetSwapInterval(1), $SDL_GetError()
+    doAssert follow(2, current = false) and clock.period > 0
+    doAssert follow(2, current = true)
+    doAssert interval() == 0, "a refused interval 0 was not tried again"
+    doAssert not follow(1, current = false), "no outside window, yet one was shown"
+    doAssert not clock.outsideShown, "the clock kept an outside window"
+    doAssert clock.period > 0, "no vsync and no deadline"
+    doAssert not follow(1, current = true)
+    doAssert interval() == 1, "a refused interval 1 was not tried again"
+    doAssert clock.period == 0, "vsync and a deadline"
 
   block preciseWait:
     privateAccess(RefreshClock)

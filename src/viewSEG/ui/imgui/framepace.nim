@@ -39,6 +39,7 @@ type
   RefreshClock* = object ## Refresh period and most recent frame start for one run.
     period, started: uint64
     outsideHz: seq[float32]
+    vsyncOff: bool       # the interval SDL last took is 0; a run starts at 1
 
 const Concealed = SDL_WINDOW_HIDDEN or SDL_WINDOW_MINIMIZED
 
@@ -47,8 +48,9 @@ func knownRefresh(hz: float32): float32 =
 
 func refreshPeriodNs*(outsideHz: openArray[float32]; mainHz: Option[float32]): uint64 =
   ## Returns the period of the fastest shown window's display, rounded up to
-  ## nanoseconds. An unknown rate uses 60 Hz. An absent main window contributes
-  ## no rate. With no outside windows, returns 0 to use the main window's vsync.
+  ## nanoseconds. An unknown rate uses 60 Hz. An absent main
+  ## window contributes no rate. With no outside windows, returns 0 to use the
+  ## main window's vsync.
   if outsideHz.len > 0:
     var fastest = mainHz.map(knownRefresh).get(0'f32)
     for hz in outsideHz:
@@ -65,7 +67,7 @@ func refreshWaitNs*(started, now, period: uint64; driven: bool): uint64 =
 
 func outsideShown*(clock: RefreshClock): bool {.inline.} =
   ## Whether the last viewport scan found a shown window besides the main one.
-  clock.period != 0
+  clock.outsideHz.len > 0
 
 proc displayHz(window: ptr SDL_Window): float32 =
   let mode = SDL_GetCurrentDisplayMode(SDL_GetDisplayForWindow(window))
@@ -74,7 +76,9 @@ proc displayHz(window: ptr SDL_Window): float32 =
 
 proc followWindows*(clock: var RefreshClock; window: ptr SDL_Window): bool =
   ## Updates the swap interval on a change and returns whether an outside
-  ## viewport is shown. The main window's GL context must be current.
+  ## viewport is shown. An interval SDL refuses is tried again at the next call;
+  ## until vsync is back, the last deadline stays. The main window's GL context
+  ## must be current.
   clock.outsideHz.setLen(0)
   let viewports = igGetPlatformIO_Nil().Viewports
   let vps = cast[ptr UncheckedArray[ptr ImGuiViewport]](viewports.Data)
@@ -85,18 +89,19 @@ proc followWindows*(clock: var RefreshClock; window: ptr SDL_Window): bool =
       if (SDL_GetWindowFlags(other) and Concealed) == 0:
         clock.outsideHz.add displayHz(other)
   var mainHz = none(float32)
-  if clock.outsideHz.len > 0 and (SDL_GetWindowFlags(window) and
+  if clock.outsideShown and (SDL_GetWindowFlags(window) and
       (Concealed or SDL_WINDOW_OCCLUDED)) == 0:
     mainHz = some(displayHz(window))
-  let period = refreshPeriodNs(clock.outsideHz, mainHz)
-  if (period == 0) != (clock.period == 0):
-    discard SDL_GL_SetSwapInterval(cint(period == 0))
-  clock.period = period
   result = clock.outsideShown
+  if result != clock.vsyncOff and SDL_GL_SetSwapInterval(cint(not result)):
+    clock.vsyncOff = result
+  if result or not clock.vsyncOff:
+    clock.period = refreshPeriodNs(clock.outsideHz, mainHz)
 
 proc holdRefresh*(clock: var RefreshClock; driven: bool) =
-  ## Caps the frame rate when outside windows are shown. Driven tests bypass
-  ## the delay. Each new start sets the next deadline, including a late start.
+  ## Caps the frame rate while outside windows are shown, and after them until
+  ## vsync is back. Driven tests bypass the delay. Each new start sets the next
+  ## deadline, including a late start.
   let now = SDL_GetTicksNS()
   let left = refreshWaitNs(clock.started, now, clock.period, driven)
   if left > 0:
