@@ -28,6 +28,8 @@
 ## window's work area".
 ## Without the pointer's return, "pointer did not return from a place away from every
 ## window's center".
+## With a held button skipping the entry as before, "an entry under a held button was
+## taken as seen".
 ## With the fullscreen hook disabled, the restored Map had no raise request at startup.
 ## With each fullscreen decision removed, the assertions for that decision fail.
 
@@ -132,7 +134,10 @@ proc checkFullscreenDecisions() =
       "continued the sequence with no panels"
     doAssert fullscreenStep(s, false, false) == Step.Idle
     doAssert fullscreenStep(s, true, true) == Step.Idle, "raised while a button was held"
-    doAssert fullscreenStep(s, true, false) == Step.Idle, "a skipped entry raised on release"
+    doAssert fullscreenStep(s, true, true) == Step.Idle and not s.wasFullscreen,
+      "an entry under a held button was taken as seen"
+    doAssert fullscreenStep(s, true, false) == Step.RaisePanels,
+      "the entry was not raised when the button was let go"
     doAssert fullscreenStep(s, false, false) == Step.Idle
     doAssert fullscreenStep(s, true, false) == Step.RaisePanels, "missed fullscreen re-entry"
     s.framesLeft = 6
@@ -143,9 +148,11 @@ proc checkFullscreenDecisions() =
     doAssert fullscreenStep(s, false, false) == Step.Idle and s.framesLeft == 0,
       "left fullscreen with work pending"
     doAssert fullscreenStep(s, true, false) == Step.RaisePanels
-    s.framesLeft = 1
-    doAssert fullscreenStep(s, true, true) == Step.Idle and s.framesLeft == 0,
-      "restored the pointer under a drag"
+    s.framesLeft = 2 * FullscreenStepFrames
+    for expected in [Step.Idle, Step.Idle, Step.ActivateMain, Step.Idle, Step.Idle, Step.Idle]:
+      doAssert fullscreenStep(s, true, true) == expected,
+        "a button pressed during the steps did not skip just the pointer's return"
+    doAssert s.framesLeft == 0 and s.wasFullscreen, "a button pressed during the steps kept them"
 
 proc clickMenu(f: FrameInfo; name: string) =
   let item = f.markOf(name)

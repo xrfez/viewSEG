@@ -25,8 +25,9 @@ the main window fully covers may open inside it.
 
 When the main window enters full screen on Linux with X11 or Xwayland, visible
 detached panels on its monitor are brought forward once. Keyboard focus returns
-to the main window, and the pointer is put back where it was. A held mouse button
-skips the adjustment.
+to the main window, and the pointer is put back where it was. While a mouse button
+is held, all of this waits until you release it. A button pressed after the panels
+came forward leaves the pointer where it is.
 
 ### The title bar and the frame (`platform/chrome`, `ui/imgui/frames`)
 

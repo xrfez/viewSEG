@@ -63,17 +63,21 @@ when defined(linux):
 
 func fullscreenStep(s: var FullscreenRaise; fullscreen, buttonHeld: bool): FullscreenStep =
   result = Idle
-  if not fullscreen or buttonHeld:
+  if not fullscreen:
     s.framesLeft = 0
+    s.wasFullscreen = false
   elif not s.wasFullscreen:
-    result = RaisePanels
+    # A button held at the entry leaves it unseen: it is asked again until the release.
+    if not buttonHeld:
+      s.wasFullscreen = true
+      result = RaisePanels
   elif s.framesLeft > 0:
     dec s.framesLeft
     case s.framesLeft
     of FullscreenStepFrames: result = ActivateMain
-    of 0: result = RestorePointer
+    of 0:
+      if not buttonHeld: result = RestorePointer
     else: discard
-  s.wasFullscreen = fullscreen
 
 func fullscreenPanel(mainDisplay, display: uint32; flags: uint64; transient: bool): bool =
   mainDisplay != 0 and display == mainDisplay and
@@ -269,7 +273,7 @@ proc keepDetachedViewports*() =
   ## On other systems, Dear ImGui merges windows the main viewport fully covers.
   ## On Linux with X11, raises visible panels on the main window's display once on
   ## fullscreen entry, then returns focus to the main window and puts the pointer back
-  ## where it was.
+  ## where it was. A mouse button held at the entry delays all of it until the release.
   ## Call before Dear ImGui starts the frame and checks for viewport merges.
   when defined(linux):
     if fullscreenRaise.wakeEvent != 0:
