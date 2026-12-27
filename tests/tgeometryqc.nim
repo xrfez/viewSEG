@@ -103,6 +103,9 @@
 ## from changed keys, by a read, "a header read failed the join". A stop that ended the
 ## committed step during the build: "stop split the join". With the layer of a join that made
 ## none put on the map all the same, "move 1 put an empty layer on the map".
+## In the copy beside a shorter raw file: without the wait for the close job, under wine
+## "cannot move the output into place: Access denied"; without the waits for the new copy and
+## its check, "the old copy stayed", or "the new copy" with nothing judged.
 
 import std/[algorithm, assertions, importutils, math, options, os, random, sequtils, strutils]
 import parseSEG
@@ -1326,7 +1329,9 @@ proc main*() =
       st.refsLoaded = false # as another project's archive is taken into use
       st.apply Command(kind: ckListReferences)
       st.apply Command(kind: ckClose, file: st.sessions[0].id)
-      doAssert st.settle(st.sessions.len == 1 and inStep(ArchiveStep).len == 1)
+      # the raw file is mapped until its close job ends: Windows refuses to replace it before
+      doAssert st.settle(st.sessions.len == 1 and inStep(ArchiveStep).len == 1 and
+        st.closing.len == 0), "the raw file is not let go"
       discard fx.lineShot("half.sgy", shifted(12, 40, 0))
       st.apply Command(kind: ckShowFile, panel: MainPanel, path: path)
       doAssert st.settle(st.sessions.len == 2 and st.checked)
@@ -1341,11 +1346,12 @@ proc main*() =
       doAssert st.notJudged("a view held in memory has no recorded positions"),
         "the old copy is judged by the new file: " & $st.filterHits[mfPositionOff]
       releaseStep(ArchiveStep)
-      doAssert st.settle(st.jobs.active.len == 0 and st.checked)
-      doAssert st.sessions.len == 2 and st.sessions.allIt(it.id != copy and it.len == 12),
+      doAssert st.settle(st.sessions.len == 2 and
+        st.sessions.allIt(it.id != copy and it.len == 12)),
         "the old copy stayed: " & $st.sessions.mapIt((it.id, it.len))
-      doAssert st.recordQc.geometry.positionsJudged == 12 and
-        st.recordQc.geometry.receiversOff == 12, "the new copy: " & $st.filterHits[mfPositionOff]
+      doAssert st.settle(st.jobs.active.len == 0 and st.checked and
+        st.recordQc.geometry.positionsJudged == 12 and
+        st.recordQc.geometry.receiversOff == 12), "the new copy: " & $st.filterHits[mfPositionOff]
 
   block layerHeldWhileItIsRead:
     # the job that renews the station links reads the positions of the layer in place
