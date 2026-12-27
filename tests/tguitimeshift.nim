@@ -40,9 +40,9 @@ template panel(f: FrameInfo): untyped = f.core.panels[f.core.findPanel(MainPanel
 
 proc answered(f: FrameInfo): bool =
   let p = f.panel
-  let tiles = f.core.tiles(f.core.findPanel(MainPanel))
+  template tiles: untyped = f.core.tiles(f.core.findPanel(MainPanel))
   p.laidOut and not p.pending.isEmpty and p.pending.gen == p.requestGen and tiles.len > 0 and
-    tiles[^1].request == p.pending and f.tracePanel.drawnView.sameSpans(p.view)
+    tiles[tiles.high].request == p.pending and f.tracePanel.drawnView.sameSpans(p.view)
 
 proc pointAt(f: FrameInfo; position: int): Vec2 =
   let v = f.panel.view.screenAt(f.markOf("plot.data"), DataPoint(x: float64(position), tMs: 400))
@@ -69,9 +69,9 @@ proc fieldText(f: FrameInfo): string =
     if n.startsWith(prefix): return n[prefix.len .. ^1]
 
 proc rowOf(f: FrameInfo; trace: int): seq[float32] =
-  let tiles = f.core.tiles(f.core.findPanel(MainPanel))
-  doAssert tiles.len > 0, "no tile"
-  let t = tiles[^1]
+  template panelTiles: untyped = f.core.tiles(f.core.findPanel(MainPanel))
+  doAssert panelTiles.len > 0, "no tile"
+  template t: untyped = panelTiles[panelTiles.high]
   let r = t.traces.find(trace)
   doAssert r >= 0, "trace " & $(trace + 1) & " is not in the tile"
   t.data[r * t.columns ..< (r + 1) * t.columns]
@@ -234,8 +234,8 @@ proc main*() =
     proc (f: FrameInfo): bool = fileExists(markShot))
   step("the spike moved", noop, proc (f: FrameInfo): bool =
     let after = f.rowOf(0)
-    let tiles = f.core.tiles(f.core.findPanel(MainPanel))
-    let dec = max(1, tiles[^1].request.decimation)
+    template tiles: untyped = f.core.tiles(f.core.findPanel(MainPanel))
+    let dec = max(1, tiles[tiles.high].request.decimation)
     let lag = lagOf(before, after)
     # a 4-sample file shift, in the tile's columns (one column is `dec` samples)
     result = f.answered and lag == 4 div dec and lag > 0

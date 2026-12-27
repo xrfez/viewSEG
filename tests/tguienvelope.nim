@@ -56,8 +56,8 @@ proc main*() =
         f.pressMouse(pointAt, false), after(3))
 
     step("the record", noop, proc (f: FrameInfo): bool =
-      let tiles = f.core.tiles(f.core.findPanel(MainPanel))
-      f.panel.laidOut and tiles.len > 0 and tiles[^1].request == f.panel.pending and
+      template tiles: untyped = f.core.tiles(f.core.findPanel(MainPanel))
+      f.panel.laidOut and tiles.len > 0 and tiles[tiles.high].request == f.panel.pending and
         f.panel.pending.gen == f.panel.requestGen)
     step("an envelope", proc (f: FrameInfo) =
       f.apply(Command(kind: ckOpenPlot, plotView: avEnvelope, plotTraces: @[0])),

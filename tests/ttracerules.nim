@@ -46,7 +46,7 @@ import parseSEG
 import viewSEG/core/[edits, processing, project, projectnif, state, stationindex, stationmoves,
   tracerules]
 import viewSEG/core/records/liststore
-import utils/[fixtures, records, waiting]
+import utils/[fixtures, records, waiting, tilefixtures]
 
 const
   Land = currentSourcePath.parentDir.parentDir / "samples" / "land" / "shots.sgy"
@@ -61,7 +61,7 @@ proc rule(kind: RuleKind; fromTime: float64; on = true; component = Comp;
 proc answered(st: AppState): bool =
   let p = st.panel(MainPanel)
   not p.pending.isEmpty and p.pending.gen == p.requestGen and st.tiles(0).len > 0 and
-    st.tiles(0)[^1].request == p.pending
+    st.tiles(0).lastTile.request == p.pending
 
 proc rowOf(t: Tile; trace: int): seq[float32] =
   let r = t.traces.find(trace)
@@ -327,7 +327,7 @@ proc main*() =
       st.apply Command(kind: ckView, panel: MainPanel, view: fitAll(lay, 640, 2 * lay.samples))
       doAssert st.settle(st.answered)
       let base = st.sessions[0].base
-      let plain = st.tiles(0)[^1].rowOf(0)
+      let plain = st.tiles(0).lastTile.rowOf(0)
       doAssert not plain.blank
       # no project: kept for this run, and said
       st.apply ruleCmd(rkKilled, Second)
@@ -335,12 +335,12 @@ proc main*() =
       doAssert st.said("for this run only (no project is open)") and
         st.said("killed from 2026-03-01 00:00:30 UTC on"), $st.log.mapIt(it.text)
       doAssert st.settle(st.answered)
-      doAssert not st.tiles(0)[^1].rowOf(0).blank, "record 1 is before the rule"
+      doAssert not st.tiles(0).lastTile.rowOf(0).blank, "record 1 is before the rule"
       doAssert st.traceRuleWords(base + 0).len == 0
       st.apply Command(kind: ckGather, panel: MainPanel, gather: 1)
-      doAssert st.settle(st.answered and st.tiles(0)[^1].traces.len > 0 and
-        96 in st.tiles(0)[^1].traces)
-      var t = st.tiles(0)[^1]
+      doAssert st.settle(st.answered and st.tiles(0).lastTile.traces.len > 0 and
+        96 in st.tiles(0).lastTile.traces)
+      template t: untyped = st.tiles(0).lastTile
       doAssert t.rowOf(96).blank, "record 2's trace 97 is not blank"
       doAssert not t.rowOf(97).blank
       doAssert st.traceRuleWords(base + 96) ==
@@ -349,12 +349,11 @@ proc main*() =
       st.apply Command(kind: ckEdit, panel: MainPanel, edit: teKilled, edited: @[base + 97],
         on: true)
       doAssert st.settle(st.answered)
-      t = st.tiles(0)[^1]
       doAssert t.rowOf(96).blank and t.rowOf(97).blank and not t.rowOf(98).blank
       st.apply ruleCmd(rkKilled, Second, forget = true)
       doAssert st.settle(st.answered)
-      let plain96 = st.tiles(0)[^1].rowOf(96)
-      let plain98 = st.tiles(0)[^1].rowOf(98)
+      let plain96 = st.tiles(0).lastTile.rowOf(96)
+      let plain98 = st.tiles(0).lastTile.rowOf(98)
       doAssert not plain96.blank
       func negated(v: seq[float32]): seq[float32] = v.mapIt(-it)
       # another component of the same station is not touched by a reversed rule
@@ -362,10 +361,9 @@ proc main*() =
       other.ruleComponent = Comp + 1
       st.apply other
       doAssert st.settle(st.answered)
-      doAssert st.tiles(0)[^1].rowOf(96) == plain96, "another component was reversed"
+      doAssert st.tiles(0).lastTile.rowOf(96) == plain96, "another component was reversed"
       st.apply ruleCmd(rkReversed, Second)
       doAssert st.settle(st.answered)
-      t = st.tiles(0)[^1]
       doAssert t.rowOf(96) == plain96.negated, "ours is not the negated row"
       doAssert t.rowOf(98) == plain98, "a neighbour changed"
       doAssert st.traceEdits(base + 96) == {teReversed} and
@@ -376,7 +374,7 @@ proc main*() =
       st.apply Command(kind: ckEdit, panel: MainPanel, edit: teReversed, edited: @[base + 96],
         on: true)
       doAssert st.settle(st.answered)
-      doAssert st.tiles(0)[^1].rowOf(96) == plain96.negated, "reversed by both is not once"
+      doAssert st.tiles(0).lastTile.rowOf(96) == plain96.negated, "reversed by both is not once"
       st.apply Command(kind: ckEdit, panel: MainPanel, edit: teReversed, edited: @[base + 96],
         on: false)
       doAssert st.settle(st.answered)
@@ -387,12 +385,11 @@ proc main*() =
       st.apply Command(kind: ckProcessing, panel: MainPanel, processing: Processing(
         band: pbBandPass, f1: 10, f2: 12, f3: 40, f4: 60))
       doAssert st.settle(st.answered)
-      doAssert st.tiles(0)[^1].rowOf(98) != plain98, "the plot's filter changed nothing"
+      doAssert st.tiles(0).lastTile.rowOf(98) != plain98, "the plot's filter changed nothing"
       # (a new read of the same gather with nothing else changed: the same effective edits)
       doAssert effectivePasses == passes, "a new read of the same gather made a pass"
       st.apply ruleCmd(rkExcluded, Second)
       doAssert st.settle(st.answered)
-      t = st.tiles(0)[^1]
       doAssert t.rowOf(96) == plain96, "a rule-excluded trace was filtered"
       doAssert t.rowOf(98) != plain98
       doAssert st.traceEdits(base + 96) == {teExcluded}
@@ -430,7 +427,7 @@ proc main*() =
     filtered.ruleProcessing = Processing(band: pbHighCut, f3: 20, f4: 30)
     st.apply filtered
     st.apply Command(kind: ckGather, panel: MainPanel, gather: 1)
-    doAssert st.settle(st.answered and 97 in st.tiles(0)[^1].traces)
+    doAssert st.settle(st.answered and 97 in st.tiles(0).lastTile.traces)
     discard st.drainInbox()
     let p = st.panel(MainPanel)
     doAssert "Trace 98: reversed from 2026-03-01 00:00:30 UTC on by a project rule" in
@@ -577,8 +574,8 @@ proc main*() =
     doAssert st.settle(st.answered)
     let passes = effectivePasses
     st.apply Command(kind: ckGather, panel: MainPanel, gather: 1)
-    doAssert st.settle(st.answered and st.tiles(0)[^1].traces.len > 0 and
-      96 in st.tiles(0)[^1].traces)
+    doAssert st.settle(st.answered and st.tiles(0).lastTile.traces.len > 0 and
+      96 in st.tiles(0).lastTile.traces)
     doAssert effectivePasses == passes, "a project with no rules made a pass"
     st.shutdown()
 

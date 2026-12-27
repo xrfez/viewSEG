@@ -28,7 +28,7 @@
 import std/[algorithm, math, os, sequtils, strutils, times]
 import parseSEG
 import viewSEG/core/[sorting, state]
-import utils/[fixtures, waiting]
+import utils/[fixtures, waiting, tilefixtures]
 
 type Snapshot = tuple[bytes: string; time: Time]
 
@@ -42,7 +42,7 @@ proc answered(st: AppState): bool =
   ## The newest tile answers the newest request.
   let p = st.main
   not p.pending.isEmpty and p.pending.gen == p.requestGen and st.shown.len > 0 and
-    st.shown[^1].request == p.pending
+    st.shown.lastTile.request == p.pending
 
 proc sortBy(st: var AppState; order: seq[SortKey]) =
   st.apply Command(kind: ckSort, panel: MainPanel, order: order)
@@ -79,7 +79,7 @@ proc expected(f: SeismicFile; traces: seq[int]; order: openArray[SortKey]): seq[
 proc checkShown(st: AppState; f: SeismicFile; want: seq[int]; what: string) =
   ## The newest tile holds `want` at positions `first ..`, its display
   ## header's values and the pick at each of them agree.
-  let t = st.shown[^1]
+  template t: untyped = st.shown.lastTile
   let r = t.request
   doAssert r.stride == 1, what & ": " & $r
   doAssert t.traces == want[r.first .. r.last], what & ": traces " & $t.traces & ", want " &
@@ -269,7 +269,7 @@ proc main*() =
       for s in SortPresets:
         st.sortBy(s.keys)
         doAssert st.sorting(0), s.name & ": not said to be sorting"
-        doAssert st.settle(st.answered and st.shown[^1].request.gen >= st.main.orderGen)
+        doAssert st.settle(st.answered and st.shown.lastTile.request.gen >= st.main.orderGen)
         doAssert not st.sorting(0)
         let want = f.expected(seismic, s.keys)
         st.checkShown(f, want, s.name)
@@ -301,19 +301,19 @@ proc main*() =
       st.sortBy(preset("Line/Station"))
       st.look(30, 41)
       st.sortBy(preset("By Component, Line/Station"))
-      doAssert st.settle(st.answered and st.shown[^1].request.gen >= st.main.orderGen)
-      let r = st.shown[^1].request
+      doAssert st.settle(st.answered and st.shown.lastTile.request.gen >= st.main.orderGen)
+      let r = st.shown.lastTile.request
       doAssert r.first > 0 and r.last < seismic.len - 1, "not bounded by the view: " & $r
       st.checkShown(f, orders[4], "By Component, zoomed")
       # a custom order: component descending, then line, then point
       let custom = @[key(hfComponent, true), key(hfRcvLine), key(hfRcvPoint)]
       st.sortBy(custom)
-      doAssert st.settle(st.answered and st.shown[^1].request.gen >= st.main.orderGen)
+      doAssert st.settle(st.answered and st.shown.lastTile.request.gen >= st.main.orderGen)
       st.checkShown(f, f.expected(seismic, custom), "component descending")
       # no keys: the file's order again
       st.sortBy(@[])
       doAssert st.main.layers[0].order.len == 0
-      doAssert st.settle(st.answered and st.shown[^1].request.gen >= st.main.orderGen)
+      doAssert st.settle(st.answered and st.shown.lastTile.request.gen >= st.main.orderGen)
       st.checkShown(f, seismic, "the file's order again")
       doAssert st.log.count(sevWarning) == 0 and st.log.count(sevError) == 0, $st.log.count(
         sevWarning)
@@ -342,7 +342,7 @@ proc main*() =
       for (name, want) in [("Line/Station", interleaved), ("By Flag, Line/Station", interleaved),
           ("By Component, Line/Station", seismic)]:
         st.sortBy(preset(name))
-        doAssert st.settle(st.answered and st.shown[^1].request.gen >= st.main.orderGen)
+        doAssert st.settle(st.answered and st.shown.lastTile.request.gen >= st.main.orderGen)
         st.checkShown(f, want, name)
       st.shutdown()
       f.close()
@@ -361,8 +361,8 @@ proc main*() =
       st.sortBy(preset("By Flag, Line/Station"))
       doAssert st.shown.len == 2, "the old order was dropped before the new one came"
       let gen = st.main.orderGen
-      doAssert st.settle(st.answered and st.shown[^1].request.gen >= gen)
-      for t in st.shown:
+      doAssert st.settle(st.answered and st.shown.lastTile.request.gen >= gen)
+      for t in st.shown.tileItems:
         doAssert t.request.gen >= gen, "a tile in the old order is still kept: " &
           $st.shown.len & " tiles"
       st.shutdown()
@@ -381,7 +381,7 @@ proc main*() =
       let far = @[key(hfOffset, true)]
       st.sortBy(@[key(hfChannel, true)])
       st.sortBy(far) # before the reader has taken the first
-      doAssert st.settle(st.answered and st.shown[^1].request.gen >= st.main.orderGen)
+      doAssert st.settle(st.answered and st.shown.lastTile.request.gen >= st.main.orderGen)
       st.checkShown(f, f.expected(toSeq(0 ..< Channels), far), "offset descending")
       st.apply Command(kind: ckGather, panel: MainPanel, gather: 1)
       doAssert st.main.layers[0].order == far
@@ -420,9 +420,9 @@ proc main*() =
       st.sortBy(@[key(hfOffset)])
       let applied = epochTime() - t0
       doAssert st.sorting(0)
-      doAssert st.settle(st.answered and st.shown[^1].request.gen >= st.main.orderGen)
+      doAssert st.settle(st.answered and st.shown.lastTile.request.gen >= st.main.orderGen)
       let sorted = epochTime() - t0
-      let t = st.shown[^1]
+      template t: untyped = st.shown.lastTile
       var f = openSeismic(path, keys = true)
       for row in 1 ..< t.traces.len:
         doAssert f.traceKeys(t.traces[row - 1]).offset < f.traceKeys(t.traces[row]).offset

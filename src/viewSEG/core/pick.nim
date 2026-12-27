@@ -70,7 +70,7 @@ func pickAt*(tiles: openArray[Tile]; layout: PanelLayout; at: DataPoint): Pick =
       break
     if best < 0 and tiles[i].rowAt(at.x) >= 0: best = i
   if best < 0: return
-  let t = tiles[best]
+  template t: untyped = tiles[best]
   let row = t.rowAt(at.x)
   result.found = true
   result.position = t.request.position(row)

@@ -109,8 +109,8 @@ proc runMain() =
     template panel(f: FrameInfo): untyped = f.core.panels[f.core.findPanel(MainPanel)]
 
     proc answered(f: FrameInfo): bool =
-      let tiles = f.core.tiles(f.core.findPanel(MainPanel))
-      tiles.len > 0 and tiles[^1].request == f.panel.pending and
+      template tiles: untyped = f.core.tiles(f.core.findPanel(MainPanel))
+      tiles.len > 0 and tiles[tiles.high].request == f.panel.pending and
         f.tracePanel.drawnView.sameSpans(f.panel.view)
 
     proc step(name: string; act: proc (f: FrameInfo); done: proc (f: FrameInfo): bool) =
@@ -399,8 +399,8 @@ proc edges() =
     template panel(f: FrameInfo): untyped = f.core.panels[f.core.findPanel(MainPanel)]
 
     proc settled(f: FrameInfo): bool =
-      let tiles = f.core.tiles(f.core.findPanel(MainPanel))
-      tiles.len > 0 and tiles[^1].request == f.panel.pending and
+      template tiles: untyped = f.core.tiles(f.core.findPanel(MainPanel))
+      tiles.len > 0 and tiles[tiles.high].request == f.panel.pending and
         f.tracePanel.drawnView.sameSpans(f.panel.view) and quiet >= 2
 
     proc step(name: string; act: proc (f: FrameInfo); done: proc (f: FrameInfo): bool) =

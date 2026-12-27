@@ -26,8 +26,8 @@ proc main*() =
     var shot = false
     template panel(f: FrameInfo): untyped = f.core.panels[f.core.findPanel(MainPanel)]
     proc settled(f: FrameInfo): bool =
-      let tiles = f.core.tiles(f.core.findPanel(MainPanel))
-      f.panel.laidOut and tiles.len > 0 and tiles[^1].request == f.panel.pending and
+      template tiles: untyped = f.core.tiles(f.core.findPanel(MainPanel))
+      f.panel.laidOut and tiles.len > 0 and tiles[tiles.high].request == f.panel.pending and
         f.tracePanel.drawnView.sameSpans(f.panel.view)
     proc inked(f: FrameInfo; r: Rect): int =
       ## Pixels of `r` that are not its corner's colour: the label's glyphs.

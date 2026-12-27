@@ -40,7 +40,7 @@ import std/[math, monotimes, options, os, strutils]
 import parseSEG
 import viewSEG/core/[geometry, geophonefix, state]
 import viewSEG/ui/imgui/app
-import utils/[faultyfs, fixtures, waiting]
+import utils/[faultyfs, fixtures, waiting, tilefixtures]
 
 type
   Step = object
@@ -169,7 +169,7 @@ proc whileLoading(dir, blank: string; size: (int, int)) =
     let p = f.core.panels[k]
     not f.waits and not p.relevel and not p.pending.isEmpty and
       p.pending.gen == p.requestGen and f.core.tiles(k).len > 0 and
-      f.core.tiles(k)[^1].request == p.pending
+      f.core.tiles(k).lastTile.request == p.pending
   proc holdIn(g: int) =
     # the record's layout and order come, then its read hangs: what is asked next waits
     step("the reader is idle", proc (f: FrameInfo) = discard, readDone)

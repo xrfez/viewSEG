@@ -31,7 +31,7 @@ import viewSEG/core/[comparejobs, correlatejobs, correlateread, filesystem, inbo
 import viewSEG/core/state {.all.}
 from viewSEG/core/flows/survey as flowSurvey {.all.} import pauseReaders, resumeReaders
 when defined(posix): import std/posix
-import utils/[faultyfs, fixtures, waiting]
+import utils/[faultyfs, fixtures, waiting, tilefixtures]
 
 const OnDemand = "Correlated on demand: the correlated copy would be"
 
@@ -81,8 +81,8 @@ proc asked(st: var AppState; id: PanelId; view: Viewport): Tile =
   let k = st.findPanel(id)
   template p: untyped = st.panels[k]
   doAssert st.settle(p.laidOut and p.pending.gen == p.requestGen and st.tiles(k).len > 0 and
-    st.tiles(k)[^1].request == p.pending), "the view was not answered"
-  st.tiles(k)[^1]
+    st.tiles(k).lastTile.request == p.pending), "the view was not answered"
+  st.tiles(k).lastTile.copyTile
 
 proc drawn(st: var AppState; id: PanelId): seq[seq[float32]] =
   ## What panel `id` draws of a file of one trace, with no gain: every sample; those of a

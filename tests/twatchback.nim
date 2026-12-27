@@ -97,7 +97,7 @@ from viewSEG/core/flows/base import show, watchOpen
 from viewSEG/core/reads/survey import derivedShown
 from viewSEG/remote/stateparts import pictureOf
 from viewSEG/remote/toolargs import Frontend
-import utils/[faultyfs, fixtures, sigfiles, steps, waiting]
+import utils/[faultyfs, fixtures, sigfiles, steps, waiting, tilefixtures]
 from std/posix import nil
 
 privateAccess(AppState)
@@ -805,9 +805,9 @@ proc drawn(st: var AppState): seq[float32] =
     view: p.layout.fitAll(640, 2 * p.layout.samples))
   let k = st.findPanel(MainPanel)
   doAssert st.settle(p.laidOut and p.pending.gen == p.requestGen and st.tiles(k).len > 0 and
-    st.tiles(k)[^1].request == p.pending), "the plot was not drawn"
-  doAssert st.tiles(k)[^1].request.decimation == 1
-  st.tiles(k)[^1].data
+    st.tiles(k).lastTile.request == p.pending), "the plot was not drawn"
+  doAssert st.tiles(k).lastTile.request.decimation == 1
+  st.tiles(k).lastTile.data
 
 func tone(scale: float32): seq[float32] =
   for i in 0 ..< LongSamples: result.add scale * float32(sin(0.3 * float64(i)))

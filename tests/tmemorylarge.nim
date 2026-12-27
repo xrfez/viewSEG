@@ -23,8 +23,8 @@ proc waitFor(box: Inbox; pred: proc (m: Msg): bool): Msg =
   let deadline = getMonoTime() + Patience
   while not found and getMonoTime() < deadline:
     box.drainInto(got)
-    for m in got:
-      if not found and pred(m): (result, found) = (m, true)
+    for m in got.mitems:
+      if not found and pred(m): (result, found) = (move m, true)
     got.setLen 0
     if not found: sleep 1
   doAssert found, "no message came"

@@ -28,7 +28,7 @@
 
 import std/[math, os, strutils]
 import viewSEG/core/[analysis, processing, state]
-import utils/[chosenref, waiting]
+import utils/[chosenref, waiting, tilefixtures]
 
 const root = currentSourcePath().parentDir.parentDir
 
@@ -86,7 +86,7 @@ proc rowOf(t: Tile; trace: int): seq[float32] =
 proc answered(st: AppState): bool =
   let p = st.panel(MainPanel)
   not p.pending.isEmpty and p.pending.gen == p.requestGen and st.tiles(0).len > 0 and
-    st.tiles(0)[^1].request == p.pending
+    st.tiles(0).lastTile.request == p.pending
 
 proc openPlot(st: var AppState; view: AnalysisView; traces: seq[int];
     params = AnalysisParams()): int =
@@ -144,7 +144,7 @@ proc main*() =
     let lay = st.panel(MainPanel).layout
     st.apply Command(kind: ckView, panel: MainPanel, view: fitAll(lay, 800, 2 * lay.samples))
     doAssert st.settle(st.answered)
-    let beforeTile = st.tiles(0)[^1]
+    let beforeTile = st.tiles(0).lastTile.copyTile
     let neigh = st.spectrumOf(@[base])
     let plain = st.spectrumOf(@[base + 1])
     let plainPhase = st.spectra[plain].spectrum.rawPhase
@@ -167,7 +167,7 @@ proc main*() =
     let fkBefore = st.plots[fk].result.image.values
     st.reverse(@[base + 1], true)
     doAssert st.settle(st.answered)
-    let afterTile = st.tiles(0)[^1]
+    template afterTile: untyped = st.tiles(0).lastTile
     doAssert negated(f64(beforeTile.rowOf(1)), f64(afterTile.rowOf(1)), 1e-4),
       "the plot did not reverse trace 2"
     doAssert closeSeq(f64(beforeTile.rowOf(0)), f64(afterTile.rowOf(0)), 1e-4),
@@ -303,7 +303,7 @@ proc main*() =
     let lay = st.panel(MainPanel).layout
     st.apply Command(kind: ckView, panel: MainPanel, view: fitAll(lay, 800, 2 * lay.samples))
     doAssert st.settle(st.answered)
-    let beforeTile = st.tiles(0)[^1]
+    let beforeTile = st.tiles(0).lastTile.copyTile
     let spec = st.spectrumOf(@[base + 1])
     let plainPhase = st.spectra[spec].spectrum.rawPhase
     let plainAmp = st.spectra[spec].spectrum.raw
@@ -325,7 +325,7 @@ proc main*() =
       st.plots[corr].asks > asksC and not st.spectra[spec].waiting and
       not st.plots[env].waiting and not st.plots[corr].waiting),
       "an open window did not ask again when reverse-all was set"
-    doAssert negated(f64(beforeTile.rowOf(1)), f64(st.tiles(0)[^1].rowOf(1)), 1e-4),
+    doAssert negated(f64(beforeTile.rowOf(1)), f64(st.tiles(0).lastTile.rowOf(1)), 1e-4),
       "the plot did not reverse every trace"
     doAssert closeSeq(plainAmp, st.spectra[spec].spectrum.raw, 1e-4),
       "reverse-all changed the amplitude spectrum"

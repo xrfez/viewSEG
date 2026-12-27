@@ -38,6 +38,7 @@ import processSEG/pipeline
 import processSEG/core/[rows, types, workspace]
 import viewSEG/core/[edits, filememory, nif, processing, state]
 import utils/waiting
+import utils/tilefixtures
 
 const root = currentSourcePath().parentDir.parentDir
 
@@ -71,7 +72,7 @@ proc rowOf(t: Tile; trace: int): seq[float32] =
 proc answered(st: AppState): bool =
   let p = st.panel(MainPanel)
   not p.pending.isEmpty and p.pending.gen == p.requestGen and st.tiles(0).len > 0 and
-    st.tiles(0)[^1].request == p.pending
+    st.tiles(0).lastTile.request == p.pending
 
 proc main*() =
   let land = root / "samples" / "land" / "shots.sgy"
@@ -175,18 +176,18 @@ proc main*() =
     view.traces = Span(lo: -0.5, hi: 7.5)
     st.apply Command(kind: ckView, panel: MainPanel, view: view)
     doAssert st.settle(st.answered)
-    let raw = st.tiles(0)[^1]
+    let raw = st.tiles(0).lastTile.copyTile
     doAssert raw.request.stride == 1 and raw.request.decimation == 1, $raw.request
     let plot = Processing(band: pbHighCut, f3: 40, f4: 50)
     st.apply Command(kind: ckProcessing, panel: MainPanel, processing: plot)
     doAssert st.settle(st.answered)
-    let plotted = st.tiles(0)[^1]
+    let plotted = st.tiles(0).lastTile.copyTile
     let base = st.sessions[0].base
     let after = band(12, 40)
     st.apply Command(kind: ckOwnFilter, panel: MainPanel, edited: @[base + 1], on: true,
       processing: after.spec, filterPlace: fpAfter)
     doAssert st.settle(st.answered)
-    let t = st.tiles(0)[^1]
+    template t: untyped = st.tiles(0).lastTile
     let dt = lay.dtMs
     let handAfter = byHand(raw.rowOf(1), dt, [plot, after.spec])
     doAssert t.rowOf(1) == handAfter, "trace 2 after the plot's filters is not the filter run by hand"
@@ -196,7 +197,7 @@ proc main*() =
     st.apply Command(kind: ckOwnFilter, panel: MainPanel, edited: @[base + 3], on: true,
       processing: instead.spec, filterPlace: fpInstead)
     doAssert st.settle(st.answered)
-    let u = st.tiles(0)[^1]
+    template u: untyped = st.tiles(0).lastTile
     let handInstead = byHand(raw.rowOf(3), dt, [instead.spec])
     doAssert u.rowOf(3) == handInstead,
       "trace 4 instead of the plot's filters still has the plot's filter"
@@ -218,7 +219,7 @@ proc main*() =
     # undo removes the instead filter; the row is the plot's again
     st.apply Command(kind: ckUndoEdit, panel: MainPanel)
     doAssert st.settle(st.answered)
-    doAssert st.tiles(0)[^1].rowOf(3) == plotted.rowOf(3), "undo did not put the filter back"
+    doAssert st.tiles(0).lastTile.rowOf(3) == plotted.rowOf(3), "undo did not put the filter back"
     # a spectrum of the filtered trace: the own filter is in the raw curve.
     # The response is the plot's filters only.
     st.apply Command(kind: ckSpectrum, spectrumOf: MainPanel, spectrumTraces: @[base + 1])

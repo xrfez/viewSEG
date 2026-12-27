@@ -31,7 +31,7 @@ import viewSEG/core/[geometry, state]
 import viewSEG/view/[displayheader, plotink, theme, timeaxis]
 import viewSEG/ui/imgui/[app, symbols]
 import privatefiles
-import utils/[fixtures, waiting]
+import utils/[fixtures, waiting, tilefixtures]
 
 type
   Step = object
@@ -76,8 +76,8 @@ proc cursorShot(path, file: string; mode: DisplayMode; colours: PlotColours;
         f.apply Command(kind: ckDisplay, panel: MainPanel, display: d)
         next 1
     of 1:
-      let tiles = f.core.tiles(k)
-      if wait > 10 and tiles.len > 0 and tiles[^1].request == p.pending:
+      template tiles: untyped = f.core.tiles(k)
+      if wait > 10 and tiles.len > 0 and tiles[tiles.high].request == p.pending:
         let plot = f.markOf("plot.data")
         let at = p.view.screenAt(plot, DataPoint(x: traces.lo + traces.width / 3,
           tMs: timeMs.lo + 0.55 * timeMs.width))
@@ -118,8 +118,8 @@ proc main*() =
 
     proc answered(f: FrameInfo): bool =
       let p = f.panel
-      let tiles = f.core.tiles(f.core.findPanel(MainPanel))
-      p.laidOut and tiles.len > 0 and tiles[^1].request == p.pending and
+      template tiles: untyped = f.core.tiles(f.core.findPanel(MainPanel))
+      p.laidOut and tiles.len > 0 and tiles[tiles.high].request == p.pending and
         f.tracePanel.drawnView.sameSpans(p.view)
 
     proc step(name: string; act: proc (f: FrameInfo); done: proc (f: FrameInfo): bool) =
@@ -171,7 +171,7 @@ proc main*() =
       # the display header's values of the trace under the pointer, a box over
       # each row at its column, as the tiles hold them
       let fields = f.panel.shownFields
-      let tile = f.core.tiles(f.core.findPanel(MainPanel))[^1]
+      template tile: untyped = f.core.tiles(f.core.findPanel(MainPanel)).lastTile
       let r = tile.request
       let position = f.pick.position
       doAssert position >= r.first and (position - r.first) mod r.stride == 0

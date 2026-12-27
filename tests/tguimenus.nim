@@ -84,8 +84,8 @@ proc menuShot(path, file: string; header: bool) =
         f.showView(v)
         (stage, wait) = (1, 0)
     of 1:
-      let tiles = f.core.tiles(k)
-      if wait > 10 and tiles.len > 0 and tiles[^1].request == p.pending:
+      template tiles: untyped = f.core.tiles(k)
+      if wait > 10 and tiles.len > 0 and tiles[tiles.high].request == p.pending:
         let plot = f.markOf("plot.data")
         if header:
           let r = f.markOf("plot.header")
@@ -132,8 +132,8 @@ proc main*() =
 
     proc answered(f: FrameInfo): bool =
       let p = f.panel
-      let tiles = f.core.tiles(f.core.findPanel(MainPanel))
-      p.laidOut and tiles.len > 0 and tiles[^1].request == p.pending and
+      template tiles: untyped = f.core.tiles(f.core.findPanel(MainPanel))
+      p.laidOut and tiles.len > 0 and tiles[tiles.high].request == p.pending and
         f.tracePanel.drawnView.sameSpans(p.view)
 
     proc step(name: string; act: proc (f: FrameInfo); done: proc (f: FrameInfo): bool) =

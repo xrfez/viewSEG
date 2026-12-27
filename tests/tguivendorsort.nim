@@ -16,7 +16,7 @@
 import std/[math, monotimes, options, os, sequtils]
 import viewSEG/core/[geometry, panels, state]
 import viewSEG/ui/imgui/app
-import utils/[fixtures, vendorfile, waiting]
+import utils/[fixtures, vendorfile, waiting, tilefixtures]
 
 type Step = object
   name: string
@@ -30,8 +30,8 @@ func centre(r: Rect): Vec2 = vec2(round(r.pos.x + r.size.x / 2), round(r.pos.y +
 template panel(f: FrameInfo): untyped = f.core.panels[f.core.findPanel(MainPanel)]
 
 proc answered(f: FrameInfo): bool =
-  let tiles = f.core.tiles(f.core.findPanel(MainPanel))
-  f.panel.laidOut and tiles.len > 0 and tiles[^1].request == f.panel.pending and
+  template tiles: untyped = f.core.tiles(f.core.findPanel(MainPanel))
+  f.panel.laidOut and tiles.len > 0 and tiles[tiles.high].request == f.panel.pending and
     f.panel.pending.gen == f.panel.requestGen
 
 proc save(f: FrameInfo; name: string) =
@@ -127,7 +127,7 @@ proc main*() =
     click("plot.sort keys.sort")
     step("the traces are sorted by the counter, descending", noop, proc (f: FrameInfo): bool =
       result = f.panel.layers[0].order.len == 3 and f.answered and
-        f.core.tiles(f.core.findPanel(MainPanel))[^1].header[0] == @[3.0, 2.0, 1.0]
+        f.core.tiles(f.core.findPanel(MainPanel)).lastTile.header[0] == @[3.0, 2.0, 1.0]
       if result:
         doAssert f.panel.layers[0].order[2] == vendorKey("counter", true),
           $f.panel.layers[0].order)

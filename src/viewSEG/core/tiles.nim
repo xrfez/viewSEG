@@ -30,7 +30,7 @@ export TraceEdit, colourmaps
 
 type
   Tile* = object
-    ## The samples of one request, ready to draw.
+    ## The samples of one request, ready to draw. The compiler rejects copies.
     id*: uint64             ## given by `AppState` when it takes the tile in; 0 before
     panel*: PanelId
     request*: ReadRequest   ## what it answers (`request.gen`: the panel's request)
@@ -85,6 +85,14 @@ type
     ## per trace, nearest), `v` columns (interpolated in time).
     x0*, x1*, t0*, t1*: float64
     u0*, u1*, v0*, v1*: float64
+
+proc `=copy`*(dest: var Tile; src: Tile) {.error.}
+
+proc dropBefore*(tiles: var seq[Tile]; gen: uint64) =
+  ## Drops tiles from requests older than `gen`, preserving the order of those kept.
+  for i in countdown(tiles.high, 0):
+    if tiles[i].request.gen < gen:
+      tiles.delete(i)
 
 func joinedAt*(t: Tile; row: int): set[JoinGroup] {.inline.} =
   ## The groups of row `row`'s keys a geometry join gave.

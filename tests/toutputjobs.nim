@@ -33,7 +33,7 @@ import processSEG/pipeline
 import processSEG/core/[basic, rows, types, workspace]
 import viewSEG/core/[cutfile, edits, filekinds, filesystem, jobs, outputjobs, panels, processing,
     sorting, state]
-import utils/[faultyfs, sigfiles, waiting]
+import utils/[faultyfs, sigfiles, waiting, tilefixtures]
 
 const root = currentSourcePath().parentDir.parentDir
 
@@ -756,9 +756,9 @@ proc main*() =
     proc answered(st: AppState): bool =
       let p = st.panel(MainPanel)
       not p.pending.isEmpty and p.pending.gen == p.requestGen and st.tiles(0).len > 0 and
-        st.tiles(0)[^1].request == p.pending
+        st.tiles(0).lastTile.request == p.pending
     doAssert st.settle(answered(st)), "the plot did not answer"
-    let tile = st.tiles(0)[^1]
+    template tile: untyped = st.tiles(0).lastTile
     doAssert tile.request.decimation == 1, $tile.request
     var row = -1
     for i, t in tile.traces:

@@ -58,9 +58,9 @@ proc main*() =
 
     proc answered(f: FrameInfo): bool =
       let k = f.core.findPanel(MainPanel)
-      let tiles = f.core.tiles(k)
+      template tiles: untyped = f.core.tiles(k)
       let p = f.core.panels[k]
-      p.laidOut and tiles.len > 0 and tiles[^1].request == p.pending and
+      p.laidOut and tiles.len > 0 and tiles[tiles.high].request == p.pending and
         p.pending.gen == p.requestGen
 
     proc traceX(f: FrameInfo; position: int): Vec2 =

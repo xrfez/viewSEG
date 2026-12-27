@@ -518,7 +518,7 @@ proc jobCountTables() =
   doAssert poll.poll(th, StoreId(1), ask).state == cqPending, "the same read was not kept"
   var answers: seq[Msg]
   doAssert waitUntil((box.drainInto(answers); answers.anyIt(it.kind == mkRecordsPage)))
-  let sent = answers.filterIt(it.kind == mkRecordsPage)[0].recAnswer
+  let sent = answers[answers.mapIt(it.kind).find(mkRecordsPage)].recAnswer
   doAssert not poll.take(th, Answer(request: RequestId(uint64(sent.request) + 7))),
     "another request's answer was taken"
   doAssert poll.take(th, sent)

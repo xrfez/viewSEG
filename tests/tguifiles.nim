@@ -64,9 +64,9 @@ func has(lines: seq[Message]; part: string): bool =
 proc answered(f: FrameInfo): bool =
   let k = f.core.findPanel(MainPanel)
   let p = f.core.panels[k]
-  let tiles = f.core.tiles(k)
+  template tiles: untyped = f.core.tiles(k)
   p.laidOut and not p.pending.isEmpty and p.pending.gen == p.requestGen and tiles.len > 0 and
-    tiles[^1].request == p.pending
+    tiles[tiles.high].request == p.pending
 
 proc main*() =
 

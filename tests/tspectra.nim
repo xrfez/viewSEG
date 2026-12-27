@@ -118,7 +118,7 @@ import processSEG/filter/design
 import viewSEG/core/[settingsnif, spectrumreader, state]
 from viewSEG/core/explain import explainFftTrace
 import viewSEG/view/[curveplot, spectrumview, theme]
-import utils/[faultyfs, fixtures, records, waiting]
+import utils/[faultyfs, fixtures, records, waiting, tilefixtures]
 
 proc open(st: var AppState; path: string) =
   st.apply Command(kind: ckShowFile, panel: MainPanel, path: path)
@@ -965,7 +965,7 @@ proc main*() =
         st.panel(MainPanel).layout.traces == SpectrumTraces - 1 and
         st.panel(MainPanel).shown.len == SpectrumTraces - 1)
       doAssert 2 notin st.panel(MainPanel).shown and st.panel(MainPanel).hidden == @[2]
-      doAssert st.settle(st.tiles(0).len > 0 and 2 notin st.tiles(0)[^1].traces)
+      doAssert st.settle(st.tiles(0).len > 0 and 2 notin st.tiles(0).lastTile.traces)
       st.apply Command(kind: ckUndoEdit, panel: MainPanel) # restored: back in
       doAssert st.settle(st.panel(MainPanel).shown.len == SpectrumTraces)
       st.apply Command(kind: ckRedoEdit, panel: MainPanel)

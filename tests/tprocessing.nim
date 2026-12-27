@@ -55,11 +55,11 @@ import processSEG/[adapters, pipeline]
 import processSEG/core/[types, workspace]
 import viewSEG/core/[processing, project, projectnif, settings, settingsnif, state]
 import viewSEG/core/app/plotchoices
-import utils/[faultyfs, fixtures, waiting]
+import utils/[faultyfs, fixtures, waiting, tilefixtures]
 
 proc answered(st: AppState): bool =
   let p = st.panel(MainPanel)
-  not p.pending.isEmpty and st.tiles(0).len > 0 and st.tiles(0)[^1].request == p.pending
+  not p.pending.isEmpty and st.tiles(0).len > 0 and st.tiles(0).lastTile.request == p.pending
 
 proc process(st: var AppState; pr: Processing) =
   st.apply Command(kind: ckProcessing, panel: MainPanel, processing: pr)
@@ -136,7 +136,7 @@ proc main*() =
     doAssert st.settle(st.sessions.len == 1 and st.panel(MainPanel).laidOut)
     st.showAll()
     let lay = st.panel(MainPanel).layout
-    let recorded = st.tiles(0)[^1]
+    let recorded = st.tiles(0).lastTile.copyTile
     doAssert recorded.filtered == 0, $recorded.filtered & " traces filtered with no filter"
     var pr = Processing(band: pbBandPass, f1: 4, f2: 8, f3: 60, f4: 80,
       notches: @[NotchFilter(hz: 50, widthHz: 4)], dc: dcMean)
@@ -146,7 +146,7 @@ proc main*() =
       doAssert st.panel(MainPanel).layers[0].processing == pr
       doAssert st.tiles(0).len > 0, "the tiles from before are drawn until the new one comes"
       doAssert st.settle(st.answered)
-      let t = st.tiles(0)[^1]
+      template t: untyped = st.tiles(0).lastTile
       doAssert t.request.stride == 1 and t.request.decimation == 1, $t.request
       doAssert t.filtered == t.request.count, $t.filtered & " traces filtered of " &
         $t.request.count
@@ -167,12 +167,12 @@ proc main*() =
       st.apply Command(kind: ckGather, panel: MainPanel, gather: 1)
       doAssert st.settle(st.panel(MainPanel).laidOut and st.answered and
         st.panel(MainPanel).view.timeMs == v.timeMs)
-      doAssert not st.tiles(0)[^1].cached
+      doAssert not st.tiles(0).lastTile.cached
       resetCounts()
       (pr.f1, pr.f4) = (7.0, 95.0)
       st.process(pr)
       doAssert st.settle(st.answered)
-      let t = st.tiles(0)[^1]
+      template t: untyped = st.tiles(0).lastTile
       doAssert t.request.firstSample > 0, $t.request
       doAssert t.cached and t.chunks == 0, "f1 and f4 moved: the tile was read from the file (" &
         $t.chunks & " reads)"
@@ -188,8 +188,8 @@ proc main*() =
       pr.f1 = 2
       st.process(pr)
       doAssert st.settle(st.answered), "no tile while the drive does not answer"
-      doAssert st.tiles(0)[^1].cached
-      st.tiles(0)[^1].sameAs(expected(path, st.tiles(0)[^1], lay.dtMs, pr), "f1 at 2 Hz")
+      doAssert st.tiles(0).lastTile.cached
+      st.tiles(0).lastTile.sameAs(expected(path, st.tiles(0).lastTile, lay.dtMs, pr), "f1 at 2 Hz")
       fault(path, fkNone)
       releaseAll()
 
@@ -198,11 +198,11 @@ proc main*() =
       r.raw = true
       st.process(r)
       doAssert st.settle(st.answered)
-      let t = st.tiles(0)[^1]
+      template t: untyped = st.tiles(0).lastTile
       doAssert t.filtered == 0 and t.data == recorded.data, "raw is not as recorded"
       st.process(pr)
       doAssert st.settle(st.answered)
-      st.tiles(0)[^1].sameAs(expected(path, st.tiles(0)[^1], lay.dtMs, pr), "processed again")
+      st.tiles(0).lastTile.sameAs(expected(path, st.tiles(0).lastTile, lay.dtMs, pr), "processed again")
 
     block bounded:
       var b = Processing(band: pbBandPass, f1: 30, f2: 10, f3: 5, f4: 1e9, notches: @[
@@ -223,7 +223,7 @@ proc main*() =
       discard flow.compile(float32, lay.dtMs, lay.samples) # within Nyquist: compiles
       st.process(b)
       doAssert st.settle(st.answered)
-      doAssert st.tiles(0)[^1].filtered > 0
+      doAssert st.tiles(0).lastTile.filtered > 0
       st.process(pr)
       doAssert st.settle(st.answered)
 
@@ -231,7 +231,7 @@ proc main*() =
       st.apply Command(kind: ckGather, panel: MainPanel, gather: 1)
       doAssert st.settle(st.panel(MainPanel).laidOut and st.answered)
       doAssert st.panel(MainPanel).layers[0].processing == pr, "the next gather is not filtered"
-      let t = st.tiles(0)[^1]
+      template t: untyped = st.tiles(0).lastTile
       doAssert t.filtered == t.request.count
       t.sameAs(expected(path, t, lay.dtMs, pr), "the next gather")
 
@@ -263,17 +263,18 @@ proc main*() =
       st.showAll()
       st.process(Processing(band: pbBandPass, f1: 4, f2: 8, f3: 60, f4: 80))
       doAssert st.settle(st.answered)
-      let whole = st.tiles(0)[^1]
+      template whole: untyped = st.tiles(0).lastTile
       doAssert whole.filtered == whole.request.count and whole.filtered <= 2 * 640,
         $whole.filtered & " traces filtered for a view 640 pixels wide"
+      let wholeFiltered = whole.filtered
       var v = st.panel(MainPanel).view
       v.traces = Span(lo: 1000, hi: 1100)
       st.apply Command(kind: ckView, panel: MainPanel, view: v)
       doAssert st.settle(st.answered)
-      let zoomed = st.tiles(0)[^1]
-      doAssert zoomed.filtered == zoomed.request.count and zoomed.filtered < whole.filtered and
+      template zoomed: untyped = st.tiles(0).lastTile
+      doAssert zoomed.filtered == zoomed.request.count and zoomed.filtered < wholeFiltered and
         zoomed.filtered <= 101 * 4 + 1, $zoomed.filtered & " traces filtered for 100 in view"
-      echo "tprocessing: traces filtered: ", whole.filtered, " for the whole record, ",
+      echo "tprocessing: traces filtered: ", wholeFiltered, " for the whole record, ",
         zoomed.filtered, " zoomed to 100"
       # A slider dragged: a change every few ms, nothing else between. The plot
       # follows (tiles of changes already replaced are drawn as they come),
@@ -288,12 +289,13 @@ proc main*() =
         f2 += 0.05
         st.process(Processing(band: pbBandPass, f1: 4, f2: f2, f3: 60, f4: 80))
         discard st.drainInbox()
-        if st.tiles(0).len > 0 and st.tiles(0)[^1].id != seen:
-          seen = st.tiles(0)[^1].id
-          drawn.add st.tiles(0)[^1]
+        if st.tiles(0).len > 0 and st.tiles(0).lastTile.id != seen:
+          seen = st.tiles(0).lastTile.id
+          drawn.add st.tiles(0).lastTile.copyTile
         sleep 2
       doAssert drawn.len >= 3, $drawn.len & " tiles drawn while the filters changed"
-      for t in drawn[1 .. ^1]:
+      for i in 1..<drawn.len:
+        template t: untyped = drawn[i]
         doAssert t.request.count <= 102 and t.filtered == t.request.count and t.cached,
           "a tile of the run: " & $t.request.count & " traces, " & $t.filtered & " filtered"
       let last = st.panel(MainPanel).layers[0].processing
@@ -319,7 +321,7 @@ proc main*() =
       v.traces = Span(lo: 1010, hi: 1110)
       st.apply Command(kind: ckView, panel: MainPanel, view: v)
       doAssert st.settle(st.answered)
-      doAssert st.tiles(0)[^1].request.count > 300, $st.tiles(0)[^1].request.count
+      doAssert st.tiles(0).lastTile.request.count > 300, $st.tiles(0).lastTile.request.count
       echo "tprocessing: ", drawn.len, " tiles drawn while the filters changed"
       st.shutdown()
 
@@ -333,11 +335,11 @@ proc main*() =
       doAssert st.settle(st.panel(MainPanel).laidOut and st.panel(MainPanel).layout.traces == 37)
       st.showAll()
       let dt = st.panel(MainPanel).layout.dtMs
-      let asRecorded = st.tiles(0)[^1]
+      let asRecorded = st.tiles(0).lastTile.copyTile
       var p = Processing(band: pbLowCut, f1: 2, f2: 6)
       st.process(p)
       doAssert st.settle(st.answered)
-      var t = st.tiles(0)[^1]
+      template t: untyped = st.tiles(0).lastTile
       doAssert t.keys[0].status == tsAuxiliary
       for j in 0 ..< t.columns:
         doAssert t.data[j] == asRecorded.data[j], "the time break is filtered with Aux off"
@@ -345,7 +347,6 @@ proc main*() =
       p.aux = true
       st.process(p)
       doAssert st.settle(st.answered)
-      t = st.tiles(0)[^1]
       var changed = false
       for j in 0 ..< t.columns:
         if t.data[j] != asRecorded.data[j]: changed = true
@@ -405,7 +406,7 @@ proc main*() =
       doAssert waitUntil((discard st.drainInbox(); st.answered) and
         (discard st.drainInbox(); st.answered), patience), "no tile of the last view in " &
         $patience.inSeconds & " s (a plan of the filters took " & $plan.inMilliseconds & " ms here)"
-      doAssert st.tiles(0)[^1].filtered > 0
+      doAssert st.tiles(0).lastTile.filtered > 0
       st.shutdown()
     block projectFile:
       let spec = Processing(aux: true, dc: dcTrend, band: pbHighCut, f1: 1, f2: 3,

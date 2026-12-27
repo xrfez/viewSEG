@@ -215,7 +215,7 @@ func storeWord(s: StoreState): string =
 proc pictureOf*(state: AppState; k: int; fe: Frontend): string =
   ## Where `panels[k]`'s picture stands: "complete", or what it waits for.
   template p: untyped = state.panels[k]
-  let tiles = state.tiles(k)
+  template tiles: untyped = state.tiles(k)
   let (waitingFor, waiting) = state.reopening(p.id)
   if waitingFor.len > 0:
     result = if not waiting: "opening its file"
@@ -230,7 +230,7 @@ proc pictureOf*(state: AppState; k: int; fe: Frontend): string =
     result = "nothing to draw" # the trace filter hides every trace, or none has samples
   elif state.sorting(k): result = "sorting"
   elif not p.pending.isEmpty and (p.pending.gen != p.requestGen or tiles.len == 0 or
-      tiles[^1].request != p.pending):
+      tiles[tiles.high].request != p.pending):
     result = "reading"
   elif p.relevel and p.levelAsked: result = "taking the record's level"
   elif p.view.columns <= 0 or p.view.rows <= 0:

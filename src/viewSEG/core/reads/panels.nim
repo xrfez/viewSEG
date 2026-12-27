@@ -882,7 +882,7 @@ func sorting*(state: AppState; panelIndex: int): bool =
   ## the old order.
   template p: untyped = state.panels[panelIndex]
   template t: untyped = state.tiles[panelIndex]
-  p.orderGen > p.sourceGen and (t.len == 0 or t[^1].request.gen < p.orderGen)
+  p.orderGen > p.sourceGen and (t.len == 0 or t[t.high].request.gen < p.orderGen)
 
 
 

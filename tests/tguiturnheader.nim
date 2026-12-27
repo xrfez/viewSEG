@@ -32,8 +32,8 @@ template panel(f: FrameInfo): untyped = f.core.panels[f.core.findPanel(MainPanel
 
 proc answered(f: FrameInfo): bool =
   ## The view's tile taken in and drawn.
-  let tiles = f.core.tiles(f.core.findPanel(MainPanel))
-  tiles.len > 0 and tiles[^1].request == f.panel.pending and
+  template tiles: untyped = f.core.tiles(f.core.findPanel(MainPanel))
+  tiles.len > 0 and tiles[tiles.high].request == f.panel.pending and
     f.tracePanel.drawnView.sameSpans(f.panel.view)
 
 proc wholeTime(f: FrameInfo): Span =

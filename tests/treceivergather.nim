@@ -134,7 +134,7 @@ import viewSEG/core/records/schema
 import viewSEG/core/store/db
 from viewSEG/core/coords import HaveCoords
 import viewSEG/view/[displayheader, headerviews]
-import utils/[fixtures, gatherpositions, shotclocks, steps, waiting]
+import utils/[fixtures, gatherpositions, shotclocks, steps, waiting, tilefixtures]
 
 const
   Samples = 16
@@ -301,9 +301,9 @@ proc drawnKilled(st: var AppState): seq[int] =
   st.apply Command(kind: ckView, panel: MainPanel,
     view: fitAll(st.panel(MainPanel).layout, 640, 480))
   doAssert st.settle(st.panel(MainPanel).laidOut and not st.panel(MainPanel).pending.isEmpty and
-    st.tiles(k).len > 0 and st.tiles(k)[^1].request == st.panel(MainPanel).pending),
+    st.tiles(k).len > 0 and st.tiles(k).lastTile.request == st.panel(MainPanel).pending),
     "the gather is not drawn"
-  let t = st.tiles(k)[^1]
+  template t: untyped = st.tiles(k).lastTile
   for row in 0 ..< t.traces.len:
     if t.isKilled(row): result.add t.traces[row]
 

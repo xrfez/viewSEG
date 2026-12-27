@@ -27,6 +27,7 @@ import parseSEG
 import viewSEG/core/[components, geometry, readout, sensors, settings, state]
 import viewSEG/ui/imgui/app
 import utils/[fixtures, waiting]
+import utils/tilefixtures
 
 type
   Step = object
@@ -41,14 +42,14 @@ func centre(r: Rect): Vec2 = vec2(round(r.pos.x + r.size.x / 2), round(r.pos.y +
 template panel(f: FrameInfo): untyped = f.core.panels[f.core.findPanel(MainPanel)]
 
 proc answered(f: FrameInfo): bool =
-  let tiles = f.core.tiles(f.core.findPanel(MainPanel))
-  f.panel.laidOut and tiles.len > 0 and tiles[^1].request == f.panel.pending and
+  template tiles: untyped = f.core.tiles(f.core.findPanel(MainPanel))
+  f.panel.laidOut and tiles.len > 0 and tiles[tiles.high].request == f.panel.pending and
     f.panel.pending.gen == f.panel.requestGen
 
 proc positionOf(f: FrameInfo; component: uint8): int =
   ## The position of a trace of `component` the plot shows; -1 for none.
   result = -1
-  for t in f.core.tiles(f.core.findPanel(MainPanel)):
+  for t in f.core.tiles(f.core.findPanel(MainPanel)).tileItems:
     for row in 0 ..< t.keys.len:
       if row < t.traces.len and componentOf(t.keys[row]) == component:
         for p, tr in f.panel.shown:

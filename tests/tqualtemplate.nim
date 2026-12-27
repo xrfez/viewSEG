@@ -273,16 +273,17 @@ proc main*() =
         doAssert waitUntil(store.info(id).get.state in {jsDone, jsFailed, jsCancelled})
         var messages: seq[Msg] = @[]
         box.drainInto(messages)
-        let checked = messages.filterIt(it.kind == mkRecordQc and not it.qcGeometryOnly)
+        let checked = toSeq(0..<messages.len).filterIt(
+          messages[it].kind == mkRecordQc and not messages[it].qcGeometryOnly)
         doAssert checked.len == 1, "record noise result did not arrive"
-        let summary = checked[0].qcNoise
+        let summary = messages[checked[0]].qcNoise
         doAssert summary.ready
         if templateOnly:
           doAssert summary.outsideCount == r.outside and not summary.outsideAt(6) and
             not summary.outsideAt(7), "record noise must agree with Quality: both spreads kept"
         else:
           doAssert summary.outsideCount == 0, "template-only off must leave the noise mask empty"
-        doAssert checked[0].qcHits[mfUnlisted].traces == newSeq[int](),
+        doAssert messages[checked[0]].qcHits[mfUnlisted].traces == newSeq[int](),
           "no trace may be marked as unlisted when both spreads are kept"
 
   block a_folder_of_six_shots_is_the_same_on_one_thread_and_on_four:

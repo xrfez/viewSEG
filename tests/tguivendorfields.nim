@@ -20,7 +20,7 @@
 import std/[math, monotimes, options, os, sequtils]
 import viewSEG/core/[geometry, panels, state]
 import viewSEG/ui/imgui/app
-import utils/[fixtures, vendorfile, waiting]
+import utils/[fixtures, vendorfile, waiting, tilefixtures]
 
 type Step = object
   name: string
@@ -34,8 +34,8 @@ func centre(r: Rect): Vec2 = vec2(round(r.pos.x + r.size.x / 2), round(r.pos.y +
 template panel(f: FrameInfo): untyped = f.core.panels[f.core.findPanel(MainPanel)]
 
 proc answered(f: FrameInfo): bool =
-  let tiles = f.core.tiles(f.core.findPanel(MainPanel))
-  f.panel.laidOut and tiles.len > 0 and tiles[^1].request == f.panel.pending and
+  template tiles: untyped = f.core.tiles(f.core.findPanel(MainPanel))
+  f.panel.laidOut and tiles.len > 0 and tiles[tiles.high].request == f.panel.pending and
     f.panel.pending.gen == f.panel.requestGen
 
 proc save(f: FrameInfo; name: string) =
@@ -130,7 +130,7 @@ proc main*() =
     step("the line is chosen and drawn with the file's values", noop, proc (f: FrameInfo): bool =
       result = f.vendorLines == @["counter"] and f.answered
       if result:
-        let t = f.core.tiles(f.core.findPanel(MainPanel))[^1]
+        template t: untyped = f.core.tiles(f.core.findPanel(MainPanel)).lastTile
         doAssert t.fields.anyIt(it == vendorRef("counter")), "the tile has no such line"
         let row = t.fields.find(vendorRef("counter"))
         for j in 0 ..< PerRecord:

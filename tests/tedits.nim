@@ -73,12 +73,12 @@ import parseSEG
 import processSEG/[adapters, pipeline]
 import processSEG/core/workspace
 import viewSEG/core/[processing, state]
-import utils/[fixtures, waiting]
+import utils/[fixtures, waiting, tilefixtures]
 
 proc answered(st: AppState): bool =
   let p = st.panel(MainPanel)
   not p.pending.isEmpty and p.pending.gen == p.requestGen and st.tiles(0).len > 0 and
-    st.tiles(0)[^1].request == p.pending
+    st.tiles(0).lastTile.request == p.pending
 
 proc edit(st: var AppState; edit: TraceEdit; traces: seq[int]; on = true) =
   st.apply Command(kind: ckEdit, panel: MainPanel, edit: edit, edited: traces, on: on)
@@ -384,7 +384,7 @@ proc main*() =
     let whole = fitAll(lay, 640, 2 * lay.samples)
     st.apply Command(kind: ckView, panel: MainPanel, view: whole)
     doAssert st.settle(st.answered)
-    let recorded = st.tiles(0)[^1]
+    let recorded = st.tiles(0).lastTile.copyTile
     doAssert recorded.request.stride == 1 and recorded.request.decimation == 1 and
       recorded.request.count == Channels, $recorded.request
     doAssert recorded.edits.len == 0 and recorded.level.peak == 100, $recorded.level
@@ -400,7 +400,7 @@ proc main*() =
       doAssert st.traceEdits(base + spiked) == {teKilled} and st.gatherEdited(0)
       doAssert st.settle(st.answered)
       doAssert st.tiles(0).len == 1, $st.tiles(0).len & " tiles after the kill"
-      let t = st.tiles(0)[^1]
+      template t: untyped = st.tiles(0).lastTile
       doAssert t.cached, "the tile after the kill was read from the file"
       doAssert t.rowOf(spiked).blank, "trace 15's row is not blank: " & $max(t.rowOf(spiked))
       doAssert t.editsAt(t.traces.find(spiked)) == {teKilled} and t.isKilled(spiked)
@@ -447,7 +447,7 @@ proc main*() =
     block reverse:
       st.edit(teReversed, @[base + flipped])
       doAssert st.settle(st.answered)
-      let t = st.tiles(0)[^1]
+      template t: untyped = st.tiles(0).lastTile
       doAssert t.cached, "the tile after the reversal was read from the file"
       doAssert t.editsAt(t.traces.find(flipped)) == {teReversed}
       # processSEG's polarityOp on the file's own samples of that trace
@@ -486,13 +486,13 @@ proc main*() =
       st.apply Command(kind: ckUndoEdit, panel: MainPanel)
       doAssert "Undone: trace 8 killed." in st.last, st.last
       doAssert st.settle(st.answered)
-      doAssert not st.tiles(0)[^1].rowOf(flipped).blank and st.traceEdits(base + flipped) ==
+      doAssert not st.tiles(0).lastTile.rowOf(flipped).blank and st.traceEdits(base + flipped) ==
         {teReversed}
       doAssert st.editsOf(0).canUndo and st.editsOf(0).canRedo, "the steps before are kept"
       st.apply Command(kind: ckRedoEdit, panel: MainPanel)
       doAssert "Redone: trace 8 killed." in st.last, st.last
       doAssert st.settle(st.answered)
-      doAssert st.tiles(0)[^1].rowOf(flipped).blank, "the redo did not kill it again"
+      doAssert st.tiles(0).lastTile.rowOf(flipped).blank, "the redo did not kill it again"
       st.apply Command(kind: ckUndoEdit, panel: MainPanel)
       doAssert st.settle(st.answered)
       let gen = st.panel(MainPanel).requestGen
@@ -509,10 +509,10 @@ proc main*() =
       # undo of a reversal
       st.edit(teReversed, @[base + flipped], on = false)
       doAssert st.settle(st.answered)
-      doAssert st.tiles(0)[^1].rowOf(flipped) == recorded.rowOf(flipped), "not put back"
+      doAssert st.tiles(0).lastTile.rowOf(flipped) == recorded.rowOf(flipped), "not put back"
       st.apply Command(kind: ckUndoEdit, panel: MainPanel)
       doAssert st.settle(st.answered)
-      doAssert st.tiles(0)[^1].rowOf(flipped) != recorded.rowOf(flipped), "the undo did not reverse"
+      doAssert st.tiles(0).lastTile.rowOf(flipped) != recorded.rowOf(flipped), "the undo did not reverse"
 
     block selection:
       st.apply Command(kind: ckSelect, traces: @[base + 2, base + 3, base + 4], mode: smReplace)
@@ -522,29 +522,29 @@ proc main*() =
       st.edit(teKilled, targets)
       doAssert "3 traces killed." in st.last, st.last
       doAssert st.settle(st.answered)
-      for k in 2 .. 4: doAssert st.tiles(0)[^1].rowOf(k).blank
+      for k in 2 .. 4: doAssert st.tiles(0).lastTile.rowOf(k).blank
       st.apply Command(kind: ckUndoEdit, panel: MainPanel)
       doAssert st.settle(st.answered)
-      for k in 2 .. 4: doAssert st.tiles(0)[^1].rowOf(k) == recorded.rowOf(k)
+      for k in 2 .. 4: doAssert st.tiles(0).lastTile.rowOf(k) == recorded.rowOf(k)
 
     block clearAll:
       doAssert not st.editsOf(0).isEmpty
       st.apply Command(kind: ckClearEdits, panel: MainPanel)
       doAssert st.editsOf(0).isEmpty and not st.gatherEdited(0)
       doAssert st.settle(st.answered)
-      let t = st.tiles(0)[^1]
+      template t: untyped = st.tiles(0).lastTile
       doAssert t.edits.len == 0 and t.data == recorded.data, "not as the file has them"
       doAssert st.panel(MainPanel).level.peak == 100, "the level did not take the spike back"
       st.apply Command(kind: ckUndoEdit, panel: MainPanel)
       doAssert st.settle(st.answered)
       doAssert st.traceEdits(base + spiked) == {teKilled} and
         st.traceEdits(base + flipped) == {teReversed}
-      doAssert st.tiles(0)[^1].rowOf(spiked).blank
+      doAssert st.tiles(0).lastTile.rowOf(spiked).blank
 
     proc checkEdits(st: var AppState; what: string) =
       ## The view's tile has trace 15 killed and trace 8 reversed.
       doAssert st.settle(st.panel(MainPanel).laidOut and st.answered), what
-      let t = st.tiles(0)[^1]
+      template t: untyped = st.tiles(0).lastTile
       doAssert t.rowOf(spiked).blank, what & ": trace 15 is not blank"
       doAssert t.rowOf(flipped) != recorded.rowOf(flipped), what & ": trace 8 is not reversed"
       doAssert t.editsAt(t.traces.find(flipped)) == {teReversed}, what
@@ -553,7 +553,7 @@ proc main*() =
       # another record, and back
       st.apply Command(kind: ckGather, panel: MainPanel, gather: 1)
       doAssert st.settle(st.panel(MainPanel).laidOut and st.answered)
-      doAssert st.tiles(0)[^1].edits.len == 0 and not st.gatherEdited(0)
+      doAssert st.tiles(0).lastTile.edits.len == 0 and not st.gatherEdited(0)
       st.apply Command(kind: ckGather, panel: MainPanel, gather: 0)
       st.apply Command(kind: ckView, panel: MainPanel, view: whole)
       st.checkEdits("back to the record")
@@ -561,9 +561,9 @@ proc main*() =
       st.apply Command(kind: ckSort, panel: MainPanel,
         order: @[SortKey(field: hfChannel, descending: true)])
       st.checkEdits("sorted")
-      doAssert st.tiles(0)[^1].traces[0] == Channels - 1, "not sorted"
-      doAssert not st.tiles(0)[^1].cached, "other traces in the view, and none read"
-      doAssert st.tiles(0)[^1].isKilled(Channels - 1 - spiked)
+      doAssert st.tiles(0).lastTile.traces[0] == Channels - 1, "not sorted"
+      doAssert not st.tiles(0).lastTile.cached, "other traces in the view, and none read"
+      doAssert st.tiles(0).lastTile.isKilled(Channels - 1 - spiked)
       st.apply Command(kind: ckSort, panel: MainPanel, order: @[])
       st.checkEdits("the file's order")
       # a gain change, on the same view: made from the samples at hand
@@ -571,7 +571,7 @@ proc main*() =
       agc.gain = dgAgc
       st.display(agc)
       st.checkEdits("AGC")
-      doAssert st.tiles(0)[^1].cached, "a gain change on the same view read the file"
+      doAssert st.tiles(0).lastTile.cached, "a gain change on the same view read the file"
       st.display(d)
       st.checkEdits("no gain")
       # another file, and back: opened again, a new id and base
@@ -579,7 +579,7 @@ proc main*() =
       st.apply Command(kind: ckShowFile, panel: MainPanel, path: other)
       doAssert st.settle(st.sessions.len == 1 and st.sessions[0].path != path and
         st.panel(MainPanel).laidOut and st.answered)
-      doAssert st.tiles(0)[^1].edits.len == 0, "the other file has edits"
+      doAssert st.tiles(0).lastTile.edits.len == 0, "the other file has edits"
       st.apply Command(kind: ckShowFile, panel: MainPanel, path: path)
       doAssert st.settle(st.sessions.len == 1 and st.sessions[0].path == path and
         st.panel(MainPanel).laidOut)
@@ -621,10 +621,10 @@ proc main*() =
       st.apply Command(kind: ckView, panel: MainPanel, view: fitAll(lay, 640, 2 * lay.samples))
       doAssert st.settle(st.answered)
       const dead = 4
-      doAssert st.tiles(0)[^1].rowOf(dead).blank, "under None the dead-marked trace is drawn"
+      doAssert st.tiles(0).lastTile.rowOf(dead).blank, "under None the dead-marked trace is drawn"
       st.edit(teReversed, @[st.sessions[0].base + dead])
       doAssert st.settle(st.answered)
-      let t = st.tiles(0)[^1]
+      template t: untyped = st.tiles(0).lastTile
       let row = t.traces.find(dead)
       doAssert t.editsAt(row) == {teReversed} and t.isDead(row) and t.rowOf(dead).blank
       var p = pickAt(st.tiles(0), lay, DataPoint(x: float64(dead), tMs: 100))
@@ -633,7 +633,7 @@ proc main*() =
       d.gain = dgAgc
       st.display(d)
       doAssert st.settle(st.answered)
-      doAssert st.tiles(0)[^1].rowOf(dead).blank, "under AGC the dead-marked trace is drawn"
+      doAssert st.tiles(0).lastTile.rowOf(dead).blank, "under AGC the dead-marked trace is drawn"
       st.shutdown()
 
   block reappliedSnapshot:

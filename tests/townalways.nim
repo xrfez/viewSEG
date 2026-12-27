@@ -21,7 +21,7 @@
 
 import std/[math, os, strutils]
 import viewSEG/core/[analysis, processing, state]
-import utils/[chosenref, waiting]
+import utils/[chosenref, waiting, tilefixtures]
 
 const root = currentSourcePath().parentDir.parentDir
 
@@ -54,7 +54,7 @@ proc rowOf(t: Tile; trace: int): seq[float32] =
 proc answered(st: AppState): bool =
   let p = st.panel(MainPanel)
   not p.pending.isEmpty and p.pending.gen == p.requestGen and st.tiles(0).len > 0 and
-    st.tiles(0)[^1].request == p.pending
+    st.tiles(0).lastTile.request == p.pending
 
 proc openPlot(st: var AppState; view: AnalysisView; traces: seq[int];
     params = AnalysisParams()): int =
@@ -80,7 +80,7 @@ proc main*() =
     let lay = st.panel(MainPanel).layout
     st.apply Command(kind: ckView, panel: MainPanel, view: fitAll(lay, 800, 2 * lay.samples))
     doAssert st.settle(st.answered)
-    let beforeTile = st.tiles(0)[^1]
+    let beforeTile = st.tiles(0).lastTile.copyTile
     let neigh = st.spectrumOf(base)
     let neighPower = st.spectra[neigh].spectrum.spectrumOutside(20)
     doAssert neighPower > 0, "trace 1 has no energy below 20 Hz"
@@ -102,7 +102,7 @@ proc main*() =
     st.apply Command(kind: ckOwnFilter, panel: MainPanel, edited: @[base + 1], on: true,
       processing: own.spec, filterPlace: fpAfter)
     doAssert st.settle(st.answered)
-    let afterTile = st.tiles(0)[^1]
+    template afterTile: untyped = st.tiles(0).lastTile
     doAssert afterTile.rowOf(1) != beforeTile.rowOf(1), "the plot did not filter trace 2"
     doAssert afterTile.rowOf(0) == beforeTile.rowOf(0), "the plot changed trace 1"
     doAssert st.ownLine(st.panel(MainPanel)).len > 0

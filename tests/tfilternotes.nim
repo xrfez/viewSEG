@@ -10,14 +10,14 @@
 
 import std/strutils
 import viewSEG/core/[log, processing, state, zoom]
-import utils/[fixtures, waiting]
+import utils/[fixtures, waiting, tilefixtures]
 
 template settle(st: var AppState; cond: untyped): bool =
   waitUntil((discard st.drainInbox(); cond))
 
 proc answered(st: AppState): bool =
   let p = st.panel(MainPanel)
-  not p.pending.isEmpty and st.tiles(0).len > 0 and st.tiles(0)[^1].request == p.pending
+  not p.pending.isEmpty and st.tiles(0).len > 0 and st.tiles(0).lastTile.request == p.pending
 
 proc aboutFilters(st: AppState): int =
   for e in st.log:
@@ -41,7 +41,7 @@ proc main*() =
     let said = st.aboutFilters - before
     doAssert said <= 1, $said & " messages about the filters for 6 changes"
     let p = st.panel(MainPanel)
-    doAssert st.tiles(0)[^1].filtered == 0, "filtered at an interval that is not known"
+    doAssert st.tiles(0).lastTile.filtered == 0, "filtered at an interval that is not known"
     let note = pr.intervalNote(p.layout)
     doAssert "sample interval" in note, note
     doAssert Processing().intervalNote(p.layout) == "", "a note with no filter set"

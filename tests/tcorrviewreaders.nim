@@ -158,11 +158,11 @@ proc awaitQc(box: Inbox; session: SessionId): Msg =
   doAssert waitUntil(block:
     var msgs: seq[Msg]
     box.drainInto(msgs)
-    for m in msgs:
+    for m in msgs.mitems:
       let text = noteOf(m)
       if text.len > 0: why.add text & "\n"
       if m.kind == mkRecordQc and m.qcSession == session and not m.qcGeometryOnly:
-        found = m
+        found = move m
         got = true
     got
   ), "a record check did not arrive: " & why

@@ -4193,7 +4193,7 @@ proc drainInbox*(state: var AppState): bool =
         # replaces every tile from before.
         let since = if following: m.tile.request.gen
                     else: max(state.panels[k].orderGen, state.panels[k].samplesGen)
-        state.tiles[k].keepItIf(it.request.gen >= since)
+        state.tiles[k].dropBefore(since)
         if m.tile.request.gen == state.panels[k].requestGen and m.tile.windowed > 0:
           state.panels[k].around.flat = m.tile.windowless # (the reader found them flat)
         state.tiles[k].add move m.tile
@@ -4217,8 +4217,8 @@ proc drainInbox*(state: var AppState): bool =
   if not state.surveyWorkRuns:
     let closing = state.survey.surveyLeave.takeClose()
     if closing.isSome: state.apply(closing.get)
-    let opening = state.survey.surveyLeave.takeOpen()
-    if opening.isSome: state.takeOpened(opening.get, dropOldJoins)
+    var opening = state.survey.surveyLeave.takeOpen()
+    if opening.isSome: state.takeOpened(move(opening.get), dropOldJoins)
   state.applyReady()
   if state.survey.batchSurvey.left.len > 0:
     state.survey.batchSurvey.left.keepItIf(state.jobs.workingOn(it.job))

@@ -30,7 +30,7 @@ import std/[math, monotimes, options, os, times]
 import viewSEG/core/[geometry, log]
 import viewSEG/core/state {.all.}
 import viewSEG/ui/imgui/[app, shell]
-import utils/[fixtures, waiting]
+import utils/[fixtures, waiting, tilefixtures]
 
 type
   Step = object
@@ -92,9 +92,9 @@ proc main*() =
         frames >= n
     proc settled(f: FrameInfo): bool =
       let p = f.panel
-      let tiles = f.core.tiles(f.core.findPanel(MainPanel))
+      template tiles: untyped = f.core.tiles(f.core.findPanel(MainPanel))
       p.laidOut and p.layout.traces > 0 and tiles.len > 0 and
-        tiles[^1].request == p.pending and f.tracePanel.drawnView.sameSpans(p.view) and
+        tiles[tiles.high].request == p.pending and f.tracePanel.drawnView.sameSpans(p.view) and
         quiet >= 2
 
     proc shows(route, path: string): proc (f: FrameInfo): bool =
@@ -117,7 +117,7 @@ proc main*() =
           doAssert now.order == want.order, route & ": the sort is " & $now.order
           doAssert now.processing == want.processing, route & ": the filters are " &
             $now.processing & ", not " & $want.processing
-          let t = f.core.tiles(f.core.findPanel(MainPanel))[^1]
+          template t: untyped = f.core.tiles(f.core.findPanel(MainPanel)).lastTile
           doAssert t.filtered == t.request.count, route & ": " & $t.filtered & " of " &
             $t.request.count & " traces filtered"
           doAssert now.display == want.display, route & ": the display is " & $now.display &

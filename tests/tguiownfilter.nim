@@ -36,9 +36,9 @@ template panel(f: FrameInfo): untyped = f.core.panels[f.core.findPanel(MainPanel
 
 proc answered(f: FrameInfo): bool =
   let p = f.panel
-  let tiles = f.core.tiles(f.core.findPanel(MainPanel))
+  template tiles: untyped = f.core.tiles(f.core.findPanel(MainPanel))
   p.laidOut and not p.pending.isEmpty and p.pending.gen == p.requestGen and tiles.len > 0 and
-    tiles[^1].request == p.pending and f.tracePanel.drawnView.sameSpans(p.view)
+    tiles[tiles.high].request == p.pending and f.tracePanel.drawnView.sameSpans(p.view)
 
 proc pointAt(f: FrameInfo; position: int): Vec2 =
   let v = f.panel.view.screenAt(f.markOf("plot.data"), DataPoint(x: float64(position), tMs: 400))

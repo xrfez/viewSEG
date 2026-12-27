@@ -31,8 +31,8 @@ template panel(f: FrameInfo): untyped = f.core.panels[f.core.findPanel(MainPanel
 proc display(f: FrameInfo): DisplaySettings = f.panel.layers[0].display
 
 proc answered(f: FrameInfo): bool =
-  let tiles = f.core.tiles(f.core.findPanel(MainPanel))
-  f.panel.laidOut and tiles.len > 0 and tiles[^1].request == f.panel.pending and
+  template tiles: untyped = f.core.tiles(f.core.findPanel(MainPanel))
+  f.panel.laidOut and tiles.len > 0 and tiles[tiles.high].request == f.panel.pending and
     f.panel.pending.gen == f.panel.requestGen
 
 proc main*() =

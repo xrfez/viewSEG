@@ -2841,12 +2841,13 @@ only into an owned result. A correlated view reads them from its raw source.
    those held, though a newer request waits, and the run's requests after the first are
    of the view alone (`requestView(readAhead = false)`), so the plot follows the changes;
    the read-ahead comes back with the next view.
-5. **Tile** (reader). A `Tile` (plain seqs, moved through the inbox, never shared)
+5. **Tile** (reader). A `Tile` (plain seqs, moved through the inbox, borrowed for drawing)
    holds the values (and, for wiggles zoomed out in time, the columns' extremes), the
    display header's values per trace, the edits each row was made with, and its
    `Level`: the RMS, peak and clip percentile of |x| over its live traces that are not
    killed (`panelStats`; a trace marked dead is not live), or over its auxiliary
-   traces when it has no live one (a plot of an auxiliary trace alone).
+   traces when it has no live one (a plot of an auxiliary trace alone). The compiler rejects
+   copying or duplicating a `Tile`.
 6. **Take in** (UI). A tile whose `request.gen` is not the panel's `requestGen` is
    dropped. `AppState` keeps the newest four per panel, and no more than
    `MaxPanelValues` (192 MiB) in all, the oldest dropped first (after a new order, or the

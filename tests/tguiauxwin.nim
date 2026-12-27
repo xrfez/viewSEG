@@ -164,15 +164,15 @@ proc main*() =
     func mainAnswered(f: FrameInfo): bool =
       let k = f.core.findPanel(MainPanel)
       let p = f.core.panels[k]
-      let tiles = f.core.tiles(k)
-      p.laidOut and tiles.len > 0 and tiles[^1].request == p.pending and
+      template tiles: untyped = f.core.tiles(k)
+      p.laidOut and tiles.len > 0 and tiles[tiles.high].request == p.pending and
         p.pending.gen == p.requestGen
     func auxAnswered(f: FrameInfo): bool =
       let k = f.core.auxIndex
       if k < 0 or f.core.panels[k].layers.len == 0: return false
       let p = f.core.panels[k]
-      let tiles = f.core.tiles(k)
-      p.laidOut and tiles.len > 0 and tiles[^1].request == p.pending and
+      template tiles: untyped = f.core.tiles(k)
+      p.laidOut and tiles.len > 0 and tiles[tiles.high].request == p.pending and
         p.pending.gen == p.requestGen
     func aux(f: FrameInfo): Panel = f.core.panels[f.core.auxIndex]
     func main(f: FrameInfo): Panel = f.core.panels[f.core.findPanel(MainPanel)]

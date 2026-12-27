@@ -28,7 +28,7 @@
 import std/[os, strutils, times]
 import parseSEG
 import viewSEG/core/state
-import utils/[faultyfs, fixtures, waiting]
+import utils/[faultyfs, fixtures, waiting, tilefixtures]
 
 const
   Traces = 2000
@@ -44,12 +44,11 @@ proc look(st: var AppState; first, last: int) =
   v.traces = Span(lo: float64(first) - 0.5, hi: float64(last) + 0.5)
   st.apply Command(kind: ckView, panel: MainPanel, view: v)
 
-proc read(st: var AppState; first, last: int): Tile =
-  ## The tile of a view of traces `first` .. `last`.
+proc read(st: var AppState; first, last: int) =
+  ## Waits for the tile of a view of traces `first` .. `last`.
   let before = st.tilesTaken
   st.look(first, last)
   doAssert st.settle(st.tilesTaken > before), "the view " & $first & ".." & $last & " was not read"
-  st.tiles(0)[^1]
 
 func hasSamples(t: Tile; row: int): bool =
   for i in 0 ..< t.columns:
@@ -80,13 +79,18 @@ proc main*() =
       copyFile(fx.manyTracesSegy(Traces, Samples), path)
       var st = initAppState(watchEvery = initDuration(hours = 1))           # the watch does not look
       st.opened(path, access)
-      let before = st.read(0, 20) # (unmapped, it caches the file's tail: bytes held before
-      doAssert before.failed == 0 and before.hasSamples(0) # a cut read as they were, until asked)
+      # Unmapped reads cache the file's tail. Bytes cached before the cut stay
+      # as they were until asked for again.
+      st.read(0, 20)
+      template before: untyped = st.tiles(0).lastTile
+      doAssert before.failed == 0 and before.hasSamples(0)
       cutAt(path, Kept)
-      let past = st.read(1500, 1540)
+      st.read(1500, 1540)
+      template past: untyped = st.tiles(0).lastTile
       doAssert past.failed == past.traces.len, $access & ": " & $past.failed & " failed of " &
         $past.traces.len
-      let across = st.read(Kept - 20, Kept + 20)
+      st.read(Kept - 20, Kept + 20)
+      template across: untyped = st.tiles(0).lastTile
       var beyond = 0 # (the tile holds the view's margins too)
       for t in across.traces:
         if t >= Kept: inc beyond
@@ -97,13 +101,14 @@ proc main*() =
           doAssert across.hasSamples(r), $access & ": trace " & $t & " before the cut"
         elif t >= Kept:
           doAssert not across.hasSamples(r), $access & ": trace " & $t & " past it"
-      let whole = st.read(400, 440)
+      st.read(400, 440)
+      template whole: untyped = st.tiles(0).lastTile
       doAssert whole.failed == 0 and whole.hasSamples(0) and whole.hasSamples(whole.traces.high),
         $access & ": the traces before the cut are read"
       # said once, though three views met the cut
       doAssert st.log.said("was cut short while it was open") == 1,
         $access & ": said " & $st.log.said("was cut short while it was open") & " times"
-      discard st.read(1700, 1740)
+      st.read(1700, 1740)
       doAssert st.log.said("was cut short while it was open") == 1, "said again on a later view"
       # the Headers window's table
       st.apply Command(kind: ckSelect, traces: @[st.sessions[0].base + 1600], mode: smReplace)
@@ -148,7 +153,7 @@ proc main*() =
         st.apply Command(kind: ckView, panel: MainPanel,
           view: fitAll(st.panel(MainPanel).layout, 800, 600))
         doAssert waitUntil((discard st.drainInbox(); st.tiles(0).len > 0 and
-          st.tiles(0)[^1].failed == 1)),
+          st.tiles(0).lastTile.failed == 1)),
           "gather " & $g & ": the trace past the cut was not read as failed"
       doAssert st.log.said("was cut short while it was open") == 1,
         "said " & $st.log.said("was cut short while it was open") & " times"
@@ -162,7 +167,7 @@ proc main*() =
       copyFile(fx.manyTracesSegy(Traces, Samples), path)
       var st = initAppState(watchEvery = initDuration(hours = 1))
       st.opened(path, acUnmapped)
-      discard st.read(0, 20)
+      st.read(0, 20)
       fault(path, fkFail, {foMapped})
       let before = st.tilesTaken
       st.look(500, 540)
@@ -176,7 +181,8 @@ proc main*() =
       doAssert st.log.said("Cannot read io.sgy") == 1, "said again for each view"
       releaseAll()
       st.apply Command(kind: ckRetry, panel: MainPanel)
-      let t = st.read(500, 540)
+      st.read(500, 540)
+      template t: untyped = st.tiles(0).lastTile
       doAssert t.failed == 0 and t.hasSamples(0), "not read again"
       doAssert not st.unreadable, "still said to be unreadable"
       discard before

@@ -82,7 +82,7 @@ from viewSEG/core/filejobs import sniff
 from viewSEG/core/flows/survey import loadSurvey, projectChanged, startJoin
 from viewSEG/remote/tools import Frontend, runCommand
 import viewSEG/view/maplayers
-import utils/[fixtures, steps, waiting]
+import utils/[fixtures, steps, waiting, tilefixtures]
 
 func near(a, b: float64; tol = 1e-6): bool = abs(a - b) <= tol * max(1.0, abs(b))
 
@@ -120,7 +120,7 @@ proc readsAgain(st: var AppState; path: string): bool =
   ## join came.
   let k = st.findPanel(MainPanel)
   st.settle(st.jobs.held(path) == 1 and st.tiles(k).len > 0 and
-    st.tiles(k)[^1].request.gen >= st.panel(MainPanel).samplesGen)
+    st.tiles(k).lastTile.request.gen >= st.panel(MainPanel).samplesGen)
 
 proc main*() =
   block editedRow:
@@ -452,7 +452,7 @@ proc main*() =
         2 * SegdChannels)
       # The plot reads the file again, from the joined keys.
       doAssert st.readsAgain(path), "the panel reads the file again"
-      let tile = st.tiles(st.findPanel(MainPanel))[^1]
+      template tile: untyped = st.tiles(st.findPanel(MainPanel)).lastTile
       var lit = 0
       for row in 0 ..< tile.traces.len:
         if tile.traces[row] in 1 .. SegdChannels:

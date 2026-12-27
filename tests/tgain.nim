@@ -26,20 +26,24 @@
 ## only the samples in view (no whole traces), `normalizedLevelIgnoresTheZoom`
 ## found the quiet part at 1.0 zoomed and 0.01 not.
 
-import std/[algorithm, fenv, math, os, sequtils, strutils]
+import std/[algorithm, fenv, math, os, strutils]
 import parseSEG
 import processSEG/gain/curves
 from processSEG/core/workspace import initWorkspace
 import viewSEG/core/state {.all.}
 import viewSEG/core/wiggle
-import utils/[fixtures, waiting]
+import utils/[fixtures, waiting, tilefixtures]
 
 proc main(st: AppState): lent Panel = st.panel(MainPanel)
 
 proc shown(st: AppState): lent seq[Tile] = st.tiles(st.findPanel(MainPanel))
 
+proc shownIds(st: AppState): seq[uint64] =
+  for t in st.shown.tileItems:
+    result.add t.id
+
 proc answered(st: AppState): bool =
-  st.shown.len > 0 and st.shown[^1].request == st.main.pending and
+  st.shown.len > 0 and st.shown.lastTile.request == st.main.pending and
     st.main.pending.gen == st.main.requestGen
 
 proc display(st: var AppState; d: DisplaySettings) =
@@ -181,7 +185,7 @@ proc main*() =
         st.display(d)
         doAssert st.settle(st.answered and not st.main.reference.isNaN), $g & " never drawn"
         let gen = st.main.requestGen
-        let ids = st.shown.mapIt(it.id)
+        let ids = st.shownIds
         let kind = st.main.kind
         let before = displayScale(st.main.reference,
           st.main.layers[0].display.appliedGainDb(kind))
@@ -195,7 +199,7 @@ proc main*() =
             $g & ": none applied " & $shown.appliedGainDb(kind) & " dB"
         else:
           doAssert near(after, 2 * before, 1e-5), $g & ": " & $before & " became " & $after
-        doAssert st.main.requestGen == gen and st.shown.mapIt(it.id) == ids,
+        doAssert st.main.requestGen == gen and st.shownIds == ids,
           $g & ": the gain amount read again"
       st.shutdown()
 
@@ -266,7 +270,7 @@ proc main*() =
       d.dbPerS = 6
       st.display(d)
       doAssert st.settle(st.answered)
-      let t = st.shown[^1]
+      template t: untyped = st.shown.lastTile
       doAssert t.request.decimation == 1 and t.request.stride == 1
       var checked = 0
       for row in 0 ..< t.request.count:
@@ -304,7 +308,7 @@ proc main*() =
         (d.timeGain, d.dbPerS, d.power, d.untilMs) = (shape, 6.0, 2.0, 400.0)
         st.display(d)
         doAssert st.settle(st.answered and st.main.layers[0].display.timeGain == shape)
-        let t = st.shown[^1]
+        template t: untyped = st.shown.lastTile
         doAssert t.request.decimation == 1 and t.request.stride == 1 and t.request.firstSample == 0
         var checked, held = 0
         for row in 0 ..< t.request.count:
@@ -331,7 +335,7 @@ proc main*() =
       d.gain = dgNormalized
       st.display(d)
       doAssert st.settle(st.answered)
-      let t = st.shown[^1]
+      template t: untyped = st.shown.lastTile
       doAssert st.main.reference == 1
       for row in 0 ..< t.request.count:
         var a: seq[float64]
@@ -370,7 +374,7 @@ proc main*() =
       doAssert st.settle(st.answered)
       proc quietLevel(st: AppState; fromMs, toMs: int): float64 =
         ## The largest |sample| of trace 0 between the two times, from the newest tile.
-        let t = st.shown[^1]
+        template t: untyped = st.shown.lastTile
         for i in 0 ..< t.columns:
           let ms = t.request.firstSample + i * t.request.decimation
           if ms in fromMs .. toMs: result = max(result, abs(float64(t.data[i])))
@@ -410,7 +414,7 @@ proc main*() =
         if g == dgFloat:
           doAssert st.main.reference < before, "Float did not follow at once"
         doAssert st.settle(st.answered), $g & ": no tile with the new percentile"
-        let t = st.shown[^1]
+        template t: untyped = st.shown.lastTile
         doAssert t.cached and t.chunks == 0, $g & ": read from the file (" & $t.chunks & " chunks)"
         if g == dgNormalized:
           doAssert st.main.reference == 1
@@ -454,7 +458,7 @@ proc main*() =
         d.fixedClip = NaN
         st.display(d)
         doAssert st.settle(st.answered), $g
-        let t = st.shown[^1]
+        template t: untyped = st.shown.lastTile
         doAssert t.request.count == Channels and t.request.decimation == 1
         proc peak(row: int): float64 =
           for i in 0 ..< t.columns: result = max(result, abs(float64(t.data[row * t.columns + i])))

@@ -64,8 +64,8 @@ type Mail = object
 proc pump(m: var Mail) =
   var got: seq[Msg]
   m.box.drainInto(got)
-  for x in got:
-    m.all.add x
+  for x in got.mitems:
+    m.all.add move x
 
 proc stateOf(m: var Mail; store: StoreId): StoreStatus =
   let deadline = getMonoTime() + initDuration(seconds = 30)

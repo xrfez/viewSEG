@@ -67,8 +67,8 @@ proc main*() =
       steps.add Step(name: name, act: act, done: done)
     proc noop(f: FrameInfo) = discard
     proc settled(f: FrameInfo): bool =
-      let tiles = f.core.tiles(f.core.findPanel(MainPanel))
-      tiles.len > 0 and tiles[^1].request == f.panel.pending and
+      template tiles: untyped = f.core.tiles(f.core.findPanel(MainPanel))
+      tiles.len > 0 and tiles[tiles.high].request == f.panel.pending and
         f.tracePanel.drawnView.sameSpans(f.panel.view) and quiet >= 2
 
     proc shows(mode: DisplayMode; g: DisplayGain; scope: NormScope): proc (f: FrameInfo) =

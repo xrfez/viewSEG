@@ -39,13 +39,13 @@ proc main*() =
             header: HeaderChoice(auto: false, fields: @[hfChannelSet]))
           chosen = wait
         elif wait > chosen + 6:
-          let tiles = f.core.tiles(k)
-          if tiles.len > 0 and tiles[^1].fields == @[hfChannelSet] and
+          template tiles: untyped = f.core.tiles(k)
+          if tiles.len > 0 and tiles[tiles.high].fields == @[hfChannelSet] and
               f.markOf("plot.header.channel set").size.x > 0:
             seen = true
-            doAssert tiles[^1].sets.len > 3 and tiles[^1].sets[0].startsWith(
+            doAssert tiles[tiles.high].sets.len > 3 and tiles[tiles.high].sets[0].startsWith(
                 "1 · ") and
-              tiles[^1].sets[3].startsWith("4 · "), $tiles[^1].sets
+              tiles[tiles.high].sets[3].startsWith("4 · "), $tiles[tiles.high].sets
             inc settle
             if settle == 10:
               if shots.len > 0:

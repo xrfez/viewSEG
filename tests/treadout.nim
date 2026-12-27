@@ -28,7 +28,7 @@ import parseSEG
 import viewSEG/core/[pick, readout, state, zoom]
 from viewSEG/core/shotlog import toPosixSeconds
 from viewSEG/remote/agenttables import geometryPart, Page, TableAsk
-import utils/[fixtures, shotclocks, waiting]
+import utils/[fixtures, shotclocks, waiting, tilefixtures]
 
 proc knownPick(): Pick =
   ## The cursor at 1284 ms over trace 13 (index 12) of shot 11.
@@ -121,9 +121,7 @@ proc main*() =
       doAssert st.settle(st.sessions.len == 1 and st.panel(MainPanel).laidOut)
       st.apply Command(kind: ckView, panel: MainPanel,
         view: fitAll(st.panel(MainPanel).layout, 640, 200))
-      doAssert st.settle(block:
-        let tiles = st.tiles(0)
-        if tiles.len > 0: tiles[^1].keys.len > 0 else: false), "no tile"
+      doAssert st.settle(st.tiles(0).len > 0 and st.tiles(0).lastTile.keys.len > 0), "no tile"
       doAssert st.sessions[0].filePtr[].index.keys[0].t0Ms == 500, name
       if segd:
         doAssert st.sessions[0].filePtr[].index.keys[0].timeOrigin == toFirstSample
@@ -175,9 +173,8 @@ proc main*() =
         let layout = st.panel(MainPanel).layout
         doAssert layout.t0Ms == 2, name & ": the plot starts at " & $layout.t0Ms
         st.apply Command(kind: ckView, panel: MainPanel, view: fitAll(layout, 640, 200))
-        doAssert st.settle(block:
-          let tiles = st.tiles(0)
-          if tiles.len > 0: tiles[^1].keys.len == 2 else: false), name & ": no tile"
+        doAssert st.settle(st.tiles(0).len > 0 and st.tiles(0).lastTile.keys.len == 2),
+          name & ": no tile"
         for (row, what, utc) in [(0, "seismic", "2026-03-01 00:00:00.002"),
             (1, "auxiliary", "2026-03-01 00:00:00.006")]:
           var p = pickAt(st.tiles(0), layout, DataPoint(x: float64(row), tMs: 2))
@@ -309,8 +306,8 @@ proc main*() =
     doAssert rfRawAmplitude notin DefaultReadout, "the raw amplitude is off by default"
     proc answered(st: AppState): bool =
       let p = st.panel(MainPanel)
-      let tiles = st.tiles(st.findPanel(MainPanel))
-      tiles.len > 0 and tiles[^1].request == p.pending and p.pending.gen == p.requestGen
+      template tiles: untyped = st.tiles(st.findPanel(MainPanel))
+      tiles.len > 0 and tiles[tiles.high].request == p.pending and p.pending.gen == p.requestGen
     withFixtures fx:
       var st = initAppState()
       st.apply Command(kind: ckShowFile, panel: MainPanel, path: fx.surveySegy())
@@ -321,13 +318,13 @@ proc main*() =
       st.apply Command(kind: ckDisplay, panel: MainPanel, display: d)
       st.apply Command(kind: ckView, panel: MainPanel, view: fitAll(lay, 640, 2 * lay.samples))
       doAssert st.settle(st.answered)
-      doAssert st.tiles(0)[^1].raw.len == 0, "raw samples carried while the field is off"
+      doAssert st.tiles(0).lastTile.raw.len == 0, "raw samples carried while the field is off"
       var s = st.settings
       s.readout.add rfRawAmplitude
       st.apply Command(kind: ckSettings, settings: s)
-      doAssert st.settle(st.answered and st.tiles(0)[^1].raw.len > 0), "no raw samples in the tile"
+      doAssert st.settle(st.answered and st.tiles(0).lastTile.raw.len > 0), "no raw samples in the tile"
       proc check(st: AppState; what: string) =
-        let t = st.tiles(0)[^1]
+        template t: untyped = st.tiles(0).lastTile
         doAssert t.request.decimation == 1 and t.request.stride == 1, what
         for (row, i) in [(2, 100), (7, 250), (20, 400)]:
           let want = surveySample(0, row + 1, t.request.firstSample + i)
@@ -348,11 +345,11 @@ proc main*() =
       st.check("all reversed")
       st.apply Command(kind: ckEdit, panel: MainPanel, edit: teKilled,
         edited: @[st.sessions[0].base + 7], on: true)
-      doAssert st.settle(st.answered and st.tiles(0)[^1].isKilled(7))
+      doAssert st.settle(st.answered and st.tiles(0).lastTile.isKilled(7))
       st.check("trace 8 killed")
       s.readout.setLen s.readout.len - 1
       st.apply Command(kind: ckSettings, settings: s)
-      doAssert st.settle(st.answered and st.tiles(0)[^1].raw.len == 0)
+      doAssert st.settle(st.answered and st.tiles(0).lastTile.raw.len == 0)
       st.shutdown()
 
 when isMainModule:

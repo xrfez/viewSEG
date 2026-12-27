@@ -30,8 +30,8 @@ proc main*() =
     template panel(f: FrameInfo): untyped = f.core.panels[f.core.findPanel(MainPanel)]
     proc answered(f: FrameInfo): bool =
       let p = f.panel
-      let tiles = f.core.tiles(f.core.findPanel(MainPanel))
-      p.laidOut and tiles.len > 0 and tiles[^1].request == p.pending and
+      template tiles: untyped = f.core.tiles(f.core.findPanel(MainPanel))
+      p.laidOut and tiles.len > 0 and tiles[tiles.high].request == p.pending and
         f.tracePanel.drawnView.sameSpans(p.view)
     proc onFrame(f: FrameInfo) =
       inc wait

@@ -29,12 +29,14 @@
 ## `windowPastTheRecord` killed the reader (SIGSEGV in `decimatePeakInto`).
 ## With that slice longer than a short decoded row, `overhang tail 0,24`
 ## was not zero.
+## Removing the generation check from `dropBefore` discarded the live tiles too.
 
-import std/[algorithm, math, os, sequtils, strutils, times]
+import std/[algorithm, assertions, math, os, sequtils, strutils, times]
 import parseSEG
 import viewSEG/core/reader
 import viewSEG/core/state {.all.}
-import utils/[fixtures, waiting]
+from viewSEG/core/tiles import dropBefore
+import utils/[fixtures, waiting, tilefixtures]
 
 type Snapshot = tuple[bytes: string; time: Time]
 
@@ -52,10 +54,10 @@ proc awaitKind(box: Inbox; panel: PanelId; kind: MsgKind): Msg =
   doAssert waitUntil(block:
     var msgs: seq[Msg] = @[]
     box.drainInto(msgs)
-    for m in msgs:
+    for m in msgs.mitems:
       if m.kind == kind and (kind != mkTile or m.tile.panel == panel) and
           (kind != mkLayout or m.panel == panel):
-        result = m
+        result = move m
         got = true
     got
   ), "a " & $kind & " did not arrive"
@@ -88,6 +90,14 @@ func percentile99(t: Tile): float64 =
 
 proc main*() =
 
+  block keptTileGenerations:
+    var tiles = @[Tile(request: ReadRequest(gen: 1)),
+      Tile(request: ReadRequest(gen: 3), data: @[3'f32]),
+      Tile(request: ReadRequest(gen: 2)),
+      Tile(request: ReadRequest(gen: 4), data: @[4'f32])]
+    tiles.dropBefore(3)
+    doAssert tiles.mapIt(it.data[0]) == @[3'f32, 4'f32], "live tiles were lost or reordered"
+
   block rawSamplesOnScreen:
     withFixtures fx:
       let path = fx.surveySegy()
@@ -103,7 +113,7 @@ proc main*() =
       st.setGain(dgNone) # the samples as they are, for an exact comparison
       st.look()
       doAssert st.settle(st.shown.len == 1)
-      let t = st.shown[0]
+      template t: untyped = st.shown[0]
       let r = t.request
       doAssert r.gen == st.main.requestGen and r == st.main.pending
       doAssert r.first == 0 and r.count == Channels and r.stride == 1, $r
@@ -138,7 +148,7 @@ proc main*() =
       st.apply Command(kind: ckDisplay, panel: MainPanel, display: d)
       st.look(columns = 6, rows = 100)
       doAssert st.settle(st.shown.len == 1)
-      let t = st.shown[0]
+      template t: untyped = st.shown[0]
       let r = t.request
       doAssert r.stride == 4 and r.count == 6 and r.count <= 6, $r
       doAssert r.decimation == 4 and t.columns == 125, $r
@@ -167,11 +177,11 @@ proc main*() =
       d.mode = dmDensity
       st.apply Command(kind: ckDisplay, panel: MainPanel, display: d)
       st.look()
-      doAssert st.settle(st.shown.len >= 1 and st.shown[^1].request == st.main.pending)
-      doAssert not st.shown[^1].cached, "the first view was not read from the file"
+      doAssert st.settle(st.shown.len >= 1 and st.shown.lastTile.request == st.main.pending)
+      doAssert not st.shown.lastTile.cached, "the first view was not read from the file"
       proc check(st: var AppState; what: string; cached: bool) =
-        doAssert st.settle(st.shown[^1].request == st.main.pending), what
-        let t = st.shown[^1]
+        doAssert st.settle(st.shown.lastTile.request == st.main.pending), what
+        template t: untyped = st.shown.lastTile
         let r = t.request
         doAssert t.cached == cached, what & ": cached " & $t.cached & ", " & $r
         for row in 0 ..< r.count:
@@ -192,8 +202,8 @@ proc main*() =
       # the channels backwards: the same positions are other traces
       st.apply Command(kind: ckSort, panel: MainPanel,
         order: @[SortKey(field: hfChannel, descending: true)])
-      doAssert st.settle(st.shown[^1].traces[0] == Channels - 1)
-      doAssert not st.shown[^1].cached, "other traces at the positions, and none read"
+      doAssert st.settle(st.shown.lastTile.traces[0] == Channels - 1)
+      doAssert not st.shown.lastTile.cached, "other traces at the positions, and none read"
       st.shutdown()
 
   block agcOnShotsByDefault:
@@ -205,7 +215,7 @@ proc main*() =
       doAssert st.main.layers[0].display.effectiveGain(gkShot) == dgAgc
       st.look()
       doAssert st.settle(st.shown.len == 1)
-      let t = st.shown[0]
+      template t: untyped = st.shown[0]
       doAssert t.request.margin == 125, "half of a 500 ms window at 2 ms: " & $t.request
       var peak = 0'f32
       for v in t.data:
@@ -225,7 +235,7 @@ proc main*() =
       st.setGain(dgNone)
       st.look()
       doAssert st.settle(st.shown.len == 1)
-      let t = st.shown[0]
+      template t: untyped = st.shown[0]
       for row in 0 ..< t.request.count:
         let line = RcvLine + float64(row div SegdChannels)
         let channel = float64(row mod SegdChannels + 1)
@@ -297,9 +307,9 @@ proc main*() =
       for first in 0 .. 15:
         st.lookAt(float64(first), float64(first + 3))
       let last = st.main.pending
-      doAssert st.settle(st.shown.len > 0 and st.shown[^1].request == last)
+      doAssert st.settle(st.shown.len > 0 and st.shown.lastTile.request == last)
       var ids: seq[uint64]
-      for t in st.shown:
+      for t in st.shown.tileItems:
         doAssert t.request.gen <= last.gen
         ids.add t.id
       doAssert ids.sorted == ids and ids.deduplicate.len == ids.len

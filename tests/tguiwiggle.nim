@@ -57,7 +57,7 @@ import viewSEG/core/[geometry, state, wiggle]
 import viewSEG/view/[plotink, theme]
 import viewSEG/ui/imgui/app
 import privatefiles
-import utils/[fixtures, waiting]
+import utils/[fixtures, tilefixtures, waiting]
 
 const
   tolerance = 6     ## per channel: float rounding and 8-bit blending on the GPU
@@ -65,7 +65,7 @@ const
   arrivalMs = 181.25
 
 type
-  Shot = object
+  Shot = ref object
     ## A plot image and what it was drawn from.
     image: seq[Rgba]
     w, h: int
@@ -97,8 +97,8 @@ proc capture(f: FrameInfo): Shot =
     wiggles: d.mode != dmDensity, hover: f.core.selection.hover,
     selection: f.core.selection, gen: p.requestGen, uploads: f.tracePanel.tilesUploaded,
     screen: f.readFrame, width: f.width, plot: f.markOf("plot.data"))
-  for t in f.core.tiles(k):
-    result.tiles.add t
+  for t in f.core.tiles(k).tileItems:
+    result.tiles.add t.copyTile
     result.ids.add t.id
 
 proc at(s: Shot; i, j: int): Rgba = s.image[j * s.w + i]
@@ -123,7 +123,8 @@ proc expected(s: Shot; i, j: int; nudge = 0.0): Rgba =
   ## on top. `nudge` moves the pixel's centre by that many traces.
   let (x, t) = (s.xOf(i) + nudge, s.tOf(j))
   result = s.ink.background
-  for k, tile in s.tiles:
+  for k in 0..<s.tiles.len:
+    template tile: untyped = s.tiles[k]
     if not s.tiles.hidden(k, s.view):
       let hover = tile.hoverRow(0, s.hover)
       var selected: seq[bool]
@@ -252,8 +253,8 @@ proc wiggleShot(path, file: string; mode: DisplayMode; fills: set[WiggleFill];
         f.apply Command(kind: ckDisplay, panel: MainPanel, display: d)
         (stage, wait, since) = (1, 0, getMonoTime())
     of 1:
-      let tiles = f.core.tiles(k)
-      if wait > 10 and tiles.len > 0 and tiles[^1].request == p.pending:
+      template tiles: untyped = f.core.tiles(k)
+      if wait > 10 and tiles.len > 0 and tiles[tiles.high].request == p.pending:
         if traces.width <= 0: # the view it opened at
           let w = p.view.traces
           timeMs = p.view.timeMs
@@ -333,9 +334,9 @@ proc main*() =
     proc answered(f: FrameInfo): bool =
       let k = f.core.findPanel(MainPanel)
       let p = f.core.panels[k]
-      let tiles = f.core.tiles(k)
+      template tiles: untyped = f.core.tiles(k)
       p.laidOut and not p.pending.isEmpty and p.pending.gen == p.requestGen and tiles.len > 0 and
-        tiles[^1].request == p.pending
+        tiles[tiles.high].request == p.pending
     proc show(f: FrameInfo; look: Look) =
       var d = f.core.panels[f.core.findPanel(MainPanel)].layers[0].display
       (d.mode, d.fills, d.overlap) = look
@@ -645,7 +646,8 @@ proc main*() =
       let zero = amounts[^1].before # as it was at 0 dB, before the reversal
       doAssert s.gen > zero.gen, "reversing the polarity read nothing"
       doAssert s.scale == zero.scale, $s.scale & " after " & $zero.scale
-      let (a, b) = (zero.tiles[^1], s.tiles[^1])
+      template a: untyped = zero.tiles.lastTile
+      template b: untyped = s.tiles.lastTile
       doAssert a.request.first == b.request.first and a.request.count == b.request.count and
         a.data.len == b.data.len, "another view was read"
       for i in 0 ..< a.data.len:

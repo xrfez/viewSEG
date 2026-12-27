@@ -35,7 +35,7 @@ from processSEG/qc/breakline import fillGaps
 import viewSEG/core/[breakmodel, breaknorm, firstbreakjobs, firstbreaks, gainlabel, geometry,
   jobs, orientation, panels, sorting]
 import viewSEG/core/state
-import utils/[aroundfiles, fixtures, waiting]
+import utils/[aroundfiles, fixtures, waiting, tilefixtures]
 
 var
   holdBreaks, breaksHeld: Gate
@@ -149,7 +149,7 @@ proc main(st: AppState): lent Panel = st.panel(MainPanel)
 proc shown(st: AppState): lent seq[Tile] = st.tiles(st.findPanel(MainPanel))
 
 proc answered(st: AppState): bool =
-  st.shown.len > 0 and st.shown[^1].request == st.main.pending and
+  st.shown.len > 0 and st.shown.lastTile.request == st.main.pending and
     st.main.pending.gen == st.main.requestGen
 
 proc rowOf(t: Tile; trace: int): int =
@@ -179,11 +179,11 @@ proc rms(t: Tile; trace: int; fromMs, toMs: float64): float64 =
 proc onset(st: AppState; row: int; aligned = false): float64 =
   ## How far trace `row`'s onset swings, drawn, where the onset is drawn.
   let at = arrivalMs(row) - (if aligned and row in LaterStart: LaterMs else: 0.0)
-  st.shown[^1].peak(row, at - 5, at + 50)
+  st.shown.lastTile.peak(row, at - 5, at + 50)
 
 proc burst(st: AppState; row: int; aligned = false): float64 =
   let at = arrivalMs(row) - (if aligned and row in LaterStart: LaterMs else: 0.0)
-  st.shown[^1].peak(row, at + 60, at + 120)
+  st.shown.lastTile.peak(row, at + 60, at + 120)
 
 proc scope(st: var AppState; around: bool; before = DefaultAroundBeforeMs;
     after = DefaultAroundAfterMs; model = TrueModel; stat = normMax) =
@@ -327,7 +327,7 @@ proc main*() =
       proc sorted(): bool =
         discard st.drainInbox()
         if st.main.around.mode != amOn: seen.add $st.main.around.mode & " "
-        st.answered and st.shown[^1].traces.len > 0 and st.shown[^1].traces[0] != 0
+        st.answered and st.shown.lastTile.traces.len > 0 and st.shown.lastTile.traces[0] != 0
       doAssert waitUntil(sorted()), "the sort was not drawn"
       doAssert seen.len == 0, "during the sort the scope said: " & seen
       doAssert st.settle(st.answered and st.jobs.active.len == 0)
@@ -365,9 +365,9 @@ proc main*() =
       doAssert st.settle(st.main.around.mode == amOn and st.answered and st.jobs.active.len == 0)
       # the window 152 .. 212 ms reaches past the trace's end at 205 ms: the RMS is over what
       # the trace has, not the zeros after it
-      let level = st.shown[^1].rms(7, arrivalMs(7) - 20, ShortEndMs)
+      let level = st.shown.lastTile.rms(7, arrivalMs(7) - 20, ShortEndMs)
       doAssert level > 0.95 and level < 1.05, "the short trace's RMS over its window: " & $level
-      let long = st.shown[^1].rms(8, arrivalMs(8) - 20, arrivalMs(8) + 40)
+      let long = st.shown.lastTile.rms(8, arrivalMs(8) - 20, arrivalMs(8) + 40)
       doAssert long > 0.95 and long < 1.05, "a whole trace's: " & $long
       st.shutdown()
 

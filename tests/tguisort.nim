@@ -93,8 +93,8 @@ proc runMain() =
 
     proc answered(f: FrameInfo): bool =
       let p = f.panel
-      let tiles = f.core.tiles(f.core.findPanel(MainPanel))
-      tiles.len > 0 and tiles[^1].request == p.pending and p.pending.gen >= p.orderGen and
+      template tiles: untyped = f.core.tiles(f.core.findPanel(MainPanel))
+      tiles.len > 0 and tiles[tiles.high].request == p.pending and p.pending.gen >= p.orderGen and
         f.tracePanel.drawnView.sameSpans(p.view)
 
     proc step(name: string; act: proc (f: FrameInfo); done: proc (f: FrameInfo): bool) =
@@ -141,8 +141,8 @@ proc runMain() =
           $p.trace & ", the order " & $trace
         doAssert p.keys.rcvLine == keys[trace].rcvLine and p.keys.rcvPoint ==
           keys[trace].rcvPoint and p.keys.component == keys[trace].component
-        let tiles = f.core.tiles(f.core.findPanel(MainPanel))
-        let t = tiles[^1]
+        template panelTiles: untyped = f.core.tiles(f.core.findPanel(MainPanel))
+        template t: untyped = panelTiles[panelTiles.high]
         let row = (position - t.request.first) div t.request.stride
         for i, field in t.fields:
           doAssert t.header[i][row] == keys[trace].value(field, trace),
@@ -334,8 +334,8 @@ proc sortShot(path, file: string; order: seq[SortKey]; header: seq[HeaderField];
   proc onFrame(f: FrameInfo) =
     template next(n: int) = (stage, wait, since) = (n, 0, getMonoTime())
     let p = f.core.panels[f.core.findPanel(MainPanel)]
-    let tiles = f.core.tiles(f.core.findPanel(MainPanel))
-    let answered = tiles.len > 0 and tiles[^1].request == p.pending and
+    template tiles: untyped = f.core.tiles(f.core.findPanel(MainPanel))
+    let answered = tiles.len > 0 and tiles[tiles.high].request == p.pending and
       p.pending.gen >= p.orderGen and f.tracePanel.drawnView.sameSpans(p.view)
     let plot = f.markOf("plot.data")
     inc wait

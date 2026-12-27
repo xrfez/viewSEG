@@ -18,6 +18,7 @@
 import std/[algorithm, math, os]
 import viewSEG/core/[geometry, state]
 import utils/waiting
+import utils/tilefixtures
 
 const
   Sample = currentSourcePath().parentDir.parentDir / "samples" / "vib" / "vib_signature.sgd"
@@ -29,7 +30,7 @@ proc main(st: AppState): lent Panel = st.panel(MainPanel)
 proc shown(st: AppState): lent seq[Tile] = st.tiles(st.findPanel(MainPanel))
 
 proc answered(st: AppState): bool =
-  st.shown.len > 0 and st.shown[^1].request == st.main.pending and
+  st.shown.len > 0 and st.shown.lastTile.request == st.main.pending and
     st.main.pending.gen == st.main.requestGen
 
 proc quantile(xs: seq[float64]; q: float64): float64 =
@@ -50,7 +51,7 @@ proc rowStats(t: Tile; row: int; fromMs, toMs: float64): tuple[rms, peak, p99: f
   (sqrt(sum / float64(max(1, mags.len))), (if mags.len > 0: mags.max else: 0.0),
     (if mags.len > 0: quantile(mags, 0.99) else: 0.0))
 
-proc read(st: var AppState; gain: DisplayGain; stat: NormStat): Tile =
+proc read(st: var AppState; gain: DisplayGain; stat: NormStat) =
   var d = st.main.layers[0].display
   d.gain = gain
   d.normScope = perTrace
@@ -58,7 +59,6 @@ proc read(st: var AppState; gain: DisplayGain; stat: NormStat): Tile =
   d.gainDb = 0
   st.apply Command(kind: ckDisplay, panel: MainPanel, display: d)
   doAssert st.settle(st.answered), "nothing drawn"
-  st.shown[^1]
 
 proc main*() =
   doAssert fileExists(Sample), Sample
@@ -75,7 +75,8 @@ proc main*() =
   doAssert st.main.layout.traces == 24
 
   block rawLevelIsTheRecords:
-    let t = st.read(dgNone, normPercentile)
+    st.read(dgNone, normPercentile)
+    template t: untyped = st.shown.lastTile
     doAssert st.main.level.peak > 5e4, "peak " & $st.main.level.peak
     var big, small = 0
     for row in 0 ..< t.request.count:
@@ -89,7 +90,8 @@ proc main*() =
       # (the tile holds every second sample, the larger one, so the RMS of a
       # tile's row is not the RMS of the trace: the traces are compared with
       # each other, and the exact statistics are those that decimation keeps)
-      let t = st.read(dgNormalized, stat)
+      st.read(dgNormalized, stat)
+      template t: untyped = st.shown.lastTile
       doAssert t.request.count == 24, $t.request.count
       var peaks: seq[float64]
       for row in 0 ..< t.request.count:
@@ -111,7 +113,8 @@ proc main*() =
           "): swings to " & $p & " where the traces' middle is " & $mid
 
   block agcEvensTheTraces:
-    let t = st.read(dgAgc, normPercentile)
+    st.read(dgAgc, normPercentile)
+    template t: untyped = st.shown.lastTile
     for row in 0 ..< t.request.count:
       let s = t.rowStats(row, 1000, 7000)
       doAssert s.rms > 0.1 and s.rms < 10, "AGC, trace " & $row & ": RMS " & $s.rms

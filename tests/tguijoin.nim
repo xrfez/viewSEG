@@ -191,7 +191,7 @@ from viewSEG/view/fieldtable import previewCount
 import viewSEG/view/theme
 import privatefiles
 import utils/menunav
-import utils/[faultyfs, fixtures, records, waiting]
+import utils/[faultyfs, fixtures, records, waiting, tilefixtures]
 
 type
   Step = object
@@ -380,7 +380,7 @@ proc joinWindow() =
     step("the plot shows the joined record", proc (f: FrameInfo) =
       f.moveMouse(f.inPlot(f.panel.shown.find(3))), proc (f: FrameInfo): bool =
       let k = f.core.findPanel(MainPanel)
-      result = f.core.tiles(k).len > 0 and f.core.tiles(k)[^1].joined.len > 0 and
+      result = f.core.tiles(k).len > 0 and f.core.tiles(k).lastTile.joined.len > 0 and
         f.pick.found and f.pick.trace == 3 and jgReceiverXy in f.pick.joined)
     step("the offset is drawn as joined", noop, proc (f: FrameInfo): bool =
       result = f.accentPixels("status." & $rfOffset) > 5
@@ -890,7 +890,7 @@ proc landSurvey(dir: string) =
         next 1
     of 1:
       if f.core.joinReport.serial > 0 and not f.core.importing and
-          f.core.tiles(k).len > 0 and f.core.tiles(k)[^1].joined.len > 0 and wait > 20:
+          f.core.tiles(k).len > 0 and f.core.tiles(k).lastTile.joined.len > 0 and wait > 20:
         echo "tguijoin: land survey: ", f.core.joinReport.words.join(" ")
         let plot = f.markOf("plot.data")
         f.moveMouse(vec2(round(plot.pos.x + plot.size.x * 0.62), round(plot.pos.y +

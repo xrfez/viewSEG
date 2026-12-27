@@ -45,7 +45,7 @@ import viewSEG/core/[log, panels, session, settingsnif, tiles, vendormaps, viewp
 import viewSEG/core/vendorlines {.all.}
 import viewSEG/core/state {.all.}
 import viewSEG/remote/schema
-import utils/[fixtures, vendorfile, waiting]
+import utils/[fixtures, vendorfile, waiting, tilefixtures]
 
 func said(log: MessageLog; part: string): bool =
   for e in log:
@@ -59,14 +59,14 @@ proc mainReady(st: AppState): bool =
 proc shows(st: AppState; fields: seq[HeaderRef]): bool =
   ## The newest tile answers the panel's request, with `fields` as its lines.
   let p = st.panel(MainPanel)
-  not p.pending.isEmpty and st.tiles(0).len > 0 and st.tiles(0)[^1].request == p.pending and
-    st.tiles(0)[^1].fields == fields
+  not p.pending.isEmpty and st.tiles(0).len > 0 and st.tiles(0).lastTile.request == p.pending and
+    st.tiles(0).lastTile.fields == fields
 
 proc choose(st: var AppState; fields: seq[HeaderRef]): Tile =
   st.apply Command(kind: ckHeader, panel: MainPanel,
     header: HeaderChoice(auto: false, fields: fields))
   doAssert st.settle(st.shows(fields)), "no tile with the lines " & $fields
-  st.tiles(0)[^1]
+  st.tiles(0).lastTile.copyTile
 
 proc showing(st: AppState; path: string): bool =
   ## The main panel shows the open file at `path`.
@@ -352,10 +352,10 @@ proc main*() =
       # the maps in force are loaded again (none this time): the column is dropped, not shown stale
       st.setVendorFolders(@[])
       doAssert st.settle(st.vendorGen == 2 and st.shows(@[vendorRef("counter")]) and
-        st.tiles(0)[^1].header[0][1].isNaN), "the old column was kept after the maps changed"
+        st.tiles(0).lastTile.header[0][1].isNaN), "the old column was kept after the maps changed"
       st.setVendorFolders(@[VendorFolder(dir: maps, origin: voProgram)])
       doAssert st.settle(st.vendorGen == 3 and st.shows(@[vendorRef("counter")]) and
-        st.tiles(0)[^1].header[0][1] == float64(counter(0, 1))), "the maps' return did not show"
+        st.tiles(0).lastTile.header[0][1] == float64(counter(0, 1))), "the maps' return did not show"
       # and the library level: a new load builds the column again
       var lines: VendorLines
       var f = openSeismic(path, keys = true)

@@ -307,7 +307,8 @@ proc sync(tp: var TracePanelUi; tiles: openArray[Tile]; base: int; sel: Selectio
       inc tp.uploads
   for tt in tp.textures.mitems: tt.free()
   tp.textures = move kept
-  for i, t in tiles:
+  for i in 0..<tiles.len:
+    template t: untyped = tiles[i]
     template tt: untyped = tp.textures[i]
     if tt.hoverRevision != sel.revision:
       tt.hoverRow = t.hoverRow(base, sel.hover)
@@ -428,7 +429,7 @@ proc selectedPositions(tp: var TracePanelUi; tiles: openArray[Tile]; base: int;
   ## The positions of the selected traces the tiles hold, ascending, each
   ## once; found again only when the selection or the tiles change.
   var ids = newSeq[uint64](tiles.len)
-  for i, t in tiles: ids[i] = t.id
+  for i in 0..<tiles.len: ids[i] = tiles[i].id
   let key = (sel.selectedRevision, ids, base)
   if key != tp.markerKey:
     tp.markerKey = key
@@ -582,7 +583,7 @@ proc drawHeader(tp: var TracePanelUi; tiles: openArray[Tile]; fields: openArray[
   let joinedInk = u32(t.roles[rlAccent]) # values a geometry join gave
   let dim = u32(t.roles[rlTextDim])
   let charW = igCalcTextSize("0", nil, false, -1).x
-  let chars = tp.labelChars(tiles[^1])
+  let chars = tp.labelChars(tiles[tiles.high])
   let ta = m.along[axTraces] # where the traces run on the screen
   let perPos = plotSize.along(ta) / max(view.traces.width, 1e-9)
   # a label and the gap to the next, along the traces

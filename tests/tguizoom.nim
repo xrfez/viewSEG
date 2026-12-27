@@ -88,8 +88,8 @@ proc runMain() =
     template panel(f: FrameInfo): untyped = f.core.panels[f.core.findPanel(MainPanel)]
 
     proc answered(f: FrameInfo): bool =
-      let tiles = f.core.tiles(f.core.findPanel(MainPanel))
-      tiles.len > 0 and tiles[^1].request == f.panel.pending
+      template tiles: untyped = f.core.tiles(f.core.findPanel(MainPanel))
+      tiles.len > 0 and tiles[tiles.high].request == f.panel.pending
 
     proc whole(f: FrameInfo): Viewport =
       ## All the panel's view may show: the record, and in the wiggle modes
@@ -642,8 +642,8 @@ proc zoomShots(path, name: string; tracesPerInch, msPerInch: float64; centre: Da
   proc onFrame(f: FrameInfo) =
     template next(n: int) = (stage, wait, since) = (n, 0, getMonoTime())
     let p = f.core.panels[f.core.findPanel(MainPanel)]
-    let tiles = f.core.tiles(f.core.findPanel(MainPanel))
-    let answered = tiles.len > 0 and tiles[^1].request == p.pending and
+    template tiles: untyped = f.core.tiles(f.core.findPanel(MainPanel))
+    let answered = tiles.len > 0 and tiles[tiles.high].request == p.pending and
       f.tracePanel.drawnView.sameSpans(p.view)
     let plot = f.markOf("plot.data")
     proc at(d: DataPoint): Vec2 =

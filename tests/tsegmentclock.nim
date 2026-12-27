@@ -20,7 +20,7 @@ import processSEG
 import processSEG/continuous/slice
 import viewSEG/core/[cutgather, cutgatherjobs, edits, jobs, outputjobs, panels, recordingkind,
   segmentclock, shotlog, state, vendormaps]
-import utils/[fixtures, waiting]
+import utils/[fixtures, waiting, tilefixtures]
 
 const
   Segments = 6
@@ -539,9 +539,9 @@ proc main*() =
           order: @[SortKey(field: hfStartTime)])
         let main = st.panel(MainPanel)
         doAssert st.settle(st.tiles(id).len > 0 and not main.pending.isEmpty and
-          st.tiles(id)[^1].request == main.pending and
-          st.tiles(id)[^1].request.gen >= main.orderGen)
-        result = st.tiles(id)[^1].traces
+          st.tiles(id).lastTile.request == main.pending and
+          st.tiles(id).lastTile.request.gen >= main.orderGen)
+        result = st.tiles(id).lastTile.traces
         st.shutdown()
       defer: publishVendors(VendorRegistry())
       doAssert tileOrder(true) == @[5, 4, 3, 2, 1, 0], "with the map"

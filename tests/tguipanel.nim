@@ -34,14 +34,14 @@ import viewSEG/core/[geometry, state]
 import viewSEG/view/theme
 import viewSEG/ui/imgui/app
 import privatefiles
-import utils/[fixtures, waiting]
+import utils/[fixtures, tilefixtures, waiting]
 
 const
   textureLimit = 64 # tiles of 24 x 500 values become 16 blocks
   tolerance = 3     # per channel, for float rounding on the GPU
 
 type
-  Shot = object
+  Shot = ref object
     pixels: seq[Rgba]
     width: int
     plot: Rect          ## where the density image lies, in framebuffer pixels
@@ -103,9 +103,9 @@ proc answered(f: FrameInfo): bool =
   ## Whether the newest tile answers the panel's newest request.
   let k = f.core.findPanel(MainPanel)
   let p = f.core.panels[k]
-  let tiles = f.core.tiles(k)
+  template tiles: untyped = f.core.tiles(k)
   p.laidOut and not p.pending.isEmpty and p.pending.gen == p.requestGen and tiles.len > 0 and
-    tiles[^1].request == p.pending
+    tiles[tiles.high].request == p.pending
 
 proc capture(f: FrameInfo): Shot =
   let k = f.core.findPanel(MainPanel)
@@ -113,7 +113,7 @@ proc capture(f: FrameInfo): Shot =
   result = Shot(pixels: f.readFrame, width: f.width, plot: f.markOf("plot.data"),
     view: f.tracePanel.drawnView, scale: displayScale(p.reference, p.layers[
         0].display.appliedGainDb(p.kind)))
-  for t in f.core.tiles(k): result.tiles.add t
+  for t in f.core.tiles(k).tileItems: result.tiles.add t.copyTile
   for name in ["plot.Greyscale density", "plot.Wiggle", "tool.Greyscale density", "toolbar",
       "plot.explain"]:
     result.marks.add (name, f.markOf(name))
@@ -225,7 +225,7 @@ proc main*() =
     var amounts: seq[Amount]
     var button: (float64, uint64, Vec2) # gain before the + button, the request then, its centre
     proc ids(f: FrameInfo): seq[uint64] =
-      for t in f.core.tiles(f.core.findPanel(MainPanel)): result.add t.id
+      for t in f.core.tiles(f.core.findPanel(MainPanel)).tileItems: result.add t.id
     proc onFrame(f: FrameInfo) =
       inc waited
       let k = f.core.findPanel(MainPanel)
@@ -316,8 +316,8 @@ proc main*() =
     block wholeGather:
       let s = whole
       doAssert s.plot.size.x > 300 and s.plot.size.y > 200, $s.plot
-      doAssert s.tiles.len >= 1 and s.tiles[^1].request.count == Channels
-      doAssert s.tiles[^1].columns > textureLimit, "the tile fits one texture: no blocks"
+      doAssert s.tiles.len >= 1 and s.tiles[s.tiles.high].request.count == Channels
+      doAssert s.tiles[s.tiles.high].columns > textureLimit, "the tile fits one texture: no blocks"
       let (bad, seen) = s.mismatches()
       echo "tguipanel: whole gather, ", seen, " pixels, ", bad, " off the reference"
       doAssert bad == 0, $bad & " of " & $seen & " pixels differ from the reference"
@@ -325,7 +325,7 @@ proc main*() =
 
     block zoomedIn:
       let s = zoomed
-      let r = s.tiles[^1].request
+      let r = s.tiles[s.tiles.high].request
       doAssert r.stride == 1 and r.decimation == 1, $r
       doAssert s.plot.size.y / (s.view.timeMs.width / DtMs) > 2, "not zoomed in"
       let (bad, seen) = s.mismatches(step = 2)

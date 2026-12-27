@@ -19,11 +19,11 @@ import parseSEG
 import processSEG/[adapters, pipeline]
 import processSEG/core/workspace
 import viewSEG/core/state
-import utils/[fixtures, waiting]
+import utils/[fixtures, waiting, tilefixtures]
 
 proc answered(st: AppState): bool =
   let p = st.panel(MainPanel)
-  not p.pending.isEmpty and st.tiles(0).len > 0 and st.tiles(0)[^1].request == p.pending
+  not p.pending.isEmpty and st.tiles(0).len > 0 and st.tiles(0).lastTile.request == p.pending
 
 proc reverse(st: var AppState; on: bool) =
   st.apply Command(kind: ckReverseAll, panel: MainPanel, reverse: on)
@@ -43,7 +43,7 @@ proc main*() =
     # one tile row per trace, one column per sample: nothing decimated
     st.apply Command(kind: ckView, panel: MainPanel, view: fitAll(lay, 640, 2 * lay.samples))
     doAssert st.settle(st.answered)
-    let recorded = st.tiles(0)[^1]
+    let recorded = st.tiles(0).lastTile.copyTile
     doAssert recorded.request.stride == 1 and recorded.request.decimation == 1,
       $recorded.request
     var at = DataPoint(x: 7, tMs: 0)
@@ -57,7 +57,7 @@ proc main*() =
       doAssert st.tiles(0).len > 0, "the tiles from before are drawn until the new one comes"
       doAssert st.settle(st.answered)
       doAssert st.tiles(0).len == 1, $st.tiles(0).len & " tiles after the reversal"
-      let t = st.tiles(0)[^1]
+      template t: untyped = st.tiles(0).lastTile
       doAssert t.request.first == recorded.request.first and
         t.request.count == recorded.request.count and
         t.request.firstSample == recorded.request.firstSample and

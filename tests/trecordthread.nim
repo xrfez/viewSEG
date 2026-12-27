@@ -60,8 +60,8 @@ proc tempFolder(name: string): string =
 proc pump(m: var Mail) =
   var got: seq[Msg]
   m.box.drainInto(got)
-  for x in got:
-    m.all.add x
+  for x in got.mitems:
+    m.all.add move x
 
 proc isAnswer(x: Msg): bool =
   x.kind in {mkRecordsLookedUp, mkRecordsWritten, mkRecordsPage, mkRecordsPlan, mkRecordsDone}

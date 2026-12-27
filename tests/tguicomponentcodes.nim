@@ -15,9 +15,9 @@ import viewSEG/ui/imgui/app
 import utils/[fixtures, vibfiles]
 
 func answered(f: FrameInfo): bool =
-  let tiles = f.core.tiles(f.core.findPanel(MainPanel))
+  template tiles: untyped = f.core.tiles(f.core.findPanel(MainPanel))
   let p = f.core.panels[f.core.findPanel(MainPanel)]
-  p.laidOut and tiles.len > 0 and tiles[^1].request == p.pending and
+  p.laidOut and tiles.len > 0 and tiles[tiles.high].request == p.pending and
     p.pending.gen == p.requestGen
 
 proc buttonsOf(path, dir: string): tuple[codes: seq[uint8], marks: bool] =

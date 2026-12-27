@@ -158,14 +158,14 @@ proc awaitTiles(box: Inbox): (Tile, Tile) =
   doAssert waitUntil(block:
     var got: seq[Msg]
     box.drainInto(got)
-    for m in got:
+    for m in got.mitems:
       let text = noteOf(m)
       if text.len > 0: why.add text & "\n"
       if m.kind == mkTile and m.tile.panel == PanelId(1):
-        viewT = m.tile
+        viewT = move m.tile
         gotV = true
       elif m.kind == mkTile and m.tile.panel == PanelId(2):
-        memT = m.tile
+        memT = move m.tile
         gotM = true
     gotV and gotM
   ), "a tile did not arrive: " & why
@@ -463,10 +463,10 @@ proc main*() =
       doAssert waitUntil(block:
         var msgs: seq[Msg] = @[]
         box.drainInto(msgs)
-        for m in msgs:
+        for m in msgs.mitems:
           if m.kind == mkLog: why.add m.entry.text & "\n"
           if m.kind == mkTile and m.tile.panel == PanelId(3):
-            tile = m.tile
+            tile = move m.tile
             got = true
         got
       ), "a dead-trace tile did not arrive: " & why
@@ -521,10 +521,10 @@ proc main*() =
     doAssert waitUntil(block:
       var msgs: seq[Msg] = @[]
       box.drainInto(msgs)
-      for m in msgs:
+      for m in msgs.mitems:
         if m.kind == mkLog: notes.add m.entry.text
         elif m.kind == mkTile and m.tile.panel == PanelId(4):
-          tile = m.tile
+          tile = move m.tile
           got = true
       got
     ), "the cut tile did not arrive"

@@ -24,7 +24,7 @@ import viewSEG/core/[log, panels, settingsnif, sorting, vendormaps, viewport]
 import viewSEG/core/vendorlines {.all.}
 import viewSEG/core/state {.all.}
 import viewSEG/remote/schema
-import utils/[fixtures, vendorfile, waiting]
+import utils/[fixtures, vendorfile, waiting, tilefixtures]
 
 func said(log: MessageLog; part: string): bool =
   for e in log:
@@ -37,8 +37,8 @@ proc mainReady(st: AppState): bool =
 
 proc shows(st: AppState; fields: seq[HeaderRef]): bool =
   let p = st.panel(MainPanel)
-  not p.pending.isEmpty and st.tiles(0).len > 0 and st.tiles(0)[^1].request == p.pending and
-    st.tiles(0)[^1].fields == fields
+  not p.pending.isEmpty and st.tiles(0).len > 0 and st.tiles(0).lastTile.request == p.pending and
+    st.tiles(0).lastTile.fields == fields
 
 proc sorted(st: var AppState; order: seq[SortKey]; lines: seq[HeaderRef]): Tile =
   ## The tile in `order`, with the trace number and then `lines`.
@@ -48,7 +48,7 @@ proc sorted(st: var AppState; order: seq[SortKey]; lines: seq[HeaderRef]): Tile 
   let fields = @[headerRef(hfTrace)] & lines
   doAssert st.settle(st.panel(MainPanel).layers[0].order == order and st.shows(fields)),
     "no tile in the order " & $order
-  st.tiles(0)[^1]
+  st.tiles(0).lastTile.copyTile
 
 func seen(t: Tile): seq[int] =
   for v in t.header[0]: result.add int(v)
@@ -216,11 +216,11 @@ proc main*() =
       st.setVendorFolders(@[])
       doAssert st.settle(st.vendorGen == 2 and st.shows(@[headerRef(hfTrace), vendorRef(
           "counter")]) and
-        st.tiles(0)[^1].seen == @[1, 2, 3]), "the old column sorted after the maps changed"
+        st.tiles(0).lastTile.seen == @[1, 2, 3]), "the old column sorted after the maps changed"
       st.setVendorFolders(@[VendorFolder(dir: maps, origin: voProgram)])
       doAssert st.settle(st.vendorGen == 3 and st.shows(@[headerRef(hfTrace), vendorRef(
           "counter")]) and
-        st.tiles(0)[^1].seen == @[3, 2, 1]), "the maps' return did not sort"
+        st.tiles(0).lastTile.seen == @[3, 2, 1]), "the maps' return did not sort"
     st.shutdown()
 
   echo "tvendorsort: ok"

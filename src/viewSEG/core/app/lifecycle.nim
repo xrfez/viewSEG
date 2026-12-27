@@ -398,8 +398,8 @@ proc cancelLeave*(leave: var SurveyLeave) =
   ## Quit supersedes pending project changes and releases the next project's lock.
   leave.closing = none(Command)
   if leave.hasOpen:
-    var m = leave.takeOpen().get
-    fs.unlock(m.news.lock)
+    var opening = leave.takeOpen()
+    fs.unlock(opening.get.news.lock)
 
 type
   CommandDisposition* = enum

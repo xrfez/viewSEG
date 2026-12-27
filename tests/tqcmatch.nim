@@ -83,9 +83,9 @@ proc awaitQc(box: Inbox; session: SessionId): Msg =
   doAssert waitUntil(block:
     var msgs: seq[Msg]
     box.drainInto(msgs)
-    for m in msgs:
+    for m in msgs.mitems:
       if m.kind == mkRecordQc and m.qcSession == session and not m.qcGeometryOnly:
-        result = m
+        result = move m
         got = true
     got
   ), "no record check"

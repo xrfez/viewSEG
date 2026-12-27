@@ -20,7 +20,7 @@
 import std/[math, os]
 import parseSEG
 import viewSEG/core/[edits, processing, state, zoom]
-import utils/[fixtures, waiting]
+import utils/[fixtures, waiting, tilefixtures]
 
 const
   Traces = 1000  ## per record; two records alike
@@ -34,7 +34,7 @@ template settle(st: var AppState; cond: untyped): bool =
 
 proc answered(st: AppState): bool =
   let p = st.panel(MainPanel)
-  not p.pending.isEmpty and st.tiles(0).len > 0 and st.tiles(0)[^1].request == p.pending
+  not p.pending.isEmpty and st.tiles(0).len > 0 and st.tiles(0).lastTile.request == p.pending
 
 proc levelled(st: AppState): bool = st.answered and not st.panel(MainPanel).relevel
 

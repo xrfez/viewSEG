@@ -45,7 +45,7 @@ import std/[assertions, json, math, monotimes, options, os, sequtils, strutils]
 import viewSEG/core/[geometry, state]
 import viewSEG/ui/imgui/app
 from viewSEG/remote/tools import stateReport
-import utils/[fixtures, plotref, waiting]
+import utils/[fixtures, plotref, waiting, tilefixtures]
 
 type
   Step = object
@@ -59,12 +59,12 @@ template panel(f: FrameInfo): untyped = f.core.panels[f.core.findPanel(MainPanel
 
 proc display(f: FrameInfo): DisplaySettings = f.panel.layers[0].display
 
-proc tiles(f: FrameInfo): seq[Tile] = f.core.tiles(f.core.findPanel(MainPanel))
+proc tiles(f: FrameInfo): lent seq[Tile] = f.core.tiles(f.core.findPanel(MainPanel))
 
 proc complete(f: FrameInfo): bool =
   ## The newest request answered and its picture drawn.
-  let t = f.tiles
-  f.panel.laidOut and t.len > 0 and t[^1].request == f.panel.pending and
+  template t: untyped = f.tiles
+  f.panel.laidOut and t.len > 0 and t[t.high].request == f.panel.pending and
     f.panel.pending.gen == f.panel.requestGen and
     f.tracePanel.drawnView.sameSpans(f.panel.view)
 
@@ -150,14 +150,14 @@ proc main*() =
     proc held(f: FrameInfo) =
       ## Notes the tiles shown and the request, to see that nothing is read.
       ids.setLen 0
-      for t in f.tiles: ids.add t.id
+      for t in f.tiles.tileItems: ids.add t.id
       gen = f.panel.requestGen
     proc nothingRead(f: FrameInfo; what: string) =
       var now: seq[uint64]
-      for t in f.tiles: now.add t.id
+      for t in f.tiles.tileItems: now.add t.id
       doAssert now == ids and f.panel.requestGen == gen, what & " read again"
     proc onlyCached(f: FrameInfo; what: string) =
-      for t in f.tiles:
+      for t in f.tiles.tileItems:
         if t.id notin ids:
           doAssert t.cached and t.chunks == 0, what & ": a tile read from the file"
 
@@ -263,7 +263,7 @@ proc main*() =
         f.panel.reference < 0.95 * reference
       if result:
         f.onlyCached("clip at 95")
-        doAssert f.tiles[^1].id notin ids, "no new tile"
+        doAssert f.tiles.lastTile.id notin ids, "no new tile"
         f.offReference("clip at 95"))
     key(skEscape)
     runSteps("first run", config, file, steps)

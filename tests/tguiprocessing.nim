@@ -26,7 +26,7 @@
 import std/[math, monotimes, options, os, strutils]
 import viewSEG/core/[agentlevels, geometry, projectnif, state]
 import viewSEG/ui/imgui/[app, plotfilters]
-import utils/[fixtures, waiting]
+import utils/[fixtures, waiting, tilefixtures]
 
 type
   Step = object
@@ -40,12 +40,12 @@ template panel(f: FrameInfo): untyped = f.core.panels[f.core.findPanel(MainPanel
 template processing(f: FrameInfo): Processing = f.panel.layers[0].processing
 
 proc answered(f: FrameInfo): bool =
-  let tiles = f.core.tiles(f.core.findPanel(MainPanel))
-  f.panel.laidOut and tiles.len > 0 and tiles[^1].request == f.panel.pending and
+  template tiles: untyped = f.core.tiles(f.core.findPanel(MainPanel))
+  f.panel.laidOut and tiles.len > 0 and tiles[tiles.high].request == f.panel.pending and
     f.panel.pending.gen == f.panel.requestGen
 
-proc lastTile(f: FrameInfo): Tile =
-  f.core.tiles(f.core.findPanel(MainPanel))[^1]
+proc lastTile(f: FrameInfo): lent Tile =
+  f.core.tiles(f.core.findPanel(MainPanel)).lastTile
 
 proc main*() =
 

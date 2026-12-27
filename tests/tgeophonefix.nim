@@ -59,7 +59,7 @@ from viewSEG/core/app/plotchoices import PlotChoices, editProcessing, effectiveP
 from viewSEG/core/foldjobs import surveyFoldGrid
 from viewSEG/core/outputjobs import processingSentence
 import viewSEG/remote/[stateparts, tools]
-import utils/[chosenref, faultyfs, fixtures, records, waiting]
+import utils/[chosenref, faultyfs, fixtures, records, waiting, tilefixtures]
 
 const
   DtMs = 2.0
@@ -134,7 +134,7 @@ proc panel0(st: AppState): lent Panel = st.panel(MainPanel)
 proc answered(st: AppState): bool =
   let p = st.panel0
   p.laidOut and not p.pending.isEmpty and p.pending.gen == p.requestGen and
-    st.tiles(0).len > 0 and st.tiles(0)[^1].request == p.pending and
+    st.tiles(0).len > 0 and st.tiles(0).lastTile.request == p.pending and
     p.geophone == st.geophoneShown(p)
 
 proc whole(st: var AppState): Tile =
@@ -143,7 +143,7 @@ proc whole(st: var AppState): Tile =
   var view = fitAll(lay, 800, 2 * lay.samples)
   st.apply Command(kind: ckView, panel: MainPanel, view: view)
   doAssert st.settle(st.answered), "no tile came"
-  result = st.tiles(0)[^1]
+  result = st.tiles(0).lastTile.copyTile
   doAssert result.request.decimation == 1 and result.columns >= lay.samples, $result.request
 
 proc rowOf(t: Tile; trace: int): seq[float32] =
@@ -552,7 +552,7 @@ proc plot(dir, path: string) =
       zoomed.apply Command(kind: ckView, panel: MainPanel, view: view)
       zoomed.filters(restoring(2))
       doAssert zoomed.settle(zoomed.answered)
-      let t = zoomed.tiles(0)[^1]
+      template t: untyped = zoomed.tiles(0).lastTile
       doAssert t.request.decimation == 1 and t.columns < lay.samples, $t.request
       let a = t.request.firstSample
       doAssert t.rowOf(Z) == on.rowOf(Z)[a ..< a + t.columns], $mode & ": not the whole trace's"
@@ -560,7 +560,7 @@ proc plot(dir, path: string) =
       view.timeMs = Span(lo: 0, hi: 10_000)
       zoomed.apply Command(kind: ckView, panel: MainPanel, view: view)
       doAssert zoomed.settle(zoomed.answered)
-      let far = zoomed.tiles(0)[^1]
+      template far: untyped = zoomed.tiles(0).lastTile
       doAssert far.request.decimation > 1
       let every = far.request.decimation
       for c in 0 ..< min(far.columns, lay.samples div every):
@@ -599,20 +599,20 @@ proc plot(dir, path: string) =
 
   block changesWhileOn:
     st.constants(12, 10, 0.60)
-    doAssert st.settle(st.answered and st.tiles(0)[^1].rowOf(Z) != on.rowOf(Z)),
+    doAssert st.settle(st.answered and st.tiles(0).lastTile.rowOf(Z) != on.rowOf(Z)),
       "another constant left the plot as it was"
     st.apply Command(kind: ckSensor, sensorComponent: 12, sensorForget: true)
-    doAssert st.settle(st.answered and st.tiles(0)[^1].rowOf(Z) == off.rowOf(Z)), "forgotten"
+    doAssert st.settle(st.answered and st.tiles(0).lastTile.rowOf(Z) == off.rowOf(Z)), "forgotten"
     st.constants(12, 15, 0.70)
-    doAssert st.settle(st.answered and st.tiles(0)[^1].data == on.data)
+    doAssert st.settle(st.answered and st.tiles(0).lastTile.data == on.data)
     # none typed: the lower frequency of the generated reference, a downsweep's end
     st.filters(restoring())
     doAssert st.whole.data == off.data
     st.generated("down", 80, 2, 4000)
-    doAssert st.settle(st.answered and st.tiles(0)[^1].data == on.data), "the downsweep's 2 Hz"
+    doAssert st.settle(st.answered and st.tiles(0).lastTile.data == on.data), "the downsweep's 2 Hz"
     doAssert st.report["lowestFrom"].getStr == "reference"
     st.apply Command(kind: ckSelectReference, refId: "")
-    doAssert st.settle(st.answered and st.tiles(0)[^1].data == off.data), "no reference"
+    doAssert st.settle(st.answered and st.tiles(0).lastTile.data == off.data), "no reference"
     discard st.chooseStored(dir / "plot", base + Y)
     doAssert "a recorded trace" in st.report["why"].getStr, $st.report
 
@@ -628,8 +628,8 @@ proc plot(dir, path: string) =
     proc data(st: var AppState): seq[float32] =
       let lay = st.panels[1].layout
       st.apply Command(kind: ckView, panel: id, view: fitAll(lay, 800, 2 * lay.samples))
-      doAssert st.settle(st.tiles(1).len > 0 and st.tiles(1)[^1].request == st.panels[1].pending)
-      st.tiles(1)[^1].data
+      doAssert st.settle(st.tiles(1).len > 0 and st.tiles(1).lastTile.request == st.panels[1].pending)
+      st.tiles(1).lastTile.data
     let plain = st.data
     st.apply Command(kind: ckProcessing, panel: id, processing: restoring(2))
     doAssert plain.len > 0 and st.data == plain, "the Aux window changed"

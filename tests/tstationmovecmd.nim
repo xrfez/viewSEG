@@ -80,7 +80,7 @@ proc holdHeldReply(st: var AppState): Msg =
       else:
         st.heldMail.add(move message)
     reply.isSome), "the store did not answer the held-files request"
-  result = reply.get
+  result = move(reply.get)
 
 proc movedWhileAsking(dir, config, job, record: string; way: Way; opened: bool; lockPath: string;
     base: float64) =

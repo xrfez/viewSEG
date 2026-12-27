@@ -77,8 +77,8 @@ proc runMain() =
     template panel(f: FrameInfo): untyped = f.core.panels[f.core.findPanel(MainPanel)]
 
     proc answered(f: FrameInfo): bool =
-      let tiles = f.core.tiles(f.core.findPanel(MainPanel))
-      tiles.len > 0 and tiles[^1].request == f.panel.pending and
+      template tiles: untyped = f.core.tiles(f.core.findPanel(MainPanel))
+      tiles.len > 0 and tiles[tiles.high].request == f.panel.pending and
         f.tracePanel.drawnView.sameSpans(f.panel.view)
 
     proc turn(f: FrameInfo): Turn = f.panel.layers[0].display.turn
@@ -463,8 +463,8 @@ proc realShots(path, name: string; view: Viewport; measure: bool) =
     last = now
     if k < 0 or f.core.panels[k].layers.len == 0: return # no file shown yet
     let p = f.core.panels[k]
-    let tiles = f.core.tiles(k)
-    let answered = p.laidOut and tiles.len > 0 and tiles[^1].request == p.pending and
+    template tiles: untyped = f.core.tiles(k)
+    let answered = p.laidOut and tiles.len > 0 and tiles[tiles.high].request == p.pending and
       f.tracePanel.drawnView.sameSpans(p.view)
     let o = p.layers[0].display.orientation
     case stage

@@ -14,11 +14,11 @@
 import std/[os, strutils]
 import parseSEG
 import viewSEG/core/[editmarks, edits, filememory, identity, nif, processing, spectra, state]
-import utils/[fixtures, waiting]
+import utils/[fixtures, waiting, tilefixtures]
 
 proc answered(st: AppState): bool =
   let p = st.panel(MainPanel)
-  not p.pending.isEmpty and st.tiles(0).len > 0 and st.tiles(0)[^1].request == p.pending
+  not p.pending.isEmpty and st.tiles(0).len > 0 and st.tiles(0).lastTile.request == p.pending
 
 proc showAll(st: var AppState) =
   var d = st.panel(MainPanel).layers[0].display
@@ -113,19 +113,19 @@ proc main*() =
       st.apply Command(kind: ckOpen, paths: @[path])
       doAssert st.settle(st.sessions.len == 1 and st.panel(MainPanel).laidOut)
       st.showAll()
-      let raw = st.tiles(0)[^1]
+      let raw = st.tiles(0).lastTile.copyTile
       let base = st.sessions[0].base
       let spec = Processing(band: pbBandPass, f1: 4, f2: 8, f3: 60, f4: 80, dc: dcMean)
       st.apply Command(kind: ckProcessing, panel: MainPanel, processing: spec)
       doAssert st.settle(st.answered)
-      let both = st.tiles(0)[^1]
+      let both = st.tiles(0).lastTile.copyTile
       doAssert both.rowOf(4) != raw.rowOf(4), "the plot's filter did not change trace 5"
       st.apply Command(kind: ckEdit, panel: MainPanel, edit: teExcluded, edited: @[base + 4],
         on: true)
       doAssert st.settle(st.answered and st.traceEdits(base + 4) == {teExcluded})
-      doAssert st.settle(st.tiles(0)[^1].rowOf(4) == raw.rowOf(4)),
+      doAssert st.settle(st.tiles(0).lastTile.rowOf(4) == raw.rowOf(4)),
         "the excluded trace was filtered"
-      let t = st.tiles(0)[^1]
+      template t: untyped = st.tiles(0).lastTile
       doAssert t.rowOf(5) == both.rowOf(5), "an unmarked trace is filtered as before"
       doAssert t.rowOf(5) != raw.rowOf(5)
       # a spectrum window: the plot's filter does not touch the excluded trace (processed ==
@@ -144,12 +144,12 @@ proc main*() =
       # its own filter is a separate choice and still runs
       st.apply Command(kind: ckOwnFilter, panel: MainPanel, edited: @[base + 4], on: true,
         processing: Processing(band: pbLowCut, f1: 20, f2: 30), filterPlace: fpAfter)
-      doAssert st.settle(st.tiles(0)[^1].rowOf(4) != raw.rowOf(4)),
+      doAssert st.settle(st.tiles(0).lastTile.rowOf(4) != raw.rowOf(4)),
         "an excluded trace's own filter did not run"
       st.apply Command(kind: ckUndoEdit, panel: MainPanel)
-      doAssert st.settle(st.tiles(0)[^1].rowOf(4) == raw.rowOf(4))
+      doAssert st.settle(st.tiles(0).lastTile.rowOf(4) == raw.rowOf(4))
       st.apply Command(kind: ckUndoEdit, panel: MainPanel)
-      doAssert st.settle(st.tiles(0)[^1].rowOf(4) == both.rowOf(4)),
+      doAssert st.settle(st.tiles(0).lastTile.rowOf(4) == both.rowOf(4)),
         "undo did not give the plot's filters back"
       st.shutdown()
 
@@ -164,14 +164,14 @@ proc main*() =
       doAssert st.settle(st.panel(MainPanel).laidOut and st.panel(MainPanel).layout.traces == 37)
       st.showAll()
       let base = st.sessions[0].base
-      let raw = st.tiles(0)[^1]
+      let raw = st.tiles(0).lastTile.copyTile
       var p = Processing(band: pbLowCut, f1: 2, f2: 6, aux: true)
       st.apply Command(kind: ckProcessing, panel: MainPanel, processing: p)
       doAssert st.settle(st.answered)
-      doAssert st.tiles(0)[^1].rowOf(0) != raw.rowOf(0), "Aux on did not filter the time break"
+      doAssert st.tiles(0).lastTile.rowOf(0) != raw.rowOf(0), "Aux on did not filter the time break"
       st.apply Command(kind: ckEdit, panel: MainPanel, edit: teExcluded, edited: @[base],
         on: true)
-      doAssert st.settle(st.tiles(0)[^1].rowOf(0) == raw.rowOf(0)),
+      doAssert st.settle(st.tiles(0).lastTile.rowOf(0) == raw.rowOf(0)),
         "the excluded time break was filtered with Aux on"
       st.shutdown()
 when isMainModule:

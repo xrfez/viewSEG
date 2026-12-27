@@ -42,7 +42,7 @@ import processSEG/pipeline
 import processSEG/core/[rows, types, workspace]
 import viewSEG/core/[analysisreader, editmarks, edits, filememory, nif, processing, state]
 import viewSEG/core/inspector {.all.}
-import utils/[chosenref, fixtures, waiting]
+import utils/[chosenref, fixtures, waiting, tilefixtures]
 
 const root = currentSourcePath().parentDir.parentDir
 
@@ -81,7 +81,7 @@ proc rowOf(t: Tile; trace: int): seq[float32] =
 proc answered(st: AppState): bool =
   let p = st.panel(MainPanel)
   not p.pending.isEmpty and p.pending.gen == p.requestGen and st.tiles(0).len > 0 and
-    st.tiles(0)[^1].request == p.pending
+    st.tiles(0).lastTile.request == p.pending
 
 proc show(st: var AppState; path: string) =
   st.apply Command(kind: ckShowFile, panel: MainPanel, path: path)
@@ -96,7 +96,7 @@ proc fit(st: var AppState; columns, rows: int) =
   view.traces = Span(lo: -0.5, hi: float64(min(lay.traces, 8)) - 0.5)
   st.apply Command(kind: ckView, panel: MainPanel, view: view)
   doAssert st.settle(st.answered)
-  doAssert st.tiles(0)[^1].request.decimation == 1, $st.tiles(0)[^1].request
+  doAssert st.tiles(0).lastTile.request.decimation == 1, $st.tiles(0).lastTile.request
 
 proc main*() =
   block lists:
@@ -234,7 +234,7 @@ proc main*() =
     var st = initAppState()
     st.show land
     st.fit(800, 2 * st.panel(MainPanel).layout.samples)
-    let raw = st.tiles(0)[^1]
+    let raw = st.tiles(0).lastTile.copyTile
     let dt = st.panel(MainPanel).layout.dtMs
     let base = st.sessions[0].base
     let asked = dt * 1.5 # ties away from zero: two samples
@@ -242,7 +242,7 @@ proc main*() =
     st.apply Command(kind: ckTimeShift, panel: MainPanel, edited: @[base + 1], on: true,
       ms: asked)
     doAssert st.settle(st.answered)
-    let snapped = st.tiles(0)[^1]
+    template snapped: untyped = st.tiles(0).lastTile
     doAssert snapped.rowOf(1) == moved(raw.rowOf(1), asked, dt),
       "trace 2 is not the snapped shift"
     doAssert snapped.rowOf(0) == raw.rowOf(0), "trace 1 changed"
@@ -250,35 +250,35 @@ proc main*() =
     st.apply Command(kind: ckTimeShift, panel: MainPanel, edited: @[base + 1], on: true,
       ms: -dt)
     doAssert st.settle(st.answered)
-    doAssert st.tiles(0)[^1].rowOf(1) == moved(raw.rowOf(1), -dt, dt),
+    doAssert st.tiles(0).lastTile.rowOf(1) == moved(raw.rowOf(1), -dt, dt),
       "trace 2 moved the wrong way"
     st.apply Command(kind: ckTimeShift, panel: MainPanel, edited: @[base + 1], on: false)
     doAssert st.settle(st.answered)
-    doAssert st.tiles(0)[^1].rowOf(1) == raw.rowOf(1), "clearing the shift left it on"
+    doAssert st.tiles(0).lastTile.rowOf(1) == raw.rowOf(1), "clearing the shift left it on"
     let huge = dt * float64(raw.rowOf(1).len + 5)
     st.apply Command(kind: ckTimeShift, panel: MainPanel, edited: @[base + 1], on: true,
       ms: huge)
     doAssert st.settle(st.answered)
-    let wiped = st.tiles(0)[^1].rowOf(1)
+    let wiped = st.tiles(0).lastTile.rowOf(1)
     for v in wiped: doAssert v == 0, "a shift longer than the trace left a sample"
     st.apply Command(kind: ckUndoEdit, panel: MainPanel)
     doAssert st.settle(st.answered)
-    doAssert st.tiles(0)[^1].rowOf(1) == raw.rowOf(1), "undo did not put the trace back"
+    doAssert st.tiles(0).lastTile.rowOf(1) == raw.rowOf(1), "undo did not put the trace back"
     st.apply Command(kind: ckRedoEdit, panel: MainPanel)
     doAssert st.settle(st.answered)
-    doAssert st.tiles(0)[^1].rowOf(1) == wiped, "redo did not shift the trace again"
+    doAssert st.tiles(0).lastTile.rowOf(1) == wiped, "redo did not shift the trace again"
     st.apply Command(kind: ckUndoEdit, panel: MainPanel)
     let plot = Processing(band: pbHighCut, f3: 40, f4: 50)
     st.apply Command(kind: ckProcessing, panel: MainPanel, processing: plot)
     doAssert st.settle(st.answered)
-    let plotted = st.tiles(0)[^1]
+    let plotted = st.tiles(0).lastTile.copyTile
     let own = band(12, 40)
     st.apply Command(kind: ckTimeShift, panel: MainPanel, edited: @[base + 1], on: true,
       ms: 4 * dt)
     st.apply Command(kind: ckOwnFilter, panel: MainPanel, edited: @[base + 1], on: true,
       processing: own.spec, filterPlace: fpAfter)
     doAssert st.settle(st.answered)
-    let both = st.tiles(0)[^1]
+    template both: untyped = st.tiles(0).lastTile
     let hand = byHand(moved(raw.rowOf(1), 4 * dt, dt), dt, [plot, own.spec])
     doAssert both.rowOf(1) == hand, "shift then filter is not the library, then the filter"
     doAssert both.rowOf(2) == plotted.rowOf(2), "trace 3 changed"
@@ -292,7 +292,7 @@ proc main*() =
     var st = initAppState()
     st.show land
     st.fit(800, 2 * st.panel(MainPanel).layout.samples)
-    let raw = st.tiles(0)[^1]
+    let raw = st.tiles(0).lastTile.copyTile
     let lay = st.panel(MainPanel).layout
     let dt = lay.dtMs
     let n = lay.samples
@@ -309,7 +309,7 @@ proc main*() =
         view.traces = Span(lo: -0.5, hi: 7.5)
         st.apply Command(kind: ckView, panel: MainPanel, view: view)
         doAssert st.settle(st.answered)
-        let zoomed = st.tiles(0)[^1]
+        template zoomed: untyped = st.tiles(0).lastTile
         doAssert zoomed.request.margin == k, name & " " & $sign &
           " read more than the shift: " & $zoomed.request
         doAssert zoomed.request.decimation == 1, $zoomed.request
@@ -347,7 +347,7 @@ proc main*() =
     var st = initAppState()
     st.show land
     st.fit(800, 2 * st.panel(MainPanel).layout.samples)
-    let raw = st.tiles(0)[^1]
+    let raw = st.tiles(0).lastTile.copyTile
     let dt = st.panel(MainPanel).layout.dtMs
     let base = st.sessions[0].base
     st.apply Command(kind: ckTimeShift, panel: MainPanel, edited: @[base + 1], on: true,
@@ -359,13 +359,13 @@ proc main*() =
     st.apply Command(kind: ckEdit, panel: MainPanel, edited: @[base + 1], edit: teKilled,
       on: false, alsoShift: true)
     doAssert st.settle(st.answered)
-    doAssert st.tiles(0)[^1].rowOf(1) == raw.rowOf(1), "the shift was left on"
+    doAssert st.tiles(0).lastTile.rowOf(1) == raw.rowOf(1), "the shift was left on"
     st.apply Command(kind: ckUndoEdit, panel: MainPanel)
     doAssert st.settle(st.answered)
     st.apply Command(kind: ckEdit, panel: MainPanel, edited: @[base + 1], edit: teKilled,
       on: false)
     doAssert st.settle(st.answered)
-    doAssert st.tiles(0)[^1].rowOf(1) == moved(raw.rowOf(1), 4 * dt, dt),
+    doAssert st.tiles(0).lastTile.rowOf(1) == moved(raw.rowOf(1), 4 * dt, dt),
       "one undo did not bring the shift back"
     st.shutdown()
 
@@ -378,13 +378,13 @@ proc main*() =
         filter: TraceFilter(seismic: true, auxiliary: true))
       doAssert st.settle(st.panel(MainPanel).laidOut and st.panel(MainPanel).layout.traces == 5)
       st.fit(200, st.panel(MainPanel).layout.samples)
-      let raw = st.tiles(0)[^1]
+      let raw = st.tiles(0).lastTile.copyTile
       let dt = st.panel(MainPanel).layout.dtMs
       let base = st.sessions[0].base
       st.apply Command(kind: ckTimeShift, panel: MainPanel, edited: @[base + 0, base + 4],
         on: true, ms: 4 * dt)
       doAssert st.settle(st.answered)
-      let t = st.tiles(0)[^1]
+      template t: untyped = st.tiles(0).lastTile
       doAssert t.rowOf(0) == moved(raw.rowOf(0), 4 * dt, dt), "the seismic trace was not shifted"
       doAssert t.rowOf(4) == raw.rowOf(4), "an auxiliary trace was shifted"
       st.shutdown()

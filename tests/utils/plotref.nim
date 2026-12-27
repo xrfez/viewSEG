@@ -14,11 +14,12 @@ import std/math
 import viewSEG/core/[geometry, state, wiggle]
 import viewSEG/view/[plotink, theme]
 import viewSEG/ui/imgui/app
+import tilefixtures
 
 const Tolerance* = 6 ## per channel: float rounding and 8-bit blending on the GPU
 
 type
-  Shot* = object
+  Shot* = ref object
     ## A plot image and what it was drawn from.
     image*: seq[Rgba] ## as drawn, rows from the top
     width*: int       ## the image's width
@@ -48,7 +49,7 @@ proc capture*(f: FrameInfo): Shot =
     display: d, ink: plotInk(f.theme, d),
     style: d.styleFor(v, scale, 1, 2), scale: scale, density: d.mode != dmWiggle,
     wiggles: d.mode != dmDensity, hover: f.core.selection.hover, selection: f.core.selection)
-  for t in f.core.tiles(k): result.tiles.add t
+  for t in f.core.tiles(k).tileItems: result.tiles.add t.copyTile
 
 proc at*(s: Shot; i, j: int): Rgba =
   ## The image's pixel `i` along the traces and `j` along time.
@@ -80,7 +81,8 @@ proc expected*(s: Shot; i, j: int; nudge = 0.0): Rgba =
   ## centre along the traces.
   let (x, t) = (s.xOf(i) + nudge, s.tOf(j))
   result = s.ink.background
-  for k, tile in s.tiles:
+  for k in 0..<s.tiles.len:
+    template tile: untyped = s.tiles[k]
     if not s.tiles.hidden(k, s.view):
       let hover = tile.hoverRow(0, s.hover)
       var selected, lit: seq[bool]

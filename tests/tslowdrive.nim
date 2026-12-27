@@ -27,7 +27,7 @@
 
 import std/[importutils, monotimes, os, strutils, times]
 import viewSEG/core/state {.all.}
-import utils/[faultyfs, fixtures, waiting]
+import utils/[faultyfs, fixtures, tilefixtures, waiting]
 
 privateAccess(AppState)
 
@@ -41,13 +41,13 @@ proc viewOf(st: AppState; first, last: float64): Viewport =
 
 proc onHand(st: AppState; v: Viewport): bool =
   ## Whether a tile taken in holds `v` at the resolution it needs.
-  for t in st.mainTiles:
+  for t in st.mainTiles.tileItems:
     if t.request.covers(st.main.layout, v): return true
   false
 
 proc answered(st: AppState): bool =
   ## The request sent last has its tile.
-  for t in st.mainTiles:
+  for t in st.mainTiles.tileItems:
     if t.request.gen == st.main.pending.gen: return true
   false
 

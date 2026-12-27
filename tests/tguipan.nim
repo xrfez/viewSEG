@@ -20,6 +20,7 @@ import std/[math, monotimes, options, os]
 import viewSEG/core/[geometry, state]
 import viewSEG/ui/imgui/app
 import utils/[fixtures, waiting]
+import utils/tilefixtures
 
 type
   Step = object
@@ -50,7 +51,7 @@ proc onHand(f: FrameInfo; v: Viewport): bool =
       let x = lo + (hi - lo) * (float64(i) + 0.5) / n
       let t = t0 + (t1 - t0) * (float64(j) + 0.5) / n
       var hit = false
-      for tl in f.core.tiles(k):
+      for tl in f.core.tiles(k).tileItems:
         if tl.contains(x, t) and tl.request.stride <= need.stride and
             tl.request.decimation <= need.decimation:
           hit = true
@@ -59,8 +60,8 @@ proc onHand(f: FrameInfo; v: Viewport): bool =
 
 proc caughtUp(f: FrameInfo): bool =
   ## The reader answered the request sent last.
-  let tiles = f.core.tiles(f.core.findPanel(MainPanel))
-  tiles.len > 0 and tiles[^1].request == f.panel.pending and
+  template tiles: untyped = f.core.tiles(f.core.findPanel(MainPanel))
+  tiles.len > 0 and tiles[tiles.high].request == f.panel.pending and
     f.panel.pending.gen == f.panel.requestGen and
     f.tracePanel.drawnView.sameSpans(f.panel.view)
 

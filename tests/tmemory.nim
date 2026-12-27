@@ -52,7 +52,7 @@ import std/[atomics, options, os, sequtils, strutils, times]
 import viewSEG/core/[edits, jobs, processing, state]
 import viewSEG/core/store/db
 import viewSEG/core/records/schema
-import utils/[faultyfs, fixtures, records, steps, waiting]
+import utils/[faultyfs, fixtures, records, steps, waiting, tilefixtures]
 
 proc start(config: string): AppState =
   result = initAppState()
@@ -61,7 +61,7 @@ proc start(config: string): AppState =
 proc answered(st: AppState): bool =
   let p = st.panel(MainPanel)
   p.laidOut and not p.pending.isEmpty and st.tiles(0).len > 0 and
-    st.tiles(0)[^1].request == p.pending
+    st.tiles(0).lastTile.request == p.pending
 
 proc showFile(st: var AppState; path: string) =
   ## Shows `path` in the main panel and waits until it is drawn (what is remembered of it may
@@ -188,7 +188,7 @@ proc main*() =
         "the filter and the shift did not come back"
       doAssert not st.editsOf(0).canUndo, "the history is the session's"
       doAssert st.settle(st.answered)
-      let t = st.tiles(0)[^1]
+      template t: untyped = st.tiles(0).lastTile
       doAssert t.isKilled(t.traces.find(3)), "the tile does not draw the kill"
       st.apply Command(kind: ckOwnFilter, panel: MainPanel, edited: @[st.base + 15], on: false)
       st.apply Command(kind: ckTimeShift, panel: MainPanel, edited: @[st.base + 16], on: false)

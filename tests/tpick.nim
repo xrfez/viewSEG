@@ -16,7 +16,7 @@
 import std/math
 import parseSEG
 import viewSEG/core/[geometry, state]
-import utils/[fixtures, waiting]
+import utils/[fixtures, waiting, tilefixtures]
 
 proc keysOf(channel: int): TraceKeys =
   result = initTraceKeys()
@@ -41,11 +41,11 @@ const layout = PanelLayout(traces: 20, samples: 40, dtMs: 4, t0Ms: 100)
 
 proc main(st: AppState): lent Panel = st.panel(MainPanel)
 
-proc newest(st: AppState): Tile = st.tiles(st.findPanel(MainPanel))[^1]
+proc newest(st: AppState): lent Tile = st.tiles(st.findPanel(MainPanel)).lastTile
 
 proc answered(st: AppState): bool =
-  let tiles = st.tiles(st.findPanel(MainPanel))
-  tiles.len > 0 and tiles[^1].request == st.main.pending
+  template tiles: untyped = st.tiles(st.findPanel(MainPanel))
+  tiles.len > 0 and tiles[tiles.high].request == st.main.pending
 
 func peakOf(channel, first, n: int): float32 =
   for i in first ..< min(first + n, Samples):
@@ -139,7 +139,7 @@ proc main*() =
           ("zoomed in", zoomedIn)]:
         st.apply Command(kind: ckView, panel: MainPanel, view: view)
         doAssert st.settle(st.answered), name & ": no tile"
-        let t = st.newest
+        template t: untyped = st.newest
         let r = t.request
         let plot = Rect(pos: vec2(40, 25), size: vec2(float32(view.columns),
           float32(view.rows)))

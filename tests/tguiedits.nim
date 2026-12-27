@@ -53,7 +53,7 @@ import viewSEG/core/[geometry, state]
 import viewSEG/view/plotink
 import viewSEG/ui/imgui/app
 import privatefiles
-import utils/[fixtures, plotref, waiting]
+import utils/[fixtures, plotref, waiting, tilefixtures]
 
 type
   Step = object
@@ -139,7 +139,7 @@ proc same(a, b: Shot; position: float64): int =
 proc rowValues(s: Shot; trace: int): (int, int, seq[float32]) =
   ## The newest tile's values of trace `trace` (its index in the file), with
   ## the sample of the first and the decimation.
-  let t = s.tiles[^1]
+  template t: untyped = s.tiles[s.tiles.high]
   let r = t.traces.find(trace)
   doAssert r >= 0, "trace " & $(trace + 1) & " is not in the newest tile"
   (t.request.firstSample, t.request.decimation, t.data[r * t.columns ..< (r + 1) * t.columns])
@@ -199,8 +199,8 @@ proc landSurvey(path: string) =
         f.showView(v)
         next 1, 0
     of 1: # the view drawn: the pointer over the first trace, then a key
-      let tiles = f.core.tiles(k)
-      if wait > 10 and tiles.len > 0 and tiles[^1].request == p.pending and
+      template tiles: untyped = f.core.tiles(k)
+      if wait > 10 and tiles.len > 0 and tiles[tiles.high].request == p.pending and
           not p.pending.isEmpty and p.pending.gen == p.requestGen:
         if press == keys.len:
           next 3, 0
@@ -223,12 +223,12 @@ proc landSurvey(path: string) =
           pressFrame = f.index
           next 2, 0
     of 2: # the new picture: a tile made after the key, drawn
-      let tiles = f.core.tiles(k)
-      if p.requestGen > gen and tiles.len > 0 and tiles[^1].request.gen == p.requestGen and
-          tiles[^1].request == p.pending and f.tracePanel.imagesDrawn > drawnAt:
+      template tiles: untyped = f.core.tiles(k)
+      if p.requestGen > gen and tiles.len > 0 and tiles[tiles.high].request.gen == p.requestGen and
+          tiles[tiles.high].request == p.pending and f.tracePanel.imagesDrawn > drawnAt:
         times.add (getMonoTime() - pressedAt).inMicroseconds.float64 / 1000
         frames.add f.index - pressFrame
-        if tiles[^1].cached: inc fromHeld
+        if tiles[tiles.high].cached: inc fromHeld
         inc press
         next 1, 10 # the pointer to the next key's trace
       elif overdue(wait, 300, since):
@@ -245,7 +245,7 @@ proc landSurvey(path: string) =
         d.mode = dmDensity
         f.apply Command(kind: ckDisplay, panel: MainPanel, display: d)
         f.moveMouse(vec2(4, 4)) # off the plot: no hover tint on the blank column
-      elif wait > 30 and f.core.tiles(k).len > 0 and f.core.tiles(k)[^1].request == p.pending:
+      elif wait > 30 and f.core.tiles(k).len > 0 and f.core.tiles(k).lastTile.request == p.pending:
         if f.savePng(dir / "edits-land-density.png"): inc saved
         f.stop()
     else: discard
@@ -285,9 +285,9 @@ proc main*() =
 
     proc answered(f: FrameInfo): bool =
       let p = f.panel
-      let tiles = f.core.tiles(f.core.findPanel(MainPanel))
+      template tiles: untyped = f.core.tiles(f.core.findPanel(MainPanel))
       p.laidOut and not p.pending.isEmpty and p.pending.gen == p.requestGen and tiles.len > 0 and
-        tiles[^1].request == p.pending and f.tracePanel.drawnView.sameSpans(p.view)
+        tiles[tiles.high].request == p.pending and f.tracePanel.drawnView.sameSpans(p.view)
 
     proc step(name: string; act: proc (f: FrameInfo); done: proc (f: FrameInfo): bool) =
       steps.add Step(name: name, act: act, done: done)
@@ -330,7 +330,7 @@ proc main*() =
       ## was made with them.
       step(name, noop, proc (f: FrameInfo): bool =
         if f.core.traceEdits(f.traceOf(trace)) != want or not f.answered or wait < 4: return false
-        let t = f.core.tiles(f.core.findPanel(MainPanel))[^1]
+        template t: untyped = f.core.tiles(f.core.findPanel(MainPanel)).lastTile
         let r = t.traces.find(trace)
         r >= 0 and t.editsAt(r) == want)
 
@@ -491,7 +491,7 @@ proc main*() =
       f.apply Command(kind: ckSort, panel: MainPanel,
         order: @[SortKey(field: hfChannel, descending: true)])
       look(dmWiggle, {})(f), proc (f: FrameInfo): bool =
-      f.answered and wait > 3 and f.core.tiles(0)[^1].traces[0] == Channels - 1)
+      f.answered and wait > 3 and f.core.tiles(0).lastTile.traces[0] == Channels - 1)
     shootStep("plain sorted")
     menuStep("Kill (sorted)", 3, "Trace 21", "kill")
     waitEdits("killed (sorted)", 20, {teKilled})

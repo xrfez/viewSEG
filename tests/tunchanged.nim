@@ -31,7 +31,7 @@
 import std/[algorithm, os, strutils, times]
 import parseSEG
 import viewSEG/core/state
-import utils/[fixtures, waiting]
+import utils/[fixtures, waiting, tilefixtures]
 
 type Snapshot = tuple[bytes: string; time: Time]
 
@@ -49,7 +49,7 @@ proc answered(st: AppState): bool =
   ## Nothing more to read for the view on screen: its tile came, or the
   ## panel has nothing to read.
   let p = st.main
-  p.pending.isEmpty or (st.tiles(0).len > 0 and st.tiles(0)[^1].request == p.pending)
+  p.pending.isEmpty or (st.tiles(0).len > 0 and st.tiles(0).lastTile.request == p.pending)
 
 proc view(st: var AppState; v: Viewport; remember = false) =
   st.apply Command(kind: ckView, panel: MainPanel, view: v, remember: remember)

@@ -38,7 +38,7 @@
 
 import std/[math, random]
 import viewSEG/core/[geometry, state, wiggle]
-import utils/[fixtures, waiting]
+import utils/[fixtures, waiting, tilefixtures]
 
 proc main(st: AppState): lent Panel = st.panel(MainPanel)
 
@@ -308,8 +308,8 @@ proc main*() =
       st.apply Command(kind: ckView, panel: MainPanel, view: fitAll(st.main.layout,
         10 * Channels, 100))
       let k = st.findPanel(MainPanel)
-      doAssert st.settle(st.tiles(k).len > 0 and st.tiles(k)[^1].request == st.main.pending)
-      let t = st.tiles(k)[^1]
+      doAssert st.settle(st.tiles(k).len > 0 and st.tiles(k).lastTile.request == st.main.pending)
+      template t: untyped = st.tiles(k).lastTile
       doAssert t.request.envelope and t.request.decimation == 4 and t.hasEnvelope, $t.request
       var raw = newSeq[float32](Samples)
       var want = newSeq[float32](2 * t.columns)

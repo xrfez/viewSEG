@@ -7,6 +7,7 @@ import viewSEG/core/[pick, readout, state, zoom]
 from viewSEG/core/shotlog import toPosixSeconds
 from viewSEG/remote/agenttables import geometryPart, picksPart, Page, TableAsk
 import waiting
+from tilefixtures import lastTile
 
 const MidnightUs* = 1_772_323_200_000_000'i64 ## 2026-03-01 00:00:00 UTC
 
@@ -40,9 +41,8 @@ proc checkGatherClocks*(st: var AppState; wantStart: float64; label: string;
   let layout = st.panel(MainPanel).layout
   doAssert layout.t0Ms == wantStart, label & ": wrong gather start " & $layout.t0Ms
   st.apply Command(kind: ckView, panel: MainPanel, view: fitAll(layout, 640, 200))
-  doAssert st.settle(block:
-    let tiles = st.tiles(panel)
-    tiles.len > 0 and tiles[^1].keys.len == 2), label & ": no tile with both rows"
+  doAssert st.settle(st.tiles(panel).len > 0 and st.tiles(panel).lastTile.keys.len == 2),
+    label & ": no tile with both rows"
   for i, shot in shots:
     var p = pickAt(st.tiles(panel), layout, DataPoint(x: float64(i), tMs: 6))
     p.inside = true
