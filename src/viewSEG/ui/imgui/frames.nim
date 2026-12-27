@@ -1,15 +1,14 @@
 ## The frames the OS draws around viewSEG's windows, in the theme's colours:
 ## `platform/chrome` on the main window and on every window Dear ImGui's
-## SDL3 backend opens for a viewport (a framed panel dragged out of the main
-## window or a frameless menu, tooltip or popup past its edge).
+## SDL3 backend opens for a viewport. On Linux detached panels use borderless
+## X11 utility windows so tiling desktops let them float.
 ## Focus queries ignore non-focusable windows, even if the OS activates them.
 ## The backend's `Platform_CreateWindow`
 ## is wrapped (`installFrames`), so each such window gets the look before it
 ## is first shown; `dressWindows` gives every open window a new look (a
 ## theme change, or the system's light/dark switch, after which SDL resets
-## the title bar's mode itself). Windows only in effect: elsewhere
-## `platform/chrome` does nothing, and the count `dressed` still says which
-## windows were reached (tests).
+## the title bar's mode itself). Frame theming applies on Windows. The count
+## `dressed` says which windows were reached (tests).
 
 import sdl3_nim
 import imguin/cimgui
@@ -40,6 +39,8 @@ type OpenedWindow* = object
   viewportFlags*: cint ## `ImGuiViewportFlags_*`
   sdlFlags*: uint64    ## `SDL_GetWindowFlags` once created
   parent*: bool        ## it has an SDL parent window
+  x11UtilityHint*: bool
+    ## SDL's X11 window type hint requested a utility window
 
 var
   look: ChromeLook
@@ -83,7 +84,12 @@ proc noteOpened*(w: OpenedWindow) =
   ## read it, and the program makes a window for every menu and tooltip that spills out.
   if opened.len < MaxOpened: opened.add w
 
-proc keepFocusOffPopups(vp: ptr ImGuiViewport) =
+func isTransient(vp: ptr ImGuiViewport): bool =
+  const noFocus = ImGui_ViewportFlags_NoFocusOnAppearing.cint or
+    ImGui_ViewportFlags_NoFocusOnClick.cint
+  (vp.Flags and noFocus) == noFocus
+
+proc keepFocusOffPopups(vp: ptr ImGuiViewport; x11UtilityHint: bool) =
   ## A menu, popup or tooltip that spills out of its parent becomes a window of
   ## its own. Dear ImGui marks these `NoFocusOnAppearing` and `NoFocusOnClick`, but the
   ## SDL3 backend only honours the first, and only when it shows the window: the
@@ -92,19 +98,29 @@ proc keepFocusOffPopups(vp: ptr ImGuiViewport) =
   ## non-focusable so the parent can stay active. Dialogs and windows
   ## dragged out carry no such flag and take focus as before.
   let window = windowOf(vp)
-  let noFocus = (ImGui_ViewportFlags_NoFocusOnAppearing.cint or
-    ImGui_ViewportFlags_NoFocusOnClick.cint)
-  if window != nil and (vp.Flags and noFocus) == noFocus:
-    discard SDL_SetWindowFocusable(window, false)
   if window != nil:
+    if isTransient(vp):
+      discard SDL_SetWindowFocusable(window, false)
     noteOpened OpenedWindow(viewportId: vp.ID, viewportFlags: vp.Flags,
-      sdlFlags: uint64(SDL_GetWindowFlags(window)), parent: SDL_GetWindowParent(window) != nil)
+      sdlFlags: uint64(SDL_GetWindowFlags(window)), parent: SDL_GetWindowParent(window) != nil,
+      x11UtilityHint: x11UtilityHint)
 
 proc onCreateWindow(vp: ptr ImGuiViewport) {.cdecl.} =
   ## The backend's `Platform_CreateWindow`, then the look (the window is still
   ## hidden: the backend shows it later).
-  backendCreate(vp)
-  keepFocusOffPopups(vp)
+  var x11UtilityHint = false
+  block:
+    when defined(linux):
+      const utilityType = "_NET_WM_WINDOW_TYPE_UTILITY"
+      let utility = not isTransient(vp)
+      if utility:
+        discard SDL_SetHintWithPriority(SDL_HINT_X11_WINDOW_TYPE, utilityType, SDL_HINT_OVERRIDE)
+      defer:
+        if utility:
+          discard SDL_ResetHint(SDL_HINT_X11_WINDOW_TYPE)
+      x11UtilityHint = SDL_GetHint(SDL_HINT_X11_WINDOW_TYPE) == cstring(utilityType)
+    backendCreate(vp)
+  keepFocusOffPopups(vp, x11UtilityHint)
   if haveLook:
     dress(windowOf(vp), kindOf(vp), redraw = false)
 
@@ -118,9 +134,9 @@ proc installFrames*(mainWindow: ptr SDL_Window) =
   ## take Dear ImGui's platform focus. Call once, after
   ## `ImGui_ImplSDL3_InitForOpenGL` and before any viewport window is made:
   ## the backend's start opens none, and Dear ImGui reads this flag when a
-  ## window's viewport is updated. Detached panels get a system frame. Dear
-  ## ImGui keeps transient windows frameless.
-  igGetIO_Nil().ConfigViewportsNoDecoration = false
+  ## window's viewport is updated. Detached Linux panels are borderless X11 utility
+  ## windows. On Windows and macOS detached panels get a system frame.
+  igGetIO_Nil().ConfigViewportsNoDecoration = defined(linux)
   mainWindowId = SDL_GetWindowID(mainWindow)
   version = windowsVersion()
   let pio = igGetPlatformIO_Nil()

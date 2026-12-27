@@ -10,6 +10,7 @@
 ## Seen to fail: without the focus filter a non-focusable viewport had focus.
 ## Seen to fail: with the `SDL_SetWindowFocusable(window, false)` call in
 ## `frames.keepFocusOffPopups` removed, the first popup window is reported as focusable.
+## Applying the Linux utility hint to every viewport gave that hint to the first popup.
 ##
 ## Needs a display: run under the tester, which gives each file its own.
 
@@ -125,6 +126,7 @@ proc main*() =
           "popup window " & $i & " is decorated"
         doAssert (w.sdlFlags and SDL_WINDOW_BORDERLESS) != 0,
           "popup window " & $i & " has an SDL border"
+        doAssert not w.x11UtilityHint, "popup window " & $i & " received the X11 utility hint"
         if (w.viewportFlags and ImGui_ViewportFlags_TopMost.cint) != 0:
           sawTooltip = true
     doAssert sawPopup, "no popup spilled into its own window"

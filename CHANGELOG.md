@@ -32,6 +32,8 @@ Detached plots and panels keep drawing when the main window is covered or on ano
 workspace. While an outside window is shown, drawing follows the fastest display showing
 viewSEG, with 60 Hz for a display that reports no usable rate.
 
+Detached panels on Linux with X11 or Xwayland float as borderless utility windows.
+
 "Let viewSEG choose" gives a CMP gather AGC, as other gathers before stack. A stacked file is
 left out of Missing traces and Trace quality, which say how many they left out. It was taken for
 a shot gather, so one stacked file among receiver gathers left the folder without figures.

@@ -1,7 +1,10 @@
 ## Drag the Map tab outside the main window and check the native window's creation flags.
-## Seen to fail with ConfigViewportsNoDecoration left at Dear ImGui's default:
-## "detached Map viewport has NoDecoration".
-## Under bare Xvfb the test checks the requested frame through the creation flags.
+## On Linux the Map needs a borderless X11 utility window so tiling desktops let it float.
+## Seen to fail with decorations enabled: "detached Map has an SDL border".
+## Without setting the hint the X server reported NORMAL. Without resetting it
+## the utility hint remained set after the Map was opened.
+## On Windows the Map needs the system frame. Seen to fail with ConfigViewportsNoDecoration
+## left at Dear ImGui's default: "detached Map viewport has NoDecoration".
 ## Click the Map's own title bar and switch windows with Ctrl+Tab. With no
 ## window manager, showing a window again supplies the platform focus
 ## change a system title click would produce, without an ImGui mouse event.
@@ -12,6 +15,8 @@
 ## viewport rendering until restored. SDL close events hide the Map or quit the application.
 
 import std/[assertions, options, os]
+when defined(linux):
+  import std/[osproc, strutils]
 import imguin/cimgui
 import sdl3_nim
 import viewSEG/core/geometry
@@ -38,6 +43,29 @@ proc mapViewport(): ptr ImGuiViewport =
 
 proc mapWindowId(): SDL_WindowID =
   SDL_WindowID(cast[uint](mapViewport().PlatformHandle))
+
+proc checkMapFrame(w: OpenedWindow; window: ptr SDL_Window) =
+  when defined(linux):
+    doAssert (w.sdlFlags and SDL_WINDOW_BORDERLESS) != 0, "detached Map has an SDL border"
+    doAssert (w.viewportFlags and ImGui_ViewportFlags_NoDecoration.cint) != 0,
+      "detached Map viewport lacks NoDecoration"
+    let xid = SDL_GetNumberProperty(SDL_GetWindowProperties(window),
+      SDL_PROP_WINDOW_X11_WINDOW_NUMBER, 0)
+    let xprop = findExe("xprop")
+    if xid != 0 and xprop.len > 0:
+      let (property, code) = execCmdEx(quoteShell(xprop) & " -id " & $xid &
+        " _NET_WM_WINDOW_TYPE")
+      doAssert code == 0 and "_NET_WM_WINDOW_TYPE_UTILITY" in property,
+        "detached Map is not an X11 utility window: " & property
+    else:
+      doAssert w.x11UtilityHint, "detached Map was created without the X11 utility hint"
+    doAssert SDL_GetHint(SDL_HINT_X11_WINDOW_TYPE) != cstring("_NET_WM_WINDOW_TYPE_UTILITY"),
+      "the Map's X11 utility hint leaked past window creation"
+  else:
+    doAssert (w.viewportFlags and ImGui_ViewportFlags_NoDecoration.cint) == 0,
+      "detached Map viewport has NoDecoration"
+    doAssert (w.sdlFlags and SDL_WINDOW_RESIZABLE) != 0, "detached Map is not resizable"
+    doAssert (w.sdlFlags and SDL_WINDOW_BORDERLESS) == 0, "detached Map is borderless"
 
 proc main*() =
   withFixtures fx:
@@ -77,14 +105,10 @@ proc main*() =
       of 40:
         doAssert f.windowPlace("map").apart, "Map was not detached by dragging its tab"
         doAssert opened.len == 1, "expected one detached window, got " & $opened.len
-        let w = opened[0]
-        doAssert (w.viewportFlags and ImGui_ViewportFlags_NoDecoration.cint) == 0,
-          "detached Map viewport has NoDecoration"
-        doAssert (w.sdlFlags and SDL_WINDOW_RESIZABLE) != 0, "detached Map is not resizable"
-        doAssert (w.sdlFlags and SDL_WINDOW_BORDERLESS) == 0, "detached Map is borderless"
         mapId = mapWindowId()
         let window = SDL_GetWindowFromID(mapId)
         doAssert window != nil, "detached Map has no SDL window"
+        checkMapFrame(opened[0], window)
         doAssert SDL_SetWindowPosition(window, cint(expected.pos.x), cint(expected.pos.y))
         doAssert SDL_SetWindowSize(window, cint(expected.size.x), cint(expected.size.y))
         doAssert SDL_SyncWindow(window)
@@ -170,9 +194,9 @@ proc main*() =
         let map = f.windowPlace("map")
         doAssert map.shown and map.apart and map.rect == expected,
           "the saved layout did not restore the detached Map at " & $expected & ": " & $map.rect
-        doAssert opened.len == 1 and (opened[0].sdlFlags and SDL_WINDOW_RESIZABLE) != 0,
-          "the restored Map window lacks its frame"
+        doAssert opened.len == 1, "expected one restored window, got " & $opened.len
         mapId = mapWindowId()
+        checkMapFrame(opened[0], SDL_GetWindowFromID(mapId))
         var event: SDL_Event
         event.window = struct_SDL_WindowEvent(type_field: SDL_EVENT_WINDOW_CLOSE_REQUESTED,
           windowID: mapId)
