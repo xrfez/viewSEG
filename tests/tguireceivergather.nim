@@ -7,6 +7,9 @@
 ## (or Restore) from the trace menu is made in the trace's file, said in Messages. On a gather
 ## the same menu item is dim.
 ##
+## Seen to fail: with the clicks at a share of the plot's width instead of the view's traces,
+## "the gather's edit was not made in its file" (the gather's three traces stand in the middle).
+##
 ## Seen to fail: with the menu item not drawn, "the item is not in the trace menu"; with the
 ## Source file column left out, "the Source file column is not drawn"; with the refusal of
 ## `editTraces` put back (every gather edit refused), "the gather's edit was not made in its
@@ -24,7 +27,7 @@ import std/[monotimes, options, os, strutils]
 import parseSEG
 import viewSEG/core/[geometry, state]
 import viewSEG/ui/imgui/app
-import utils/[fixtures, waiting]
+import utils/[fixtures, viewpixel, waiting]
 
 const
   Shots = 3
@@ -110,8 +113,8 @@ proc main*() =
           f.apply Command(kind: ckEdit, panel: MainPanel, edit: teKilled, edited: all, on: true)
       of 1:
         if not f.core.fileList.scanning and f.core.fileList.folder == dir and wait > 5:
-          let d = f.markOf("plot.data")
-          at = vec2(round(d.pos.x + d.size.x * 0.3), round(d.pos.y + d.size.y * 0.3))
+          # the shot's 30 traces: position 9 is the one that 0.3 of the width used to reach
+          at = f.tracePixel(9, 0.3)
           f.moveMouse(at)
           next 2
       of 2:
@@ -148,8 +151,7 @@ proc main*() =
       of 6:
         if wait == 3:
           # a trace of the gather, to look at its source in the status bar
-          let d = f.markOf("plot.data")
-          f.moveMouse(vec2(round(d.pos.x + d.size.x * 0.3), round(d.pos.y + d.size.y * 0.5)))
+          f.moveMouse(f.tracePixel(0, 0.5))
         if wait > 10:
           if f.markOf("plot.gather title").size.x == 0:
             problem = "the gather's title line is not drawn"
@@ -160,8 +162,7 @@ proc main*() =
           if f.core.editsAt(f.core.sessions[0].path).shown.lists[teKilled] != @[0]:
             problem = "the gather does not show the kill"
           f.shot("rcvgather-shown.png")
-          let d = f.markOf("plot.data")
-          at = vec2(round(d.pos.x + d.size.x * 0.3), round(d.pos.y + d.size.y * 0.3))
+          at = f.tracePixel(0, 0.3)
           f.moveMouse(at)
           next 7
       of 7:

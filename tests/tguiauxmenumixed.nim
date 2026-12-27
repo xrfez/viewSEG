@@ -4,7 +4,9 @@
 ## auxiliary ones have it, numbered by their place among the auxiliary traces (1 and 2).
 ##
 ## Seen to fail: with the group drawn on every trace, "the seismic trace 1 has the group";
-## with the position counted among all the traces, "the menu says 3 over auxiliary trace 1".
+## with the position counted among all the traces, "the menu says 3 over auxiliary trace 1";
+## with the clicks at a share of the plot's width instead of the view's traces, "no trace
+## under the pointer" (the four traces stand in the middle, the sides are blank).
 ##
 ## Needs a display: run under the tester, which gives each file its own.
 
@@ -12,7 +14,7 @@ import std/[math, monotimes, options, os, strutils]
 import parseSEG
 import viewSEG/core/[geometry, state]
 import viewSEG/ui/imgui/app
-import utils/[fixtures, waiting]
+import utils/[fixtures, viewpixel, waiting]
 
 func centre(r: Rect): Vec2 =
   vec2(round(r.pos.x + r.size.x / 2), round(r.pos.y + r.size.y / 2))
@@ -45,7 +47,7 @@ proc main*() =
     var since = getMonoTime()
     var failed = ""
     var seen: seq[string] = @[] # "trace:position", position 0 for no group
-    const Fractions = [0.12, 0.38, 0.62, 0.88]
+    const Clicks = 4 ## the four traces, clicked in turn by their position
     var at = 0
     template mainPanel(f: FrameInfo): untyped = f.core.panels[f.core.findPanel(MainPanel)]
     proc onFrame(f: FrameInfo) =
@@ -59,7 +61,7 @@ proc main*() =
           flt.auxiliary = true
           f.apply Command(kind: ckFilter, panel: MainPanel, filter: flt)
           next()
-      of 1: # the four traces are shown: right-click at a fraction of the width
+      of 1: # the four traces are shown: right-click on each in turn
         if wait > 20 and f.markOf("plot.traces.Aux").size.x > 0:
           if f.markOf("plot.menu.target").size.x > 0:
             let hover = f.core.selection.hover
@@ -74,7 +76,7 @@ proc main*() =
               failed = "the seismic trace " & $(local + 1) & " has the group"
             next()
           elif wait mod 10 == 2:
-            let q = vec2(plot.pos.x + plot.size.x * Fractions[at], plot.pos.y + plot.size.y / 2)
+            let q = f.tracePixel(at, 0.5)
             f.moveMouse(q)
             f.pressMouse(q, true, 3)
             f.pressMouse(q, false, 3)
@@ -87,7 +89,7 @@ proc main*() =
             f.pressMouse(q, false, 1)
         else:
           inc at
-          if at == Fractions.len: next()
+          if at == Clicks: next()
           else:
             stage = 1
             wait = 0
