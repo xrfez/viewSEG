@@ -106,6 +106,8 @@
 ## In the copy beside a shorter raw file: without the wait for the close job, under wine
 ## "cannot move the output into place: Access denied"; without the waits for the new copy and
 ## its check, "the old copy stayed", or "the new copy" with nothing judged.
+## With the closer held and each release wait removed in turn, the test reached the
+## replacement of gone.sgy or half.sgy while that file was still closing.
 
 import std/[algorithm, assertions, importutils, math, options, os, random, sequtils, strutils]
 import parseSEG
@@ -1295,7 +1297,9 @@ proc main*() =
         "nothing keeps the raw file's stations"
       doAssert st.settle(st.checked)
       st.apply Command(kind: ckClose, file: st.sessions[0].id)
-      doAssert st.settle(st.jobs.active.len == 0 and st.checked and st.sessions.len == 1)
+      # The closer can still hold the mapping after the close job ends.
+      doAssert st.settle(st.jobs.active.len == 0 and st.checked and st.sessions.len == 1 and
+        not st.isClosing(path)), "the raw file did not close"
       doAssert st.notJudged(Why), "the raw file is closed: " & $st.filterHits[mfPositionOff]
       discard fx.lineShot("gone.sgy", shifted(12, 40, 0))
       st.apply Command(kind: ckOpen, paths: @[path])
@@ -1329,9 +1333,9 @@ proc main*() =
       st.refsLoaded = false # as another project's archive is taken into use
       st.apply Command(kind: ckListReferences)
       st.apply Command(kind: ckClose, file: st.sessions[0].id)
-      # the raw file is mapped until its close job ends: Windows refuses to replace it before
+      # Windows refuses to replace the raw file until the closer has unmapped it.
       doAssert st.settle(st.sessions.len == 1 and inStep(ArchiveStep).len == 1 and
-        st.closing.len == 0), "the raw file is not let go"
+        not st.isClosing(path)), "the raw file is not let go"
       discard fx.lineShot("half.sgy", shifted(12, 40, 0))
       st.apply Command(kind: ckShowFile, panel: MainPanel, path: path)
       doAssert st.settle(st.sessions.len == 2 and st.checked)
@@ -1351,7 +1355,9 @@ proc main*() =
         "the old copy stayed: " & $st.sessions.mapIt((it.id, it.len))
       doAssert st.settle(st.jobs.active.len == 0 and st.checked and
         st.recordQc.geometry.positionsJudged == 12 and
-        st.recordQc.geometry.receiversOff == 12), "the new copy: " & $st.filterHits[mfPositionOff]
+        st.recordQc.geometry.receiversOff == 12), "the new copy: " &
+        $st.recordQc.geometry.positionsJudged & " positions judged, " &
+        $st.recordQc.geometry.receiversOff & " receivers off: " & $st.filterHits[mfPositionOff]
 
   block layerHeldWhileItIsRead:
     # the job that renews the station links reads the positions of the layer in place
