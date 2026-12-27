@@ -554,16 +554,18 @@ proc floatingWindows(): seq[(ptr ImGuiWindow, string)] =
 proc bringAllInto*(area: Rect): seq[string] =
   ## Moves every floating window (`floatingWindows`: the analysis windows, the FFT windows,
   ## the reference archive, About, the dialogs, and any window that is an OS window of its
-  ## own) wholly into `area`, made smaller when larger than it; a window that lay outside the
-  ## main window is then in it. Returns the names of the windows moved.
+  ## own) wholly into `area`, made smaller when larger than it. Reattaches detached windows
+  ## to the main viewport, including those it already covers. Returns the names of the windows moved.
+  let main = cast[ptr ImGuiViewportP](igGetMainViewport())
   for (win, name) in floatingWindows():
     let r = win.rectOf
     let to = r.fitOnto(area)
-    if to != r:
+    if to != r or win.Viewport != main:
       if to.size != r.size:
         igSetWindowSize_WindowPtr(win, ImVec2_c(x: to.size.x, y: to.size.y),
           ImGui_Cond_Always.cint)
       igSetWindowPos_WindowPtr(win, ImVec2_c(x: to.pos.x, y: to.pos.y), ImGui_Cond_Always.cint)
+      igSetWindowViewport(win, main)
       result.add name
   if result.len > 0: changed()
 

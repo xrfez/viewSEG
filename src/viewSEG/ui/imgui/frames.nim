@@ -16,6 +16,10 @@ import ../../core/geometry
 import ../../platform/chrome
 import ../../view/theme
 
+{.compile: "framecontext.cpp".}
+proc frameWindows(count: ptr cint; moving: ptr ptr ImGuiWindow): ptr UncheckedArray[ptr ImGuiWindow]
+    {.cdecl, importc.}
+
 func chromeRgb(c: Rgba): ChromeRgb = ChromeRgb(r: c.r, g: c.g, b: c.b)
 
 func lookOf*(t: Theme): ChromeLook =
@@ -145,6 +149,28 @@ proc installFrames*(mainWindow: ptr SDL_Window) =
     pio.Platform_CreateWindow = onCreateWindow
     backendFocus = pio.Platform_GetWindowFocus
     pio.Platform_GetWindowFocus = onGetWindowFocus
+
+proc keepDetachedViewports*() =
+  ## Keeps detached windows in their own viewports until a mouse drag can return them.
+  ## Call before Dear ImGui starts the frame and checks for viewport merges.
+  const noMerge = ImGui_ViewportFlags_NoAutoMerge.cint
+  var count: cint
+  var moving: ptr ImGuiWindow
+  let windows = frameWindows(addr count, addr moving)
+  let dragged = if moving != nil and igIsMouseDragging(ImGui_MouseButton_Left.cint, -1):
+    moving.RootWindowDockTree
+  else:
+    nil
+  for i in 0..<count:
+    let w = windows[i]
+    let root = w.RootWindowDockTree
+    let vp = root.Viewport
+    var flags = w.WindowClass.ViewportFlagsOverrideSet and not noMerge
+    # A floating dock host takes its class from one of its tabs each frame.
+    if vp != nil and vp.Window == root and root != dragged and
+        not isTransient(addr vp.internal_ImGuiViewport):
+      flags = flags or noMerge
+    w.WindowClass.ViewportFlagsOverrideSet = flags
 
 proc dressWindows*(l: ChromeLook) =
   ## Gives the main window and every open viewport window the look `l`, and

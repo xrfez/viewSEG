@@ -11,6 +11,7 @@
 ## Seen to fail: with the `SDL_SetWindowFocusable(window, false)` call in
 ## `frames.keepFocusOffPopups` removed, the first popup window is reported as focusable.
 ## Applying the Linux utility hint to every viewport gave that hint to the first popup.
+## Pinning every owned viewport applied NoAutoMerge to a transient window.
 ##
 ## Needs a display: run under the tester, which gives each file its own.
 
@@ -48,6 +49,8 @@ proc main*() =
           let vp = igFindViewportByID(w.viewportId)
           doAssert vp == nil or (vp.Flags and ImGui_ViewportFlags_IsFocused.cint) == 0,
             "non-focusable viewport has focus on frame " & $f.index
+          doAssert vp == nil or (vp.Flags and ImGui_ViewportFlags_NoAutoMerge.cint) == 0,
+            "a transient window was pinned to its own viewport"
           let win = igFindWindowByID(w.viewportId)
           if win != nil and (win.Flags and ImGui_WindowFlags_Popup.cint) != 0:
             if (win.Flags and ImGui_WindowFlags_ChildMenu.cint) != 0:

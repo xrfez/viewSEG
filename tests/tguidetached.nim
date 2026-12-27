@@ -13,13 +13,19 @@
 ## SDL move and resize events update the Map geometry and the saved layout restores it.
 ## Theme changes redress the open windows. The backend's minimized report suppresses
 ## viewport rendering until restored. SDL close events hide the Map or quit the application.
+## With automatic merging enabled, enlarging the main window took in the detached FFT.
+## Keeping the moving window pinned blocked a title drag. Unpinning on a
+## click took the FFT in without a drag. Pinning just the group host allowed
+## its tabs to undo the protection, and resizing took the whole group in.
+## Bring all left an already-covered FFT outside without an explicit return.
+## Reset restored the dock layout but left the detached FFT outside.
 
 import std/[assertions, options, os]
 when defined(linux):
   import std/[osproc, strutils]
 import imguin/cimgui
 import sdl3_nim
-import viewSEG/core/geometry
+import viewSEG/core/[geometry, screens, state]
 import viewSEG/ui/imgui/[app, frames, shell]
 from viewSEG/ui/imgui/windows import awMap
 import utils/fixtures
@@ -67,7 +73,7 @@ proc checkMapFrame(w: OpenedWindow; window: ptr SDL_Window) =
     doAssert (w.sdlFlags and SDL_WINDOW_RESIZABLE) != 0, "detached Map is not resizable"
     doAssert (w.sdlFlags and SDL_WINDOW_BORDERLESS) == 0, "detached Map is borderless"
 
-proc main*() =
+proc checkMap() =
   withFixtures fx:
     opened.setLen(0)
     var start = vec2(0, 0)
@@ -209,6 +215,166 @@ proc main*() =
         f.stop()
       else: discard
     doAssert run(opts) == 0 and checkedClose, "the detached Map's close was not checked"
+
+proc clickMenu(f: FrameInfo; name: string) =
+  let item = f.markOf(name)
+  doAssert item.size.x > 0, name & " is not visible"
+  let at = vec2(item.pos.x + item.size.x / 2, item.pos.y + item.size.y / 2)
+  f.moveMouse(at)
+  f.pressMouse(at, true)
+  f.pressMouse(at, false)
+
+proc keepFftOutside() =
+  withFixtures fx:
+    const outside = vec2(950, 175)
+    let finish = vec2(390, 135)
+    var started = -1
+    var checked = false
+    var title: Vec2
+    var fftId: SDL_WindowID
+    proc onFrame(f: FrameInfo) =
+      if f.index == 1:
+        f.moveMainWindow(80, 80)
+      if started < 0:
+        if f.markOf("plot.data").size.x > 0:
+          f.apply Command(kind: ckSpectrum, spectrumOf: MainPanel)
+          started = f.index
+      else:
+        case f.index - started
+        of 4:
+          doAssert not f.windowPlace("fft-1").apart, "the FFT did not start inside"
+          doAssert f.moveFloatingWindow("FFT", outside.x, outside.y), "no FFT window"
+        of 12:
+          let fft = f.windowPlace("fft-1")
+          doAssert fft.shown and fft.apart, "the FFT did not get its own window"
+          let win = igFindWindowByName("###fft-1")
+          fftId = SDL_WindowID(cast[uint](win.Viewport.internal_ImGuiViewport.PlatformHandle))
+          doAssert SDL_GetWindowFromID(fftId) != nil, "the FFT has no SDL window"
+          f.resizeWindow(1700, 900)
+        of 24:
+          let fft = f.windowPlace("fft-1")
+          doAssert fft.rect.inside(f.mainWindowRect), "the resized main window did not cover the FFT"
+          doAssert fft.apart and SDL_GetWindowFromID(fftId) != nil,
+            "resizing the main window took in the detached FFT"
+          let origin = f.mainWindowRect.pos
+          let bar = igFindWindowByName("###fft-1").TitleBarHeight
+          title = vec2(fft.rect.pos.x - origin.x + 100, fft.rect.pos.y - origin.y + bar / 2)
+          f.moveMouse(title)
+        of 28: f.pressMouse(title, true)
+        of 34: f.pressMouse(title, false)
+        of 40:
+          doAssert f.windowPlace("fft-1").apart, "clicking the FFT title took it in"
+          # Grab a different spot so ImGui sees a new click instead of a double-click.
+          title = vec2(title.x + 30, title.y)
+          f.moveMouse(title)
+        of 44: f.pressMouse(title, true)
+        of 48: f.moveMouse(finish)
+        of 54: f.pressMouse(finish, false)
+        of 64:
+          let fft = f.windowPlace("fft-1")
+          doAssert fft.shown and not fft.apart and not fft.docked,
+            "dragging the FFT back did not put it inside the main window"
+          doAssert SDL_GetWindowFromID(fftId) == nil, "the released FFT kept its SDL window"
+          f.resizeWindow(800, 900)
+        of 70:
+          doAssert f.moveFloatingWindow("FFT", outside.x, outside.y), "no FFT window"
+        of 78:
+          doAssert f.windowPlace("fft-1").apart, "the FFT was not detached again"
+          f.moveMainWindow(900, 80)
+        of 86:
+          let fft = f.windowPlace("fft-1")
+          doAssert fft.rect.inside(f.mainWindowRect), "the moved main window did not cover the FFT"
+          doAssert fft.apart, "moving the main window took in the detached FFT"
+          f.clickMenu("menu.Window")
+        of 92: f.clickMenu("menu.Bring all windows onto this screen")
+        of 100:
+          let fft = f.windowPlace("fft-1")
+          doAssert fft.shown and not fft.apart and fft.rect.inside(f.mainWindowRect),
+            "Bring all windows left the FFT in a separate window"
+          f.moveMainWindow(80, 80)
+        of 108:
+          doAssert f.moveFloatingWindow("FFT", outside.x, outside.y), "no FFT window"
+        of 116:
+          doAssert f.windowPlace("fft-1").apart, "the FFT was not detached before reset"
+          f.clickMenu("menu.Window")
+        of 122: f.clickMenu("menu.Reset the windows")
+        of 130:
+          let fft = f.windowPlace("fft-1")
+          doAssert fft.shown and not fft.apart and fft.rect.inside(f.mainWindowRect),
+            "Reset the windows left the FFT in a separate window"
+          checked = true
+          f.stop()
+        else: discard
+    let opts = RunOptions(windowSize: (800, 760), openPaths: @[fx.spectrumSegy()],
+      configDir: some(fx.dir / "config"), logDir: some(fx.dir / "logs"),
+      indexCacheDir: some(fx.dir / "cache"), userThemeDir: some(fx.dir / "no-user-themes"),
+      onFrame: onFrame, maxFrames: 600)
+    doAssert run(opts) == 0 and checked, "the detached FFT was not checked"
+
+proc keepDockGroupOutside() =
+  withFixtures fx:
+    var title, target: Vec2
+    let outside = vec2(1000, 240)
+    var checked = false
+    proc onFrame(f: FrameInfo) =
+      case f.index
+      of 1: f.moveMainWindow(80, 80)
+      of 8:
+        let node = igDockBuilderAddNode(0, 0)
+        igDockBuilderSetNodePos(node, ImVec2_c(x: 345, y: 175))
+        igDockBuilderSetNodeSize(node, ImVec2_c(x: 350, y: 320))
+        igDockBuilderDockWindow("###map", node)
+        igDockBuilderDockWindow("###files", node)
+        igDockBuilderFinish(node)
+      of 16, 50:
+        let map = igFindWindowByName("###map")
+        let files = igFindWindowByName("###files")
+        doAssert map.DockNode != nil and map.DockNode == files.DockNode and map.DockIsActive,
+          "Map and Files are not in the same dock group"
+        let bar = map.DockNode.TabBar.BarRect
+        let origin = f.mainWindowRect.pos
+        title = vec2(bar.Max.x - origin.x - 8, (bar.Min.y + bar.Max.y) / 2 - origin.y)
+        f.moveMouse(title)
+        if f.index == 50:
+          let place = f.windowPlace("map")
+          doAssert place.rect.inside(f.mainWindowRect),
+            "the resized main window did not cover the dock group"
+          doAssert place.apart and f.windowPlace("files").apart,
+            "resizing the main window took in the detached dock group"
+          let payload = map.RootWindowDockTree
+          var dropAt: ImVec2_c
+          doAssert igDockContextCalcDropPosForDocking(igFindWindowByName("###plot"), nil,
+            payload, payload.DockNodeAsHost, ImGuiDir_None, false, addr dropAt),
+            "no dock target for the floating group"
+          target = vec2(dropAt.x - origin.x, dropAt.y - origin.y)
+      of 20, 54: f.pressMouse(title, true)
+      of 26: f.moveMouse(outside)
+      of 32: f.pressMouse(outside, false)
+      of 42:
+        doAssert f.windowPlace("map").apart and f.windowPlace("files").apart,
+          "dragging the dock group's title did not detach both tabs"
+        f.resizeWindow(1600, 850)
+      of 60: f.moveMouse(target)
+      of 68: f.pressMouse(target, false)
+      of 78:
+        let dock = igFindWindowByName("###plot").DockNode
+        for id in ["map", "files"]:
+          let place = f.windowPlace(id)
+          doAssert place.docked and not place.apart and
+              igFindWindowByName(("###" & id).cstring).DockNode == dock,
+            "dropping the group on the Seismic dock target did not dock " & id
+        checked = true
+        f.stop()
+      else: discard
+    let opts = RunOptions(windowSize: (800, 600), configDir: some(fx.dir / "config"),
+      logDir: some(fx.dir / "logs"), indexCacheDir: some(fx.dir / "cache"),
+      userThemeDir: some(fx.dir / "no-user-themes"), onFrame: onFrame, maxFrames: 90)
+    doAssert run(opts) == 0 and checked, "the detached dock group was not checked"
+
+proc main*() =
+  checkMap()
+  keepFftOutside()
+  keepDockGroupOutside()
 
 when isMainModule:
   main()

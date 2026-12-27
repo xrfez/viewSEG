@@ -186,16 +186,17 @@ proc onShellEvent*(ui: var Ui; ev: ShellEvent) =
 
 proc resetWindows(ui: var Ui) =
   ## Window > Reset the windows: the default layout next frame (the windows
-  ## docked as at a first start; one closed until asked stays closed), the
-  ## "Import survey" window at its first place, and the main window brought
-  ## onto a screen when it is off every one.
+  ## docked as at a first start; one closed until asked stays closed), floating
+  ## windows brought in, and "Import survey" at its first place. The main window
+  ## is brought onto a screen when it is off every one.
   ui.windows.showAll()
   ui.layout.clearDone()
   ui.join.placeAgain()
   ui.memory.placeAgain()
   ui.projectDbs.placeAgain()
   ui.refs.placeAgain()
-  discard ui.layout.placeMain(ui.window, wholly = false)
+  let main = ui.layout.placeMain(ui.window, wholly = false)
+  discard bringAllInto(main)
   ui.say("The windows are back as at a first start.")
 
 proc projectsHome(): string =

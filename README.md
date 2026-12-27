@@ -56,6 +56,6 @@ server, and it works without a network. Run `viewSEG` on Linux or
 Find the guide for the job you want to do or the code you want to change.
 [Documentation index](docs/index.md)
 
-See [window frames](docs/windows.md) for detached panels on Linux and Windows.
+See [window frames](docs/windows.md) for how detached panels float and return to the main window.
 
 For a container build, see [contrib/devcontainer](https://github.com/xrfez/viewSEG/tree/devel/contrib/devcontainer).

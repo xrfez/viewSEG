@@ -3228,11 +3228,13 @@ they dock as at a first start. Each project automatically keeps its own arrangem
 The main window's place is a user setting. On Linux with X11 or Xwayland, panels dragged
 out of the main window float as utility windows with a viewSEG title bar. On Windows,
 detached panels also have a system frame. See [window frames](../windows.md).
+Detached windows stay separate when the main window moves or grows over them.
+Drag a window back by its viewSEG title bar and drop it loose or on a dock target.
 Use the **Window** menu to arrange panels.
 
 | Window menu | What it does |
 |---|---|
-| **Reset the windows** (Ctrl+Shift+R) | every window shown and docked in the main window, as at a first start; Aux, Missing traces, Trace quality, Vibrator QC and Output stay closed until asked; the main window is brought onto a screen if it is off every one |
+| **Reset the windows** (Ctrl+Shift+R) | restores the default docking layout and brings floating windows into the main window; Aux, Missing traces, Trace quality, Vibrator QC and Output stay closed until asked; the main window is brought onto a screen if it is off every one |
 | **Bring all windows onto this screen** | every floating window (plots, FFT, the reference archive, About, the dialogs), also those you dragged out of the main window, wherever they are (another screen, a screen that is gone, past a screen's edge): wholly into the main window, made smaller when larger; and the main window itself, wholly onto its screen |
 | **Icon in the tray**, **Minimize to the tray** | whether viewSEG's icon is in the system tray, and whether minimizing hides the main window there |
 | Wide plot, Side by side, Plot and map | the presets that ship with viewSEG |

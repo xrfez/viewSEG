@@ -14,6 +14,11 @@ Import survey fits inside the main window each time it opens and can be dragged 
 On Linux with X11 or Xwayland, a detached panel opens as a borderless utility window,
 so tiling desktops can let it float at its own size. Drag it by its viewSEG title bar.
 
+Detached windows keep their own windows when the main window moves, resizes, maximizes,
+or enters full screen. Drag a detached window back by its viewSEG title bar or use
+Window > Bring all windows onto this screen. Window > Reset the windows restores
+the default docking layout and brings floating windows into the main window.
+
 ### The title bar and the frame (`platform/chrome`, `ui/imgui/frames`)
 
 viewSEG themes native frames through DWM window attributes on each window's `HWND`.

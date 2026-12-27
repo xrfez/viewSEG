@@ -1119,6 +1119,7 @@ proc runWindow(opts: RunOptions; start: SessionStart): int =
       ui.mark "draw"
       ImGui_Impl_OpenGL3_NewFrame()
       ImGui_ImplSDL3_NewFrame()
+      keepDetachedViewports()
       igNewFrame()
       # Restore live number edits for every box (off by default since Dear ImGui 1.92.9).
       igPushItemFlag(ImGui_ItemFlags_LiveEditOnInputScalar.cint, true)
@@ -1127,7 +1128,6 @@ proc runWindow(opts: RunOptions; start: SessionStart): int =
       ui.mark "render"
       igRender()
       for c in newImguiChecks(): ui.say(c.describe, mlError)
-
       var w, h: cint
       discard SDL_GetWindowSizeInPixels(window, addr w, addr h)
       glViewport(0, 0, w, h)
