@@ -5,8 +5,8 @@
 Agent control no longer slows drawing down while no agent is calling. With a 65 MB record a
 frame took 10 to 12 ms longer for it.
 
-The Seismic and Aux plots draw from the samples they already hold, avoiding a copy
-of the sample tiles on every frame.
+Large records scroll and zoom smoothly. The plot copied the samples it shows three times in
+every frame: with a 65 MB record a frame now takes less than half the time.
 
 Selected toolbar and plot icon buttons keep their usual icon and label colours.
 A soft fill and a thin outline show which buttons are on, including Freeze.
