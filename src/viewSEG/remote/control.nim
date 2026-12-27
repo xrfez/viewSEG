@@ -265,7 +265,7 @@ proc respond(c: var AgentControl; state: var AppState; call: Call; answer: strin
 proc serve*(c: var AgentControl; state: var AppState; fe: Frontend; now = getMonoTime()) =
   ## Answers what the agents asked since the last frame (see the module's
   ## documentation). Call it once per frame, after the frame is drawn; it
-  ## never waits.
+  ## never waits. Checks what is busy only while a `wait` call is pending.
   inc c.frame
   state.takeAsks(fe.arrangement)
   if not c.starting.isNil: discard c.started(state, initDuration()) # made at last?
@@ -346,16 +346,17 @@ proc serve*(c: var AgentControl; state: var AppState; fe: Frontend; now = getMon
     else:
       inc r
   c.countsDue(state, now)
-  # Idle on two frames in a row: a job that ended between this frame's
-  # inbox and now has what it posted taken in by the next frame's.
-  let reasons = if c.frame > c.commandFrame: state.busy(fe)
-                else: @["the last command, to be drawn"]
-  var k = 0
-  while k < c.waits.len:
-    template w: untyped = c.waits[k]
-    w.quiet = if reasons.len == 0: w.quiet + 1 else: 0
-    if w.quiet >= 2 or now >= w.deadline:
-      c.server.answer(w.call.serial, waited(reasons.len == 0, w.call.received, now, reasons))
-      c.waits.delete k
-    else:
-      inc k
+  if c.waits.len > 0:
+    # Idle on two frames in a row: a job that ended between this frame's
+    # inbox and now has what it posted taken in by the next frame's.
+    let reasons = if c.frame > c.commandFrame: state.busy(fe)
+                  else: @["the last command, to be drawn"]
+    var k = 0
+    while k < c.waits.len:
+      template w: untyped = c.waits[k]
+      w.quiet = if reasons.len == 0: w.quiet + 1 else: 0
+      if w.quiet >= 2 or now >= w.deadline:
+        c.server.answer(w.call.serial, waited(reasons.len == 0, w.call.received, now, reasons))
+        c.waits.delete k
+      else:
+        inc k

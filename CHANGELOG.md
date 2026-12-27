@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+With Agent control on, viewSEG checks what is busy only while a `wait` call is pending.
+
 Selected toolbar and plot icon buttons keep their usual icon and label colours.
 A soft fill and a thin outline show which buttons are on, including Freeze.
 

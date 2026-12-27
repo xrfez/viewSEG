@@ -59,6 +59,8 @@
 ## With `export SPS` answered at once, "a name in use was not refused". With a failed
 ## export not marked as an error, the same. With the held exports kept when the server
 ## stops, "an old export answered a new call".
+## With the busy scan outside the pending-wait check, "50 frames without a client
+## should make 0 busy checks" fails with 50.
 ## With an ignored export held for a job, "an export that never started was not
 ## answered". With a held export put in the Open's place, "the Open's answer or the
 ## export's was lost".
@@ -565,6 +567,68 @@ proc main*() =
       doAssert not busy["idle"].getBool and "not drawn yet" in $busy["busy"], $busy
       doAssert getMonoTime() - t0 >= initDuration(milliseconds = 300)
       c.close()
+
+    block busyOnlyWhileWaiting:
+      # The settled fixture has one drawable panel, so each busy scan calls drawnView once.
+      var checks = 0
+      var stale = true
+      let counted = Frontend(drawnView: proc (p: PanelId; v: var Viewport): bool =
+        inc checks
+        v = Viewport()
+        result = stale)
+      doAssert waitUntil(ctl.clients == 0)
+      for _ in 1..50:
+        ctl.serve(st, counted)
+      doAssert checks == 0, "50 frames without a client should make 0 busy checks, got " & $checks
+
+      var c = connectAgent(path)
+      defer: c.close()
+      doAssert c.initialize("wait counter") != nil
+      for _ in 1..50:
+        ctl.serve(st, counted)
+      doAssert checks == 0, "a silent client should cause no busy checks"
+
+      let parts = ctl.ask(st, counted, c, "state", %*{"parts": ["panels"]})
+      doAssert not parts.failed and "not drawn yet" in parts.text, $parts
+      doAssert checks == 1, "the panels report should still check the picture once"
+
+      template send(id, tool: string; arguments: JsonNode) =
+        doAssert c.sendRaw($(%*{"jsonrpc": "2.0", "id": id, "method": "tools/call",
+          "params": {"name": tool, "arguments": arguments}}) & "\n")
+
+      send("holding", "wait", %*{"timeout": 300})
+      send("expired", "wait", %*{"timeout": 0})
+      # Ping is handled by the server thread after it enqueues both calls.
+      doAssert c.request("ping", nil) != nil
+      ctl.serve(st, counted)
+      doAssert checks == 2, "two waits should share one busy check"
+      let expired = parseJson(c.readLine())
+      doAssert expired["id"].getStr == "expired", $expired
+      let why = parseJson(expired["result"].text)
+      doAssert not why["idle"].getBool and "not drawn yet" in $why["busy"], $why
+
+      ctl.serve(st, counted)
+      doAssert checks == 3, "the remaining wait should cause one busy check"
+
+      send("clear", "command", %*{"kind": "clear selection"})
+      send("after", "wait", %*{"timeout": 300})
+      doAssert c.request("ping", nil) != nil
+      ctl.serve(st, counted)
+      let cleared = parseJson(c.readLine())
+      doAssert cleared["id"].getStr == "clear" and not cleared["result"].failed, $cleared
+      doAssert checks == 3, "the command frame should use its own busy reason"
+      stale = false
+      ctl.serve(st, counted)
+      doAssert checks == 4, "both waits should share the first idle check"
+      ctl.serve(st, counted)
+      doAssert checks == 5, "both waits should share the second idle check"
+      for id in ["holding", "after"]:
+        let answer = parseJson(c.readLine())
+        doAssert answer["id"].getStr == id, $answer
+        doAssert parseJson(answer["result"].text)["idle"].getBool, $answer
+      for _ in 1..50:
+        ctl.serve(st, counted)
+      doAssert checks == 5, "busy checks should stop after both waits are answered"
 
     block hostile:
       var c = connectAgent(path)
