@@ -13,6 +13,10 @@
 ## SDL move and resize events update the Map geometry and the saved layout restores it.
 ## Theme changes redress the open windows. The backend's minimized report suppresses
 ## viewport rendering until restored. SDL close events hide the Map or quit the application.
+## Pinning on every system kept a covered FFT outside on Windows and macOS.
+## Without pinning on Linux, a growing main window took in the FFT, the reopened Map,
+## Headers after a tab change and a dock group restored from a layout.
+## Keeping the pin while loading a layout left its inside Map outside.
 ## With automatic merging enabled, enlarging the main window took in the detached FFT.
 ## Keeping the moving window pinned blocked a title drag. Unpinning on a
 ## click took the FFT in without a drag. Pinning just the group host allowed
@@ -31,6 +35,7 @@ import viewSEG/core/[geometry, screens, state]
 import viewSEG/ui/imgui/[app, shell]
 import viewSEG/ui/imgui/frames {.all.}
 from viewSEG/ui/imgui/windows import awMap
+from support/viewmenu import viewReady
 import utils/fixtures
 
 var
@@ -144,6 +149,14 @@ proc checkFullscreenDecisions() =
     doAssert not pointerMovedToCenter(before, vec2(330, 280), center),
       "restored a pointer away from the center"
 
+proc clickMenu(f: FrameInfo; name: string) =
+  let item = f.markOf(name)
+  doAssert item.size.x > 0, name & " is not visible"
+  let at = vec2(item.pos.x + item.size.x / 2, item.pos.y + item.size.y / 2)
+  f.moveMouse(at)
+  f.pressMouse(at, true)
+  f.pressMouse(at, false)
+
 proc checkMap() =
   withFixtures fx:
     opened.setLen(0)
@@ -169,8 +182,8 @@ proc checkMap() =
       if f.markOf("saving").size.x == 0: quitFrame = f.index
       case f.index
       of 1:
-        x11 = defined(linux) and SDL_GetCurrentVideoDriver() == cstring("x11") and
-          findExe("xprop").len > 0
+        x11 = linuxDesktop and defined(linux) and
+          SDL_GetCurrentVideoDriver() == cstring("x11") and findExe("xprop").len > 0
         f.moveMainWindow(80, 80)
         postShellEvent(ShellEvent(kind: seThemeChanged, theme: stDark))
       of 8:
@@ -266,7 +279,9 @@ proc checkMap() =
       "closing the main window did not quit after its last frame: " & $quitFrame
     doAssert SDL_GetWindowFromID(mapId) == nil, "the detached Map survived main window close"
 
-    var checkedClose = false
+    var checkedClose, checkedLoad, asked: bool
+    let mapReady = viewReady("Windows", "menu.window.map")
+    var savedInside, savedOutside: string
     opened.setLen(0)
     fullscreenRaises.setLen(0)
     if x11:
@@ -281,6 +296,7 @@ proc checkMap() =
       when defined(linux):
         privateAccess(FullscreenRaise)
         doAssert SDL_HasEvent(fullscreenRaise.wakeEvent) == wanted, "wrong fullscreen wake"
+    opts.maxFrames = 180
     opts.onFrame = proc (f: FrameInfo) =
       case f.index
       of 0:
@@ -382,120 +398,205 @@ proc checkMap() =
           "the Map's OS close event did not hide it"
         doAssert SDL_GetWindowFromID(mapId) == nil, "the closed Map still has an SDL window"
         checkedClose = true
+        f.moveMainWindow(80, 80)
+        f.resizeWindow(800, 600)
+      of 61..82:
+        if not asked and mapReady(f):
+          f.clickMenu("menu.window.map")
+          asked = true
+      of 88:
+        doAssert f.windowPlace("map").shown and f.windowPlace("map").apart,
+          "the Map did not open again outside"
+        savedOutside = f.layoutText()
+        f.resizeWindow(1500, 900)
+      of 98:
+        let map = f.windowPlace("map")
+        doAssert map.rect.inside(f.mainWindowRect), "the main window did not cover the reopened Map"
+        doAssert map.apart == linuxDesktop, "wrong viewport for the reopened Map"
+        let origin = f.mainWindowRect.pos
+        let bar = igFindWindowByName("###map").TitleBarHeight
+        title = vec2(map.rect.pos.x - origin.x + 100, map.rect.pos.y - origin.y + bar / 2)
+        f.moveMouse(title)
+      of 102: f.pressMouse(title, true)
+      of 106: f.moveMouse(vec2(420, 170))
+      of 112: f.pressMouse(vec2(420, 170), false)
+      of 122:
+        let map = f.windowPlace("map")
+        doAssert map.shown and not map.apart and not map.docked, "dragging Map back failed"
+        savedInside = f.layoutText()
+        f.resizeWindow(800, 600)
+      of 132: f.arrangeWindows(savedOutside)
+      of 142:
+        doAssert f.windowPlace("map").apart, "the layout did not put the Map outside"
+        f.resizeWindow(1500, 900)
+      of 152:
+        let map = f.windowPlace("map")
+        doAssert map.rect.inside(f.mainWindowRect), "the main window did not cover the loaded Map"
+        doAssert map.apart == linuxDesktop, "wrong viewport for the loaded Map"
+        f.arrangeWindows(savedInside)
+      of 162:
+        doAssert f.windowPlace("map").shown and not f.windowPlace("map").apart,
+          "a layout with the Map inside left it outside"
+        checkedLoad = true
         f.stop()
       else: discard
     doAssert run(opts) == 0 and checkedClose, "the detached Map's close was not checked"
+    doAssert checkedLoad, "the loaded layout's Map was not checked"
 
-proc clickMenu(f: FrameInfo; name: string) =
-  let item = f.markOf(name)
-  doAssert item.size.x > 0, name & " is not visible"
-  let at = vec2(item.pos.x + item.size.x / 2, item.pos.y + item.size.y / 2)
-  f.moveMouse(at)
-  f.pressMouse(at, true)
-  f.pressMouse(at, false)
+proc floatTogether(ids: openArray[string]; pos, size: Vec2) =
+  ## Undocks the windows `ids` into one floating dock group.
+  let node = igDockBuilderAddNode(0, 0)
+  igDockBuilderSetNodePos(node, ImVec2_c(x: pos.x, y: pos.y))
+  igDockBuilderSetNodeSize(node, ImVec2_c(x: size.x, y: size.y))
+  for id in ids: igDockBuilderDockWindow(("###" & id).cstring, node)
+  igDockBuilderFinish(node)
 
-proc keepFftOutside() =
+proc withFft(size: (int, int); step: proc (f: FrameInfo; at: int)) =
+  ## Pass the frame count since the FFT request to `step`, which stops the run.
   withFixtures fx:
-    const outside = vec2(950, 175)
-    let finish = vec2(390, 135)
     var started = -1
-    var checked = false
-    var title: Vec2
-    var fftId: SDL_WindowID
     proc onFrame(f: FrameInfo) =
       if f.index == 1:
         f.moveMainWindow(80, 80)
-      if started < 0:
-        if f.markOf("plot.data").size.x > 0:
-          f.apply Command(kind: ckSpectrum, spectrumOf: MainPanel)
-          started = f.index
-      else:
-        case f.index - started
-        of 4:
-          doAssert not f.windowPlace("fft-1").apart, "the FFT did not start inside"
-          doAssert f.moveFloatingWindow("FFT", outside.x, outside.y), "no FFT window"
-        of 12:
-          let fft = f.windowPlace("fft-1")
-          doAssert fft.shown and fft.apart, "the FFT did not get its own window"
-          let win = igFindWindowByName("###fft-1")
-          fftId = SDL_WindowID(cast[uint](win.Viewport.internal_ImGuiViewport.PlatformHandle))
-          doAssert SDL_GetWindowFromID(fftId) != nil, "the FFT has no SDL window"
-          f.resizeWindow(1700, 900)
-        of 24:
-          let fft = f.windowPlace("fft-1")
-          doAssert fft.rect.inside(f.mainWindowRect), "the resized main window did not cover the FFT"
-          doAssert fft.apart and SDL_GetWindowFromID(fftId) != nil,
-            "resizing the main window took in the detached FFT"
-          let origin = f.mainWindowRect.pos
-          let bar = igFindWindowByName("###fft-1").TitleBarHeight
-          title = vec2(fft.rect.pos.x - origin.x + 100, fft.rect.pos.y - origin.y + bar / 2)
-          f.moveMouse(title)
-        of 28: f.pressMouse(title, true)
-        of 34: f.pressMouse(title, false)
-        of 40:
-          doAssert f.windowPlace("fft-1").apart, "clicking the FFT title took it in"
-          # Grab a different spot so ImGui sees a new click instead of a double-click.
-          title = vec2(title.x + 30, title.y)
-          f.moveMouse(title)
-        of 44: f.pressMouse(title, true)
-        of 48: f.moveMouse(finish)
-        of 54: f.pressMouse(finish, false)
-        of 64:
-          let fft = f.windowPlace("fft-1")
-          doAssert fft.shown and not fft.apart and not fft.docked,
-            "dragging the FFT back did not put it inside the main window"
-          doAssert SDL_GetWindowFromID(fftId) == nil, "the released FFT kept its SDL window"
-          f.resizeWindow(800, 900)
-        of 70:
-          doAssert f.moveFloatingWindow("FFT", outside.x, outside.y), "no FFT window"
-        of 78:
-          doAssert f.windowPlace("fft-1").apart, "the FFT was not detached again"
-          f.moveMainWindow(900, 80)
-        of 86:
-          let fft = f.windowPlace("fft-1")
-          doAssert fft.rect.inside(f.mainWindowRect), "the moved main window did not cover the FFT"
-          doAssert fft.apart, "moving the main window took in the detached FFT"
-          f.clickMenu("menu.Window")
-        of 92: f.clickMenu("menu.Bring all windows onto this screen")
-        of 100:
-          let fft = f.windowPlace("fft-1")
-          doAssert fft.shown and not fft.apart and fft.rect.inside(f.mainWindowRect),
-            "Bring all windows left the FFT in a separate window"
-          f.moveMainWindow(80, 80)
-        of 108:
-          doAssert f.moveFloatingWindow("FFT", outside.x, outside.y), "no FFT window"
-        of 116:
-          doAssert f.windowPlace("fft-1").apart, "the FFT was not detached before reset"
-          f.clickMenu("menu.Window")
-        of 122: f.clickMenu("menu.Reset the windows")
-        of 130:
-          let fft = f.windowPlace("fft-1")
-          doAssert fft.shown and not fft.apart and fft.rect.inside(f.mainWindowRect),
-            "Reset the windows left the FFT in a separate window"
-          checked = true
-          f.stop()
-        else: discard
-    let opts = RunOptions(windowSize: (800, 760), openPaths: @[fx.spectrumSegy()],
+      if started >= 0:
+        step(f, f.index - started)
+      elif f.markOf("plot.data").size.x > 0:
+        f.apply Command(kind: ckSpectrum, spectrumOf: MainPanel)
+        started = f.index
+    let opts = RunOptions(windowSize: size, openPaths: @[fx.spectrumSegy()],
       configDir: some(fx.dir / "config"), logDir: some(fx.dir / "logs"),
       indexCacheDir: some(fx.dir / "cache"), userThemeDir: some(fx.dir / "no-user-themes"),
       onFrame: onFrame, maxFrames: 600)
-    doAssert run(opts) == 0 and checked, "the detached FFT was not checked"
+    doAssert run(opts) == 0
+
+proc keepFftOutside() =
+  const outside = vec2(950, 175)
+  let finish = vec2(390, 135)
+  var checked = false
+  var title: Vec2
+  var fftId: SDL_WindowID
+  withFft((800, 760), proc (f: FrameInfo; at: int) =
+    case at
+    of 4:
+      doAssert not f.windowPlace("fft-1").apart, "the FFT did not start inside"
+      doAssert f.moveFloatingWindow("FFT", outside.x, outside.y), "no FFT window"
+    of 12:
+      let fft = f.windowPlace("fft-1")
+      doAssert fft.shown and fft.apart, "the FFT did not get its own window"
+      let win = igFindWindowByName("###fft-1")
+      fftId = SDL_WindowID(cast[uint](win.Viewport.internal_ImGuiViewport.PlatformHandle))
+      doAssert SDL_GetWindowFromID(fftId) != nil, "the FFT has no SDL window"
+      f.resizeWindow(1700, 900)
+    of 24:
+      let fft = f.windowPlace("fft-1")
+      doAssert fft.rect.inside(f.mainWindowRect), "the resized main window did not cover the FFT"
+      doAssert fft.apart == linuxDesktop, "wrong viewport for the detached FFT after resizing"
+      doAssert (SDL_GetWindowFromID(fftId) != nil) == linuxDesktop,
+        "wrong SDL window for the detached FFT after resizing"
+      let origin = f.mainWindowRect.pos
+      let bar = igFindWindowByName("###fft-1").TitleBarHeight
+      title = vec2(fft.rect.pos.x - origin.x + 100, fft.rect.pos.y - origin.y + bar / 2)
+      f.moveMouse(title)
+    of 28: f.pressMouse(title, true)
+    of 34: f.pressMouse(title, false)
+    of 40:
+      doAssert f.windowPlace("fft-1").apart == linuxDesktop, "a title click moved the FFT"
+      # Grab a different spot so ImGui sees a new click instead of a double-click.
+      title = vec2(title.x + 30, title.y)
+      f.moveMouse(title)
+    of 44: f.pressMouse(title, true)
+    of 48: f.moveMouse(finish)
+    of 54: f.pressMouse(finish, false)
+    of 64:
+      let fft = f.windowPlace("fft-1")
+      doAssert fft.shown and not fft.apart and not fft.docked,
+        "dragging the FFT back did not put it inside the main window"
+      doAssert SDL_GetWindowFromID(fftId) == nil, "the released FFT kept its SDL window"
+      f.resizeWindow(800, 900)
+    of 70:
+      doAssert f.moveFloatingWindow("FFT", outside.x, outside.y), "no FFT window"
+    of 78:
+      doAssert f.windowPlace("fft-1").apart, "the FFT was not detached again"
+      f.moveMainWindow(900, 80)
+    of 86:
+      let fft = f.windowPlace("fft-1")
+      doAssert fft.rect.inside(f.mainWindowRect), "the moved main window did not cover the FFT"
+      doAssert fft.apart == linuxDesktop, "wrong FFT viewport after moving the main window"
+      f.clickMenu("menu.Window")
+    of 92: f.clickMenu("menu.Bring all windows onto this screen")
+    of 100:
+      let fft = f.windowPlace("fft-1")
+      doAssert fft.shown and not fft.apart and fft.rect.inside(f.mainWindowRect),
+        "Bring all windows left the FFT in a separate window"
+      f.moveMainWindow(80, 80)
+    of 108:
+      doAssert f.moveFloatingWindow("FFT", outside.x, outside.y), "no FFT window"
+    of 116:
+      doAssert f.windowPlace("fft-1").apart, "the FFT was not detached before reset"
+      f.clickMenu("menu.Window")
+    of 122: f.clickMenu("menu.Reset the windows")
+    of 130:
+      let fft = f.windowPlace("fft-1")
+      doAssert fft.shown and not fft.apart and fft.rect.inside(f.mainWindowRect),
+        "Reset the windows left the FFT in a separate window"
+      checked = true
+      f.stop()
+    else: discard)
+  doAssert checked, "the detached FFT was not checked"
+
+proc growOverFft() =
+  const place = vec2(800, 250)
+  var checked = false
+  withFft((1500, 900), proc (f: FrameInfo; at: int) =
+    let fft = f.windowPlace("fft-1")
+    case at
+    of 4: doAssert f.moveFloatingWindow("FFT", place.x, place.y), "no FFT window"
+    of 12:
+      doAssert not fft.apart and fft.rect.pos == place, "the FFT is not inside at its place"
+      f.resizeWindow(800, 600)
+    of 22:
+      doAssert fft.apart, "the smaller main window still holds the FFT"
+      f.resizeWindow(1500, 900)
+    of 32:
+      doAssert fft.rect.inside(f.mainWindowRect), "the main window did not cover the FFT"
+      doAssert fft.apart == linuxDesktop, "wrong viewport for the FFT after regrowing"
+      checked = true
+      f.stop()
+    else: discard)
+  doAssert checked, "the FFT under a growing main window was not checked"
+
+proc drawNewPartOutside() =
+  var checked = false
+  withFft((1500, 900), proc (f: FrameInfo; at: int) =
+    let headers = f.windowPlace("headers")
+    case at
+    of 4: floatTogether(["headers"], vec2(800, 250), vec2(600, 500))
+    of 12:
+      doAssert not headers.apart and not headers.docked, "Headers does not float inside"
+      f.resizeWindow(800, 600)
+    of 22:
+      doAssert headers.apart, "the smaller main window still holds Headers"
+      f.clickMenu("headers.tab file")
+    of 32: f.resizeWindow(1500, 900)
+    of 42:
+      doAssert headers.rect.inside(f.mainWindowRect), "the main window did not cover Headers"
+      doAssert headers.apart == linuxDesktop, "wrong viewport for Headers after a tab change"
+      checked = true
+      f.stop()
+    else: discard)
+  doAssert checked, "Headers outside was not checked"
 
 proc keepDockGroupOutside() =
   withFixtures fx:
     var title, target: Vec2
     let outside = vec2(1000, 240)
+    var saved = ""
     var checked = false
     proc onFrame(f: FrameInfo) =
       case f.index
       of 1: f.moveMainWindow(80, 80)
       of 8:
-        let node = igDockBuilderAddNode(0, 0)
-        igDockBuilderSetNodePos(node, ImVec2_c(x: 345, y: 175))
-        igDockBuilderSetNodeSize(node, ImVec2_c(x: 350, y: 320))
-        igDockBuilderDockWindow("###map", node)
-        igDockBuilderDockWindow("###files", node)
-        igDockBuilderFinish(node)
+        floatTogether(["map", "files"], vec2(345, 175), vec2(350, 320))
       of 16, 50:
         let map = igFindWindowByName("###map")
         let files = igFindWindowByName("###files")
@@ -509,8 +610,8 @@ proc keepDockGroupOutside() =
           let place = f.windowPlace("map")
           doAssert place.rect.inside(f.mainWindowRect),
             "the resized main window did not cover the dock group"
-          doAssert place.apart and f.windowPlace("files").apart,
-            "resizing the main window took in the detached dock group"
+          doAssert place.apart == linuxDesktop and f.windowPlace("files").apart == linuxDesktop,
+            "wrong viewport for the detached dock group after resizing"
           let payload = map.RootWindowDockTree
           var dropAt: ImVec2_c
           doAssert igDockContextCalcDropPosForDocking(igFindWindowByName("###plot"), nil,
@@ -523,6 +624,7 @@ proc keepDockGroupOutside() =
       of 42:
         doAssert f.windowPlace("map").apart and f.windowPlace("files").apart,
           "dragging the dock group's title did not detach both tabs"
+        saved = f.layoutText()
         f.resizeWindow(1600, 850)
       of 60: f.moveMouse(target)
       of 68: f.pressMouse(target, false)
@@ -533,19 +635,38 @@ proc keepDockGroupOutside() =
           doAssert place.docked and not place.apart and
               igFindWindowByName(("###" & id).cstring).DockNode == dock,
             "dropping the group on the Seismic dock target did not dock " & id
+        f.resizeWindow(800, 600)
+      of 84: f.arrangeWindows(saved)
+      of 96:
+        doAssert f.windowPlace("map").apart and f.windowPlace("files").apart,
+          "the loaded layout did not put the dock group outside"
+        f.resizeWindow(1600, 850)
+      of 108:
+        doAssert f.windowPlace("map").rect.inside(f.mainWindowRect),
+          "the main window did not cover the loaded layout's dock group"
+        for id in ["map", "files"]:
+          doAssert f.windowPlace(id).apart == linuxDesktop,
+            "wrong viewport for the loaded layout's dock group"
         checked = true
         f.stop()
       else: discard
     let opts = RunOptions(windowSize: (800, 600), configDir: some(fx.dir / "config"),
       logDir: some(fx.dir / "logs"), indexCacheDir: some(fx.dir / "cache"),
-      userThemeDir: some(fx.dir / "no-user-themes"), onFrame: onFrame, maxFrames: 90)
+      userThemeDir: some(fx.dir / "no-user-themes"), onFrame: onFrame, maxFrames: 120)
     doAssert run(opts) == 0 and checked, "the detached dock group was not checked"
 
 proc main*() =
   checkFullscreenDecisions()
-  checkMap()
-  keepFftOutside()
-  keepDockGroupOutside()
+  let native = linuxDesktop
+  defer: linuxDesktop = native
+  doAssert native == defined(linux), "wrong default for detached windows"
+  for pin in [false, true]:
+    linuxDesktop = pin
+    growOverFft()
+    drawNewPartOutside()
+    checkMap()
+    keepFftOutside()
+    keepDockGroupOutside()
 
 when isMainModule:
   main()

@@ -555,7 +555,8 @@ proc bringAllInto*(area: Rect): seq[string] =
   ## Moves every floating window (`floatingWindows`: the analysis windows, the FFT windows,
   ## the reference archive, About, the dialogs, and any window that is an OS window of its
   ## own) wholly into `area`, made smaller when larger than it. Reattaches detached windows
-  ## to the main viewport, including those it already covers. Returns the names of the windows moved.
+  ## to the main viewport, including those it already covers. Returns the names of the
+  ## windows moved.
   let main = cast[ptr ImGuiViewportP](igGetMainViewport())
   for (win, name) in floatingWindows():
     let r = win.rectOf

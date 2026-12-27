@@ -96,6 +96,8 @@ var
   look: ChromeLook
   haveLook = false
   version = UnknownVersion
+  linuxDesktop = defined(linux)
+  layoutFrames: int
   mainWindowId: SDL_WindowID
   backendCreate: proc (vp: ptr ImGuiViewport) {.cdecl.}
   backendFocus: proc (vp: ptr ImGuiViewport): bool {.cdecl.}
@@ -188,6 +190,7 @@ proc installFrames*(mainWindow: ptr SDL_Window) =
   ## windows. On Windows and macOS detached panels get a system frame.
   igGetIO_Nil().ConfigViewportsNoDecoration = defined(linux)
   mainWindowId = SDL_GetWindowID(mainWindow)
+  layoutFrames = 0
   when defined(linux):
     fullscreenRaise = FullscreenRaise()
     if fullscreenRaiseSupported(SDL_GetCurrentVideoDriver()):
@@ -262,14 +265,11 @@ when defined(linux):
       var event = SDL_Event(type_field: s.wakeEvent)
       discard SDL_PushEvent(addr event)
 
-proc keepDetachedViewports*() =
-  ## Keeps detached windows in their own viewports until a mouse drag can return them.
-  ## On Linux with X11, raises visible panels on the main window's display once on
-  ## fullscreen entry, then returns focus to the main window and reverses a focus warp.
-  ## Call before Dear ImGui starts the frame and checks for viewport merges.
-  when defined(linux):
-    if fullscreenRaise.wakeEvent != 0:
-      fullscreenRaise.keepFullscreenPanels(SDL_GetWindowFromID(mainWindowId))
+proc windowsArranged*() =
+  ## Let Dear ImGui merge windows at their saved positions on the first frame after a load.
+  layoutFrames = 1
+
+proc pinOutsideWindows() =
   const noMerge = ImGui_ViewportFlags_NoAutoMerge.cint
   var count: cint
   var moving: ptr ImGuiWindow
@@ -284,10 +284,23 @@ proc keepDetachedViewports*() =
     let vp = root.Viewport
     var flags = w.WindowClass.ViewportFlagsOverrideSet and not noMerge
     # A floating dock host takes its class from one of its tabs each frame.
-    if vp != nil and vp.Window == root and root != dragged and
-        not isTransient(addr vp.internal_ImGuiViewport):
-      flags = flags or noMerge
+    if layoutFrames == 0 and vp != nil:
+      if vp.Window == root and root != dragged and not isTransient(addr vp.internal_ImGuiViewport):
+        flags = flags or noMerge
     w.WindowClass.ViewportFlagsOverrideSet = flags
+  layoutFrames = max(0, layoutFrames - 1)
+
+proc keepDetachedViewports*() =
+  ## On Linux, keeps outside windows separate until dragged back or rearranged.
+  ## On other systems, Dear ImGui merges windows the main viewport fully covers.
+  ## On Linux with X11, raises visible panels on the main window's display once on
+  ## fullscreen entry, then returns focus to the main window and reverses a focus warp.
+  ## Call before Dear ImGui starts the frame and checks for viewport merges.
+  when defined(linux):
+    if fullscreenRaise.wakeEvent != 0:
+      fullscreenRaise.keepFullscreenPanels(SDL_GetWindowFromID(mainWindowId))
+  if linuxDesktop:
+    pinOutsideWindows()
 
 proc dressWindows*(l: ChromeLook) =
   ## Gives the main window and every open viewport window the look `l`, and

@@ -9,6 +9,7 @@ import std/[options, strutils]
 import sdl3_nim
 import imguin/cimgui
 import ../../core/[geometry, screens, state]
+from frames import windowsArranged
 from spectrumwindow import SpectrumWindowTitle
 import icons, marks, messages, placement, style, windows
 
@@ -287,6 +288,7 @@ proc arrange*(lay: var LayoutFlow; wins: var WindowsUi; text: string) =
   ## window it puts off every screen is brought onto the main window's.
   igClearIniSettings()
   igLoadIniSettingsFromMemory(text.cstring, csize_t(text.len))
+  windowsArranged()
   lay.layoutDone = "[Docking]" in text and "DockSpace" in text
   wins.arranged(text, lay.layoutDone)
   lay.checkPlaces = CheckFrames

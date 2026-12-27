@@ -1128,6 +1128,7 @@ proc runWindow(opts: RunOptions; start: SessionStart): int =
       ui.mark "render"
       igRender()
       for c in newImguiChecks(): ui.say(c.describe, mlError)
+
       var w, h: cint
       discard SDL_GetWindowSizeInPixels(window, addr w, addr h)
       glViewport(0, 0, w, h)
@@ -1162,7 +1163,6 @@ proc runWindow(opts: RunOptions; start: SessionStart): int =
       ui.layout.followLayouts(ui.windows, ui.core)
       ui.look.followPreview(ui.core)
       ui.look.applyPicked(ui.core)
-
       if not warming:
         inc frame
         if opts.maxFrames > 0 and frame >= opts.maxFrames: ui.running = false

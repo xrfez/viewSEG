@@ -3228,7 +3228,9 @@ they dock as at a first start. Each project automatically keeps its own arrangem
 The main window's place is a user setting. On Linux with X11 or Xwayland, panels dragged
 out of the main window float as utility windows with a viewSEG title bar. On Windows,
 detached panels also have a system frame. See [window frames](../windows.md).
-Detached windows stay separate when the main window moves or grows over them.
+On Linux, detached windows stay separate when the main window covers them, even
+those pushed out when you shrank it.
+On Windows and macOS, a detached window returns inside when the main window fully covers it.
 Drag a window back by its viewSEG title bar and drop it loose or on a dock target.
 Use the **Window** menu to arrange panels.
 
