@@ -31,7 +31,7 @@ where they were recorded.
 
 ![Sweep phase, force, frequency and distortion in Vibrator QC](docs/images/vibrator.png)
 
-![Spectrum and spectrogram showing 60 Hz noise](docs/images/spectrum.png)
+![FFT window of a shot trace: the recorded trace and its amplitude spectrum](docs/images/spectrum.png)
 
 ## Get it
 

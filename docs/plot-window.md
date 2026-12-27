@@ -2372,7 +2372,7 @@ new file. It follows the plot's filters, its Aux toggle too, as they change (sho
 or not alike: both curves are drawn), and the kills of its traces (a killed trace left
 out, a restored one taken back), computed again from the samples at hand, so the file
 is not read again when those samples are already held. A reversed polarity changes no
-amplitude, and the phase is of the samples as recorded, so a reversal asks nothing.
+amplitude, so a reversal changes nothing in the window.
 **Freeze** (the pin at the right of the first row, off by default; tooltip "Freeze: keep
 these traces while the plot moves on") keeps the traces and the file it shows, and the
 filters they went through; the title names them ("Frozen · trace 12 · FFID 1 ·

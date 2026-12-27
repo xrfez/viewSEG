@@ -368,7 +368,7 @@ proc applyAlign(b: var seq[float32]; a: openArray[float32]; dtMs: float64;
 proc phaseDiff(a, b: OneSpectrum; picture: PhasePicture): tuple[hz, ys, signed: seq[float64];
     delayMs: float64] =
   ## Phase of B minus phase of A, on A's bins, up to the bins both still
-  ## have. The picture and the amplitude floor are the FFT window's.
+  ## have. The picture and the amplitude floor are the live Spectrum panel's.
   result.delayMs = NaN
   if a.hz.len == 0 or b.hz.len == 0: return
   let showA = shownAbove(a.amp, PhaseFloorDb)

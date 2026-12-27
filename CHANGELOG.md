@@ -21,8 +21,8 @@ Selected toolbar and plot icon buttons keep their usual icon and label colours.
 A soft fill and a thin outline show which buttons are on, including Freeze.
 
 A file, record or filter of only a few traces no longer stretches them over the whole plot:
-a trace is at most 80 pixels wide when all are shown, and they stand in the middle. Zooming
-in goes as far as before, and panning and scrolling stay within the record.
+a trace is at most 80 pixels wide when all are shown in a fitted view, and they stand in the
+middle. Zooming in goes as far as before, and panning and scrolling stay within the record.
 
 The FFT window shows the recorded trace above the amplitude curve, which fills the rest
 of the window. Phase and its picture are available in the live Spectrum panel. The

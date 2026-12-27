@@ -1096,7 +1096,8 @@ another file or record.
 A new size of the Seismic window (its edge, the windows beside it, the main window) keeps
 the scales and the top-left corner: what no longer fits is reached with the scroll bars,
 and a larger window shows more. A window larger than the whole record at that scale
-shows it larger, filling the plot; a few traces keep their scale and stay in the middle.
+shows it larger, filling the plot; a few traces keep their scale and stay in the middle, at
+most 80 pixels wide in a fitted view when all are shown.
 
 **Display.** The display buttons in the strip choose how traces are drawn:
 density, wiggles, or wiggles over density. Density is drawn only in the two modes that

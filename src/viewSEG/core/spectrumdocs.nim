@@ -1,7 +1,8 @@
 ## The Spectrum window's control words and the named `spectrumOptions` read. One table gives
-## each control's label and tooltip to the window (the live panel and every FFT window draw
-## the same controls) and to the agent, with the value, availability and the command that
-## sets it. A window's rows carry its ID: "spectrum.0.db" is the live panel's dB button,
+## each control's label and tooltip to the window (the live panel and the FFT windows share
+## the table; phase is the live panel's) and to the agent, with the value, availability and
+## the command that sets it. A window's rows carry its ID: "spectrum.0.db" is the live
+## panel's dB button,
 ## "spectrum.2.db" the second FFT window's. The words that depend on the window (what the
 ## plot's filters do, the time a frozen window is on) are made here from the window itself.
 
