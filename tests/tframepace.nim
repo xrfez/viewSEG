@@ -9,6 +9,8 @@
 ##
 ## Seen to fail: with the idle wait forced to 0, "idle did not slow"; with
 ## activity ignored, "event did not bring the full rate back".
+## With the refresh period forced to 0, the fastest outside screen did not
+## set the period. Removing SDL_DelayPrecise ended the wait before its deadline.
 ##
 ## Taking and requeuing the first event reversed keys and drops and lost the
 ## theme and window changes. A timed-out slice also left a poll boundary
@@ -23,7 +25,8 @@
 ## signalled SDL" (idle drawing off must not push wake events).
 ## Needs a display: the module sits with the window code.
 
-import std/[assertions, importutils, monotimes, times]
+import std/[assertions, importutils, monotimes, options, times]
+import imguin/cimgui
 import sdl3_nim
 import viewSEG/core/state
 import viewSEG/remote/control
@@ -77,6 +80,48 @@ proc checkQueue() =
   doAssert failures.len == 0, $failures
 
 proc main*() =
+  block refreshPeriod:
+    doAssert refreshPeriodNs([], some(144'f32)) == 0, "main alone should use vsync"
+    doAssert refreshPeriodNs([60'f32, 144'f32], some(120'f32)) == 6_944_445,
+      "fastest outside screen did not set the period"
+    doAssert refreshPeriodNs([60'f32], some(120'f32)) == 8_333_334,
+      "faster main screen did not set the period"
+    doAssert refreshPeriodNs([50'f32], none(float32)) == 20_000_000,
+      "concealed main screen contributed to the period"
+    doAssert refreshPeriodNs([0'f32], none(float32)) == 16_666_667,
+      "unknown refresh did not use 60 Hz"
+    doAssert refreshPeriodNs([50'f32], some(0'f32)) == 16_666_667,
+      "unknown main refresh did not use 60 Hz"
+
+  block refreshDeadline:
+    doAssert refreshWaitNs(20, 25, 16, false) == 11, "refresh wait did not count frame work"
+    doAssert refreshWaitNs(20, 55, 16, false) == 0, "a late frame still waited"
+    doAssert refreshWaitNs(55, 60, 16, false) == 11, "a late frame shortened the next period"
+    doAssert refreshWaitNs(20, 25, 16, true) == 0, "a driven frame still waited"
+
+  block unrealizedViewport:
+    let context = igCreateContext(nil)
+    defer: igDestroyContext(context)
+    let platform = igGetPlatformIO_Nil()
+    let previous = platform.Viewports
+    var pending: ImGuiViewport
+    var viewports = [igGetMainViewport(), addr pending]
+    platform.Viewports.Data = addr viewports[0]
+    platform.Viewports.Size = viewports.len.cint
+    defer: platform.Viewports = previous
+    discard SDL_ClearError()
+    var clock: RefreshClock
+    doAssert not clock.followWindows(nil), "a viewport without a window disabled vsync"
+    doAssert SDL_GetError().len == 0, "main-only pacing queried SDL for a display"
+    doAssert displayHz(nil) == 0, "a missing display mode did not report an unknown rate"
+
+  block preciseWait:
+    privateAccess(RefreshClock)
+    let started = SDL_GetTicksNS()
+    var clock = RefreshClock(started: started, period: 10_000_000)
+    clock.holdRefresh(false)
+    doAssert clock.started >= started + clock.period, "the software wait ended before deadline"
+
   checkQueue()
   block quietWaits:
     doAssert frameWait(ask(IdleBeforeSlow - 1)) == 0, "still inside the half second"

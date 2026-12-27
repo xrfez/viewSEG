@@ -1050,7 +1050,7 @@ How rule 3 maps onto parseSEG (0.11) and processSEG (0.4). The contracts come fr
 
 | Thread | Created and owned by | Runs |
 |---|---|---|
-| UI (main) | `src/viewSEG.nim`; `initAppState` marks it | The frame loop: drains the inbox once per frame (`drainInbox`), applies `Command`s to `AppState` (`apply`), hands the files it lets go of to the closer, and makes every OpenGL call; it reads no header and no sample from a file (a trace's headers for an agent are read on a job: Network drives, below). When nothing has changed for about half a second, and Window > Draw less often when idle is on, the main window and every dragged-out window wait between frames (`ui/imgui/framepace`) instead of drawing every refresh. With the setting off, the loop goes straight to polling without checking the window, jobs or queues for idle drawing |
+| UI (main) | `src/viewSEG.nim`; `initAppState` marks it | The frame loop: drains the inbox once per frame (`drainInbox`), applies `Command`s to `AppState` (`apply`), hands the files it lets go of to the closer, and makes every OpenGL call; it reads no header and no sample from a file (a trace's headers for an agent are read on a job: Network drives, below). See [Frame pacing](#frame-pacing) for display refresh and idle drawing |
 | Interactive jobs | `core/jobs`: a runner started by `initAppState`, with its own queue | Short work the user is waiting on: open and index, an open file's positions, survey files read, `ensureKeys`, survey joins, sorts across files, an opened file's quick identity and what is remembered about it (`identifyWork`), the File memory window's listing, a file's edits exported |
 | Background jobs | `core/jobs`: a second runner and queue | Long work: an opened file's hash of every byte (`fullHashWork`), whole-file columns, QC passes (an open file's records against the loaded relation file, `checkWork`), folder scans, the listed files' shots (`shotsWork`), the map's planned spreads (`spreadWork`), the record shown for the map's filters (`recordQcWork`), brute stack, conversions, exports and patches, queued workflows |
 | Disk | `core/diskio`, started by `AppState.logTo` | Writes the program's own files: appends the session log and this run's messages file in the project's Logs folder (making their lines from the log's entries), replaces settings and layouts atomically (a temporary file, flushed, then renamed), prunes old logs; lists the layouts; reads the documents the user imports and makes their NIF tree; failures come back as log messages |
@@ -1062,6 +1062,18 @@ How rule 3 maps onto parseSEG (0.11) and processSEG (0.4). The contracts come fr
 | Spectrum reader | `core/spectrumreader`, started by `AppState` when a spectrum is first asked for | Reads the traces the spectrum windows (the FFT windows, the live Spectrum panel) are of, through a prefetcher of its own, keeps their samples as decoded (up to 128 MiB, of the file read last; let go when no spectrum window needs them), and computes their spectra raw (each trace with its own filter) and through the plot's filters (processSEG's `SpectrumPlan`, a filter plan on whole traces); one request per window, the newest wins, one given up between blocks of traces when a newer comes (unless it has been served 60 ms: then it is finished, so a window asked faster than it is answered still shows answers) or its window closes (one computed whole is posted all the same); posts `mkSpectrum`. A `stat` of the file first, each read marked (`fs.mappedRead`): one stuck in a drive is left for a new one, as the Headers reader is |
 | Prefetch workers | parseSEG: `newPrefetcher(workers = n)`, called on the panel thread | Decoding only; joined by the prefetcher's `close` |
 | Pool workers | processSEG: a `ProcessPool` per panel reader (half the cores, at most 4 workers), made by the reader the first time it processes and ended with it; and one per first-break run (`core/firstbreakjobs`: half the cores, at most 8), made for the run and ended with it | The rows of the reader's `pool.apply` (the filters, the display pipeline). One pool per reader, not one for the program: a pool runs one job at a time, so panels would wait for each other, and a reader stuck in a drive that does not answer outlives the program's state (it is left to end on its own), so a shared pool could be destroyed under it. QC passes will get pools of their own (`pool.pickInto`, `pool.traceAmplitudeInto`) |
+
+### Frame pacing
+
+The main window uses vsync when it is the only window shown. While a panel, plot, menu or
+tooltip has a viewport window outside it, the main context uses swap interval 0. This lets
+the outside windows keep drawing when the main window is covered. The frame loop waits until
+one refresh period has elapsed since the last frame started. It uses the fastest display
+showing a window, with 60 Hz for a display that reports no rate. A slow frame starts the next
+period from its actual start. Closing or redocking the last outside window restores vsync.
+
+**Window > Draw less often when idle** adds an interruptible wait after about half a second
+without activity. The refresh deadline includes time already spent waiting for idle work.
 
 ### Jobs
 

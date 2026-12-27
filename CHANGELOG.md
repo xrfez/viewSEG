@@ -16,6 +16,10 @@ The FFT window shows the recorded trace above the amplitude curve, which fills t
 of the window. Phase and its picture are available in the live Spectrum panel. The
 Spectrogram is available under New plot.
 
+Detached plots and panels keep drawing when the main window is covered or on another
+workspace. While an outside window is shown, drawing follows the fastest display showing
+viewSEG, with 60 Hz for a display that reports no refresh rate.
+
 "Let viewSEG choose" gives a CMP gather AGC, as other gathers before stack. A stacked file is
 left out of Missing traces and Trace quality, which say how many they left out. It was taken for
 a shot gather, so one stacked file among receiver gathers left the folder without figures.

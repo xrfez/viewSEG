@@ -755,11 +755,22 @@ func simulating(opts: RunOptions; steps: set[StartupStep]): RunOptions =
 const SavingShownAfter = initDuration(milliseconds = 150)
   ## a quit that waits this long for the disk says so in the window
 
-proc savingFrame(ui: var Ui; window: ptr SDL_Window; opts: RunOptions; frame: int) =
+proc drawViewports(refresh: var RefreshClock; window: ptr SDL_Window) =
+  if (igGetIO_Nil().ConfigFlags and ImGui_ConfigFlags_ViewportsEnable.cint) != 0:
+    let context = SDL_GL_GetCurrentContext()
+    igUpdatePlatformWindows()
+    igRenderPlatformWindowsDefault(nil, nil)
+    # The viewport backend changes the current context. The interval is per context.
+    discard SDL_GL_MakeCurrent(window, context)
+  discard refresh.followWindows(window)
+
+proc savingFrame(ui: var Ui; window: ptr SDL_Window; opts: RunOptions; frame: int;
+    refresh: var RefreshClock; driven: bool) =
   ## A frame of the quit while the settings are still being written (a slow
   ## disk): the window's backdrop and what it waits for, nothing to act on;
   ## the events are taken, so the desktop does not take the window for one
   ## that hangs. The test hook sees it as frame `frame`.
+  refresh.holdRefresh(driven)
   var event: SDL_Event
   while SDL_PollEvent(addr event):
     discard ImGui_ImplSDL3_ProcessEvent(addr event)
@@ -787,10 +798,7 @@ proc savingFrame(ui: var Ui; window: ptr SDL_Window; opts: RunOptions; frame: in
   if opts.onFrame != nil:
     opts.onFrame(FrameInfo(index: frame, width: w.int, height: h.int, theme: ui.look.theme,
       scale: ui.look.scale, ui: addr ui))
-  let (backupWindow, backupContext) = (SDL_GL_GetCurrentWindow(), SDL_GL_GetCurrentContext())
-  igUpdatePlatformWindows()
-  igRenderPlatformWindowsDefault(nil, nil)
-  discard SDL_GL_MakeCurrent(backupWindow, backupContext)
+  refresh.drawViewports(window)
   discard SDL_GL_SwapWindow(window)
 
 proc defaultVendorFolders(ctx: PathContext; configDir: string): seq[VendorFolder] =
@@ -1029,13 +1037,16 @@ proc runWindow(opts: RunOptions; start: SessionStart): int =
     startsAgain = false # the loop ended for a project change alone
   let frameSleep = frameSleepMs()
   var pace: PaceClock
+  var refresh: RefreshClock
   let driven = (opts.onFrame != nil or opts.maxFrames > 0) and not opts.keepPace
   while ui.running:
     if frameSleep > 0: sleep frameSleep
     ui.sim.deliverInput()
-    pace.holdPace(ui.core, ui.agent, window, driven or show.opening)
+    pace.holdPace(ui.core, ui.agent, window, driven or show.opening, refresh.outsideShown)
     when FrameWatchdogOn:
       ui.dog.beginFrame()
+    ui.mark("refresh wait", idle = true)
+    refresh.holdRefresh(driven or show.opening)
     ui.mark "events"
     while SDL_PollEvent(addr event):
       discard ImGui_ImplSDL3_ProcessEvent(addr event)
@@ -1099,7 +1110,7 @@ proc runWindow(opts: RunOptions; start: SessionStart): int =
     if show.opening and not show.warm:
       ui.mark("opening the startup project", idle = true)
       SDL_Delay(10)
-    elif concealed and not show.warm:
+    elif concealed and not show.warm and not refresh.followWindows(window):
       ui.mark "agents"
       ui.agent.serve(ui.core, asleep)
       ui.mark("minimized", idle = true)
@@ -1132,12 +1143,7 @@ proc runWindow(opts: RunOptions; start: SessionStart): int =
         opts.onFrame(FrameInfo(index: frame, width: w.int, height: h.int, theme: ui.look.theme,
           scale: ui.look.scale, ui: addr ui))
       ui.mark "viewports"
-      if (io.ConfigFlags and ImGui_ConfigFlags_ViewportsEnable.cint) != 0:
-        # Viewport windows switch the GL context; restore the main one.
-        let (win, ctx) = (SDL_GL_GetCurrentWindow(), SDL_GL_GetCurrentContext())
-        igUpdatePlatformWindows()
-        igRenderPlatformWindowsDefault(nil, nil)
-        discard SDL_GL_MakeCurrent(win, ctx)
+      refresh.drawViewports(window)
       if warming: # not a frame the user sees: no swap, frame 0 is the next one
         show.reveal(window)
       else:
@@ -1200,7 +1206,7 @@ proc runWindow(opts: RunOptions; start: SessionStart): int =
   let ended = ui.core.shutdown(diskLimit = diskLimit, tick = proc () {.raises: [].} =
     if not messageStopped and not show.opening and getMonoTime() - quitAt >= SavingShownAfter:
       inc frame
-      try: ui.savingFrame(window, opts, frame)
+      try: ui.savingFrame(window, opts, frame, refresh, driven)
       except Exception: messageStopped = true) # a frame that fails only stops the message
   if not ended: ui.map.keepForStragglers() # the fold's count may still be reading
   ui.cut.keepForStragglers(ui.core.jobs) # a folder slice left running reads its facts

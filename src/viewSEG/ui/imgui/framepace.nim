@@ -1,11 +1,9 @@
-## How long the frame loop waits when nothing is changing.
+## Paces drawing to the display refresh and slows drawing when idle.
 ##
-## The frame loop calls `holdPace` once per frame; Window > Draw less often when
-## idle (the saved setting) turns the waiting off. The independent test delay
-## lives in `siminput`. The two tests specific to this module are `tframepace`
-## and `tguiidledraw`.
+## Outside viewports switch the main window from vsync to a frame deadline.
+## Window > Draw less often when idle controls the longer, interruptible wait.
 
-import std/[monotimes, times]
+import std/[math, monotimes, options, times]
 import sdl3_nim
 import imguin/cimgui
 import ../../core/state
@@ -37,6 +35,75 @@ type
     last: MonoTime
     started: bool
     redraw: bool      # restart the quiet interval once the change has been drawn
+
+  RefreshClock* = object ## Refresh period and most recent frame start for one run.
+    period, started: uint64
+    outsideHz: seq[float32]
+
+const Concealed = SDL_WINDOW_HIDDEN or SDL_WINDOW_MINIMIZED
+
+func knownRefresh(hz: float32): float32 =
+  if hz > 0: hz else: 60'f32
+
+func refreshPeriodNs*(outsideHz: openArray[float32]; mainHz: Option[float32]): uint64 =
+  ## Returns the period of the fastest shown window's display, rounded up to
+  ## nanoseconds. An unknown rate uses 60 Hz. An absent main window contributes
+  ## no rate. With no outside windows, returns 0 to use the main window's vsync.
+  if outsideHz.len > 0:
+    var fastest = mainHz.map(knownRefresh).get(0'f32)
+    for hz in outsideHz:
+      fastest = max(fastest, knownRefresh(hz))
+    result = uint64(ceil(1_000_000_000'f64 / fastest.float64))
+
+func refreshWaitNs*(started, now, period: uint64; driven: bool): uint64 =
+  ## Returns the time left in the period, in nanoseconds, from the previous
+  ## actual frame start, or zero for a driven frame. `now` is at or after
+  ## `started` on the same clock.
+  let elapsed = now - started
+  if not driven and elapsed < period:
+    result = period - elapsed
+
+func outsideShown*(clock: RefreshClock): bool {.inline.} =
+  ## Whether the last viewport scan found a shown window besides the main one.
+  clock.period != 0
+
+proc displayHz(window: ptr SDL_Window): float32 =
+  let mode = SDL_GetCurrentDisplayMode(SDL_GetDisplayForWindow(window))
+  if mode != nil:
+    result = mode.refresh_rate
+
+proc followWindows*(clock: var RefreshClock; window: ptr SDL_Window): bool =
+  ## Updates the swap interval on a change and returns whether an outside
+  ## viewport is shown. The main window's GL context must be current.
+  clock.outsideHz.setLen(0)
+  let viewports = igGetPlatformIO_Nil().Viewports
+  let vps = cast[ptr UncheckedArray[ptr ImGuiViewport]](viewports.Data)
+  for i in 1..<viewports.Size.int: # Dear ImGui puts the main viewport first.
+    let handle = vps[i].PlatformHandle # SDL3 stores the SDL window ID here.
+    if handle != nil:
+      let other = SDL_GetWindowFromID(SDL_WindowID(cast[uint](handle)))
+      if (SDL_GetWindowFlags(other) and Concealed) == 0:
+        clock.outsideHz.add displayHz(other)
+  var mainHz = none(float32)
+  if clock.outsideHz.len > 0 and (SDL_GetWindowFlags(window) and
+      (Concealed or SDL_WINDOW_OCCLUDED)) == 0:
+    mainHz = some(displayHz(window))
+  let period = refreshPeriodNs(clock.outsideHz, mainHz)
+  if (period == 0) != (clock.period == 0):
+    discard SDL_GL_SetSwapInterval(cint(period == 0))
+  clock.period = period
+  result = clock.outsideShown
+
+proc holdRefresh*(clock: var RefreshClock; driven: bool) =
+  ## Caps the frame rate when outside windows are shown. Driven tests bypass
+  ## the delay. Each new start sets the next deadline, including a late start.
+  let now = SDL_GetTicksNS()
+  let left = refreshWaitNs(clock.started, now, clock.period, driven)
+  if left > 0:
+    SDL_DelayPrecise(left)
+    clock.started = SDL_GetTicksNS()
+  else:
+    clock.started = now
 
 func frameWait*(ask: PaceAsk): int =
   ## How long to wait before the next frame, in milliseconds. 0 draws at once.
@@ -112,16 +179,17 @@ var onIdleProbe {.threadvar.}: proc (core: var AppState; agent: AgentControl;
   window: ptr SDL_Window) {.closure.}
 
 proc holdPace*(clock: var PaceClock; core: var AppState; agent: var AgentControl;
-    window: ptr SDL_Window; driven: bool) =
+    window: ptr SDL_Window; driven: bool; outside = false) =
   ## Waits before the next frame when nothing is changing, unless `driven`
-  ## (a test hook runs the frames). A minimized or hidden window is left to
-  ## the loop's own short delay. Off skips all window and queue probes.
+  ## (a test hook runs the frames). If the main window is minimized or hidden,
+  ## wait only when there is an `outside` window on show. Off skips all window
+  ## and queue probes.
   wakeWhenWaiting(core.settings.idleDraw and not driven)
   if not core.settings.idleDraw or driven:
     clock = PaceClock()
     return
   let flags = SDL_GetWindowFlags(window)
-  let asleep = (flags and (SDL_WINDOW_MINIMIZED or SDL_WINDOW_HIDDEN)) != 0
+  let asleep = not outside and (flags and Concealed) != 0
   var ask = PaceAsk(settingOn: true, asleep: asleep,
     event: eventsWaiting(), job: core.jobBusy, mail: core.mailWaiting,
     agent: agent.callsWaiting)

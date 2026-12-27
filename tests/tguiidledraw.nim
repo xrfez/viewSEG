@@ -6,8 +6,13 @@
 ##
 ## Ignoring the wake check slept past the worker note. Counting frames during
 ## platform window creation failed with 74 frames in the detached case.
+## Removing the swap update left the detached interval at 1. Treating hidden
+## outside windows as shown left it at 0. Suspending drawing with outside
+## windows still shown slept past the worker note with the main window hidden.
+## Removing the GL context restore left a frame hook in an outside context.
 
 import std/[assertions, monotimes, options, os, strutils, times]
+import imguin/cimgui
 import sdl3_nim
 import viewSEG/core/[geometry, inbox, jobs, log]
 import viewSEG/core/state {.all.}
@@ -19,6 +24,19 @@ when not defined(windows):
   import utils/agentclient
 
 var finish: Gate
+
+when defined(linux):
+  var createViewport: typeof(igGetPlatformIO_Nil().Platform_CreateWindow)
+
+  proc createWithMainInterval(vp: ptr ImGuiViewport) {.cdecl.} =
+    # EGL reports the last set interval, including the new viewport's zero.
+    # Retain the main interval here so the query observes its context's value.
+    let (window, context) = (SDL_GL_GetCurrentWindow(), SDL_GL_GetCurrentContext())
+    var interval: cint
+    doAssert SDL_GL_GetSwapInterval(addr interval)
+    createViewport(vp)
+    doAssert SDL_GL_MakeCurrent(window, context)
+    doAssert SDL_GL_SetSwapInterval(interval)
 
 proc pacingJob(ctx: JobContext) {.gcsafe.} =
   discard ctx.progress(1, 2)
@@ -58,10 +76,23 @@ proc lineShown(f: FrameInfo; text: string): bool =
   result = false
 
 type Step = enum
-  sMain, sApart, sNote, sAfterNote, sJob, sEnd, sTray, sDialog, sSystem, sWatch, sCommand,
-  sNord, sKey, sList, sOff, sDone
+  sMain, sApart, sHideApart, sShowApart, sNote, sAfterNote, sJob, sEnd, sTray, sDialog, sSystem,
+  sWatch, sCommand, sNord, sKey, sList, sOff, sBack, sDone
+
+proc checkInterval(expected: cint; where: string) =
+  var interval: cint
+  doAssert SDL_GL_GetSwapInterval(addr interval), $SDL_GetError()
+  doAssert interval == expected, where & " swap interval was " & $interval
+
+proc outsideWindow(id: string): ptr SDL_Window =
+  let vp = cast[ptr ImGuiViewport](igFindWindowByName(("###" & id).cstring).Viewport)
+  SDL_GetWindowFromID(SDL_WindowID(cast[uint](vp.PlatformHandle)))
 
 proc main*() =
+  when defined(linux):
+    # Xvfb's GLX has no swap control. EGL reports the interval SDL sets.
+    doAssert SDL_SetHint(SDL_HINT_VIDEO_FORCE_EGL, "1")
+    defer: discard SDL_ResetHint(SDL_HINT_VIDEO_FORCE_EGL)
   withFixtures fx:
     let folder = fx.dir / "records"
     createDir(folder)
@@ -76,6 +107,9 @@ proc main*() =
       injected = false
       job: JobId
       light: bool
+      mainLayout: string
+      mainWindow: ptr SDL_Window
+      mainContext: SDL_GLContext
     finish.close()
     defer: finish.open()
 
@@ -128,10 +162,20 @@ proc main*() =
     proc onFrame(f: FrameInfo) =
       let now = getMonoTime()
       doAssert now - since < Patience, "no response for " & $step
+      if f.index == 0:
+        (mainWindow, mainContext) = (SDL_GL_GetCurrentWindow(), SDL_GL_GetCurrentContext())
+      doAssert SDL_GL_GetCurrentWindow() == mainWindow and
+        SDL_GL_GetCurrentContext() == mainContext, "frame hook lost the main GL context"
       let waited = probes >= 2
       probes = 0
       case step
       of sMain, sApart:
+        if step == sMain and f.index == 0:
+          checkInterval(1, "first frame")
+          doAssert SDL_GL_SetSwapInterval(0)
+        elif step == sMain and f.index == 1:
+          checkInterval(0, "unchanged viewport set")
+          doAssert SDL_GL_SetSwapInterval(1)
         if step == sApart and firstIdle.isNone:
           for id in Detached:
             let place = f.windowPlace(id)
@@ -147,14 +191,35 @@ proc main*() =
           if now - firstIdle.get >= initDuration(seconds = 2):
             doAssert frames in 1..18, $step & " idle frames " & $frames
             if step == sMain:
+              checkInterval(1, "main window alone")
+              mainLayout = f.layoutText()
+              when defined(linux):
+                let platform = igGetPlatformIO_Nil()
+                createViewport = platform.Platform_CreateWindow
+                platform.Platform_CreateWindow = createWithMainInterval
               f.detach()
             else:
               for id in Detached:
                 let place = f.windowPlace(id)
                 doAssert place.apart and place.inSight, id & " not detached"
+              checkInterval(0, "detached windows")
+              for id in Detached:
+                doAssert SDL_HideWindow(outsideWindow(id))
             advance()
+      of sHideApart:
+        checkInterval(1, "hidden outside windows")
+        for id in Detached:
+          doAssert SDL_ShowWindow(outsideWindow(id))
+        advance()
+      of sShowApart:
+        checkInterval(0, "shown outside windows")
+        for id in Detached:
+          doAssert SDL_SetWindowParent(outsideWindow(id), nil)
+        doAssert SDL_HideWindow(SDL_GL_GetCurrentWindow())
+        advance()
       of sAfterNote:
         doAssert f.lineShown("idle worker note")
+        doAssert SDL_ShowWindow(SDL_GL_GetCurrentWindow())
         advance()
       of sJob:
         if injected:
@@ -179,6 +244,15 @@ proc main*() =
         inc frames
         if frames >= 3 and now - since >= initDuration(seconds = 1):
           doAssert not f.core.settings.idleDraw
+          checkInterval(0, "detached windows with idle drawing off")
+          f.arrangeWindows(mainLayout)
+          advance()
+      of sBack:
+        for id in Detached:
+          if f.windowPlace(id).apart: return
+        inc frames
+        if frames >= 2:
+          checkInterval(1, "main window after redocking")
           advance()
           f.stop()
       else:
