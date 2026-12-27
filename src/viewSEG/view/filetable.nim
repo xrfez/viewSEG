@@ -10,9 +10,49 @@ import std/[algorithm, math, options, os, strutils, tables, times, unicode]
 import ../core/[filefilters, filelist, recordingkind, sigtypes, treatas]
 import ./recordingwords
 
+when defined(windows):
+  type
+    SystemTime {.importc: "SYSTEMTIME", header: "<windows.h>", bycopy.} = object
+      wYear, wMonth, wDayOfWeek, wDay, wHour, wMinute, wSecond, wMilliseconds: uint16
+    WindowsZone {.importc: "DYNAMIC_TIME_ZONE_INFORMATION", header: "<windows.h>", bycopy.} =
+      object
+        Bias: int32
+        StandardName: array[32, uint16]
+        StandardDate: SystemTime
+        StandardBias: int32
+        DaylightName: array[32, uint16]
+        DaylightDate: SystemTime
+        DaylightBias: int32
+        TimeZoneKeyName: array[128, uint16]
+        DynamicDaylightTimeDisabled: uint8
+
+  proc getDynamicTimeZoneInformation(zone: var WindowsZone): uint32 {.
+      importc: "GetDynamicTimeZoneInformation", header: "<windows.h>", stdcall.}
+  proc refreshCrtZone() {.importc: "_tzset", header: "<time.h>", cdecl.}
+
 export SweepFilter, SweepFacts, sweepFacts
 
 type
+  LocalZone = object
+    env: string
+    when defined(windows):
+      rules: WindowsZone
+    else:
+      hasEnv: bool
+      id: tuple[device: DeviceId, file: FileId]
+      written, changed: Time
+
+  RowTextKey = object
+    modified: Time
+    bytes: int64
+    kindState: KindState
+    recording, forced: Option[RecordingKind]
+
+  FileRowText* = object
+    ## The Files row's size, Kind and Modified cells, and its full date for the tooltip.
+    size*, kind*, date*, fullDate*: string
+    key: RowTextKey
+
   FileColumn* = enum
     fcName = "Name"
     fcType = "Type"
@@ -66,6 +106,12 @@ type
     chosen: tuple[path: string; row, rowsRev: int]
       ## the row last found for a path
     rebuilt: int      ## how often the rows were made from scratch
+    texts: Table[string, FileRowText]
+    textGen: uint64
+    textRev: int
+    zone: LocalZone
+    day: tuple[year, ordinal: int]
+    textBuilds: int
 
 const SweepColumns* = {fcTrigger .. fcLimits}
   ## the columns of a signature file's facts, offered when the list holds one
@@ -483,12 +529,17 @@ proc dateText*(t: Time): string =
   ## The local date and time to the minute: "2026-10-20 08:03".
   t.local.format("yyyy-MM-dd HH:mm")
 
+func calendarDay(d: DateTime): tuple[year, ordinal: int] {.inline.} =
+  (d.year, d.yearday.int)
+
+proc shortDateText(d: DateTime; day: tuple[year, ordinal: int]): string =
+  if d.calendarDay == day: d.format("HH:mm")
+  else: d.format("yyyy-MM-dd")
+
 proc shortDateText*(t, now: Time): string =
   ## The time alone for a file of today ("08:03"), the date alone for older
   ## ones ("2026-10-20"), as file managers show them in a narrow column.
-  let (d, n) = (t.local, now.local)
-  if d.year == n.year and d.yearday == n.yearday: d.format("HH:mm")
-  else: d.format("yyyy-MM-dd")
+  shortDateText(t.local, now.local.calendarDay)
 
 func typeText*(e: FileEntry): string = $e.kind
 
@@ -500,6 +551,63 @@ func kindText*(e: FileEntry): string =
   if k.isSome: kindShort(k.get) & (if e.treat.kind.isSome: ForcedMark else: "")
   elif e.kindState in {ksNotKnown, ksMultiplexed}: "?"
   else: ""
+
+proc localZone(): LocalZone =
+  # Zone rules can differ even when their offset at the current time is the same.
+  result.env = getEnv("TZ")
+  when defined(windows):
+    discard getDynamicTimeZoneInformation(result.rules)
+  else:
+    result.hasEnv = existsEnv("TZ") # An empty override means UTC on POSIX.
+    try:
+      let info = getFileInfo("/etc/localtime")
+      (result.id, result.written, result.changed) = (info.id, info.lastWriteTime, info.creationTime)
+    except OSError:
+      # Some systems have no zone file and use UTC or a TZ override.
+      discard
+
+proc mayHaveRemoved(list: FileList; since: int): bool =
+  let missed = list.entriesRev - since
+  result = missed < 0 or missed > list.changes.len
+  if not result:
+    for i in list.changes.len - missed ..< list.changes.len:
+      if list.changes[i].kind == ecRemoved: return true
+
+proc prepareRowText*(t: var FileTable; list: FileList; now = getTime()) =
+  ## Snapshots the system calendar once, before drawing the table's rows.
+  let zone = localZone()
+  let zoneChanged = zone != t.zone
+  when defined(windows):
+    if zoneChanged: refreshCrtZone()
+  let day = now.local.calendarDay
+  if t.textGen != list.gen or zoneChanged or t.day != day:
+    t.texts.clear()
+  elif list.mayHaveRemoved(t.textRev):
+    var gone: seq[string] = @[]
+    for path in t.texts.keys:
+      if list.find(path) < 0: gone.add path
+    for path in gone: t.texts.del(path)
+  t.textGen = list.gen
+  t.textRev = list.entriesRev
+  t.zone = zone
+  t.day = day
+
+proc rowText*(t: var FileTable; e: FileEntry): lent FileRowText =
+  ## Borrows the strings for `e` until the next row lookup or preparation.
+  ## Call `prepareRowText` before the first row of a frame.
+  let key = RowTextKey(modified: e.modified, bytes: e.size, kindState: e.kindState,
+    recording: e.autoRecordingOf, forced: e.treat.kind)
+  let text = addr t.texts.mgetOrPut(e.path, FileRowText())
+  if text.size.len == 0 or text.key != key:
+    let modified = e.modified.local
+    text[] = FileRowText(key: key, size: sizeText(e.size), kind: kindText(e),
+      date: shortDateText(modified, t.day), fullDate: modified.format("yyyy-MM-dd HH:mm"))
+    inc t.textBuilds
+  result = text[]
+
+func rowTextBuilds*(t: FileTable): int {.inline.} =
+  ## Number of rows formatted since this table was opened, for tests.
+  t.textBuilds
 
 func kindPending*(e: FileEntry): bool =
   ## Whether the kind shown is a choice no job uses yet (`FileEntry.treatPending`).

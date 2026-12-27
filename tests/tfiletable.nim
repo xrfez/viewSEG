@@ -24,10 +24,12 @@
 ## with `follow` not moving the indices of the rows after an inserted entry,
 ## `changesAreFollowed` found the rows differing from those made from
 ## scratch at its first insertion.
+## With the row text formatted unconditionally, `fileRowText` failed with
+## "steady frames rebuilt file text".
 ##
 ## Runs alone: it compares the time of a merge with that of a sort.
 
-import std/[algorithm, assertions, monotimes, random, strutils, times]
+import std/[algorithm, assertions, monotimes, options, os, random, strutils, times]
 import viewSEG/core/[filelist, recordingkind]
 import viewSEG/view/filetable
 
@@ -48,6 +50,154 @@ proc main*() =
   ## Checks name filtering, sorting and updates of the visible file rows.
   f.merge([entry("Shot1.sgd", fkSegd, 300, 3), entry("shot2.sgy", fkSegy, 100, 1),
     entry("shot10.sgd", fkSegd, 100, 2), entry("shot11.sg2", fkSeg2, 900, 2)])
+
+  block fileRowText:
+    var list = FileList(gen: 1, folder: "/data")
+    let now = dateTime(2026, mDec, 31, 23, 59).toTime
+    let modified = now - initDuration(minutes = 1)
+    var shot = entry("shot2.sgy", fkSegy, 100, modified.toUnix)
+    shot.kindState = ksKnown
+    shot.recording = rkShotGather
+    list.merge([shot])
+    var t: FileTable
+
+    block defaultMetadata:
+      var defaults: FileTable
+      defaults.prepareRowText(list, now)
+      doAssert defaults.rowText(FileEntry(path: "/data/empty.sgy")).size == "0 B",
+        "a row with default metadata missed its first format"
+
+    for frame in 0..<3:
+      t.update(list, "", FileOrder())
+      t.prepareRowText(list, now)
+      let text = t.rowText(list.entries[t.rows[0]])
+      doAssert (text.size, text.kind, text.date, text.fullDate) ==
+        ("100 B", "Shot", "23:58", "2026-12-31 23:58"), "first frame's file row"
+      doAssert t.rowTextBuilds == 1, "steady frames rebuilt file text"
+
+    list.entries[0].size = 200
+    list.changedAt(0)
+    t.prepareRowText(list, now)
+    doAssert t.rowText(list.entries[0]).size == "200 B", "a changed size stayed stale"
+    list.entries[0].modified = modified - initDuration(minutes = 1)
+    list.changedAt(0)
+    t.prepareRowText(list, now)
+    doAssert t.rowText(list.entries[0]).date == "23:57", "a changed modification time stayed stale"
+    list.entries[0].recording = rkReceiverSliced
+    list.changedAt(0)
+    t.prepareRowText(list, now)
+    doAssert t.rowText(list.entries[0]).kind == "Sliced", "a newly read recording kind stayed stale"
+    list.entries[0].kindState = ksMultiplexed
+    list.changedAt(0)
+    t.prepareRowText(list, now)
+    doAssert t.rowText(list.entries[0]).kind == "?", "a changed kind state stayed stale"
+    list.entries[0].treat.kind = some(rkReceiverContinuous)
+    list.changedAt(0)
+    t.prepareRowText(list, now)
+    doAssert t.rowText(list.entries[0]).kind == "Continuous *", "a forced kind stayed stale"
+
+    let builds = t.rowTextBuilds
+    list.merge([entry("shot1.sgy", fkSegy, 11), entry("shot3.sgy", fkSegy, 300)])
+    let order = FileOrder(column: fcSize, descending: true)
+    t.update(list, "", order)
+    t.prepareRowText(list, now)
+    doAssert t.rowText(list.entries[t.rows[0]]).size == "300 B", "appended file text is missing"
+    doAssert t.rowText(list.entries[t.rows[2]]).size == "11 B", "inserted file text is missing"
+    doAssert t.rowText(list.entries[t.rows[1]]).size == "200 B", "sorting mixed up file text"
+    doAssert t.rowTextBuilds == builds + 2, "following or sorting rebuilt an unchanged file's text"
+
+    block removals:
+      let builds = t.rowTextBuilds
+      let first = list.entries[0]
+      let last = list.entries[2]
+      list.removeAt(0)
+      t.prepareRowText(list, now)
+      discard t.rowText(list.entries[0])
+      doAssert t.rowTextBuilds == builds, "a removal evicted a surviving file's text"
+      list.merge([first])
+      t.prepareRowText(list, now)
+      discard t.rowText(list.entries[0])
+      doAssert t.rowTextBuilds == builds + 1, "a removed file left its row text cached"
+      list.replaceEntries([2], @[])
+      t.prepareRowText(list, now)
+      list.merge([last])
+      t.prepareRowText(list, now)
+      discard t.rowText(list.entries[2])
+      doAssert t.rowTextBuilds == builds + 2, "a bulk removal left its row text cached"
+
+    t.prepareRowText(list, now + initDuration(minutes = 1))
+    doAssert t.rowText(list.entries[1]).date == "2026-12-31", "midnight left the old time in the row"
+    t.prepareRowText(list, now)
+    doAssert t.rowText(list.entries[1]).date == "23:57", "a date change left the old date in the row"
+    t.prepareRowText(list, dateTime(2027, mDec, 31, 23, 59).toTime)
+    doAssert t.rowText(list.entries[1]).date == "2026-12-31", "the same day next year stayed stale"
+
+    block relist:
+      let next = dateTime(2027, mDec, 31, 23, 59).toTime
+      let builds = t.rowTextBuilds
+      inc list.gen
+      t.prepareRowText(list, next)
+      doAssert t.rowText(list.entries[1]).size == "200 B", "refresh lost the file text"
+      doAssert t.rowTextBuilds == builds + 1, "refresh retained the old listing's text"
+      list.folder = "/other"
+      inc list.gen
+      list.entries = @[FileEntry(path: "/other/shot2.sgy", name: "shot2.sgy", size: 2)]
+      t.prepareRowText(list, next)
+      doAssert t.rowText(list.entries[0]).size == "2 B", "another folder inherited the old row"
+      inc list.gen
+      list.folder = "/data"
+      list.entries = @[shot]
+      t.prepareRowText(list, next)
+      doAssert t.rowText(list.entries[0]).size == "100 B", "returning to the folder kept old text"
+
+  when defined(posix):
+    block zonesWithTheSameCurrentOffset:
+      let hadZone = existsEnv("TZ")
+      let saved = getEnv("TZ")
+      defer:
+        if hadZone: putEnv("TZ", saved)
+        else: delEnv("TZ")
+      putEnv("TZ", "UTC0")
+      let now = dateTime(2026, mJan, 5, 12, 0, zone = utc()).toTime
+      let modified = dateTime(2025, mJun, 1, 23, 30, zone = utc()).toTime
+      let file = entry("shot.sgy", fkSegy, 100, modified.toUnix)
+      let list = FileList(entries: @[file])
+      var t: FileTable
+      t.prepareRowText(list, now)
+      doAssert t.rowText(file).fullDate == "2025-06-01 23:30"
+      putEnv("TZ", "UTC0DST,M3.2.0,M11.1.0")
+      doAssert now.local.utcOffset == 0
+      t.prepareRowText(list, now)
+      let text = t.rowText(file)
+      doAssert text.date == "2025-06-02" and text.fullDate == "2025-06-02 00:30",
+        "a different time zone with the same current offset kept the old file date"
+      delEnv("TZ")
+      t.prepareRowText(list, now)
+      discard t.rowText(file)
+      let builds = t.rowTextBuilds
+      putEnv("TZ", "")
+      t.prepareRowText(list, now)
+      doAssert t.rowText(file).fullDate == "2025-06-01 23:30"
+      doAssert t.rowTextBuilds == builds + 1, "an empty TZ override reused the system zone's text"
+  elif defined(windows):
+    block windowsZoneChange:
+      let hadZone = existsEnv("TZ")
+      let saved = getEnv("TZ")
+      defer:
+        if hadZone: putEnv("TZ", saved)
+        else: delEnv("TZ")
+      let now = dateTime(2026, mJan, 5, 12, 0, zone = utc()).toTime
+      let modified = dateTime(2025, mJun, 1, 12, 30, zone = utc()).toTime
+      let file = entry("shot.sgy", fkSegy, 100, modified.toUnix)
+      let list = FileList(entries: @[file])
+      var t: FileTable
+      putEnv("TZ", "UTC0")
+      t.prepareRowText(list, now)
+      doAssert t.rowText(file).fullDate == "2025-06-01 12:30"
+      putEnv("TZ", "PST8")
+      t.prepareRowText(list, now)
+      doAssert t.rowText(file).fullDate == "2025-06-01 04:30",
+        "the Windows runtime used its previous time zone"
 
   block whitespaceIsNoNameFilter:
     var t: FileTable

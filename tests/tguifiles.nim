@@ -24,6 +24,7 @@
 ##
 ## Seen to fail when the Files option table gave the agent only Follow's help text
 ## instead of its tooltip: "the agent and the Files tooltip differ for files.follow".
+## With the file text rebuilt on every draw, the stable Kind rows changed the text count.
 ##
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
 ## `VIEWSEG_SCREENSHOTS=<dir>` saves files-<name>.png there, with the example
@@ -278,6 +279,7 @@ proc main*() =
       let near = make("kinds")
       writeMultiplexed(near / "d multiplexed.sgd") # not read for its kind: "?"
       var seen: seq[string]
+      var textBuilds = ""
       var wait = 0
       var since = getMonoTime()
       proc onNear(f: FrameInfo) =
@@ -286,8 +288,16 @@ proc main*() =
         if not f.core.fileList.scanning and f.core.fileList.entries.len == 4 and f.unread == 0:
           if seen.len == 0: wait = 0
           seen = f.kinds
+          let builds = f.markNames("files.text builds ")
+          doAssert builds.len == 1, "the Files window did not mark its row text count"
+          if wait == 1:
+            doAssert builds[0] != "files.text builds 0", "the Files window did not format any rows"
+            textBuilds = builds[0]
+          if wait > 1:
+            doAssert builds[0] == textBuilds, "the Files window rebuilt text on a steady frame"
           # (the default layout, a few frames on, for the user guide)
-          if shots.len == 0: f.stop()
+          if shots.len == 0:
+            if wait > 3: f.stop()
           elif wait > 5:
             createDir(shots)
             doAssert f.savePng(shots / ("files-kind-" & $shotWidth & ".png")),

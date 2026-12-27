@@ -866,7 +866,7 @@ proc main*() =
     const window = staticRead("../src/viewSEG/ui/imgui/filelist.nim")
     doAssert "ui.table.update(f, ui.filterText, order, st.filesSweepFilter)" in window,
       "Files must draw rows through its shared sweep filter"
-    doAssert "tip(e.path & \"\\n\" & sizeText(e.size) & \", modified \" & dateText(e.modified)" in
+    doAssert "tip(e.path & \"\\n\" & text.size & \", modified \" & text.fullDate" in
       window, "the Files row tooltip must describe the individual file"
 
   block templateHalfWidthsReadAsTheBoxesDraw:

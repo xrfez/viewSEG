@@ -31,7 +31,7 @@
 ## Survey files refused because they give latitude and longitude and name no datum are
 ## named in a line under the folder, with "Choose system..." (`surveycrsline`).
 
-import std/[algorithm, options, os, strutils, tables, times]
+import std/[algorithm, options, os, strutils, tables]
 import imguin/cimgui
 from explainmenu import TipWidth
 import ../../core/[filesdocs, geometry, recordingkind, state, traceorder]
@@ -640,7 +640,6 @@ proc drawRows(ui: var FileListUi; st: AppState; f: FileList; t: Theme; marks: va
   let order = ui.syncSort(st, colAt, igTableGetSortSpecs(), res.commands, pressed)
   ui.table.update(f, ui.filterText, order, st.filesSweepFilter)
   let chosenRow = ui.table.chosenRow(f, f.chosen)
-  let today = getTime()
   ui.keys.beforeRows()
   let clipper = ImGuiListClipper_ImGuiListClipper()
   # (no rows for several folders listed at once: a name alone would not say which one's)
@@ -656,6 +655,7 @@ proc drawRows(ui: var FileListUi; st: AppState; f: FileList; t: Theme; marks: va
       ui.subfolderRow(st, f, f.subfolders[i], i == 0 and chosenRow < 0, t, marks, res)
     for r in max(clipper.DisplayStart.int - dirs, 0) ..< clipper.DisplayEnd.int - dirs:
       template e: untyped = f.entries[ui.table.rows[r]]
+      let text {.cursor.} = ui.table.rowText(e)
       igTableNextRow(0, 0)
       discard igTableNextColumn()
       let failed = e.path in f.failed
@@ -692,7 +692,7 @@ proc drawRows(ui: var FileListUi; st: AppState; f: FileList; t: Theme; marks: va
       if r == chosenRow and ui.follow:
         if not igIsItemVisible(): igSetScrollHereY(0.5)
         ui.follow = false
-      tip(e.path & "\n" & sizeText(e.size) & ", modified " & dateText(e.modified) &
+      tip(e.path & "\n" & text.size & ", modified " & text.fullDate &
         (if kindTip(e).len > 0: "\n" & kindTip(e) else: "") &
         (if orderTip(e).len > 0: "\n" & orderTip(e) else: "") & markText(e) &
         (if survey: surveyText(e, st)
@@ -741,16 +741,16 @@ proc drawRows(ui: var FileListUi; st: AppState; f: FileList; t: Theme; marks: va
       discard igTableNextColumn()
       igTextUnformatted(typeText(e).cstring, nil)
       discard igTableNextColumn()
-      cellText(kindText(e), e.kindPending, t.roles[rlTextDim])
+      cellText(text.kind, e.kindPending, t.roles[rlTextDim])
       discard igTableNextColumn()
       cellText(orderText(e), e.orderPending, t.roles[rlTextDim])
       discard igTableNextColumn()
-      let size = sizeText(e.size)
-      let w = igCalcTextSize(size.cstring, nil, false, -1).x
+      let size = text.size.cstring
+      let w = igCalcTextSize(size, nil, false, -1).x
       igSetCursorPosX(igGetCursorPosX() + max(0, igGetContentRegionAvail().x - w))
-      igTextUnformatted(size.cstring, nil)
+      igTextUnformatted(size, nil)
       discard igTableNextColumn()
-      igTextUnformatted(shortDateText(e.modified, today).cstring, nil)
+      igTextUnformatted(text.date.cstring, nil)
       if sweeps:
         for c in SweepColumns:
           discard igTableNextColumn()
@@ -869,7 +869,10 @@ proc drawFileList*(ui: var FileListUi; title: string; st: AppState; t: Theme;
       tip(foSignatures.filesTip(st), marks)
     ui.drawSweepFilters(st, t, marks, result.commands)
     ui.keys.afterLast()
+    ui.table.prepareRowText(f)
     ui.drawRows(st, f, t, marks, result)
+    when defined(nimAllocStats):
+      marks.mark("files.text builds " & $ui.table.rowTextBuilds)
     footer(st, f, ui.table.rows.len, ui.signatures, st.settings.files.listSignatureFiles,
       ui.filterText, st.filesSweepFilter, t, marks, ui.keys, result)
     marks.mark("files.footer")
