@@ -37,8 +37,6 @@
 ##   notch's finer bins come and curves appear or go;
 ## - several windows at once, each its own; one closed while it computes
 ##   takes no answer; another of the same traces reads nothing again;
-## - a hidden FFT drops its unfinished Spectrogram request, keeps a finished
-##   one, and ignores answers from a request it replaced or a window it closed;
 ## - the live panel works only while on screen and not frozen; follows the
 ##   view (a request each time it shows other traces, the traces it brings
 ##   in read, the others not) and the selection; a change of the filters
@@ -65,7 +63,7 @@
 ##   and the kills of its traces (an edit of another trace asks nothing);
 ## - the plot's filters' reach counts the traces it shows: with the seismic
 ##   ones killed and hidden, the auxiliary one alone is not reached;
-## - another program cuts or rewrites the file: the window keeps its curves, trace, image and
+## - another program cuts or rewrites the file: the window keeps its curves, trace and
 ##   title while the file is let go of, frozen or not; once the file is whole, a following window
 ##   shows the plot's traces, and one that had no curves yet says there is no file meanwhile;
 ## - the file is never changed.
@@ -102,23 +100,12 @@
 ## band is the design's zero". With a request given up for a newer one
 ## however long it was served (as before), "the request served 200 ms was
 ## given up for the newer one (1 answer taken)".
-## With the FFT image guards removed one at a time, a Phase click and an empty FFT requested
-## images, a new spectrum or new Spectrogram options missed their request, and a queued close
-## let the image reader in. Without the visibility check, an in-flight visible request was dropped.
-## Without the completion check, a finished hidden image was lost. Without the answer checks, a
-## replaced answer was taken, a late answer to a closed window raised KeyError, and a new spectrum
-## showed an older image.
-## With a closing file's images left alone, "a closed file's image request still waits"; dropped
-## whatever file they are of, "another file's close took the image request"; with a frozen window's
-## unfinished request kept, the first again; with every finished image dropped, "the frozen window
-## lost the image it showed". With the image left at an emptied window, "a window with no trace
-## still waits for an image".
 ## With the FFT's samples marked in the theme's highlight as it is, "the span's lines are hard to
 ## see". With the whole trace marked too, "a shorter trace used whole is marked"; with no trace
 ## asked for first, "a span without a trace is marked"; not held to a shorter trace's own ends,
 ## "the marked span".
 ## With the spectrum's generation cutoff omitted on file close, "a late spectrum replaced the
-## displayed spectrum". With a finished unfrozen image dropped, "the FFT lost its finished image".
+## displayed spectrum".
 ## With a following window emptied whenever its plot shows no file (as before), "cut, following:
 ## the curves went"; with a window that shows nothing left as it is, "a window with no curves says:
 ## its file was closed".
@@ -127,10 +114,8 @@ import std/[assertions, math, options, os, sequtils, strutils, times]
 import parseSEG
 import processSEG/core/[rows, types]
 import processSEG/filter/design
-import viewSEG/core/[analysisreader, settingsnif, spectrumreader, state]
-import viewSEG/core/app/fftimagestate
+import viewSEG/core/[settingsnif, spectrumreader, state]
 from viewSEG/core/explain import explainFftTrace
-from viewSEG/core/flows/plots import takeAnalysis
 import viewSEG/view/[curveplot, spectrumview, theme]
 import utils/[faultyfs, fixtures, records, waiting]
 
@@ -178,10 +163,7 @@ proc closeDuringSpectrumRead(path: string; live, frozen, askTwice: bool) =
   template sw: untyped = st.spectra[w]
   doAssert st.answered(w)
   let shown = sw.spectrum.gen
-  if not live:
-    doAssert waitUntil((discard st.drainInbox(); st.syncFftImages([sw.id]);
-      not st.fftImage(sw).image.isEmpty)), "the FFT had no finished image"
-  let image = st.fftImage(sw)
+  let trace = sw.spectrum.trace.samples
 
   block heldRead:
     fault(path, fkHang, {foMapped})
@@ -205,10 +187,7 @@ proc closeDuringSpectrumRead(path: string; live, frozen, askTwice: bool) =
   discard st.drainInbox()
   doAssert sw.spectrum.gen == shown, "a late spectrum replaced the displayed spectrum"
   doAssert not sw.waiting, "the closed file's spectrum is still updating"
-  if not live:
-    st.syncFftImages([sw.id])
-    doAssert st.fftImage(sw).gen == image.gen and st.fftImage(sw).image == image.image,
-      "the FFT lost its finished image"
+  doAssert sw.spectrum.trace.samples == trace, "the recorded trace went"
 
 type DiskChange = enum
   dcCut = "cut"
@@ -242,11 +221,10 @@ proc shownWhole(st: var AppState; w: int): bool =
     st.spectra[w].traces == toSeq(st.sessions[0].base ..< st.sessions[0].base + SpectrumTraces) and
     not st.spectra[w].waiting and st.spectra[w].spectrum.averaged == SpectrumTraces)
 
-proc keepsPlotsOnDiskChange(path: string; change: DiskChange; frozen, imageDrawn: bool) =
+proc keepsPlotsOnDiskChange(path: string; change: DiskChange; frozen: bool) =
   ## Another program changes the file of an FFT window of trace 1. The next open of the file is
   ## held, so the window is looked at while there is none.
-  let name = $change & ", " & (if frozen: "frozen" else: "following") &
-    (if imageDrawn: "" else: ", its image not made yet")
+  let name = $change & ", " & (if frozen: "frozen" else: "following")
   let whole = readFile(path)
   var st = initAppState(watchEvery = initDuration(milliseconds = 150))
   defer: st.shutdown()
@@ -255,38 +233,28 @@ proc keepsPlotsOnDiskChange(path: string; change: DiskChange; frozen, imageDrawn
   let w = st.fft(@[s.base])
   template sw: untyped = st.spectra[w]
   doAssert st.answered(w)
-  if imageDrawn:
-    doAssert waitUntil((discard st.drainInbox(); st.syncFftImages([sw.id]);
-      not st.fftImage(sw).image.isEmpty)), name & ": no finished image"
   if frozen:
     st.apply Command(kind: ckSpectrumDisplay, spectrum: sw.id, spectrumShow: sw.display,
       frozen: true)
   let shown = sw.spectrum
   let title = sw.title
-  let image = st.fftImage(sw)
   doAssert "trace 1" in title, title
 
   proc checkKept(st: AppState) =
     doAssert sw.spectrum.raw == shown.raw, name & ": the curves went"
     doAssert sw.spectrum.gen == shown.gen, name & ": another spectrum is shown"
     doAssert sw.spectrum.trace.samples == shown.trace.samples, name & ": the trace went"
-    doAssert st.fftImage(sw).gen == image.gen and st.fftImage(sw).image == image.image,
-      name & ": the image went"
     doAssert sw.title == title, name & ": the title is now " & sw.title
     doAssert not sw.waiting, name & ": the window waits"
 
   block heldOpen:
     fault(path, fkHang, {foMapped})
     defer: release(path)
-    if not imageDrawn:
-      st.syncFftImages([sw.id])
-      doAssert waitUntil(hung() == 1), name & ": the image's read was not held"
     changeOnDisk(path, change)
     doAssert st.letGo(s.id), name & ": the changed file was not let go of"
     st.checkKept()
-    if imageDrawn: # (an image's held read keeps the file, so the open cannot start)
-      doAssert waitUntil((discard st.drainInbox(); hung() > 0)), name & ": no open was held"
-      st.checkKept()
+    doAssert waitUntil((discard st.drainInbox(); hung() > 0)), name & ": no open was held"
+    st.checkKept()
     if change == dcCut: writeFile(path, whole)
 
   if frozen:
@@ -551,62 +519,6 @@ proc main*() =
         plot.curves[0].ys[SpectrumSineBin] == 0, "0 dB at the peak"
       doAssert sw.summaryText.startsWith("1 trace · 0 to 4094 ms · 2 ms, Nyquist 250 Hz"),
         sw.summaryText
-
-    block fftImages:
-      let inbox = initInbox()
-      var jobs = initJobs()
-      var reader = newAnalysisReader(inbox.poster, jobs.holdRelease)
-      defer:
-        doAssert reader.stop()
-        doAssert jobs.stop()
-      var images: FftImageState
-      let sp = st.spectra[1].spectrum
-      let params = AnalysisParams()
-      let session = st.sessions[0]
-      doAssert not images.needsImage(Spectrum(), params), "an empty FFT requested an image"
-      block exclusiveFile:
-        doAssert jobs.hold(session.path)
-        let exclusive = jobs.submit(JobSpec(title: "Close file", exclusive: @[session.path]),
-          proc (ctx: JobContext) {.gcsafe.} = discard)
-        defer:
-          discard jobs.cancel(exclusive)
-          doAssert jobs.release(session.path)
-        images.askImage(reader, jobs, session, sp, params)
-        doAssert images.needsImage(sp, params), "an image was asked for while a close waited"
-      images.askImage(reader, jobs, session, sp, params)
-      doAssert not images.needsImage(sp, params), "a pending image is requested again"
-      images.dropFile(reader, SessionId(int(session.id) + 1))
-      doAssert not images.needsImage(sp, params), "another file's close took the image request"
-      var later = sp
-      inc later.gen
-      doAssert images.needsImage(later, params), "the new spectrum did not request an image"
-      var other = params
-      other.windowMs = 96
-      doAssert images.needsImage(sp, other), "new Spectrogram options did not request an image"
-      images.hideImages(reader, [sp.id])
-      doAssert not images.needsImage(sp, params), "a visible image request was dropped"
-      images.hideImages(reader, [])
-      doAssert images.needsImage(sp, params), "a hidden image is still marked pending"
-      images.askImage(reader, jobs, session, sp, params)
-      images.takeImage(AnalysisResult(id: -2, gen: 1))
-      doAssert images.imageFor(sp).gen == 0, "a replaced image was accepted"
-      images.takeImage(AnalysisResult(id: -2, gen: 2))
-      images.hideImages(reader, [])
-      doAssert images.imageFor(sp).gen == 2, "a completed image was lost when hidden"
-      doAssert images.imageFor(later).gen == 0, "the new spectrum showed an older image"
-      images.dropImage(reader, sp.id)
-      images.takeImage(AnalysisResult(id: -2, gen: 2))
-      doAssert images.imageFor(sp).gen == 0, "a closed FFT still has an image"
-      let original = st.spectra[1].display
-      var phase = original
-      phase.phase = true
-      st.apply Command(kind: ckSpectrumDisplay, spectrum: sp.id, spectrumShow: phase)
-      doAssert st.spectra[1].hasPhase
-      # Phase may be ticked in the frame that last drew the image strip.
-      st.syncFftImages([sp.id])
-      st.takeAnalysis(Msg(kind: mkAnalysis, analysis: AnalysisResult(id: -2, gen: 1)))
-      doAssert st.fftImage(st.spectra[1]).gen == 0, "the Phase click requested an image"
-      st.apply Command(kind: ckSpectrumDisplay, spectrum: sp.id, spectrumShow: original)
 
     var eight: Spectrum
     block selection:
@@ -1173,8 +1085,7 @@ proc main*() =
       copyFile(path, copy)
       for change in DiskChange:
         for frozen in [false, true]:
-          for imageDrawn in [true, false]:
-            keepsPlotsOnDiskChange(copy, change, frozen, imageDrawn)
+          keepsPlotsOnDiskChange(copy, change, frozen)
       emptyOnDiskChange(copy)
 
     block spanInks:
@@ -1192,100 +1103,6 @@ proc main*() =
         if seen < InkContrast or apart < MarkApart:
           problems.add t.name & ": contrast " & $seen & ", from the trace " & $apart
       doAssert problems.len == 0, "the span's lines are hard to see:\n" & problems.join("\n")
-
-    block closedFileImages:
-      # A file that closes takes its FFT image requests with it. The reader is held in the
-      # first image's read, with another window's request waiting behind it.
-      var eight = initAppState()
-      eight.open(path)
-      let s = eight.sessions[0]
-      proc drawn(st: var AppState; ids: openArray[int]) =
-        ## A frame that draws the image strip of each window of `ids`.
-        discard st.drainInbox()
-        st.syncFftImages(ids)
-      var ids: seq[int]
-      for k in 0 ..< 5:
-        let w = eight.fft(@[s.base + k])
-        doAssert eight.answered(w)
-        ids.add eight.spectra[w].id
-      template window(id: int): untyped = eight.spectra[eight.findSpectrum(id)]
-      template image(id: int): untyped = eight.fftImage(window(id))
-      template freeze(id: int) =
-        eight.apply Command(kind: ckSpectrumDisplay, spectrum: id, spectrumShow: window(id).display,
-          frozen: true)
-      let (kept, following, computing, frozenWaiting, blocked) =
-        (ids[0], ids[1], ids[2], ids[3], ids[4])
-      doAssert waitUntil((eight.drawn([kept, following]);
-        not image(kept).image.isEmpty and not image(following).image.isEmpty))
-      freeze(kept)
-      freeze(frozenWaiting)
-      let frozenImage = image(kept).image
-      let followingImage = image(following).image
-      fault(path, fkHang, {foMapped})
-      eight.drawn(ids)
-      doAssert waitUntil(hung() == 1), "the image's read was not held"
-      doAssert eight.analysisQueued == 2, "waiting image requests: " & $eight.analysisQueued
-      eight.apply Command(kind: ckCloseSpectrum, spectrum: blocked)
-      doAssert eight.analysisQueued == 1
-      eight.apply Command(kind: ckClose, file: s.id)
-      doAssert eight.findSession(s.id) < 0
-      doAssert eight.analysisQueued == 0, "a closed file's image request still waits"
-      for id in [computing, frozenWaiting]:
-        doAssert image(id).gen == 0, "window " & $id & " kept the closed file's image"
-        doAssert window(id).spectrum.trace.samples.len > 0, "window " & $id & " lost its trace"
-      doAssert image(kept).image == frozenImage, "the frozen window lost the image it showed"
-      doAssert image(following).image == followingImage, "the following window lost its image"
-      # The two finished images were requests 1 and 2: the late answers are 3 and 4.
-      for (id, gen) in [(computing, 3'u64), (frozenWaiting, 4'u64)]:
-        eight.takeAnalysis(Msg(kind: mkAnalysis, analysis: AnalysisResult(id: -id - 1, gen: gen)))
-      release(path)
-      doAssert eight.settle(eight.jobsIdle), "the file did not close"
-      eight.drawn(ids)
-      for id in [computing, frozenWaiting]:
-        doAssert image(id).gen == 0, "window " & $id & " took the closed file's late image"
-      doAssert image(kept).image == frozenImage, "the frozen window lost the image it showed"
-      doAssert image(following).image == followingImage, "the following window lost its image"
-      eight.shutdown()
-
-    block movedOnImages:
-      # The plot shows another file while images are asked for: the windows follow it, the
-      # first file closes, and nothing reads it for them.
-      var nine = initAppState()
-      nine.open(path)
-      let s = nine.sessions[0]
-      let (first, second) = (nine.fft(@[s.base]), nine.fft(@[s.base + 1]))
-      doAssert nine.answered(first) and nine.answered(second)
-      fault(path, fkHang, {foMapped})
-      nine.syncFftImages([nine.spectra[first].id])
-      doAssert waitUntil(hung() == 1), "the image's read was not held"
-      nine.syncFftImages([nine.spectra[first].id, nine.spectra[second].id])
-      doAssert nine.analysisQueued == 1
-      nine.apply Command(kind: ckShowFile, panel: MainPanel, path: fx.surveySegy())
-      doAssert nine.settle(nine.findSession(s.id) < 0), "the first file stayed open"
-      doAssert nine.analysisQueued == 0, "the file followed away from still waits for an image"
-      release(path)
-      doAssert nine.settle(nine.jobsIdle), "the file did not close"
-      nine.shutdown()
-
-    block blockedImages:
-      # A record with no trace to show empties the window, and its image request goes too.
-      var ten = initAppState()
-      ten.open(path)
-      let b = ten.sessions[0].base
-      let (first, second) = (ten.fft(@[b]), ten.fft(@[b + 1]))
-      doAssert ten.answered(first) and ten.answered(second)
-      fault(path, fkHang, {foMapped})
-      ten.syncFftImages([ten.spectra[first].id])
-      doAssert waitUntil(hung() == 1), "the image's read was not held"
-      ten.syncFftImages([ten.spectra[first].id, ten.spectra[second].id])
-      doAssert ten.analysisQueued == 1
-      ten.apply Command(kind: ckFilter, panel: MainPanel, filter: TraceFilter(seismic: false,
-          auxiliary: true))
-      doAssert ten.spectra[second].spectrum.problem == "the plot shows no trace",
-        ten.spectra[second].spectrum.problem
-      doAssert ten.analysisQueued == 0, "a window with no trace still waits for an image"
-      release(path)
-      ten.shutdown()
 
     block keptServing:
       # A request already served `KeepServing` is finished when a newer one

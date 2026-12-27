@@ -297,8 +297,6 @@ proc main*() =
       doAssert not st.spectra[sw].waiting, "a frozen spectrum window still waits"
       doAssert st.spectra[sw].spectrum.raw.len > 0, "a frozen spectrum window lost its numbers"
       doAssert st.spectra[sw].spectrum.trace.samples.len > 0, "the recorded trace was lost"
-      st.syncFftImages([specId])
-      doAssert st.fftImage(st.spectra[sw]).gen == 0, "a closed file was asked for an image"
       doAssert st.findPlot(st.plots[pw].id) >= 0
       doAssert not st.plots[pw].waiting, "a frozen analysis window still waits"
       doAssert st.plots[pw].result.gen == had and st.plots[pw].result.plots.len > 0,

@@ -19,7 +19,7 @@ import records/queries except JoinOutcome
 from writeest import sizeWords
 import command
 from app/reopenchoices import ReopenChoice
-import app/[browsedrop, cmpgathers, comparestate, crsstate, dbfind, defaultproject, fftimagestate,
+import app/[browsedrop, cmpgathers, comparestate, crsstate, dbfind, defaultproject,
   gatheredits,
   gathersources, jobcountpoll, jobcountsstate, layoutreads, leaveask, listsync, mapcounts, mapfold,
   messagefile, namedfiles, pickstate, plotchoices,
@@ -880,7 +880,6 @@ type
       ## answer, until they end (their holds with them)
     spectra: seq[SpectrumWindow]
       ## the live spectrum panel first, then the FFT windows in the order opened
-    fftImages: FftImageState ## Spectrogram requests and answers for the FFT lower strips
     spectrumGen: uint64 ## the newest spectrum request's
     liveKey: LiveKey ## what the live panel asked for last
     spectrumReader: SpectrumReader

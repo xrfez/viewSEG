@@ -40,7 +40,6 @@ type
 
   SpectraOutput* = object
     commands*: seq[Command]
-    images*: seq[int]   ## FFT windows showing their Spectrogram strip
     bringForward*: bool ## the live panel is to be brought forward (an agent showed it)
 
 proc tip(text: string) =

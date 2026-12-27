@@ -48,7 +48,7 @@ import ../[agentlevels, analysis, analysisreader, appstate, breaknorm, command, 
   mapstate, panels,
   pathlist, project, reader, references, selection, session, settings, signatures, spectra,
   spectrumreader, stationmoves, tiles, traceids, tracerules, vibjudge, vibprofile, watch, zoom]
-import ../app/[fftimagestate, messagefile, surveystate, vibchoices]
+import ../app/[messagefile, surveystate, vibchoices]
 from ../plotoptions import applied
 from ../reads/files import chosenReference, editsAt, effectiveKey, gatherOf, hiddenOf, keyOf,
   pilotOfRecord, recordText, reversedOwnOrRule, shownTraces, traceKilled, traceRules
@@ -703,7 +703,6 @@ proc closeSpectrum*(state: var AppState; cmd: Command) =
     state.ignore(cmd, "there is no FFT window " & $cmd.spectrum)
     return
   if not state.spectrumReader.isNil: state.spectrumReader.cancel(cmd.spectrum)
-  state.fftImages.dropImage(state.analysisReader, cmd.spectrum)
   state.spectra.delete w
   if state.spectra.len == 1 and not state.spectra[0].shown:
     state.spectrumReader.forget() # no window needs the traces at hand
@@ -862,31 +861,11 @@ proc analysisReaderFor(state: var AppState; path: string): lent AnalysisReader =
   ## file.
   if not state.analysisReader.isNil and state.analysisReader.silentFor >= StallAfter and
       state.analysisReader.readingPath != path:
-    state.fftImages.hideImages(state.analysisReader, [])
     state.analysisReader.leave()
     state.leftAnalysisReaders.add move state.analysisReader
   if state.analysisReader.isNil:
     state.analysisReader = newAnalysisReader(state.inbox.poster, state.jobs.holdRelease)
   state.analysisReader
-
-proc syncFftImages*(state: var AppState; drawn: openArray[int]) =
-  ## Asks the analysis reader only for FFT Spectrogram strips visible this frame.
-  let params = state.settings.plotOptions.applied(avSpectrogram, AnalysisParams())
-  var shown: seq[int]
-  for w in state.spectra:
-    if w.id in drawn and not (w.display.phase and w.hasPhase):
-      shown.add w.id
-      if state.fftImages.needsImage(w.spectrum, params):
-        let i = state.findSession(SessionId(w.spectrum.trace.session))
-        if i >= 0:
-          let s = state.sessions[i]
-          state.fftImages.askImage(state.analysisReaderFor(s.path), state.jobs, s, w.spectrum,
-            params)
-  state.fftImages.hideImages(state.analysisReader, shown)
-
-proc fftImage*(state: AppState; w: SpectrumWindow): lent AnalysisResult {.inline.} =
-  ## The FFT window's Spectrogram answer for its current spectrum.
-  state.fftImages.imageFor(w.spectrum)
 
 const SweepTraceCode = 6'i16 ## SEG-Y's trace identification code of a sweep: a pilot
 
@@ -2244,9 +2223,6 @@ proc closePlot*(state: var AppState; cmd: Command) =
 proc takeAnalysis*(state: var AppState; m: sink Msg) =
   ## Takes the numbers and reference together for a still open window showing an older answer.
   ## The first answer asked for after a deletion clears its notice, whatever reference it used.
-  if m.analysis.id < 0:
-    state.fftImages.takeImage(move m.analysis)
-    return
   let w = state.findPlot(m.analysis.id)
   if w >= 0 and m.analysis.gen >= state.plots[w].since and
       m.analysis.gen <= state.plots[w].asked and m.analysis.gen > state.plots[w].result.gen:
@@ -2503,7 +2479,6 @@ proc blockSpectrum(state: var AppState; w, i: int; problem: string) =
   ## The FFT window stays open and says `problem`; nothing is asked.
   template sw: untyped = state.spectra[w]
   if not state.spectrumReader.isNil: state.spectrumReader.cancel(sw.id)
-  state.fftImages.dropImage(state.analysisReader, sw.id)
   let name = if i >= 0: state.sessions[i].name else: ""
   if sw.spectrum.problem == problem and sw.traces.len == 0 and not sw.waiting and sw.file == name:
     return

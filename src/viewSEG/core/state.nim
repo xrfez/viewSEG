@@ -384,7 +384,7 @@ export flowPlots.geophoneCounts, flowPlots.geophoneRun, flowPlots.geophoneShown,
   flowPlots.vibTraceNames, flowPlots.vibForceNote, flowPlots.vibSignature, flowPlots.vibWeights,
   flowPlots.vibWeightFindings, flowPlots.vibChoiceNotes, flowPlots.vibRolesLine,
   flowPlots.plotsCanOpen, flowPlots.filesHeldByFollow, flowPlots.releaseFollowed,
-  flowPlots.FloatValues, flowPlots.fftImage, flowPlots.syncFftImages
+  flowPlots.FloatValues
 
 # The file flow shares a module name with the file reads. Pass on only the public choices,
 # lookups and actions.
