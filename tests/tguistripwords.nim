@@ -11,10 +11,11 @@
 ## nothing changed"; with `refresh` making them only once, or `shownWordsKey` leaving out
 ## `effectiveKey`, "an own filter: the strip says"; with `shownGen` left out, "component 2,
 ## as many traces: the strip says". The key's other two parts: `ttracerules`.
+## Binding the borrowed tiles to `let` failed to compile because `seq[Tile]` cannot be copied.
 ##
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
 
-import std/[monotimes, options, os, strutils]
+import std/[assertions, monotimes, options, os, strutils]
 import viewSEG/core/[command, edits, optiondocs, processing, seismicdocs, state, tracerules]
 import viewSEG/ui/imgui/app
 import utils/[fixtures, waiting]
@@ -32,17 +33,19 @@ type Step = object
 template panel(st: AppState): untyped = st.panels[st.findPanel(MainPanel)]
 
 proc answered(st: AppState): bool =
-  let p = st.panel
-  let tiles = st.tiles(st.findPanel(MainPanel))
-  p.laidOut and tiles.len > 0 and tiles[^1].request == p.pending and p.pending.gen == p.requestGen
+  template p: untyped = st.panel
+  template tiles: untyped = st.tiles(st.findPanel(MainPanel))
+  if p.laidOut and tiles.len > 0:
+    result = tiles[tiles.high].request == p.pending and p.pending.gen == p.requestGen
 
 proc shows(st: AppState; path: string): bool =
   if st.panel.layers.len > 0:
     let i = st.findSession(st.panel.layers[0].source.file)
-    result = i >= 0 and st.sessions[i].path == path and st.answered
+    if i >= 0:
+      result = st.sessions[i].path == path and st.answered
 
 proc saidNow(st: AppState): string =
-  let p = st.panel
+  template p: untyped = st.panel
   result = st.ownLine(p)
   for line in [st.reverseLine(p), st.shiftLine(p)]:
     if line.len > 0:
@@ -54,7 +57,7 @@ proc filterRow(rows: seq[OptionDoc]): string =
     if r.id == "seismic.filter": return r.explain
 
 proc main*() =
-
+  ## Checks that the Seismic strip updates its words after changes and reuses them between changes.
   withFixtures fx:
     let segd = fx.twoSetSegd()
     let three = fx.threeComponentSegd()

@@ -43,7 +43,7 @@
 ## on hand, "the rules' edits on hand are not in the key"; with the rules and moves made
 ## with no project open dropped unsaid when a project is opened, "is dropped" not said.
 
-import std/[importutils, math, options, os, sequtils, strutils, tables]
+import std/[assertions, importutils, math, options, os, sequtils, strutils, tables]
 import parseSEG
 import viewSEG/core/[edits, processing, project, projectnif, state, stationindex, stationmoves,
   tracerules]
