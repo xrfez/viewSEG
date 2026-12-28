@@ -33,6 +33,11 @@ proc tip(text: string; marks: var Marks) =
     marks.markRect("compare.tip:" & text, igGetItemRectMin(), igGetItemRectMax())
     igEndTooltip()
 
+proc boundBox(label: string; ms: var float64): bool =
+  let format: cstring = if ms.isNaN: "" else: "%.1f"
+  igSetNextItemWidth(90)
+  result = igInputDouble(label.cstring, addr ms, 0, 0, format, 0)
+
 proc drawCompare*(ui: var CompareUi; st: AppState; t: Theme; scale: float32;
     marks: var Marks): seq[Command] =
   ## The compare window, when it is open. Closing it, or a control, is a command.
@@ -128,16 +133,13 @@ proc drawCompare*(ui: var CompareUi; st: AppState; t: Theme; scale: float32;
   if igCheckbox(cpoFlip.compareLabel.cstring, addr opt.flip): changed = true
   marks.mark("compare.flip")
   tip(cpoFlip.compareTip, marks)
-  igSetNextItemWidth(90)
-  if igInputDouble((cpoFrom.compareLabel & "##compare.from").cstring, addr ui.fromMs, 0, 0,
-      "%.1f", 0):
+  if boundBox(cpoFrom.compareLabel & "##compare.from", ui.fromMs):
     opt.fromMs = ui.fromMs
     changed = true
   marks.mark("compare.from")
   tip(cpoFrom.compareTip, marks)
   igSameLine(0, -1)
-  igSetNextItemWidth(90)
-  if igInputDouble((cpoTo.compareLabel & "##compare.to").cstring, addr ui.toMs, 0, 0, "%.1f", 0):
+  if boundBox(cpoTo.compareLabel & "##compare.to", ui.toMs):
     opt.toMs = ui.toMs
     changed = true
   marks.mark("compare.to")

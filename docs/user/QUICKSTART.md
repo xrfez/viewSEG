@@ -2969,7 +2969,8 @@ this run only: they are not saved in the settings or in a project.
 
 A window that is open when you quit opens again with its project, at its saved place and
 size, with the same alignment, Difference, time window and phase picture. Both slots are
-then empty, and each says how to fill it. A window closed at the quit stays closed.
+then empty, and the note above the controls tells you how to fill them. A window closed
+at the quit stays closed.
 
 The top of the window names the two traces, each in its own colour, "A: file, trace N,
 from-to s" and the same for B, with Swap, Clear A, Clear B and Clear both. A is the
@@ -2990,7 +2991,8 @@ The panels are stacked, so the signal and the phase can be read together:
 Alignment is off until you ask, and B's chip names what is on: shift B by the
 correlation peak, or by a typed number of milliseconds; match amplitudes (RMS over the
 window); flip B's polarity. From and To are one time window for both; Whole puts it
-back to the span of the two traces.
+back to the span of the two traces. With both slots empty, From and To show the typed
+times and leave any unset bound blank.
 
 Nothing is resampled. A shift is a whole number of samples, either way: the samples
 move, the gap is filled with zeros, and what moves off the end is left out. A typed

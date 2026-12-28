@@ -4,6 +4,8 @@
 ## project change, the next project shows it with the slots of the last one. Without the
 ## options' range checks and the repeat check, a damaged entry is taken as it stands.
 ## With the compare entry counted as a plot window, a restore says one too few were dropped.
+## Without the saved bounds in the empty picture, it reports 0 ms for both boxes.
+## Without the picture's defaults, an empty phase panel reports a zero delay.
 
 import std/[assertions, math, options, os, sequtils, strutils]
 import viewSEG/core/app/[comparestate, plotbook]
@@ -83,10 +85,36 @@ proc main*() =
         o.fromMs == 20 and o.toMs == 200 and o.phasePicture == ppSigned, $o
       doAssert not (st.compareA.filled or st.compareA.waiting or st.compareB.filled)
       doAssert st.sessions.len == 0
+      doAssert st.settle(st.comparePicture.note == "Set a trace as A and one as B.")
+      let pic = st.comparePicture
+      doAssert pic.usedFromMs == 20 and pic.usedToMs == 200,
+        "empty picture bounds were " & $pic.usedFromMs & " and " & $pic.usedToMs
+      doAssert pic.delayMs.isNaN, "an empty phase panel had a delay"
+      doAssert pic.appliedShiftMs.isNaN and st.compareOptions.shiftMs == 8,
+        "an empty picture changed the typed shift"
 
-      # In place: the other project has none, and the slots do not follow.
       st.apply Command(kind: ckShowFile, panel: MainPanel, path: path)
       doAssert st.settle(st.panel(MainPanel).laidOut)
+      st.apply Command(kind: ckSetCompare, compareSlot: cwA, compareTrace: 1)
+      doAssert st.settle(st.comparePicture.signalA.xs.len > 0)
+      doAssert st.comparePicture.usedFromMs == 20 and st.comparePicture.usedToMs == 200
+      st.apply Command(kind: ckSetCompare, compareSlot: cwB, compareTrace: 2)
+      doAssert st.settle(st.comparePicture.signalB.xs.len > 0)
+      doAssert st.comparePicture.usedFromMs == 20 and st.comparePicture.usedToMs == 200
+      st.apply Command(kind: ckClearCompare, compareSlot: cwA)
+      doAssert st.settle(st.comparePicture.note == "Set a trace as A.")
+      doAssert st.comparePicture.usedFromMs == 20 and st.comparePicture.usedToMs == 200
+      st.apply Command(kind: ckClearCompare, compareSlot: cwB)
+      doAssert st.settle(st.comparePicture.note == "Set a trace as A and one as B.")
+      doAssert st.comparePicture.usedFromMs == 20 and st.comparePicture.usedToMs == 200
+
+      st.apply Command(kind: ckSetCompare, compareSlot: cwA, compareTrace: 1)
+      doAssert st.settle(st.comparePicture.signalA.xs.len > 0)
+      st.apply Command(kind: ckClearCompare, compareSlot: cwBoth)
+      doAssert st.settle(st.comparePicture.note == "Set a trace as A and one as B.")
+      doAssert st.comparePicture.usedFromMs == 20 and st.comparePicture.usedToMs == 200
+
+      # The other project has no Compare window or options of its own.
       st.apply Command(kind: ckSetCompare, compareSlot: cwA, compareTrace: 1)
       doAssert st.settle(st.compareA.filled)
       st.openProject(other)

@@ -98,7 +98,7 @@ type
     appliedShiftMs*: float64 = NaN
     delayMs*: float64 = NaN
     phasePicture*: PhasePicture
-    usedFromMs*: float64 = NaN ## the common window the curves were cut to
+    usedFromMs*: float64 = NaN ## the window start in ms, or the option when both slots are empty
     usedToMs*: float64 = NaN
     note*: string
 
@@ -396,11 +396,12 @@ proc pictureOf*(a, b: CompareSlot; opt: CompareOptions): ComparePicture =
   ## The curves and the table of slots `a` and `b` under `opt`. Either slot
   ## empty: a note, and the one signal that is there. Different sample
   ## grids: signal, spectra and phase still, and a sentence for the
-  ## difference and the correlation.
-  result.phasePicture = opt.phasePicture
+  ## difference and the correlation. With both slots empty, the time bounds
+  ## are the options as supplied, including NaN for an unset bound.
+  result = ComparePicture(phasePicture: opt.phasePicture, usedFromMs: opt.fromMs,
+    usedToMs: opt.toMs)
   if not a.filled and not b.filled:
     result.note = "Set a trace as A and one as B."
-    result.appliedShiftMs = NaN # none: a typed shift stays as typed
     return
   if not a.filled or a.samples.len == 0:
     result.note = "Set a trace as A."
