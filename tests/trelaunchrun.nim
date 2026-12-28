@@ -36,6 +36,14 @@
 ## With the fullscreen-start placement guard removed, a desktop move before confirmation
 ## fails with "fullscreen startup saved the desktop's move". Leaving fullscreen lets the
 ## window save its place again. A window maximized after fullscreen keeps its windowed bounds.
+## A fullscreen start the desktop never grants, three seconds, then a move and a quit, saves
+## the new place. With that timeout missing, the old place stays: "a refused fullscreen start
+## did not save the move". A quit after half a second, still not fullscreen, keeps the saved
+## place; that check passed before the timeout too. Without the two-second check, "a quit
+## before the refusal saved the move". ENTER, or a fullscreen flag, keeps the saved place
+## past two seconds: "ENTER did not keep the saved place", "ENTER from the loop did not keep
+## the saved place", "fullscreen flags did not keep the saved place". Hidden or minimized
+## time does not count: "hidden time ended the hold", "minimized time ended the hold".
 ##
 ## Each change is timed, from the call to the new copy's first answer, and printed.
 ## `VIEWSEG_RELAUNCH_RUNS=<n>` makes n rounds of open and close (one by default).
@@ -63,6 +71,7 @@ import viewSEG
 import viewSEG/core/[agentlevels, geometry, persist, screens, settings, settingsnif, state]
 import viewSEG/core/app/[defaultproject, relaunch]
 import viewSEG/ui/imgui/app
+import viewSEG/ui/imgui/layoutflow
 import sdl3_nim
 import utils/[agentclient, defaultproj, fixtures, waiting]
 
@@ -76,11 +85,16 @@ const
 when defined(sdlStaticLinked):
   {.passL: "-Wl,--wrap=SDL_SetWindowPosition".}
   {.passL: "-Wl,--wrap=SDL_SetWindowFullscreen".}
+  {.passL: "-Wl,--wrap=SDL_GetWindowFlags".}
+  {.passL: "-Wl,--wrap=SDL_GetWindowPosition".}
 
   var
     captureStartupPosition: bool
     startupPosition: Option[(int, int)]
     holdFullscreenRequest, fullscreenRequested: bool
+    extraWindowFlags: SDL_WindowFlags
+    fullscreenFlagCalls: int
+    reportedPosition: Option[(int, int)]
 
   proc realSetWindowPosition(window: ptr SDL_Window; x, y: cint): bool {.
     importc: "__real_SDL_SetWindowPosition", cdecl.}
@@ -102,6 +116,28 @@ when defined(sdlStaticLinked):
       result = true
     else:
       result = realSetWindowFullscreen(window, fullscreen)
+
+  proc realGetWindowFlags(window: ptr SDL_Window): SDL_WindowFlags {.
+    importc: "__real_SDL_GetWindowFlags", cdecl.}
+
+  proc wrapGetWindowFlags(window: ptr SDL_Window): SDL_WindowFlags {.
+    exportc: "__wrap_SDL_GetWindowFlags", cdecl.} =
+    result = realGetWindowFlags(window) or extraWindowFlags
+    if fullscreenFlagCalls > 0:
+      result = result or SDL_WINDOW_FULLSCREEN
+      dec fullscreenFlagCalls
+
+  proc realGetWindowPosition(window: ptr SDL_Window; x, y: ptr cint): bool {.
+    importc: "__real_SDL_GetWindowPosition", cdecl.}
+
+  proc wrapGetWindowPosition(window: ptr SDL_Window; x, y: ptr cint): bool {.
+    exportc: "__wrap_SDL_GetWindowPosition", cdecl.} =
+    if reportedPosition.isSome:
+      if x != nil: x[] = reportedPosition.get[0].cint
+      if y != nil: y[] = reportedPosition.get[1].cint
+      result = true
+    else:
+      result = realGetWindowPosition(window, x, y)
 
 proc programEnv(root: string): StringTableRef =
   ## The program's environment: this one's, but for its folders, Wayland and the marker.
@@ -263,6 +299,118 @@ proc fullscreenProgram(root, socket: string) =
   doAssert waitUntil((size = shotSize(socket); size == (1920, 1080)),
     initDuration(seconds = AnswerWithin)), "--fullscreen did not fill the screen: " & $size
 
+proc holdDecisions() =
+  ## The hold's own checks, on a window this test makes. Hidden and minimized
+  ## time does not count. ENTER, or a fullscreen flag, keeps the saved place.
+  ## Two seconds shown, with neither, saves a move.
+  doAssert SDL_Init(SDL_INIT_VIDEO), $SDL_GetError()
+  let window = SDL_CreateWindow("hold", 400, 300, 0)
+  doAssert window != nil, $SDL_GetError()
+  proc releaseHold() =
+    SDL_DestroyWindow(window)
+    SDL_Quit_proc()
+  defer: releaseHold()
+  var core = initAppState()
+  defer: discard core.shutdown()
+  let saved = WindowPlacement(x: 100, y: 50, width: 400, height: 300)
+  proc reset() =
+    var s = core.settings
+    s.window = saved
+    core.apply Command(kind: ckSettings, settings: s)
+  proc place(lay: LayoutFlow; at: (int, int)) =
+    when defined(sdlStaticLinked):
+      reportedPosition = some(at)
+      defer: reportedPosition = none((int, int))
+    lay.notePlacement(window, core)
+  doAssert SDL_SetWindowPosition(window, cint(saved.x), cint(saved.y))
+  doAssert SDL_SetWindowSize(window, cint(saved.width), cint(saved.height))
+
+  block shown_briefly_keeps:
+    reset()
+    var lay: LayoutFlow
+    lay.noteStartPlacement(false, true)
+    doAssert SDL_ShowWindow(window)
+    let shown = getMonoTime()
+    lay.noteShown(window, shown)
+    lay.noteShown(window, shown + initDuration(milliseconds = 400))
+    place(lay, (470, 160))
+    doAssert core.settings.window == saved,
+      "a quit before the refusal saved the move: " & $core.settings.window
+
+  block hidden_time_does_not_count:
+    reset()
+    var lay: LayoutFlow
+    lay.noteStartPlacement(false, true)
+    doAssert SDL_HideWindow(window)
+    let hidden = getMonoTime()
+    lay.noteShown(window, hidden)
+    lay.noteShown(window, hidden + initDuration(milliseconds = 3_000))
+    doAssert SDL_ShowWindow(window)
+    doAssert SDL_SetWindowPosition(window, 420, 180)
+    let shown = hidden + initDuration(milliseconds = 3_000)
+    lay.noteShown(window, shown)
+    lay.noteShown(window, shown + initDuration(milliseconds = 400))
+    place(lay, (420, 180))
+    doAssert core.settings.window == saved, "hidden time ended the hold: " & $core.settings.window
+
+  block shown_two_seconds_saves:
+    reset()
+    var lay: LayoutFlow
+    lay.noteStartPlacement(false, true)
+    doAssert SDL_ShowWindow(window)
+    let shown = getMonoTime()
+    lay.noteShown(window, shown)
+    lay.noteShown(window, shown + initDuration(milliseconds = 2_000))
+    place(lay, (420, 180))
+    doAssert core.settings.window.x == 420 and core.settings.window.y == 180,
+      "a refusal did not save the window: " & $core.settings.window
+
+  block enter_keeps_the_place:
+    reset()
+    var lay: LayoutFlow
+    lay.noteStartPlacement(false, true)
+    lay.noteFullscreenEntered()
+    doAssert SDL_ShowWindow(window)
+    let shown = getMonoTime()
+    lay.noteShown(window, shown)
+    doAssert SDL_SetWindowPosition(window, 510, 220)
+    lay.noteShown(window, shown + initDuration(milliseconds = 3_000))
+    place(lay, (510, 220))
+    doAssert core.settings.window == saved,
+      "ENTER did not keep the saved place: " & $core.settings.window
+
+  when defined(sdlStaticLinked):
+    block minimized_time_does_not_count:
+      reset()
+      extraWindowFlags = SDL_WINDOW_MINIMIZED
+      defer: extraWindowFlags = 0
+      var lay: LayoutFlow
+      lay.noteStartPlacement(false, true)
+      let hidden = getMonoTime()
+      lay.noteShown(window, hidden)
+      lay.noteShown(window, hidden + initDuration(milliseconds = 3_000))
+      extraWindowFlags = 0
+      doAssert SDL_SetWindowPosition(window, 330, 90)
+      let shown = hidden + initDuration(milliseconds = 3_000)
+      lay.noteShown(window, shown)
+      lay.noteShown(window, shown + initDuration(milliseconds = 400))
+      place(lay, (330, 90))
+      doAssert core.settings.window == saved,
+        "minimized time ended the hold: " & $core.settings.window
+
+    block fullscreen_flag_keeps_the_place:
+      reset()
+      var lay: LayoutFlow
+      lay.noteStartPlacement(false, true)
+      let shown = getMonoTime()
+      lay.noteShown(window, shown)
+      fullscreenFlagCalls = 1 # the refusal check sees fullscreen; the save does not
+      doAssert SDL_SetWindowPosition(window, 280, 70)
+      lay.noteShown(window, shown + initDuration(milliseconds = 3_000))
+      place(lay, (280, 70))
+      doAssert core.settings.window == saved,
+        "fullscreen flags did not keep the saved place: " & $core.settings.window
+
 proc windowStarts(root, dir, socket: string) =
   # A plain start and a fullscreen main window across a project change.
   let config = dir / "config"
@@ -419,9 +567,77 @@ proc windowStarts(root, dir, socket: string) =
       let kept = loadSettings(config / SettingsFileName).settings.window
       doAssert kept == expected, $stopAt & " saved the wrong windowed placement: " & $kept
 
+  holdDecisions()
+
+  proc refusedFullscreen(waitMs: int; moved: WindowPlacement; expectMove: bool) =
+    writeSettings(config)
+    var stopped = false
+    var since: MonoTime
+    proc atMoved(): bool =
+      var x, y: cint
+      result = SDL_GetWindowPosition(mainWindow(), addr x, addr y) and
+        x.int == moved.x and y.int == moved.y
+    proc hook(f: FrameInfo) =
+      if f.index == 0:
+        doAssert not isFullscreen(), "a refused start was fullscreen"
+        since = getMonoTime()
+        sleep waitMs
+        f.moveMainWindow(moved.x, moved.y)
+        discard SDL_SyncWindow(mainWindow())
+      if atMoved():
+        if not expectMove:
+          doAssert getMonoTime() - since < initDuration(milliseconds = 1_800),
+            "the early move arrived after the refusal window"
+        stopped = true
+        f.stop()
+      doAssert f.index < 120, "a refused move did not arrive"
+    doAssert run(options(dir, hook, some((0, 0)))) == 0, "refused fullscreen run failed"
+    doAssert stopped, "the refused fullscreen run ended early"
+    let kept = loadSettings(config / SettingsFileName).settings.window
+    if expectMove:
+      doAssert kept.x == moved.x and kept.y == moved.y and not kept.maximized,
+        "a refused fullscreen start did not save the move: " & $kept
+    else:
+      doAssert kept == saved, "a quit before the refusal saved the move: " & $kept
+
+  proc enterFromTheLoop() =
+    writeSettings(config)
+    let moved = WindowPlacement(x: 510, y: 220, width: saved.width, height: saved.height)
+    var stopped = false
+    proc atMoved(): bool =
+      var x, y: cint
+      result = SDL_GetWindowPosition(mainWindow(), addr x, addr y) and
+        x.int == moved.x and y.int == moved.y
+    proc hook(f: FrameInfo) =
+      if f.index == 0:
+        var ev: SDL_Event
+        ev.window = struct_SDL_WindowEvent(type_field: SDL_EVENT_WINDOW_ENTER_FULLSCREEN,
+          windowID: SDL_GetWindowID(mainWindow()))
+        doAssert SDL_PushEvent(addr ev), "ENTER was not queued"
+        doAssert not isFullscreen()
+      elif f.index == 1:
+        f.moveMainWindow(moved.x, moved.y)
+        discard SDL_SyncWindow(mainWindow())
+        sleep 2_500
+      if f.index >= 1 and atMoved():
+        stopped = true
+        f.stop()
+      doAssert f.index < 120, "the ENTER move did not arrive"
+    doAssert run(options(dir, hook, some((0, 0)))) == 0, "ENTER run failed"
+    doAssert stopped, "the ENTER run ended early"
+    let kept = loadSettings(config / SettingsFileName).settings.window
+    doAssert kept == saved, "ENTER from the loop did not keep the saved place: " & $kept
+
   let plain = root / "plain"
   discard makeDefaultProject(plain / "config")
   start(plain, none((int, int)))
+  createDir(dir)
+  discard makeDefaultProject(config)
+  refusedFullscreen(3_000, WindowPlacement(x: 420, y: 180, width: saved.width,
+    height: saved.height), true)
+  refusedFullscreen(500, WindowPlacement(x: 470, y: 160, width: saved.width,
+    height: saved.height), false)
+  enterFromTheLoop()
 
   let openbox = findExe("openbox")
   if openbox.len == 0:
@@ -451,6 +667,22 @@ proc windowStarts(root, dir, socket: string) =
   when defined(sdlStaticLinked):
     for stopAt in [DuringConfirmation, BeforeConfirmation, AfterLeaving, AfterMaximizing]:
       placeThroughFullscreen(was.fullscreen.get, stopAt)
+  proc staysWhileFullscreen(corner: (int, int)) =
+    writeSettings(config)
+    var stopped = false
+    proc hook(f: FrameInfo) =
+      doAssert f.index < 200, "fullscreen was not granted"
+      if isFullscreen() or f.index >= 30:
+        doAssert isFullscreen(), "fullscreen was not granted at once"
+        sleep 2_500
+        doAssert isFullscreen(), "fullscreen ended during the wait"
+        stopped = true
+        f.stop()
+    doAssert run(options(dir, hook, some(corner))) == 0
+    doAssert stopped, "the fullscreen wait ended early"
+    let kept = loadSettings(config / SettingsFileName).settings.window
+    doAssert kept == saved, "fullscreen past two seconds saved a new place: " & $kept
+  staysWhileFullscreen(was.fullscreen.get)
   start(dir, was.fullscreen)
   start(dir, some((-5000, 0))) # a screen that is gone
   fullscreenProgram(root, socket)

@@ -1098,6 +1098,8 @@ proc runWindow(opts: RunOptions; start: SessionStart): int =
           SDL_EVENT_WINDOW_RESIZED.uint32, SDL_EVENT_WINDOW_MAXIMIZED.uint32,
           SDL_EVENT_WINDOW_RESTORED.uint32, SDL_EVENT_WINDOW_LEAVE_FULLSCREEN.uint32]:
         ui.layout.notePlaced(true, event.type_field == SDL_EVENT_WINDOW_LEAVE_FULLSCREEN.uint32)
+      elif mainWindowEvent and event.type_field == SDL_EVENT_WINDOW_ENTER_FULLSCREEN.uint32:
+        ui.layout.noteFullscreenEntered()
       elif event.type_field == SDL_EVENT_DROP_BEGIN.uint32:
         show.dropping = show.awaiting
         ui.drops.beginDrop()
@@ -1119,6 +1121,9 @@ proc runWindow(opts: RunOptions; start: SessionStart): int =
     for ev in pollShellEvents():
       pace.delivered()
       ui.onShellEvent(ev)
+    # ENTER in this poll is recorded before the refusal check. The clock is the
+    # one the loop already uses, not a new wait.
+    ui.layout.noteShown(window, getMonoTime())
     if stopAsked.load and not ui.quit.asking: ui.requestQuit(qwSystem)
     if frame > 0: ui.tray.followTray(ui.window, ui.core) # after the first picture: GTK's start takes a moment on Linux
     ui.mark "inbox"
@@ -1180,6 +1185,8 @@ proc runWindow(opts: RunOptions; start: SessionStart): int =
       ui.mark "actions"
       ui.onActions(actions)
       if ui.layout.placed:
+        # The save uses the time now, after this frame's work.
+        ui.layout.noteShown(ui.window, getMonoTime())
         ui.layout.notePlacement(ui.window, ui.core)
         ui.layout.notePlaced(false)
       ui.look.followSettings(ui.core)
@@ -1219,6 +1226,7 @@ proc runWindow(opts: RunOptions; start: SessionStart): int =
   ui.auxTrace.stopGpu()
   ui.trace.stopGpu()
   if not show.opening:
+    ui.layout.noteShown(window, getMonoTime())
     ui.layout.notePlacement(ui.window, ui.core)
     ui.core.apply Command(kind: ckLayout, arrangement: $igSaveIniSettingsToMemory(nil))
   # Saves the settings and the layout. A disk slow to write them is waited

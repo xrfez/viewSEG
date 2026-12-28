@@ -5,7 +5,7 @@
 ## the main window, the window list, the theme and the application state
 ## (`core`), which keeps the layouts and the log.
 
-import std/[options, strutils]
+import std/[monotimes, options, strutils, times]
 import sdl3_nim
 import imguin/cimgui
 import ../../core/[geometry, screens, state]
@@ -19,6 +19,12 @@ type
     mainMoved: bool ## the main window was asked to move to `target`
     frames: int     ## checks left for the main window to arrive at `target`
     announce: bool
+
+  FullscreenHold = object
+    waiting: bool     ## a fullscreen start still holds the saved place
+    entered: bool     ## ENTER_FULLSCREEN was seen; a refusal does not apply
+    shown: bool       ## the window is in a shown spell
+    shownAt: MonoTime ## when this shown spell began
 
   LayoutFlow* = object
     ## The docking layout, Save layout, and window placement between frames.
@@ -35,15 +41,20 @@ type
     askLayoutName: bool                        ## open the "Save layout" popup this frame
     keepsLayouts: bool                         ## this run saves named layouts
     placed: bool                               ## the main window moved or changed size this frame
-    awaitingFullscreenExit: bool
+    fullscreen: FullscreenHold
+      ## a fullscreen start's hold on the saved place
     layoutDone: bool                           ## the docking layout has been built
 
 const
   CheckFrames = 8 ## frames after a layout arrives or a display goes away to find lost windows
   GatherFrames = 4
     ## Give the desktop a few frames to report the main window's new place.
+  FullscreenRefusal = initDuration(milliseconds = 2_000)
+    ## A desktop can move the window before it grants fullscreen, while the
+    ## flags are still empty. Shown this long, still not fullscreen, and no
+    ## ENTER: it refused.
   plotId = "plot" ## the main plot window's ImGui ID: "###plot"
-  mapId = "map"   ## the map window's ImGui ID: "###map"
+  mapId = "map" ## the map window's ImGui ID: "###map"
   headersTitle = IconTable & "  Headers###headers"
   messagesTitle = IconLog & "  Messages###Messages"
   filesTitle = IconList & "  Files###files"
@@ -60,15 +71,36 @@ func placed*(lay: LayoutFlow): bool {.inline.} =
 
 proc noteStartPlacement*(lay: var LayoutFlow; moved, fullscreen: bool) =
   ## Records a startup move and whether the start requested fullscreen.
+  ## A fullscreen request holds the saved place until leave or a refusal.
   lay.placed = moved
-  lay.awaitingFullscreenExit = fullscreen
+  lay.fullscreen.waiting = fullscreen
 
 proc notePlaced*(lay: var LayoutFlow; moved: bool; leftFullscreen = false) =
   ## Records whether the main window moved or changed size this frame: when it
   ## did, its place is saved after the frame; false once that is done.
   ## A fullscreen exit also resumes saving the windowed placement after a fullscreen start.
   lay.placed = moved
-  lay.awaitingFullscreenExit = lay.awaitingFullscreenExit and not leftFullscreen
+  lay.fullscreen.waiting = lay.fullscreen.waiting and not leftFullscreen
+
+proc noteFullscreenEntered*(lay: var LayoutFlow) =
+  ## Records ENTER_FULLSCREEN. After this, a refusal does not end the hold.
+  lay.fullscreen.entered = true
+
+proc noteShown*(lay: var LayoutFlow; window: ptr SDL_Window; now: MonoTime) =
+  ## Advances a fullscreen start's hold from the frame clock `now`.
+  ## Hidden or minimized time does not count: the two seconds begin when the
+  ## window is shown. The hold ends when it has been shown for
+  ## `FullscreenRefusal` and is not fullscreen, unless ENTER was seen.
+  if lay.fullscreen.waiting and not lay.fullscreen.entered:
+    let flags = SDL_GetWindowFlags(window)
+    if (flags and (SDL_WINDOW_HIDDEN or SDL_WINDOW_MINIMIZED)) != 0:
+      lay.fullscreen.shown = false
+    elif not lay.fullscreen.shown:
+      lay.fullscreen.shown = true
+      lay.fullscreen.shownAt = now
+    elif now - lay.fullscreen.shownAt >= FullscreenRefusal and
+        (flags and SDL_WINDOW_FULLSCREEN) == 0:
+      lay.fullscreen.waiting = false
 
 proc clearDone*(lay: var LayoutFlow) =
   ## The default docking layout is built next frame, as at a first start.
@@ -294,8 +326,9 @@ proc placement(window: ptr SDL_Window; core: AppState): WindowPlacement =
 
 proc notePlacement*(lay: LayoutFlow; window: ptr SDL_Window; core: var AppState) =
   ## Saves changes to the main window's placement. A fullscreen start keeps
-  ## the saved windowed bounds until SDL reports that the window left fullscreen.
-  if not lay.awaitingFullscreenExit:
+  ## the saved windowed bounds until the window leaves fullscreen, or until
+  ## it has been shown for two seconds and is not fullscreen (`noteShown`).
+  if not lay.fullscreen.waiting:
     let p = placement(window, core)
     if p != core.settings.window:
       var s = core.settings
