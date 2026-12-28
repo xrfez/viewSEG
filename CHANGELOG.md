@@ -42,19 +42,14 @@ Starting with `--reset-windows` discards the saved windows and gives the count i
 The **Compare two traces** toolbar button opens or closes the Compare window and lights up
 while it is open. It follows Node orientation and shares its icon with the menu and window.
 
-Continuous SEG-D records with vendor start times now show and export each trace's own clock.
-Dated rules and receiver station moves can start partway through a continuous record. Remove
-and recreate dated rules and moves previously set from a continuous record to use the intended
-trace's time. A SEG-D file written from such a record gives a trace without a start of its own
-the record's time, and the result says how many there were. Opening can be cancelled while the
-starts are read.
-
 SEG-D files listed as **Continuous receiver gather** with multiple segments of a receiver in
 one record now show and export each trace's mapped start when available. A missing start
 leaves the record's time in place. When a trace's header cannot be read (the file was cut
 short, its drive failed), no time is changed and the file's problems say so; a slice stops in
 the drive's words, and the file list tells no kind for the file. You can cancel opening while
-starts are read. Shot records and time-sliced gathers keep their header times.
+starts are read. Shot records and time-sliced gathers keep their header times. A SEG-D file
+written from such a gather gives a trace without a start of its own the record's time, and the
+result says how many there were.
 
 Dated rules and receiver station moves can start partway through a continuous recording.
 Recreate earlier dated rules and moves from the intended trace to use its start.
