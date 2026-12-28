@@ -118,7 +118,8 @@ The toolbar under the menu bar groups the file buttons (Open file, Open folder,
 Reopen with options and Close file), Undo and Redo, and the plots of the selected
 traces. The plot buttons work whenever a file is open. With no trace selected, the
 plot tells you which trace to click. Rest the pointer on a button for its name
-and shortcut, where available.
+and shortcut, where available. **Compare two traces** follows Node orientation.
+It opens or closes the Compare window, even with no file open, and lights up while it is open.
 
 Next come the windows from **View > Windows** and **View > Grids**. Seismic is
 always shown, so it has no button. A soft fill and a thin outline on a button match a tick
@@ -2930,8 +2931,9 @@ hand (double click shows it all again), so records can be flipped through.
 
 ## Compare two traces
 
-View > Analysis > Compare two traces opens a window with two slots, A and B. Each holds one
-trace: right-click that trace (seismic or auxiliary) and choose Compare, then Set as A or
+The toolbar's **Compare two traces** button and **View > Analysis > Compare two traces**
+open a window with two slots, A and B. Each holds one trace.
+Right-click the trace (seismic or auxiliary) and choose Compare, then Set as A or
 Set as B. With several traces selected, the entries still copy the trace under
 the pointer. A stored reference goes into a slot from Compare as A or Compare as B on
 its row in the reference archive. The two traces may come from different files or from

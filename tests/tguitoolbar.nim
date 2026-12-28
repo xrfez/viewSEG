@@ -19,6 +19,11 @@
 ## on Reference archive, "Reference archive is dark".
 ## With accent ink restored on selection, the Files glyph and density symbol
 ## read closer to the accent than to the text colour while selected.
+## Without the Compare button, the toolbar order check found no Compare entry.
+## Sending the Compare action unconditionally failed with "Compare lit before opening".
+## Dropping its selected state failed with "Compare is dark".
+## Restoring the pulse icon on the window failed with "Compare title glyph".
+## Compare toggles and keeps its glyph colour while lit, including with overflow.
 ##
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
 
@@ -36,7 +41,8 @@ type
 
 const Buttons = ["Open file", "Open folder", "Reopen with options", "Close file", "Undo", "Redo", "FFT",
   "Spectrogram", "Envelope and instantaneous phase", "Cross-correlation",
-  "Vibrator signature", "f-k", "Node orientation", "Files", "Records", "Map", "Headers",
+  "Vibrator signature", "f-k", "Node orientation", "Compare two traces",
+  "Files", "Records", "Map", "Headers",
   "Spectrum", "Aux", "Messages", "Jobs", "Shot log", "Imported Survey", "Trace rules",
   "Reference archive", "Missing traces", "Trace quality", "Vibrator QC"]
 
@@ -84,6 +90,7 @@ proc run(fx: Fixtures; choice: ThemeChoice; file: string) =
   var wait = 0
   var got: seq[string]
   var filesOn, filesOff, densityOn: int
+  const compare = "tool.Compare two traces"
   var since = getMonoTime()
   proc step(name: string; act: proc (f: FrameInfo); done: proc (f: FrameInfo): bool) =
     steps.add Step(name: name, act: act, done: done)
@@ -107,6 +114,28 @@ proc run(fx: Fixtures; choice: ThemeChoice; file: string) =
       if shots.len > 0:
         doAssert f.savePng(shots / file), "cannot save " & file
         if file == "toolbar-dark.png": doAssert f.savePng(shots / "toolbar-close.png"))
+  step("open Compare", proc (f: FrameInfo) =
+    doAssert not toolLit(f, compare), "Compare lit before opening"
+    doAssert f.textInk(compare) > 0, "Compare glyph uses a different colour when off"
+    f.click(f.markOf(compare).centre), proc (f: FrameInfo): bool =
+    f.markOf("compare").size.x > 0)
+  step("Compare is selected", proc (f: FrameInfo) =
+    f.moveMouse(f.markOf("statusbar").centre), proc (f: FrameInfo): bool =
+    doAssert toolLit(f, compare), "Compare is dark"
+    doAssert f.textInk(compare) > 0, "Compare glyph uses a different colour when on"
+    doAssert f.windowName("compare") == "\u{EB56}  Compare two traces###compare",
+      "Compare title glyph"
+    if shots.len > 0:
+      let name = file.replace("toolbar-", "compare-")
+      doAssert f.savePng(shots / name), "cannot save " & name
+    result = true)
+  step("close Compare", proc (f: FrameInfo) =
+    f.click(f.markOf(compare).centre), proc (f: FrameInfo): bool =
+    not f.core.compareOpen and f.markOf("compare").size.x == 0)
+  step("Compare is dark again", proc (f: FrameInfo) =
+    f.moveMouse(f.markOf("statusbar").centre), proc (f: FrameInfo): bool =
+    doAssert not toolLit(f, compare), "Compare stayed lit"
+    result = true)
   step("close Files", proc (f: FrameInfo) =
     const files = "tool.Files"
     filesOn = f.textInk(files)
@@ -188,6 +217,11 @@ proc run(fx: Fixtures; choice: ThemeChoice; file: string) =
   step("Close file with none open", proc (f: FrameInfo) =
     f.click(f.markOf("tool.Close file").centre), proc (f: FrameInfo): bool =
     f.core.sessions.len == 0)
+  step("narrow toolbar", proc (f: FrameInfo) = f.resizeWindow(780, 600),
+    proc (f: FrameInfo): bool = f.markOf("tool.More windows").size.x > 0)
+  step("open Compare from the narrow toolbar", proc (f: FrameInfo) =
+    f.click(f.markOf(compare).centre), proc (f: FrameInfo): bool =
+    f.markOf("compare").size.x > 0)
 
   var at = 0
   var started = false

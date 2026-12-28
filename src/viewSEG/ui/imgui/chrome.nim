@@ -485,13 +485,13 @@ proc drawWindowTools(t: Theme; size: float32; marks: var Marks; input: MenuInput
 proc drawToolbar*(t: Theme; marks: var Marks; input: MenuInput;
     project: ProjectBar): ToolbarResult =
   ## The icon toolbar under the menu bar: opening files and folders, undo and
-  ## redo, plots of the Seismic selection, and the View windows except Seismic.
+  ## redo, plots of the Seismic selection, Compare, and the View windows except Seismic.
   ## Soft button fills follow the View ticks. Jobs counts running and queued work.
   ## Extra windows go in the » popup to leave room at the right for
   ## the project that is open (or "No project"). A click on the project
   ## opens the Project menu's items. Plot buttons are greyed only while
   ## no file is open (`input.canPlot`): with no trace selected they open a window that
-  ## says what to click.
+  ## says what to click. Compare can open without a file and is lit while open.
   let style = igGetStyle()
   let size = round(igGetFontSize() * IconScale + 2 * style.FramePadding.y + 2)
   let height = size + 2 * round(style.FramePadding.y)
@@ -536,6 +536,12 @@ proc drawToolbar*(t: Theme; marks: var Marks; input: MenuInput;
           tipText = e.tip(plotsOn)):
         if e.fft: result.fft = true
         else: (result.plot, result.plotView) = (true, e.view)
+    igSameLine(0, ButtonGap)
+    let compare = menuLabel(maCompare)
+    if iconButton(menuIcon(maCompare), compare, "", size, t, marks,
+        selected = input.compareShown,
+        tipText = compare & "\nOverlay two traces, from one file or from two, for QC"):
+      result.actions.incl maCompare
     drawWindowTools(t, size, marks, input, result)
     drawProjectButton(project, size, t, marks, input, result)
   igEnd()

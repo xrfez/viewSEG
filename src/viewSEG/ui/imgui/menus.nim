@@ -228,7 +228,7 @@ const
     maShowFiles: IconList, maShowRecords: IconRecords, maShowMap: IconMap,
     maShowHeaders: IconTable, maShowJobs: IconTasks, maShowMessages: IconLog,
     maShortcuts: IconList, maAbout: IconInfo, maGenerateReference: IconVibrator,
-    maReferenceArchive: IconReference, maCompare: IconPulse, maFirstBreaks: IconTarget,
+    maReferenceArchive: IconReference, maCompare: IconCompare, maFirstBreaks: IconTarget,
     maTemplateOnly: IconTable, maMissingTraces: IconTable, maTraceQuality: IconTable,
     maVibFolder: IconTable, maOutput: IconExport, maCmpGather: IconPlot]
   windowIcons*: array[AppWindow, string] = [awSeismic: IconPlot, awFiles: IconList,

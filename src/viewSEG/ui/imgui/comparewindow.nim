@@ -39,7 +39,7 @@ proc drawCompare*(ui: var CompareUi; st: AppState; t: Theme; scale: float32;
   if not st.compareOpen: return
   placeNext(3, (760'f32, 920'f32), scale)
   var open = true
-  let title = IconPulse & "  Compare two traces###compare"
+  let title = IconCompare & "  Compare two traces###compare"
   if not igBegin(title.cstring, addr open, 0):
     igEnd()
     if not open: result.add Command(kind: ckCompareWindow, compareOpen: false)

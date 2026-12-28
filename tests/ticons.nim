@@ -8,11 +8,13 @@
 ## with Import survey labelled "Survey..." again, "survey words"; with
 ## redoShortcut returning "nope" instead of the chord name, "redo shows its
 ## real binding".
+## Restoring the pulse icon on the Compare menu item failed with "Compare menu glyph".
 
-import std/[assertions, sets, strutils]
+import std/[assertions, os, sets, strutils]
 import imguin/cimgui
-import viewSEG/ui/imgui/[headerstable, icons, menus]
+import viewSEG/ui/imgui/[fonts, headerstable, icons, menus, messages]
 from viewSEG/ui/imgui/windows import AppWindow, WindowNames
+from viewSEG/view/theme import EverforestDark, frUi
 
 proc main*() =
 
@@ -32,6 +34,19 @@ proc main*() =
     for w in AppWindow:
       doAssert windowIcons[w] notin seen, "duplicate window icon for " & WindowNames[w]
       seen.incl windowIcons[w]
+
+  block compareGlyph:
+    let icon = menuIcon(maCompare)
+    doAssert icon == "\u{EB56}", "Compare menu glyph"
+    doAssert icon in AllIcons, "Compare glyph is missing from AllIcons"
+    let ctx = igCreateContext(nil)
+    defer: igDestroyContext(ctx)
+    let fontDir = currentSourcePath().parentDir.parentDir / "assets" / "fonts"
+    var fonts: Fonts
+    var log: Messages
+    fonts.load(EverforestDark, [fontDir], log)
+    doAssert ImFont_IsGlyphInFont(fonts.faces[frUi], ImWchar(codepoint(icon))),
+      "Compare glyph is missing from the bundled UI font"
 
   block readAgain:
     doAssert menuIcon(maReopen) == IconRefresh, "reopen reads the file again"

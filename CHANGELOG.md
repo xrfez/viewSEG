@@ -5,6 +5,9 @@
 Projects reopen their FFT windows at their saved positions and sizes, with their display
 choices. A frozen FFT fills when you open its file again.
 
+The **Compare two traces** toolbar button opens or closes the Compare window and lights up
+while it is open. It follows Node orientation and shares its icon with the menu and window.
+
 An agent's `wait` no longer says idle before the result of a job that has just ended is
 shown: after a shot log import it could answer before the shot table was listed.
 
