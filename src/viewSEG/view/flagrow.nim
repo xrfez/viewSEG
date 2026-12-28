@@ -1,9 +1,14 @@
 ## Places completed record findings in display order and combines traces that share a pixel.
 
-import std/[algorithm, math]
+import std/[algorithm, math, tables]
 import ../core/[mapkinds, optiondocs, viewport]
 
 type
+  FlagHistory* = object
+    ## The latest completed findings per checked record of one file.
+    records: Table[int, set[MapFilter]]
+    counts: array[MapFilter, int]
+
   FlagMark* = object         ## The representative trace and colour of a marked column.
     centre*: float32         ## Pixels from the low end of the trace span.
     trace*: int              ## Survey-wide trace ID.
@@ -22,6 +27,43 @@ type
     span: Span
     pixels: int
     marks: seq[FlagMark]
+
+proc remember*(history: var FlagHistory; record: int; enabled: set[MapFilter];
+    hits: array[MapFilter, FilterHits]) =
+  ## Remembers completed trace findings, including findings made while a filter was hidden.
+  ## An empty result clears a finding only for a completed enabled filter.
+  let previous = history.records.getOrDefault(record)
+  var found = previous
+  for f in TraceFilters:
+    if hits[f].state == fsDone:
+      if hits[f].traces.len > 0: found.incl f
+      elif f in enabled: found.excl f
+  for f in found - previous: inc history.counts[f]
+  for f in previous - found: dec history.counts[f]
+  if found == {}: history.records.del(record)
+  else: history.records[record] = found
+
+func hasFindings*(history: FlagHistory; enabled: set[MapFilter]): bool =
+  ## Whether any record in the file last completed an enabled filter with findings.
+  result = false
+  for f in enabled:
+    if history.counts[f] > 0: return true
+
+func nearestMark*(marks: openArray[FlagMark]; pixel, reach: float32): int =
+  ## Index of the nearest mark within `reach` pixels (inclusive), or -1.
+  ## Marks are ordered by centre as returned by `project`. Ties take the earlier mark.
+  let right = marks.lowerBound(FlagMark(centre: pixel),
+    proc (a, b: FlagMark): int = cmp(a.centre, b.centre))
+  result = -1
+  var distance = reach
+  if right < marks.len:
+    let delta = marks[right].centre - pixel
+    if delta <= distance:
+      result = right
+      distance = delta
+  if right > 0:
+    if pixel - marks[right - 1].centre <= distance:
+      result = right - 1
 
 func initFlagRow*(first, count: int; enabled: set[MapFilter];
     hits: array[MapFilter, FilterHits]): FlagRow =

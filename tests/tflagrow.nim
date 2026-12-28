@@ -1,6 +1,8 @@
 ## The flag row follows completed findings, the shown order and the trace viewport.
 ## Seen to fail with the row empty and with completion, filter, visibility and priority
 ## checks removed independently.
+## Remembering only enabled flags lost a completed finding, and removing the pointer's
+## bounds and distance checks independently gave invalid hits.
 
 import std/assertions
 import viewSEG/core/[mapkinds, viewport]
@@ -14,6 +16,42 @@ proc main*() =
   let shown = @[3, 1, 0, 2]
   let span = Span(lo: -0.5, hi: 3.5)
   let on = {mfDead, mfWeak, mfClipped}
+
+  block fileFindings:
+    var file: FlagHistory
+    let other = FlagHistory()
+    var findings: array[MapFilter, FilterHits]
+    findings[mfDead] = FilterHits(state: fsComputing, traces: @[110])
+    file.remember(0, {mfDead}, findings)
+    doAssert not file.hasFindings({mfDead}), "an unfinished finding cannot reserve space"
+    findings[mfDead].state = fsNotChecked
+    file.remember(0, {mfDead}, findings)
+    doAssert not file.hasFindings({mfDead}), "a failed check cannot reserve space"
+    findings[mfDead].state = fsDone
+    file.remember(0, {mfWeak}, findings)
+    doAssert file.hasFindings({mfDead}), "a newly enabled filter can show an already found flag"
+    file.remember(0, {mfDead}, findings)
+    file.remember(1, {mfDead}, findings)
+    doAssert file.hasFindings({mfDead}) and not file.hasFindings({mfWeak}),
+      "only an enabled finding reserves the file's row"
+    doAssert not other.hasFindings({mfDead}), "a different file starts with no findings"
+    findings[mfDead].traces.setLen(0)
+    file.remember(0, {mfDead}, findings)
+    doAssert file.hasFindings({mfDead}), "a clean record must leave other records' findings"
+    file.remember(1, {mfWeak}, findings)
+    doAssert file.hasFindings({mfDead}), "a disabled filter's empty result must keep its finding"
+    file.remember(1, {mfDead}, findings)
+    doAssert not file.hasFindings({mfDead}), "a fresh clean finding replaces the previous one"
+
+  block hit:
+    let marks = [FlagMark(centre: 10), FlagMark(centre: 14)]
+    doAssert nearestMark(marks, 6, 4) == 0, "the first mark is reachable four pixels away"
+    doAssert nearestMark(marks, 18, 4) == 1, "the last mark is reachable four pixels away"
+    doAssert nearestMark(marks, 5, 4) == -1, "the first mark has a bounded reach"
+    doAssert nearestMark(marks, 19, 4) == -1, "the last mark has a bounded reach"
+    doAssert nearestMark(marks, 12, 4) == 0, "an equal distance takes the first mark"
+    doAssert nearestMark(marks, 13, 4) == 1, "the nearest overlapping mark wins"
+    doAssert nearestMark([], 10, 4) == -1, "an empty row has no hit"
 
   block sorted:
     var row = initFlagRow(110, 4, on, hits)

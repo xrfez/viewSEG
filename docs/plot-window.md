@@ -1024,10 +1024,16 @@ from Seismic. Point at a mark to read all its enabled findings and click it to s
 trace. When traces share a screen column, the mark and its tooltip belong to the trace
 with the first finding in the Map's filter order.
 
-The marks follow the displayed trace order, including after sorting and zooming. They
-appear only where enabled findings are visible. A record that's still being checked, or
-a check that couldn't finish, leaves that finding blank. The marks fit in the plot's
-padding, so the plot stays in place as they come and go.
+The marks follow the displayed trace order, including after sorting and zooming. The file
+keeps its row while any of its checked records has an enabled finding, even while you
+scroll through records without marks. A check that's still running or couldn't finish
+leaves its marks blank.
+
+At 100% the row is nine pixels high and its triangles are up to nine pixels wide. Both
+grow with the display scale. Triangles point to their traces and narrow to fit their
+columns. At spacings under three pixels, full-height bars keep dense findings visible.
+Point anywhere in the row's height near a mark. The nearest mark supplies the tooltip
+and the trace to select.
 
 ## Filters
 

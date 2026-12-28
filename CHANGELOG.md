@@ -27,6 +27,11 @@ Seismic marks flagged traces below the display header in the Map's colours. Hove
 to read its findings or click to select its trace. **Flags of this record...** in the
 Seismic Filters popover opens the shared record filters.
 
+Seismic gives flagged traces their own row below the display header, with triangles in the
+Map's colours and full-height bars for dense views. Point near a mark to read its findings
+or click to select its trace. **Flags of this record...** in the Seismic Filters popover
+opens the shared record filters.
+
 Under Xwayland, viewSEG follows the desktop's display scale for each screen,
 including fractional scales and changes while the program is open. A desktop that
 answers slowly at the start is followed as soon as it answers.

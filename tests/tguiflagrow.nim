@@ -1,9 +1,9 @@
 ## The Seismic row draws the map's completed flags at their trace columns. It follows sorting,
 ## zoom, the display header and the filter controls. The row selects its trace on a click.
-## The plot stays in place when the row comes and goes, including on the next record.
+## The file keeps its flag row when zoom or the next record has no visible marks.
 ## Seen to fail with row drawing disabled, with the flag selection command removed, and with
-## the shared filter menu omitted.
-## VIEWSEG_SCREENSHOTS saves the dark, light, dense and offset-sorted views.
+## the shared filter menu omitted. The old padding gave the plot no dedicated flag row.
+## VIEWSEG_SCREENSHOTS saves the dark, light, dense, offset-sorted and 200% views.
 
 import std/[algorithm, assertions, math, monotimes, options, os, sets]
 import parseSEG
@@ -54,11 +54,11 @@ proc save(f: FrameInfo; name: string) =
   if dir.len > 0:
     doAssert f.savePng(dir / ("flags-" & name & ".png"))
 
-proc runCase(dir, path: string; n: int; light: bool; survey: SpsPaths) =
-  let label = if light: "light" elif n == 24: "dark" else: "dense"
+proc runCase(dir, path: string; n: int; light: bool; survey: SpsPaths; scale = 1) =
+  let label = if scale == 2: "scale-2" elif light: "light" elif n == 24: "dark" else: "dense"
   var step, frames: int
   var since = getMonoTime()
-  var before: Rect
+  var before, withRow: Rect
   var deadAt, clickAt: Vec2
   proc next() =
     inc step
@@ -112,24 +112,47 @@ proc runCase(dir, path: string; n: int; light: bool; survey: SpsPaths) =
         f.apply Command(kind: ckSettings, settings: settings)
         next()
       of 2:
-        if q.job == NoJob and q.hits[mfDead].state == fsDone and q.hits[mfWeak].state == fsDone:
+        let header = f.markOf("plot.header.channel")
+        if q.job == NoJob and q.hits[mfDead].state == fsDone and q.hits[mfWeak].state == fsDone and
+            header.size.x > 0:
           doAssert base + Dead in q.hits[mfDead].traces, "fixture lacks the dead finding"
           doAssert base + Weak in q.hits[mfWeak].traces, "fixture lacks the weak finding"
-          doAssert data == before, "the flag row moved the plot"
-          doAssert row.size.x > 0, "a completed enabled flag row was not drawn"
-          let header = f.markOf("plot.header.channel")
-          doAssert header.size.x > 0 and header.pos.y + header.size.y <= row.pos.y,
-            "the flag row must follow the display header"
+          doAssert data.pos.y - before.pos.y == float32(11 * scale),
+            "the flag row needs its own space with air above and below"
+          doAssert row.size.y == float32(9 * scale), "the flag row must be nine scaled pixels"
+          let gap = data.pos.y - row.pos.y - row.size.y
+          doAssert abs(gap - float32(scale)) < 0.01,
+            "the flag row needs air before the traces, got " & $gap & " in " & $data & " / " & $row
+          doAssert f.scale == float32(scale), "the window has the wrong display scale"
+          withRow = data
+          doAssert header.pos.y + header.size.y <= row.pos.y,
+            "the flag row must follow the display header: " & $header & " / " & $row
           if n > 24:
             doAssert f.tracePanel.drawnView.traces.width >= float64(n),
               "the dense plot must include all its traces"
           check(Dead, mfDead)
           check(Weak, mfWeak)
+          let dead = atTrace(Dead)
+          let colour = filterInk(f.theme, mfDead, f.theme.roles[rlWindow])
+          if n == 24:
+            let side = int(dead.x) + 2 * scale
+            doAssert distance(f.readPixel(side, int(row.pos.y) + scale), colour) < 24,
+              "the triangle needs a wide base"
+            doAssert distance(f.readPixel(side, int(row.pos.y + row.size.y) - 2), colour) > 35,
+              "the triangle must narrow towards its tip"
+          else:
+            doAssert distance(f.readPixel(int(dead.x), int(row.pos.y + row.size.y) - 1),
+              colour) < 8, "a dense flag bar needs the full row height"
           f.save(label)
-          if light or n != 24:
+          if light or scale == 2:
             step = 16
+          elif n > 24:
+            f.moveMouse(vec2(atTrace(Weak).x, row.pos.y + 1))
+            step = 17
           else:
             deadAt = atTrace(Dead)
+            deadAt.x += 7
+            deadAt.y = row.pos.y + row.size.y - 1
             f.moveMouse(deadAt)
             next()
       of 3:
@@ -181,16 +204,20 @@ proc runCase(dir, path: string; n: int; light: bool; survey: SpsPaths) =
         if frames == 4: f.click(clickAt)
         if frames >= 8:
           doAssert mfWeak notin f.core.settings.map.filters, "the shared weak filter stayed on"
-          doAssert row.size.x == 0, "the only flag in view was turned off"
+          doAssert row.size.y == 9, "an offscreen finding still reserves the file's row"
           f.click(data.centre)
           next()
       of 10:
-        f.apply Command(kind: ckGather, panel: MainPanel, gather: 1)
-        next()
+        if frames == 4: f.moveMouse(row.centre)
+        if frames >= 8:
+          doAssert f.markNames("plot.flags tip").len == 0, "an empty flag row has no tooltip"
+          f.apply Command(kind: ckGather, panel: MainPanel, gather: 1)
+          next()
       of 11:
         if q.key.gather == 1 and q.hits[mfDead].state == fsDone:
-          doAssert row.size.x == 0, "the next record inherited a flag"
-          doAssert data == before, "the next record's plot moved"
+          doAssert q.hits[mfDead].traces.len == 0, "the next record must have no dead trace"
+          doAssert row.size.y == 9, "a record without findings lost the file's row"
+          doAssert data == withRow, "the next record's plot moved"
           next()
       of 12:
         f.apply Command(kind: ckBrowse, paths: @[dir])
@@ -215,9 +242,26 @@ proc runCase(dir, path: string; n: int; light: bool; survey: SpsPaths) =
           let trace = q.hits[mfDead].traces[0] - base
           doAssert row.size.x > 0, "the receiver gather has no flag row"
           check(trace, mfDead)
-          next()
+          var display = panel.layers[0].display
+          display.orientation = orTimeAcross
+          f.apply Command(kind: ckDisplay, panel: MainPanel, display: display)
+          step = 18
       of 16:
         f.stop()
+      of 17:
+        if f.markOf("plot.flags tip trace 18: weak").size.x > 0:
+          step = 16
+      of 18:
+        if panel.layers[0].display.orientation == orTimeAcross and row.size.x == 9:
+          let trace = q.hits[mfDead].traces[0] - base
+          let pos = panel.shown.find(trace)
+          let span = f.tracePanel.drawnView.traces
+          let y = int(floor(data.pos.y + float32((float64(pos) - span.lo) / span.width) *
+            data.size.y))
+          let expected = filterInk(f.theme, mfDead, f.theme.roles[rlWindow])
+          doAssert distance(f.readPixel(int(row.centre.x), y), expected) < 8,
+            "the turned flag must point along its trace"
+          step = 16
       else:
         discard
   let code = run(RunOptions(openPaths: @[path], windowSize: (1280, 800),
@@ -234,5 +278,14 @@ proc main*() =
     runCase(fx.dir, small, 24, false, survey)
     runCase(fx.dir, small, 24, true, survey)
     runCase(fx.dir, shot(fx.dir, 1000), 1000, false, survey)
+    when defined(linux):
+      if getEnv("SDL_VIDEO_DRIVER") in ["", "x11"]:
+        let saved = getEnv("SDL_VIDEO_X11_SCALING_FACTOR")
+        putEnv("SDL_VIDEO_X11_SCALING_FACTOR", "2")
+        try:
+          runCase(fx.dir, small, 24, false, survey, scale = 2)
+        finally:
+          if saved.len == 0: delEnv("SDL_VIDEO_X11_SCALING_FACTOR")
+          else: putEnv("SDL_VIDEO_X11_SCALING_FACTOR", saved)
 
 when isMainModule: main()

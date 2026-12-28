@@ -648,8 +648,9 @@ export leaves the destination as it was. The window takes one export at a time.
 ## Trace quality
 
 In **Seismic**, open **Filters > Flags of this record...** to choose the Map's record
-filters. Completed findings mark their traces beneath the display header. Point at
-a mark for its reasons or click to select the trace. See [Trace quality marks](../plot-window.md#trace-quality-marks).
+filters. Completed findings mark their traces in a row beneath the display header. The row
+stays in place as you scroll through the file. Point near a mark for its reasons or click
+to select the trace. See [Trace quality marks](../plot-window.md#trace-quality-marks).
 
 **View > Grids > Trace quality** measures the traces of the file shown, or of the files of a
 folder you choose. The item is always active, and opening the window computes nothing on
