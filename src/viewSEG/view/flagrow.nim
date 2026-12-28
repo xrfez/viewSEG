@@ -43,6 +43,10 @@ proc remember*(history: var FlagHistory; record: int; enabled: set[MapFilter];
   if found == {}: history.records.del(record)
   else: history.records[record] = found
 
+func placed*(row: FlagRow): bool =
+  ## Whether `advance` has placed every displayed position.
+  row.ready
+
 func hasFindings*(history: FlagHistory; enabled: set[MapFilter]): bool =
   ## Whether any record in the file last completed an enabled filter with findings.
   result = false
@@ -80,6 +84,8 @@ proc advance*(row: var FlagRow; hits: array[MapFilter, FilterHits]; shown: openA
     base: int): bool =
   ## Indexes a bounded batch of findings or displayed positions. Returns true when complete.
   ## Keep `hits`, `shown` and `base` fixed until then. Each shown index is relative to `base`.
+  ## A negative index is a position nothing draws: no mark, but it still takes its place so
+  ## later positions stay aligned with the picture.
   if not row.ready:
     const Batch = 2048
     var room = Batch
@@ -98,17 +104,20 @@ proc advance*(row: var FlagRow; hits: array[MapFilter, FilterHits]; shown: openA
     if row.remaining == {}:
       let last = min(shown.len, row.nextPosition + room)
       for p in row.nextPosition ..< last:
-        let id = base + shown[p]
-        let i = id - row.first
-        if i in 0 ..< row.reasons.len:
-          let reasons = row.reasons[i]
-          if reasons != {}:
-            for f in FilterOrder:
-              if f in reasons:
-                row.positions[f].add p
-                row.present.incl f
-                break
-        row.traces.add id
+        if shown[p] < 0:
+          row.traces.add -1
+        else:
+          let id = base + shown[p]
+          let i = id - row.first
+          if i in 0 ..< row.reasons.len:
+            let reasons = row.reasons[i]
+            if reasons != {}:
+              for f in FilterOrder:
+                if f in reasons:
+                  row.positions[f].add p
+                  row.present.incl f
+                  break
+          row.traces.add id
       row.nextPosition = last
       row.ready = last == shown.len
   result = row.ready

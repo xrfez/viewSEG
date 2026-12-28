@@ -171,7 +171,10 @@ type
     auxMarks: AuxPlotCache
     flags: FlagRow
     flagHistory: Table[int, FlagHistory] ## by session ID, for reserving space across records
-    flagKey: tuple[revision: int; source, shown: uint64; enabled: set[MapFilter]]
+    flagKey: tuple[revision, traces: int; source: uint64; tiles: seq[uint64];
+      enabled: set[MapFilter]]
+    flagOrder: seq[int]
+      ## file index at each drawn position while `flags` is indexing; empty once ready
     editMarks: seq[EditMark] ## the edits row as drawn this frame
     editBand0, editBand1: float32 ## the row across the traces, this frame
     editAxis: ScreenAxis ## the traces' axis, this frame
@@ -637,6 +640,20 @@ func editStar*(has, kept: set[TraceEdit]; shownF, keptF: bool; shown, keptFilter
   (has - kept) != {} or (shownF and not keptF) or (shownF and keptF and shown != keptFilter) or
     (shownShift != 0.0 and shownShift != keptShift)
 
+proc drawnTraces(tiles: openArray[Tile]; count: int): seq[int] =
+  ## The file index drawn at each position: the newest tile that has a row
+  ## there, or -1 where none does. A level tile is not drawn, so it names none.
+  result = newSeq[int](count)
+  for i in 0 ..< result.len: result[i] = -1
+  for k in countdown(tiles.high, 0):
+    let r = tiles[k].request
+    if not tiles[k].levelOnly and r.stride > 0 and r.count > 0:
+      let rows = min(r.count, tiles[k].traces.len)
+      for row in 0 ..< rows:
+        let pos = r.first + row * r.stride
+        if pos >= 0 and pos < count and result[pos] < 0:
+          result[pos] = tiles[k].traces[row]
+
 func holds(t: Tile; position: int): bool {.inline.} =
   ## Whether `t` has a row at `position`.
   let r = t.request
@@ -1071,7 +1088,11 @@ proc borrowedRows(st: AppState; k: int): lent seq[PickMark] =
   if st.panels[k].layers[0].display.firstBreaks: result = st.shownPickRows(k)
   else: result = emptyMarkRows()
 
-proc refreshFlags(tp: var TracePanelUi; st: AppState; p: Panel; source: int): bool =
+proc refreshFlags(tp: var TracePanelUi; st: AppState; p: Panel; source: int;
+    tiles: openArray[Tile]): bool =
+  ## Keeps the flag index on the traces the tiles draw, not on an order posted
+  ## before those tiles. The index is rebuilt only when the findings, the record
+  ## or the tiles change, and only while it is unfinished.
   template q: untyped = st.recordQc
   let layer = p.layers[0].source
   let enabled = st.settings.map.filters * TraceFilters
@@ -1080,7 +1101,9 @@ proc refreshFlags(tp: var TracePanelUi; st: AppState; p: Panel; source: int): bo
     let session = st.sessions[source]
     template history: untyped = tp.flagHistory.mgetOrPut(int(layer.file), FlagHistory())
     if (q.key.file, q.key.gather) == (layer.file, layer.gather):
-      let key = (q.revision, p.sourceGen, p.shownGen, enabled)
+      var ids = newSeq[uint64](tiles.len)
+      for i in 0 ..< tiles.len: ids[i] = tiles[i].id
+      let key = (q.revision, p.layout.traces, p.sourceGen, ids, enabled)
       if key != tp.flagKey:
         let traces = session.gathers[layer.gather].traces
         let first = session.base + traces.a
@@ -1088,15 +1111,21 @@ proc refreshFlags(tp: var TracePanelUi; st: AppState; p: Panel; source: int): bo
         # The shared filter report excludes checks that do not apply to a signature.
         tp.flags = if session.isSignature: initFlagRow(first, traces.len, enabled, st.filterHits)
                    else: initFlagRow(first, traces.len, enabled, q.hits)
+        tp.flagOrder.setLen 0
         tp.flagKey = key
-      discard tp.flags.advance(q.hits, p.shown, session.base)
+      if not tp.flags.placed and tp.flagOrder.len == 0:
+        tp.flagOrder = drawnTraces(tiles, p.layout.traces)
+      discard tp.flags.advance(q.hits, tp.flagOrder, session.base)
+      if tp.flags.placed: tp.flagOrder.setLen 0
     else:
       tp.flagKey = default(typeof(tp.flagKey))
       tp.flags = FlagRow()
+      tp.flagOrder.setLen 0
     result = history.hasFindings(enabled)
   else:
     tp.flagKey = default(typeof(tp.flagKey))
     tp.flags = FlagRow()
+    tp.flagOrder.setLen 0
     result = false
 
 proc drawFlags(tp: TracePanelUi; flags: openArray[FlagMark]; base: int; view: Viewport;
@@ -1172,7 +1201,7 @@ proc drawPlot(tp: var TracePanelUi; st: AppState; k: int; t: Theme; fonts: Fonts
   let source = st.findSession(layer.source.file)
   let base = if source >= 0: st.sessions[source].base else: -1
   let lineH = igGetTextLineHeight()
-  let hasFlags = tp.refreshFlags(st, p, source)
+  let hasFlags = tp.refreshFlags(st, p, source, tiles)
   let uiScale = igGetStyle().FontScaleDpi
   let band = if hasFlags: round(9 * uiScale) else: 0'f32
   let flagGap = if hasFlags: round(uiScale) else: 0'f32

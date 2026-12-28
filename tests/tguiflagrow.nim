@@ -1,8 +1,11 @@
 ## The Seismic row draws the map's completed flags at their trace columns. It follows sorting,
-## zoom, the display header and the filter controls. The row selects its trace on a click.
+## zoom, the display header and the filter controls. A new order must not move a mark onto a
+## trace the picture still draws in the old order. The row selects its trace on a click.
 ## The file keeps its flag row when zoom or the next record has no visible marks.
 ## Seen to fail with row drawing disabled, with the flag selection command removed, and with
-## the shared filter menu omitted. The old padding gave the plot no dedicated flag row.
+## the shared filter menu omitted. Seen to fail while marks followed Panel.shown during a
+## held sort: the dead mark sat on the new order's column. The old padding gave the plot
+## no dedicated flag row.
 ## VIEWSEG_SCREENSHOTS saves the dark, light, dense, offset-sorted and 200% views.
 
 import std/[algorithm, assertions, math, monotimes, options, os, sets]
@@ -12,7 +15,7 @@ from viewSEG/core/receivergather import sfSegy
 from viewSEG/core/session import gatherSource, gathered, len
 import viewSEG/ui/imgui/[app, tracepanel]
 import viewSEG/view/[maplayers, theme]
-import utils/[fixtures, waiting]
+import utils/[faultyfs, fixtures, tilefixtures, waiting]
 
 const Dead = 3
 const Weak = 17
@@ -56,10 +59,11 @@ proc save(f: FrameInfo; name: string) =
 
 proc runCase(dir, path: string; n: int; light: bool; survey: SpsPaths; scale = 1) =
   let label = if scale == 2: "scale-2" elif light: "light" elif n == 24: "dark" else: "dense"
-  var step, frames: int
+  var step, frames, sortWait: int
   var since = getMonoTime()
   var before, withRow: Rect
-  var deadAt, clickAt: Vec2
+  var deadAt, clickAt, shownClick: Vec2
+  var held = false
   proc next() =
     inc step
     frames = 0
@@ -70,18 +74,37 @@ proc runCase(dir, path: string; n: int; light: bool; survey: SpsPaths; scale = 1
     let data = f.markOf("plot.data")
     let row = f.markOf("plot.flags")
     if overdue(frames, 360, since):
+      if held: faultyfs.release(path)
       f.save("timeout-" & $step)
       f.stop()
     elif k >= 0 and data.size.x > 0 and frames > 3:
       template panel: untyped = f.core.panels[k]
       template q: untyped = f.core.recordQc
       let base = f.core.sessions[f.core.shownFile(k)].base
-      proc atTrace(trace: int): Vec2 =
-        let pos = panel.shown.find(trace)
-        doAssert pos >= 0, "flagged trace missing from display order"
+      proc atPos(pos: int): Vec2 =
         let span = f.tracePanel.drawnView.traces
         vec2(floor(data.pos.x + float32((float64(pos) - span.lo) / span.width) * data.size.x),
           row.centre.y)
+      proc atTrace(trace: int): Vec2 =
+        let pos = panel.shown.find(trace)
+        doAssert pos >= 0, "flagged trace missing from display order"
+        atPos(pos)
+      proc drawnAt(trace: int): int =
+        result = -1
+        template tiles: untyped = f.core.tiles(k)
+        var i = tiles.high
+        while i >= 0:
+          let stride = tiles[i].request.stride
+          let first = tiles[i].request.first
+          let count = tiles[i].request.count
+          let levelOnly = tiles[i].levelOnly
+          let ntraces = tiles[i].traces.len
+          if not levelOnly and stride > 0:
+            var j = 0
+            while j < min(count, ntraces):
+              if tiles[i].traces[j] == trace: return first + j * stride
+              inc j
+          dec i
       proc check(trace: int; flag: MapFilter) =
         let at = atTrace(trace)
         let expected = filterInk(f.theme, flag, f.theme.roles[rlWindow])
@@ -165,11 +188,45 @@ proc runCase(dir, path: string; n: int; light: bool; survey: SpsPaths; scale = 1
           f.click(deadAt)
         if frames >= 8:
           doAssert base + Dead in f.core.selection.selected, "clicking the flag selected no trace"
+          fault(path, fkHang, {foMapped})
+          held = true
           f.apply Command(kind: ckSort, panel: MainPanel, order:
             @[SortKey(field: hfRcvLine, descending: true), SortKey(field: hfOffset)])
           next()
       of 5:
-        if panel.shown[0] == n - 1 and not f.core.sorting(k):
+        if held:
+          template tiles: untyped = f.core.tiles(k)
+          let window = panel.shown.len == n and panel.shown[0] == n - 1 and f.core.sorting(k) and
+            tiles.len > 0 and tiles.lastTile.request.gen < panel.orderGen
+          if window and sortWait == 0:
+            let shownPos = panel.shown.find(Dead)
+            let drawnPos = drawnAt(Dead)
+            if shownPos < 0 or drawnPos < 0 or shownPos == drawnPos:
+              faultyfs.release(path)
+              held = false
+              doAssert false, "the held sort did not leave the old picture beside the new order"
+            let colour = filterInk(f.theme, mfDead, f.theme.roles[rlWindow])
+            shownClick = atPos(shownPos)
+            if distance(f.readPixel(int(shownClick.x), int(shownClick.y)), colour) < 8:
+              faultyfs.release(path)
+              held = false
+              doAssert false, "the flag followed the new order while the old picture remains"
+            f.apply Command(kind: ckClearSelection)
+            sortWait = 1
+          elif sortWait == 1 and base + Dead notin f.core.selection.selected:
+            f.moveMouse(shownClick)
+            f.click(shownClick)
+            sortWait = 2
+          elif sortWait >= 2:
+            inc sortWait
+            if sortWait >= 10:
+              if base + Dead in f.core.selection.selected:
+                faultyfs.release(path)
+                held = false
+                doAssert false, "a click on the new column selected an undrawn trace"
+              faultyfs.release(path)
+              held = false
+        elif panel.shown[0] == n - 1 and not f.core.sorting(k):
           check(Dead, mfDead)
           check(Weak, mfWeak)
           f.moveMouse(vec2(4, 4))
@@ -271,6 +328,7 @@ proc runCase(dir, path: string; n: int; light: bool; survey: SpsPaths; scale = 1
   doAssert step == 16, "the flag row test stopped at step " & $step & " (" & label & ")"
 
 proc main*() =
+  faultyfs.install()
   withFixtures fx:
     let small = shot(fx.dir, 24)
     discard shot(fx.dir, 24, second = true)

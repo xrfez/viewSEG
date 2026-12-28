@@ -1,4 +1,5 @@
 ## The flag row follows completed findings, the shown order and the trace viewport.
+## A negative shown index is a gap: it must not mark another trace.
 ## Seen to fail with the row empty and with completion, filter, visibility and priority
 ## checks removed independently.
 ## Remembering only enabled flags lost a completed finding, and removing the pointer's
@@ -115,6 +116,15 @@ proc main*() =
     while not row.advance(hits, @[0, 5], 10): discard
     let marks = row.project(Span(lo: -0.5, hi: 1.5), 40)
     doAssert marks.len == 1 and marks[0].trace == 15, "hits outside the record must be ignored"
+
+  block gap:
+    var hits: array[MapFilter, FilterHits]
+    hits[mfDead] = FilterHits(state: fsDone, traces: @[110, 113])
+    var row = initFlagRow(110, 4, {mfDead}, hits)
+    while not row.advance(hits, @[0, -2, 1], 112): discard
+    let marks = row.project(Span(lo: -0.5, hi: 2.5), 30)
+    doAssert marks.len == 1 and marks[0].trace == 113,
+      "a position nothing draws must not take another trace's finding"
 
   block large:
     for n in [1, 40, 1000, 100_000]:
