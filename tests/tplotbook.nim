@@ -1,5 +1,7 @@
 ## Without reading the project's plots node, the FFT descriptions do not round-trip.
 ## Without passing over a kept display's retired phase entries, "an old kept window" has lines.
+## With an older frozen `(phaseShow absolute)` still applied, "an old frozen file with
+## absolute opened as Absolute".
 ## Without the id, repeat, entry-count, byte and run checks, invalid descriptions are admitted.
 ## Without ordered FFT runs, a saved pick can repeat or move backwards through its traces.
 ## Without clearing the warning on unfreeze, the next unkeepable pick goes unreported.
@@ -41,19 +43,30 @@ proc main*() =
     let plots = "(plot 1 (view \"envelope\") (options (phaseAgainst trace) (phaseShow absolute)) " &
       frozen & ") " &
       "(plot 2 (view \"cross-correlation\") (options (phaseShow signed))) " &
-      "(plot 3 (view \"vibrator signature\"))"
+      "(plot 3 (view \"vibrator signature\") (options (phaseShow absolute))) " &
+      "(plot 4 (view \"envelope\") (options (phasePlot absolute)) " & frozen & ") " &
+      "(plot 5 (view \"cross-correlation\") (options (phaseShow signed)) " & frozen & ")"
     var problems: seq[string] = @[]
     let layout = readLayout(document(plots), "layout.nif", problems)
     let savedDoc = layoutDocument(layout)
     doAssert "(phaseAgainst" notin savedDoc
+    doAssert "(phaseShow" notin savedDoc, "a layout still wrote phaseShow"
+    doAssert "(phasePlot absolute)" in savedDoc and "(phasePlot signed)" in savedDoc and
+      "(phasePlot followed)" in savedDoc
     let saved = readLayout(savedDoc, "layout.nif", problems)
     var state: PlotBookState
     let windows = state.restore(saved.plots, startup = true).plots
-    doAssert problems.len == 0 and windows.len == 3, $problems
-    doAssert windows[0].frozen and windows[0].params.phaseShow == psAbsolute,
-      "the frozen Envelope lost its stored Absolute"
-    doAssert windows[1].params.phaseShow == psSigned and windows[2].params.phaseShow == psFollowed,
-      "kept Signed or missing Followed changed"
+    doAssert problems.len == 0 and windows.len == 5, $problems
+    doAssert windows[0].frozen and windows[0].params.phaseShow == psFollowed,
+      "an old frozen file with absolute opened as " & $windows[0].params.phaseShow
+    doAssert not windows[1].frozen and windows[1].params.phaseShow == psSigned,
+      "an old signed choice was not taken over"
+    doAssert not windows[2].frozen and windows[2].params.phaseShow == psFollowed,
+      "an old layout with absolute opened as " & $windows[2].params.phaseShow
+    doAssert windows[3].frozen and windows[3].params.phaseShow == psAbsolute,
+      "Absolute chosen now did not come back"
+    doAssert windows[4].frozen and windows[4].params.phaseShow == psSigned,
+      "an old frozen signed choice was not taken over"
 
   block roundTrip:
     let doc = document("(fft 2 (display (scale linear))) " &

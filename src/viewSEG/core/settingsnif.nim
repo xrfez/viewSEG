@@ -64,8 +64,8 @@
 ##    (response true)))
 ##  (plotOptions
 ##   (spectrogram (windowMs 128.0) (overlap 75.0) (floorDb -60.0) (colourMap viridis))
-##   (correlation (maxLagMs 250.0) (phaseShow followed))
-##   (envelope (phaseShow followed))
+##   (correlation (maxLagMs 250.0) (phasePlot followed))
+##   (envelope (phasePlot followed))
 ##   (vibrator (reactionMassKg 3500.0) (harmonics 5) (limitsOn false) (limits (phaseDeg 10.0)))
 ##   (fk (floorDb -60.0) (colourMap viridis) (raw false)))
 ##  (tray (icon true) (minimize false))
@@ -76,9 +76,10 @@
 ##
 ## Missing settings keep their defaults. The reader silently skips old display
 ## presets, plot processing, both displays' break models, the selected reference,
-## vibrator roles and fold bin sizes. The project document holds these choices. Unknown
-## settings and unusable values are reported with their line numbers and leave the corresponding
-## defaults in effect. A document that is not NIF at
+## vibrator roles and fold bin sizes. The project document holds these choices.
+## An older `(phaseShow signed)` is taken over; any other `(phaseShow)` is skipped.
+## Unknown settings and unusable values are reported with their line numbers and leave
+## the corresponding defaults in effect. A document that is not NIF at
 ## all raises `NifError` (`core/nif`) instead: the caller decides what then.
 ##
 ## The names written for choices (`wiggle`, `rcvLine`, `inch`) are this
@@ -149,6 +150,7 @@ const
   PhasePictureNames: array[PhasePicture, string] = ["unwrapped", "magnitude", "signed",
     "delayRemoved"]
   PhaseShowNames: array[PhaseShow, string] = ["followed", "absolute", "signed"]
+  PhasePlotKey: string = "phasePlot"
   ReadoutNames: array[ReadoutField, string] = ["time", "trace", "channel", "receiver",
     "source", "ffid", "offset", "amplitude", "shotTime", "cursorUtc", "sample", "cdp",
     "inline", "crossline", "sourceXY", "receiverXY", "midpointXY", "sourceZ", "receiverZ",
@@ -358,6 +360,9 @@ proc writeForceFields[T: AnalysisParams | VibratorOptions](w: var NifWriter; p: 
         if x.len > 0: w.value(name, x)
       else: w.value(name, x)
 
+proc writePhase(w: var NifWriter; show: PhaseShow) =
+  w.choice(PhasePlotKey, PhaseShowNames[show])
+
 proc writeOptions(w: var NifWriter; o: PlotOptions; view: AnalysisView) =
   case view
   of avSpectrogram:
@@ -367,14 +372,14 @@ proc writeOptions(w: var NifWriter; o: PlotOptions; view: AnalysisView) =
     w.choice("colourMap", ColourMapNames[o.spectrogram.colourMap])
   of avCorrelation:
     w.value("maxLagMs", o.correlation.maxLagMs)
-    w.choice("phaseShow", PhaseShowNames[o.correlation.phaseShow])
+    w.writePhase(o.correlation.phaseShow)
   of avEnvelope:
-    w.choice("phaseShow", PhaseShowNames[o.envelope.phaseShow])
+    w.writePhase(o.envelope.phaseShow)
   of avVibrator:
     if not o.vibrator.reactionMassKg.isNaN: w.value("reactionMassKg", o.vibrator.reactionMassKg)
     if not o.vibrator.baseplateMassKg.isNaN: w.value("baseplateMassKg", o.vibrator.baseplateMassKg)
     w.value("harmonics", o.vibrator.harmonics)
-    w.choice("phaseShow", PhaseShowNames[o.vibrator.phaseShow])
+    w.writePhase(o.vibrator.phaseShow)
     w.value("projectReference", o.vibrator.projectReference)
     w.value("rolesOpen", o.vibrator.rolesOpen)
     w.value("details", o.vibrator.details)
@@ -1180,6 +1185,22 @@ proc readForceField[T: AnalysisParams | VibratorOptions](r: var Reading; c: NifN
           else: r.unusable(c, field, "a force unit")
         else: r.text(c, x, allowEmpty = true)
 
+proc takePhase(r: var Reading; c: NifNode; show: var PhaseShow): bool =
+  ## Whether `c` is the phase choice. Written as `(phasePlot name)`.
+  ## An older `(phaseShow signed)` is taken over. Any other `(phaseShow)` is skipped.
+  # absolute was the default of every older file, so it is not a choice. signed never was.
+  if c.isTree(PhasePlotKey):
+    r.choice(c, PhaseShowNames, show)
+    result = true
+  elif c.isTree("phaseShow"):
+    result = true
+    if c.kids.len == 1:
+      let v = c.kids[0]
+      if v.kind == nkIdent and v.text == PhaseShowNames[psSigned]:
+        show = psSigned
+  else:
+    result = false
+
 proc readOptions(r: var Reading; k: NifNode; view: AnalysisView; o: var PlotOptions) =
   case view
   of avSpectrogram:
@@ -1192,26 +1213,29 @@ proc readOptions(r: var Reading; k: NifNode; view: AnalysisView; o: var PlotOpti
   of avCorrelation:
     for c in k.kids:
       if c.isTree("maxLagMs"): r.ranged(c, LagMsRange, o.correlation.maxLagMs)
-      elif c.isTree("phaseShow"): r.choice(c, PhaseShowNames, o.correlation.phaseShow)
-      else: r.unknown(c, k.tag)
+      else:
+        let taken = r.takePhase(c, o.correlation.phaseShow)
+        if not taken: r.unknown(c, k.tag)
   of avEnvelope:
     for c in k.kids:
       if c.isTree("phaseAgainst"): discard # retired: phase is always against a reference
-      elif c.isTree("phaseShow"): r.choice(c, PhaseShowNames, o.envelope.phaseShow)
-      else: r.unknown(c, k.tag)
+      else:
+        let taken = r.takePhase(c, o.envelope.phaseShow)
+        if not taken: r.unknown(c, k.tag)
   of avVibrator:
     var scoped = false # the 100 % force is kept per judged signal (older files: one value)
     var recordedSource, madeSource = false
     for c in k.kids:
       if c.isTree("forceHundredRecordedOrigin"): recordedSource = true
       if c.isTree("forceHundredWeightedOrigin"): madeSource = true
+      let taken = r.takePhase(c, o.vibrator.phaseShow)
       if c.isTree("reactionMassKg"): r.ranged(c, MassKgRange, o.vibrator.reactionMassKg)
       elif c.isTree("baseplateMassKg"): r.ranged(c, MassKgRange, o.vibrator.baseplateMassKg)
       elif c.isTree("harmonics"):
         var h = o.vibrator.harmonics
         r.integer(c, int(HarmonicRange.lo), int(HarmonicRange.hi), h)
         o.vibrator.harmonics = h
-      elif c.isTree("phaseShow"): r.choice(c, PhaseShowNames, o.vibrator.phaseShow)
+      elif taken: discard
       elif c.isTree("projectReference"): r.flag(c, o.vibrator.projectReference)
       elif c.isTree("limitsOn") or c.isTree("limits"):
         discard # the point limits are gone: an older file's are read and left out
@@ -1329,7 +1353,8 @@ proc readSettings*(doc: openArray[NifNode]; name: string; base: Settings;
     problems: var seq[string]): Settings =
   ## Applies `doc` from `parseNif` over `base`. Silently skips old display presets,
   ## plot filters, both displays' first-break models, the selected reference, vibrator roles
-  ## and fold bin sizes.
+  ## and fold bin sizes. An older `(phaseShow signed)` is taken over; any other
+  ## `(phaseShow)` is skipped.
   ## Missing settings keep their values. Explicit clears such as empty fold offsets
   ## or a zero Fixed amplitude replace them. Unusable settings are added to `problems`, one
   ## line each (past the first `WordedProblems`, an empty line each). Raises `NifError`

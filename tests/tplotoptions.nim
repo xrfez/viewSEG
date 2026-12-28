@@ -21,6 +21,8 @@
 ## Seen to fail: with `showPlot` not remembering, "a new spectrogram did not open with
 ## 64 ms"; with the writer leaving `plotOptions` out, "the restart forgot the options";
 ## with `applied` taking the f-k's time box too, "the f-k's box was remembered".
+## With an older `(phaseShow absolute)` still applied, "an old file with absolute opened
+## as Absolute".
 
 import std/[math, os, strutils]
 import viewSEG/core/[analysis, colourmaps, log, persist, plotoptions, settingsnif, state]
@@ -78,13 +80,38 @@ proc main*() =
     doAssert problems.len == 0 and old.plotOptions == PlotOptions(), "an older document"
     doAssert old.plotOptions.envelope.phaseShow == psFollowed, "a missing Phase uses Followed"
     let choices = readSettings("(settings (version 1) (plotOptions " &
-      "(envelope (phaseShow absolute)) (correlation (phaseShow signed)) " &
-      "(vibrator (phaseShow followed))))", "settings.nif", Settings(), problems)
-    doAssert problems.len == 0 and choices.plotOptions.envelope.phaseShow == psAbsolute and
-      choices.plotOptions.correlation.phaseShow == psSigned and
-      choices.plotOptions.vibrator.phaseShow == psFollowed, "stored Phase choices changed"
-    let copy = readSettings(settingsDocument(choices), "settings.nif", Settings(), problems)
-    doAssert copy.plotOptions == choices.plotOptions and problems.len == 0, $problems
+      "(envelope (phaseShow absolute)) (correlation (phaseShow absolute)) " &
+      "(vibrator (phaseShow absolute))))", "settings.nif", Settings(), problems)
+    doAssert problems.len == 0, "an old phaseShow was reported: " & $problems
+    doAssert choices.plotOptions.envelope.phaseShow == psFollowed,
+      "an old file with absolute opened as " & $choices.plotOptions.envelope.phaseShow
+    doAssert choices.plotOptions.correlation.phaseShow == psFollowed and
+      choices.plotOptions.vibrator.phaseShow == psFollowed,
+      "an old absolute was kept on a correlation or a vibrator"
+    let signed = readSettings("(settings (version 1) (plotOptions " &
+      "(envelope (phaseShow signed)) (correlation (phaseShow signed)) " &
+      "(vibrator (phaseShow signed))))", "settings.nif", Settings(), problems)
+    doAssert problems.len == 0, "an old phaseShow was reported: " & $problems
+    doAssert signed.plotOptions.envelope.phaseShow == psSigned and
+      signed.plotOptions.correlation.phaseShow == psSigned and
+      signed.plotOptions.vibrator.phaseShow == psSigned,
+      "an old signed choice was not taken over"
+    let copy = readSettings(settingsDocument(signed), "settings.nif", Settings(), problems)
+    doAssert copy.plotOptions == signed.plotOptions and problems.len == 0, $problems
+    doAssert "(phaseShow" notin settingsDocument(signed)
+    # Export settings writes the same document as the user's settings file.
+    var chosen = Settings()
+    chosen.plotOptions.envelope.phaseShow = psAbsolute
+    chosen.plotOptions.correlation.phaseShow = psAbsolute
+    chosen.plotOptions.vibrator.phaseShow = psAbsolute
+    let exported = settingsDocument(chosen)
+    doAssert "(phasePlot absolute)" in exported and "(phaseShow" notin exported,
+      "the choice was not written as phasePlot"
+    let back = readSettings(exported, "exported.nif", Settings(), problems)
+    doAssert problems.len == 0 and back.plotOptions.envelope.phaseShow == psAbsolute and
+      back.plotOptions.correlation.phaseShow == psAbsolute and
+      back.plotOptions.vibrator.phaseShow == psAbsolute,
+      "Absolute chosen now did not come back"
     let bad = readSettings("""(settings (version 1) (plotOptions
  (spectrogram (windowMs -5.0) (overlap 50.0) (colourMap neon))
  (vibrator (harmonics 40) (reactionMassKg 0.0) (colour 3) (limitsOn true) (limits (phaseDeg 9.0)))
