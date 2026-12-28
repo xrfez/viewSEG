@@ -14,12 +14,14 @@
 ## missing table and the test crashed (SIGSEGV in `cutGatherCmd`). With the
 ## slice using Output's unused-template sentence, a failed template said the
 ## viewSEG default text header was written. Without writing the survey positions
-## card after close, "joined-slice: wrong survey positions card".
+## card after close, "joined-slice: wrong survey positions card". With the command not
+## handing the units in force to the job, "the survey's unit did not reach the slice: 1".
 
-import std/[assertions, options, os, sequtils, sets, strutils]
+import std/[assertions, importutils, options, os, sequtils, sets, strutils]
 import parseSEG
 import parseSEG/model/traceindex
-import viewSEG/core/[cutgather, jobs, outputtext, recordingkind, session, shotlog]
+import viewSEG/core/[cutgather, jobs, join, outputtext, recordingkind, session, shotlog]
+import viewSEG/core/app/surveystate
 import viewSEG/core/state {.all.}
 import utils/waiting
 
@@ -225,6 +227,23 @@ proc main*() =
     file[].mindex.keys[0].rcvY = 456.0
     file[].mindex.markJoined(0, {jgReceiverXy})
     checkSlice(true, "joined-slice")
+    # The command hands the units in force to the job: the recording says metres.
+    proc unitOf(name: string): int =
+      let bytes = readFile(dir / "out" / (name & ".sgy"))
+      result = ord(bytes[3254]) * 256 + ord(bytes[3255])
+    doAssert unitOf("joined-slice") == 1, "no unit is in force: " & $unitOf("joined-slice")
+    privateAccess(AppState)
+    st.survey.setMapUnits(JoinUnits(survey: suUsFeet, fileFromHeaders: true))
+    checkSlice(true, "survey-in-feet")
+    doAssert unitOf("survey-in-feet") == 0,
+      "the survey's unit did not reach the slice: " & $unitOf("survey-in-feet")
+    doAssert st.said("(recording in metres, survey positions in US survey feet)"),
+      "the units are not in the log"
+    doAssert not st.said("Keep the file's own positions"), "a slice has no such choice"
+    st.survey.setMapUnits(JoinUnits(survey: suUsFeet, file: suUsFeet))
+    checkSlice(true, "said-feet")
+    doAssert unitOf("said-feet") == 2,
+      "the unit said for the seismic files did not reach the slice: " & $unitOf("said-feet")
 
   block refused_when_not_continuous:
     # a shot gather (four receivers, one trace each) and a time-sliced receiver

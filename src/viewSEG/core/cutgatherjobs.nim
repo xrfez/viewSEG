@@ -899,7 +899,7 @@ proc cutGather*(ctx: JobContext; file: ptr SeismicFile; source, dest: string;
           surveyStored = sliceSurveyPositionsStored(file[], recording, plan, segmentTimes)
           var unit = WrittenUnit()
           readingSource:
-            unit = writtenUnit(file[], opts.units, surveyStored or anySourceXY)
+            unit = sliceUnit(file[], opts.units, surveyStored, anySourceXY)
           res.unitNote = unit.note
           let opened = openKeysSegy(part, cards, cardsEncoding, provenance.lines, binOver,
             unit.code.get(1'i16))

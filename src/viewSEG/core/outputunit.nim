@@ -23,21 +23,39 @@ proc headerUnit(f: SeismicFile): SurveyUnit =
     crs = FileCrs(units: f.summary.coordinateUnits, lengthUnit: lengthUnitOf(f.crs))
   result = headerUnitOf(crs)
 
-proc writtenUnit*(f: SeismicFile; units: JoinUnits; surveyWritten: bool): WrittenUnit =
-  ## Reads the recording's headers on the writing job. Survey positions include a
-  ## shot log's X/Y. Both kinds of foot share one SEG-Y code.
+proc stated(f: SeismicFile; units: JoinUnits; given: bool; whose, choice: string): WrittenUnit =
+  ## `given`: the file holds lengths in the survey's unit, named by `whose`. `choice` ends
+  ## the note with what else the user can do. Both kinds of foot share one SEG-Y code.
   let own = fileUnitOf(headerUnit(f), units.survey, units.file,
     byHand = not units.fileFromHeaders and units.file != suNotGiven).unit
   let survey = units.survey
-  if surveyWritten and survey != suNotGiven and own != survey and
+  if given and survey != suNotGiven and own != survey and
       not (own in {suFeet, suUsFeet} and survey in {suFeet, suUsFeet}):
     result = WrittenUnit(code: some(0'i16), note:
-      "Coordinates are in two units (recording in " & $own & ", survey positions in " &
-      $survey & ") and nothing was converted, so check the seismic file unit in Import survey " &
-      "or select Keep the file's own positions in Output.")
+      "Coordinates are in two units (recording in " & $own & ", " & whose & " in " &
+      $survey & ") and nothing was converted, so check the seismic file unit in Import survey" &
+      choice & ".")
   else:
     case own
     of suMetres: result = WrittenUnit(code: some(1'i16))
     of suFeet, suUsFeet: result = WrittenUnit(code: some(2'i16))
     of suNotGiven: result = WrittenUnit(code: some(0'i16))
     of suDegrees, suArcSeconds, suDms: result = WrittenUnit()
+
+proc writtenUnit*(f: SeismicFile; units: JoinUnits; surveyWritten: bool): WrittenUnit =
+  ## The unit Output states for `f`. `surveyWritten`: a written trace holds a coordinate,
+  ## an elevation or an offset that the survey or a station move gave; line and point
+  ## numbers do not count. Reads the recording's headers, so it runs on the writing job.
+  stated(f, units, surveyWritten, "survey positions",
+    " or select Keep the file's own positions in Output")
+
+proc sliceUnit*(f: SeismicFile; units: JoinUnits; receivers, shotLog: bool): WrittenUnit =
+  ## The unit a slice of `f` states. `receivers`: a receiver position from the survey or a
+  ## station move is stored. `shotLog`: the shot log gives X/Y, which are taken to be in the
+  ## survey's unit. A slice cannot keep the file's own positions, so its note names Import
+  ## survey only. Reads the recording's headers, so it runs on the writing job.
+  let whose =
+    if not shotLog: "survey positions"
+    elif receivers: "survey positions and the shot log's X/Y"
+    else: "the shot log's X/Y"
+  result = stated(f, units, receivers or shotLog, whose, "")

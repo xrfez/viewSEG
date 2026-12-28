@@ -747,18 +747,25 @@ proc sourcePointDiffers(file: SeismicFile; trace: int; point: float64): bool =
   file.readHeaderKeys([trace], raw)
   result = point != raw[0].srcPoint
 
-proc segyKeysPositionsStored(file: SeismicFile; edits: FileEdits; opts: OutputOptions): bool =
+func surveyLengthsWritten(file: SeismicFile; edits: FileEdits; opts: OutputOptions): bool =
+  ## Whether a written trace holds a coordinate, an elevation or an offset that the survey
+  ## or a station move gave: what the survey's unit applies to. Line and point numbers have
+  ## no unit, and a killed trace that is left out is not written.
+  result = false
+  for t, groups in file.index.joinedTraces:
+    if groups != {} and not (opts.dropKilled and edits.has(teKilled, t)) and
+        surveyPositionsStored(pwKeys, file.traceKeys(t), groups, opts.revision != orSegy0):
+      return true
+
+proc sourcePointsWritten(file: SeismicFile; edits: FileEdits; opts: OutputOptions): bool =
   # The standard keys writer stores source point, but has no slot for the other
   # source station fields or any receiver station fields.
-  for t, groups in file.index.joinedTraces:
-    if groups != {} and not (opts.dropKilled and edits.has(teKilled, t)):
-      let k = file.traceKeys(t)
-      let cmp = opts.revision != orSegy0
-      if surveyPositionsStored(pwKeys, k, groups, cmp) or
-          (jgSourceStation in groups and abs(k.srcPoint) < Inf and
-          sourcePointDiffers(file, t, k.srcPoint)):
-        return true
   result = false
+  for t, groups in file.index.joinedTraces:
+    if jgSourceStation in groups and not (opts.dropKilled and edits.has(teKilled, t)):
+      let point = file.traceKeys(t).srcPoint
+      if abs(point) < Inf and sourcePointDiffers(file, t, point):
+        return true
 
 type DefaultCards = object
   cards: seq[string]
@@ -1152,10 +1159,12 @@ proc writeOutput*(ctx: JobContext; file: ptr SeismicFile; source, dest: string;
       let carryPositions = like and opts.writeSessionPositions and positions.any
       let ownPositions = not opts.writeSessionPositions and positions.any
       if like and ownPositions: lines.add PositionsNotWritten
+      let lengthsWritten = not segdOut and opts.writeSessionPositions and
+        surveyLengthsWritten(file[], edits, opts)
       var unit = WrittenUnit()
       if not segdOut:
         try:
-          unit = writtenUnit(file[], opts.units, opts.writeSessionPositions and positions.any)
+          unit = writtenUnit(file[], opts.units, lengthsWritten)
         except IOError:
           abort(sink, dest, part, claimed, driveWords("") & ".", false)
           raise
@@ -1571,7 +1580,7 @@ proc writeOutput*(ctx: JobContext; file: ptr SeismicFile; source, dest: string;
           if not segdOut and not usingTemplate:
             let stored =
               if like: surveyPositionsStored(pwLike, sentence = sentence)
-              else: segyKeysPositionsStored(file[], edits, opts)
+              else: lengthsWritten or sourcePointsWritten(file[], edits, opts)
             let textOffset = if like: file[].index.segy.tapeLabel.len else: 0
             writeSurveyPositionsCard(part, defaultEncoding, textOffset, defaults.provenance,
               defaultCards.len, stored)

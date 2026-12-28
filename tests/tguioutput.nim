@@ -1,4 +1,3 @@
-## Without the import units in Output, Copy omitted the mixed-unit sentence.
 ## File > Output... in the running frontend, headless: the item needs a listed
 ## folder or an open file. The window is a tab beside the Seismic window; a subfolder
 ## tick, None and All change the ticks; a destination inside the source is
@@ -48,6 +47,7 @@
 ## The same run stores a pilot rule (an auxiliary trace read from the record)
 ## in the open project's archive and checks the same output. Seen to fail:
 ## with the pilot treated as a missing file, "the tick is not enabled".
+## Without the import units in Output, Copy omitted the mixed-unit sentence.
 
 import std/[assertions, json, math, monotimes, options, os, strutils]
 import parseSEG

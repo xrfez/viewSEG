@@ -1,5 +1,3 @@
-## With a fixed metre label, a recording in feet sliced with a shot log in metres
-## said 1 instead of 0. Omitting the unit note hid the mismatch.
 ## The job that cuts a continuous recording into one record per shot and
 ## writes it to a real file. The recording is built here: two components, three
 ## source traces each of 3000 samples at 2 ms whose values are a ramp (a sample
@@ -27,6 +25,11 @@
 ## the job wrote it ("tcutgatherjob ok" and the file existed). With `overSpace`
 ## returning "", a drive of one free byte still finished the slice (`done`).
 ## Counting a Timestamp on each trace gave "written 59640, estimated 60088".
+## With a fixed metre label, a recording in feet sliced with a shot log in metres
+## said 1 instead of 0. Omitting the unit note hid the mismatch.
+## With the slice's unit asking only for the shot log's X/Y, joined receivers in metres
+## kept a feet label ("joined receivers code 2"). The note advised Output's Keep the
+## file's own positions, which a slice does not have.
 
 import std/[assertions, atomics, math, monotimes, os, sequtils, strutils, times]
 import parseSEG
@@ -479,10 +482,30 @@ proc main*() =
       defer: back.close()
       doAssert back.index.segy.binary.measurementSystem == code, "slice code " & $code
       doAssert "" notin got.res.lines, "empty slice note"
-      doAssert ("two units" in got.res.lines.join(" ")) == (code == 0), "slice unit warning"
+      let said = got.res.lines.join(" ")
+      doAssert ("two units" in said) == (code == 0), "slice unit warning"
+      if code == 0:
+        doAssert "(recording in feet, the shot log's X/Y in metres)" in said, said
+        doAssert "Import survey" in said and "Keep the file's own" notin said, said
       if xy:
         let k = back.traceKeys(0)
         doAssert k.srcX == 900 and k.rcvX == 1000 and k.offset == 100, $k.offset
+    # Receivers the survey placed count as the shot log's X/Y do.
+    for t in 0..<f.len: f.mindex.markJoined(t, {jgReceiverXy})
+    for (xy, whose) in [(false, "survey positions"),
+        (true, "survey positions and the shot log's X/Y")]:
+      var o = initCutOptions(LengthMs, StartMs, standard = csSegy)
+      o.units = JoinUnits(survey: suMetres, file: suFeet)
+      let dest = outDir / ("joined" & $xy & ".sgy")
+      let got = runCut(jobs, f, rec.path, dest, (if xy: placed else: shots), o)
+      doAssert got.st == jsDone, got.error & got.res.reason
+      var back = openSeismic(dest, keys = true)
+      defer: back.close()
+      doAssert back.index.segy.binary.measurementSystem == 0,
+        "joined receivers code " & $back.index.segy.binary.measurementSystem
+      let said = got.res.lines.join(" ")
+      doAssert "(recording in feet, " & whose & " in metres)" in said, said
+      doAssert "Keep the file's own" notin said, said
 
   block segy_size_equals_estimate:
     # SEG-Y output with and without source and receiver positions. Fails when

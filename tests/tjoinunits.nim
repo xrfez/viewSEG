@@ -2,7 +2,6 @@
 ## lane waits for a job that does not answer).
 ##
 ## The survey import's units in `core`, without a window: what survey files'
-## Without the project, layer and placement reads, the seismic or survey unit was lost.
 ## headers say of their coordinates' unit, read as soon as a file is chosen,
 ## and the seismic file's unit following the survey's, so that the user
 ## enters a unit once at most (Project > Survey > Import survey):
@@ -62,6 +61,7 @@
 ## Without watch and project reopen refresh, each kept the old units. Skipping a recheck
 ## requested during a read misses the rewrite; accepting a retired reply erases the new head.
 ## Dropping the steady or stamp check queues unnecessary work; a path with no cache has no slot.
+## Without the project, layer and placement reads, the seismic or survey unit was lost.
 
 import std/[assertions, importutils, monotimes, options, os, strutils, times]
 import parseSEG

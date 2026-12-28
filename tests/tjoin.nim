@@ -1,5 +1,3 @@
-## Without the map import's unit choices, its seismic unit was lost. Without cleanup,
-## the choice survived removal, a failed reimport or opening and closing a project.
 ## Keeping drafts on Unload or Clear left the old settings on a fresh row.
 ## Dropping choices from the window row lost the forced source below two header rows.
 ## The survey import in `core`, without a window (`ckJoin`, File > Import >
@@ -74,6 +72,8 @@
 ## Joining station coordinates into Recorded placed points for missing headers.
 ## Dropping the linked station keys broke the Preplot links after a record match.
 ## A separate position job left the old station links in the frame the key revision changed.
+## Without the map import's unit choices, its seismic unit was lost. Without cleanup,
+## the choice survived removal, a failed reimport or opening and closing a project.
 
 import std/[assertions, importutils, json, math, options, os, sequtils, strutils, tables, times]
 import parseSEG

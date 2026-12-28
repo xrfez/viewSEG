@@ -1,9 +1,3 @@
-## With a fixed metre label, SEG-D in US survey feet wrote 1 instead of 2 and a
-## metre recording with US survey positions wrote 1 instead of 0. Omitting the
-## copy override kept a mixed file labelled in feet. Omitting the read marker bypassed
-## a failed drive. Labelling SEG-D too added an unwarranted unit warning.
-## Without the typed-value check, the mixed-unit code replaced the client's 1.
-## Without the batch grid unit or SEG-2 descriptor, the output lost its feet label.
 ## The like path writes survey-join and station-move positions into the output
 ## headers, and says so. The option off keeps the source headers and says the
 ## session's positions were not written. With nothing joined or moved, the
@@ -43,6 +37,17 @@
 ## for the held samples. The same writes run again after unlinking the input.
 ## Sniffing held inputs for batch planning opened the old path. Ignoring the
 ## keep-own tick or the writer kind produced position notes for the wrong write.
+## With a fixed metre label, SEG-D in US survey feet wrote 1 instead of 2 and a
+## metre recording with US survey positions wrote 1 instead of 0. Omitting the
+## copy override kept a mixed file labelled in feet. Omitting the read marker bypassed
+## a failed drive. Labelling SEG-D too added an unwarranted unit warning.
+## Without the typed-value check, the mixed-unit code replaced the client's 1.
+## Without the batch grid unit or SEG-2 descriptor, the output lost its feet label.
+## With the unit asking whether anything was joined, a survey that gave only line and
+## point numbers, or positions only to a killed trace left out, blanked a metre label
+## ("line and point numbers only (SEG-Y): code 0, wanted 1"; the batch: "Coordinates are in
+## two units"). With the source point of a trace left out counted, the card was written
+## ("the card with the joined trace left out: true").
 
 import std/[assertions, math, options, os, strutils, tempfiles]
 when not defined(windows):
@@ -843,6 +848,97 @@ proc unitCases(dir: string) =
     doAssert failed.st == jsFailed and "unit header read" in failed.wrote.reason,
       "unmarked unit read"
 
+proc partSurveyCases(dir: string) =
+  ## A survey bears on the unit only through a coordinate, elevation or offset it gave a
+  ## trace that is written. The recording says metres, the survey US survey feet.
+  let input = dir / "part-input"
+  createDir(input)
+  const Own = LandPoint(x: 1_800_000, y: 600_000)
+  let relation = SpsRelation(fieldRecord: 1, recordIncrement: 1, recordType: 'X',
+    instrumentCode: '1', srcLine: SrcLine, srcPoint: FirstSrcPoint, srcIndex: 1, fromChannel: 1,
+    toChannel: 2, channelIncrement: 1, rcvLine: RcvLine, fromReceiver: FirstRcvPoint,
+    toReceiver: FirstRcvPoint + 1, rcvIndex: 1)
+  proc surveyOf(points: seq[SpsPoint]): SurveyGeometry =
+    result = initSurveyGeometry()
+    result.addSps(SpsFile(points: points, relations: @[relation]))
+  func receiver(i: int; p: LandPoint): SpsPoint =
+    SpsPoint(kind: pkReceiver, line: RcvLine, point: FirstRcvPoint + float64(i), index: 1,
+      easting: p.x, northing: p.y, elevation: p.z)
+  var raised = LandReceivers
+  for r in raised.mitems: r.z = 25
+  let
+    numbers = surveyOf(@[])
+    elevations = surveyOf(@[receiver(0, raised[0]), receiver(1, raised[1])])
+    second = surveyOf(@[receiver(1, LandPoint(x: 1_801_120, y: 600_100))])
+    same = surveyOf(@[receiver(0, LandReceivers[0]), receiver(1, LandReceivers[1])])
+  var n = 0
+  var wrong: seq[string] = @[]
+  proc check(what: string; survey: SurveyGeometry; want: int; kill = false; drop = false;
+      move = false; unit = suUsFeet; correlate = false) =
+    for segd in [false, true]:
+      inc n
+      let src = input / ($n & (if segd: ".sgd" else: ".sgy"))
+      let dest = dir / ("part" & $n & ".sgy")
+      let said = what & (if segd: " (SEG-D)" else: " (SEG-Y)")
+      landFile(src, Own, LandReceivers, 1, (if segd: Metre else: ""))
+      var f = openSeismic(src, keys = true)
+      defer: f.close()
+      doAssert f.applySurvey(survey, overwrite = true) == 2, said & ": the join"
+      if move:
+        var moves = StationMoves()
+        moves.add StationMove(station: StationKey(line: RcvLine, point: FirstRcvPoint,
+          index: 1), x: 1_801_005, y: 600_100)
+        var bases: seq[ReceiverBase] = @[]
+        doAssert f.applyFileMoves(moves, bases) > 0, said & ": the move"
+      var edits = FileEdits()
+      if kill: doAssert edits.change(teKilled, [1], true) == 1
+      var opts = OutputOptions(format: ofSegy, dropKilled: drop,
+        units: JoinUnits(survey: unit, fileFromHeaders: true))
+      if correlate:
+        opts.correlation = some(OutputCorrelation(reference: @[1'f32, -1], referenceDtMs: 2,
+          referenceName: "short"))
+      let got = runWrite(f, src, dest, opts, edits)
+      doAssert got.st == jsDone, said & got.wrote.reason & got.error
+      let bytes = readFile(dest)
+      let code = ord(bytes[3254]) * 256 + ord(bytes[3255])
+      if code != want: wrong.add said & ": code " & $code & ", wanted " & $want
+      if got.wrote.lines.says("two units") != (want == 0):
+        wrong.add said & ": the sentence, " & $got.wrote.lines
+
+  check("line and point numbers only", numbers, 1)
+  check("line and point numbers only, correlated", numbers, 1, correlate = true)
+  check("elevations only", elevations, 0)
+  check("one trace of two", second, 0)
+  check("the one trace killed and written", second, 0, kill = true)
+  check("the one trace killed and left out", second, 1, kill = true, drop = true)
+  check("the survey's numbers are the recording's own", same, 1)
+  check("numbers only and a station moved", numbers, 0, move = true)
+  check("a station moved, no survey unit known", numbers, 1, move = true, unit = suNotGiven)
+  doAssert wrong.len == 0, wrong.join("\n")
+
+  block cardOfTracesLeftOut:
+    # The POSITIONS card: a source point given only to a trace left out is not in the file.
+    var first = relation
+    first.toChannel = 1
+    first.toReceiver = FirstRcvPoint
+    var one = initSurveyGeometry()
+    one.addSps(SpsFile(relations: @[first]))
+    for drop in [false, true]:
+      let src = input / ("card" & $drop & ".sgd")
+      let dest = dir / ("card" & $drop & ".sgy")
+      landFile(src, Own, LandReceivers, 1, Metre)
+      var f = openSeismic(src, keys = true)
+      defer: f.close()
+      doAssert f.applySurvey(one, overwrite = true) == 1
+      var edits = FileEdits()
+      doAssert edits.change(teKilled, [0], true) == 1
+      let got = runWrite(f, src, dest, OutputOptions(format: ofSegy, dropKilled: drop), edits)
+      doAssert got.st == jsDone, got.wrote.reason & got.error
+      var back = openSeismic(dest)
+      defer: back.close()
+      doAssert ("POSITIONS: from the project's survey" in back.textHeader) == not drop,
+        "the card with the joined trace left out: " & $drop
+
 proc runBatchCases(fx: Fixtures; outDir: string) =
   var survey = loadSurvey(fx.surveySpsIn("batch", "feet", "0.3048006096"))
   let inDir = outDir / "batch-in"
@@ -929,6 +1025,23 @@ proc runBatchCases(fx: Fixtures; outDir: string) =
       "batch survey unit"
     doAssert says(r.lines, BatchJoinedBoth), "no joined line: " & $r.lines
     doAssert not says(r.lines, BatchOwnPositions), $r.lines
+  block numbersOnly:
+    # An X file alone, in US survey feet: every trace is joined, by line and point only.
+    var relations = initSurveyGeometry()
+    relations.addSps(fx.surveySpsIn("batch", "feet", "0.3048006096").x)
+    doAssert unitOf(relations.gridUnit) == suUsFeet, "the X file names no unit"
+    var numbers = ask
+    numbers.project = BatchProject(survey: addr relations,
+      options: JoinOptions(coordinates: hcReplace))
+    numbers.destRoot = outDir / "batch-numbers"
+    numbers.items = items("a.sgy", "b.sgy")
+    let wrote = runIt(numbers)
+    doAssert wrote.written == 2, $wrote
+    for r in wrote.items:
+      doAssert says(r.lines, BatchJoinedSurvey), "the X file joined nothing: " & $r.lines
+      doAssert not says(r.lines, "two units"), $r.lines
+      doAssert readFile(r.destination)[3254 .. 3255] == "\0\1",
+        "a batch with an X file alone lost the metre label"
   # The file the survey does not cover keeps its own positions, even with the move
   # (the move names a station its traces do not have), and says so.
   var cover = openSeismic(outDir / "batch-out" / "c.sgy", keys = true)
@@ -995,6 +1108,7 @@ proc main*() =
       runCases(fx, outDir)
       runBatchCases(fx, outDir)
     unitCases(outDir)
+    partSurveyCases(outDir)
     runJoinedConversionCases(outDir)
     when not defined(windows):
       runHeldKeepOwnCases(outDir)

@@ -1,4 +1,3 @@
-## Without the slice unit note in the file's line, the folder hid the mismatch.
 ## Slicing every recording of a folder: the job lists the folder, says for each file
 ## whether it can be sliced and what it spans, gives each file every shot whose record
 ## starts inside it, and writes one file for each recording that takes a shot, with the
@@ -19,6 +18,8 @@
 ## running (`over` as `ended`); the kept facts copied, not shared; a start 10 µs before a
 ## file's end given to that file ("shots of a.sgy 1"). With a wide-gap file read as
 ## continuous, the folder slice wrote it.
+## Without the slice unit note in the file's line, the folder hid the mismatch. With a
+## survey's unit taken for survey positions, a folder without any was "in two units".
 
 import std/[algorithm, assertions, atomics, monotimes, os, sequtils, strutils, tables, times]
 import parseSEG
@@ -159,9 +160,28 @@ proc main*() =
     for (name, code) in [("one.sgy", 0), ("two.segy", 1)]:
       let item = got.res.fileOf(name)
       doAssert ("two units" in item.line) == (code == 0), "folder unit warning " & name
+      if code == 0:
+        doAssert "the shot log's X/Y in US survey feet" in item.line, item.line
+        doAssert "Keep the file's own" notin item.line, "a slice has no such choice"
       var back = openSeismic(item.dest)
       defer: back.close()
       doAssert back.index.segy.binary.measurementSystem == code, name
+
+  block folderSurveyWithoutPositions:
+    # A survey in force gives the job its unit and never a position: with an X file alone
+    # and a shot log without X/Y the recordings keep their metres.
+    var ask = plan
+    ask.opts.standard = csSegy
+    ask.opts.units = JoinUnits(survey: suUsFeet, fileFromHeaders: true)
+    ask.write = true
+    ask.destFolder = dir / "relation-out"
+    createDir(ask.destFolder)
+    let got = run(jobs, ask)
+    doAssert got.res.countWritten == 2, outcomeWords(got.res)
+    for name in ["one.sgy", "two.segy"]:
+      let item = got.res.fileOf(name)
+      doAssert "two units" notin item.line, item.line
+      doAssert readFile(item.dest)[3254 .. 3255] == "\0\1", "folder metre label " & name
 
   block a_check_says_what_would_be_written_and_writes_nothing:
     let got = run(jobs, plan)

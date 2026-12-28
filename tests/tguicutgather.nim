@@ -23,7 +23,10 @@
 ## others, and Slice the folder writes a file for the one that holds the shots and nothing for
 ## the rest. Seen to fail with the Slice the folder button doing nothing ("the cut did not
 ## finish: Slice the folder"). Reproduced from a 209-character TMPDIR: wrapped folder paths
-## pushed the button below the dialog, so the click missed it.
+## pushed the button below the dialog, so the click missed it. With the window not handing
+## the units in force to the folder job, "the folder slice did not take the units in force:
+## code 1". With that unit counted as written positions, "an X file alone changed the folder
+## slice's unit: code 0".
 ##
 ## The menu item is clicked once: the dialog can open over the item's place, and a
 ## second click there can land on the dialog's shot log list, whose open
@@ -250,6 +253,7 @@ proc main*() =
     makeRecording(many / "b.sgy", 86_400)
     writeFile(many / "notes.txt", "not a recording\n")
     let before = readFile(many / "a.sgy")
+    let sps = fx.surveySps()
     install()
     block closing_and_a_count_whose_job_is_gone:
       proc summaryOf(f: FrameInfo): string =
@@ -764,6 +768,12 @@ proc main*() =
         doAssert f.savePng(dir / "slicefolder.png"), "cannot save the dialog"
       folderShot = true
     step("the picture of the folder", folderPicture, proc (f: FrameInfo): bool = true)
+    # The recordings say metres. The unit said for the seismic files in Import survey wins.
+    step("a unit for the seismic files", proc (f: FrameInfo) =
+      f.apply(Command(kind: ckJoin, joinFile: NoSession,
+        joinFiles: @[JoinFile(path: sps.x, kind: jkSps)],
+        joinUnits: JoinUnits(surveyFromHeaders: true, file: suUsFeet))),
+      proc (f: FrameInfo): bool = not f.core.importing and f.core.unitsInForce.file == suUsFeet)
     step("the enabled button is in view", proc (f: FrameInfo) = discard,
       proc (f: FrameInfo): bool = f.inView("cut.runFolder"))
     step("the tip of the enabled button says what it does",
@@ -777,6 +787,9 @@ proc main*() =
       proc (f: FrameInfo): bool =
       doAssert not fileExists(fx.dir / "out" / "b_slice.sgy"), "a file without a shot was sliced"
       doAssert readFile(many / "a.sgy") == before, "the source changed"
+      let unit = readFile(fx.dir / "out" / "a_slice.sgy")[3254 .. 3255]
+      doAssert unit == "\0\2", "the folder slice did not take the units in force: code " &
+        $ord(unit[1])
       # Let the next check find a sliceable recording after the successful run.
       removeFile(fx.dir / "out" / "a_slice.sgy")
       true)
@@ -791,6 +804,22 @@ proc main*() =
     step("the folder is checked with the restored length", proc (f: FrameInfo) =
       f.pressKey(skEnter, true)
       f.pressKey(skEnter, false), checked)
+    # An X file alone gives its unit and no position: the recordings' own metres stand.
+    step("an X file alone, in US survey feet", proc (f: FrameInfo) =
+      f.apply(Command(kind: ckJoin, joinFile: NoSession,
+        joinFiles: @[JoinFile(path: sps.x, kind: jkSps)],
+        joinUnits: JoinUnits(survey: suUsFeet, fileFromHeaders: true))),
+      proc (f: FrameInfo): bool = not f.core.importing and
+        f.core.unitsInForce.survey == suUsFeet and f.core.unitsInForce.fileFromHeaders)
+    pressStep("Slice the folder with an X file alone", "cut.runFolder",
+      proc (f: FrameInfo): bool = not f.core.cutRunning and
+        fileExists(fx.dir / "out" / "a_slice.sgy"))
+    step("the metre label stands", proc (f: FrameInfo) = discard, proc (f: FrameInfo): bool =
+      let unit = readFile(fx.dir / "out" / "a_slice.sgy")[3254 .. 3255]
+      doAssert unit == "\0\1", "an X file alone changed the folder slice's unit: code " &
+        $ord(unit[1])
+      removeFile(fx.dir / "out" / "a_slice.sgy")
+      true)
     dimmed("no shot log", "Load a shot log first.", proc (f: FrameInfo) =
       f.apply(Command(kind: ckClearShotLog)),
       proc (f: FrameInfo): bool = not f.core.shotTableListed and f.hasMark("cut.recordMs 1000.0"))
