@@ -2,8 +2,9 @@
 
 ## Unreleased
 
-Distortion averages for sweeps with a top below 200 Hz can rise as more harmonics count.
-A sweep's verdict may change.
+Distortion counts the harmonics up to 200 Hz, or up to the sweep's top where that is
+higher; before, only up to the top. A sweep that ends below 200 Hz (8-110 Hz, say) shows a
+higher distortion than before, and its verdict may change.
 
 The Spectrogram opens on one trace when nothing is selected and no trace is under the pointer.
 It uses the first shown trace that is neither killed nor marked dead, or the first shown trace
