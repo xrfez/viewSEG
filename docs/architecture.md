@@ -2827,6 +2827,9 @@ only into an owned result. A correlated view reads them from its raw source.
    `orderGen`), tells the reader (`sortBy`) and asks for the view again; the tiles in the
    old order stay drawn until the first tile in the new one comes, then are dropped, so
    the plot never goes blank (`sorting` says it is waiting).
+   A Start time sort can read the vendor start times from the trace headers. A failed
+   read completes `mkOrder` with the positions and keys already in use and the read
+   error. The panel takes that answer and logs the error only for the current generation.
 3. **Request** (UI). The frontend moves the view itself, with `core/zoom` (zoom about
    the pointer along one axis or both, pan, drag, box zoom, a new plot size, the scroll
    bars, all kept within the data: never past the first and last trace or the record's

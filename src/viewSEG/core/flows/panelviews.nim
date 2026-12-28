@@ -16,7 +16,7 @@
 import std/[hashes, importutils, math, sequtils, sets, tables, times]
 import parseSEG
 from processSEG/qc/breakline import fillGaps
-import ../[appstate, breaknorm, command, correlateread, edits, firstbreaks, geophonefix, log,
+import ../[appstate, breaknorm, command, correlateread, edits, firstbreaks, geophonefix, inbox, log,
   mapstate, panels, pathlist, reader, references, selection, session, settings, stationmoves, tiles,
   tracerules, zoom]
 import ../app/messagefile
@@ -341,6 +341,13 @@ proc reorder*(state: var AppState; k: int) =
   if not state.readers[k].isNil:
     state.readers[k].sortBy(p.orderGen, p.layers[0].order)
   state.requestView(k)
+
+proc takeOrder*(state: var AppState; k: int; m: sink Msg) =
+  ## Takes the positions for panel `k` and restores the applied keys if the sort failed.
+  state.panels[k].setShown(move m.positions)
+  if m.sortFailure.text.len > 0:
+    state.panels[k].layers[0].order = move m.appliedOrder
+    state.log.add(move m.sortFailure)
 
 proc refreshAround*(state: var AppState; k: int): bool =
   template p: untyped = state.panels[k]

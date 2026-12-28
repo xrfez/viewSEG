@@ -927,7 +927,9 @@ and 3.1 only when no ticked file is SEG-D, as a SEG-D file keeps its own revisio
 folder that mixes standards offers the choices that hold for all of them, and a line says
 what each file gets. The choice is remembered for each format; one the ticked files cannot take is shown as Same as the source for that write, and is not forgotten. The boxes under it, in two columns,
 are on: polarity reversals, dropping killed traces, each trace's own filter, time shifts,
-and the plot's sort. **Processing**, the Seismic window's filters, is off every time you
+and the plot's sort. If a Start time sort cannot read a trace header, Output gives the
+read error for that file and removes its partial file. A batch goes on to the next file.
+**Processing**, the Seismic window's filters, is off every time you
 start the program, so a band-pass on the plot is never written unasked. Tick it and a line
 under the boxes says what will be written (for example "The written traces will be
 filtered: band-pass 5-10-40-60 Hz."), or that no filter is on; each
@@ -1428,7 +1430,8 @@ hydrophone ones, then any other component by its number, each group by line and 
 (**By Component, Line/Station**) or by time (**By Component, Time**). The start time is the
 time of the trace's first sample; where the recorder keeps each trace's own start time in its
 trace header, and a vendor map names it, that time is used. A trace whose time is not known
-comes last. A preset
+comes last. If a header needed for the sort cannot be read, the plot keeps its previous
+order and Messages gives the reason once. Pick the sort again to retry. A preset
 the file has none of the keys of is greyed, unless it is the order in use; picking the
 one already in use does nothing. For an order of your own, click **Custom...**: pick
 the header fields to sort by (among them Start time), the first first, each ascending or descending, and click

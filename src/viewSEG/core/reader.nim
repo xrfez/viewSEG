@@ -310,29 +310,28 @@ proc letGo(rd: var Reader) =
   rd.lastIo = false
   rd.toldNotNumbers = false
 
-type SortGivenUp = object of CatchableError
-
 proc vendorStartsOf*(f: ptr SeismicFile; path: string; stop: StopProc): seq[float64] =
   ## The start time of every trace of `f` (read from `path`), in UTC
   ## microseconds, from the trace headers through the vendor maps in force
-  ## (`segmentClock`); empty when no map gives them, or when `stop` said to
-  ## give up. Untimed traces are NaN. Both the plot's reader and the output
-  ## jobs sort by the Start time key through this.
+  ## (`segmentClock`), empty when no map gives them. Untimed traces are NaN.
+  ## Raises IOError with the read's reason if any header was unread, or
+  ## JobCancelledError if `stop` stops the pass.
   if f[].hasKeys:
     let reg = currentVendors()
     if startFieldDeclared(f[], reg):
       if not f[].inMemory: fs.mappedRead(path, headers = true)
-      try:
-        let clock = segmentClock(f[], reg, proc () {.gcsafe.} =
-          if stop != nil and stop(): raise newException(SortGivenUp, "a newer order is waiting"))
-        if clock.fromHeaders:
-          result = newSeq[float64](clock.times.len)
-          for i, t in clock.times: result[i] = t * 1e6
-      except SortGivenUp: discard
+      proc check() {.gcsafe.} =
+        if stop != nil and stop():
+          raise newException(JobCancelledError, "The sort was stopped.")
+      let clock = segmentClock(f[], reg, check)
+      check()
+      if clock.unread > 0: raise newException(IOError, clock.unreadReason)
+      if clock.fromHeaders:
+        result = newSeq[float64](clock.times.len)
+        for i, t in clock.times: result[i] = t * 1e6
 
 proc vendorStarts(rd: Reader): seq[float64] =
-  ## `vendorStartsOf` for the reader's file; empty also when a newer note came
-  ## first (the caller then sees `superseded`).
+  ## `vendorStartsOf` for the reader's file, stopped by a newer note.
   let r = rd.r
   vendorStartsOf(rd.src.file, rd.src.path, proc (): bool {.gcsafe, raises: [].} = r.superseded)
 
@@ -345,14 +344,23 @@ proc buildVendorNames(rd: var Reader; names: openArray[string]): bool =
     proc (): bool {.gcsafe, raises: [].} = r.superseded)
   for note in rd.vendor.takeNotes(): rd.note(sevWarning, note)
 
+proc postOrder(rd: Reader; failure = LogEntry()) =
+  ## Posts the order in use for the panel and lets it report a failed request.
+  var shown = newSeq[int](rd.positions.len)
+  for k in 0..<shown.len: shown[k] = rd.positions.traceAt(k)
+  rd.r.poster.post Msg(job: NoJob, kind: mkOrder, orderPanel: rd.r.panel,
+    orderGen: max(rd.src.gen, rd.orderGen), positions: shown, appliedOrder: rd.src.order,
+    sortFailure: failure)
+
 proc arrange(rd: var Reader; order: seq[SortKey]) =
   ## Puts the positions in `order` (the traces the filter keeps, sorted),
   ## unless a newer note comes first: then they stay as they were and
-  ## `sorted` is false until the next order is taken.
-  rd.src.order = order
+  ## `sorted` is false until the next order is taken. A failed start-time
+  ## read completes with the positions and keys already in use.
   rd.sorted = false
   if order.len == 0:
     rd.positions = rd.shown
+    rd.src.order = order
     rd.sorted = true
   else:
     let f = rd.src.file
@@ -362,8 +370,16 @@ proc arrange(rd: var Reader; order: seq[SortKey]) =
     let r = rd.r
     let setNumber = proc (t: int): int {.gcsafe, raises: [].} = f[].channelSetNumberOf(t)
     var starts: seq[float64] = @[]
-    for key in order:
-      if key.field == hfStartTime and starts.len == 0: starts = rd.vendorStarts()
+    try:
+      for key in order:
+        if key.field == hfStartTime and starts.len == 0: starts = rd.vendorStarts()
+    except JobCancelledError:
+      return
+    except IOError, OSError:
+      rd.sorted = true
+      rd.postOrder(LogEntry(time: getTime(), severity: sevWarning, source: rd.name,
+        text: "Could not sort by Start time (" & firstLine(getCurrentExceptionMsg()) & ")."))
+      return
     var startOf: StartProc = nil
     if starts.len > 0:
       startOf = proc (t: int): float64 {.gcsafe, raises: [].} = starts[t]
@@ -374,13 +390,9 @@ proc arrange(rd: var Reader; order: seq[SortKey]) =
       var list = newSeq[int](perm.len)
       for k, row in perm: list[k] = base.traceAt(row)
       rd.positions = Positions(traces: base.traces, listed: true, list: list)
+      rd.src.order = order
       rd.sorted = true
-  if rd.sorted:
-    # The traces in the order shown, for the panel (a Shift + click's range).
-    var shown = newSeq[int](rd.positions.len)
-    for k in 0 ..< shown.len: shown[k] = rd.positions.traceAt(k)
-    rd.r.poster.post Msg(job: NoJob, kind: mkOrder, orderPanel: rd.r.panel,
-      orderGen: max(rd.src.gen, rd.orderGen), positions: shown)
+  if rd.sorted: rd.postOrder()
 
 proc dropViewWork(rd: var Reader) =
   ## Drops the correlated workspace and the spare tile buffers. Another view
@@ -535,7 +547,7 @@ proc adopt(rd: var Reader; src: sink ReaderSource) =
     componentsCleared: cleared)
   # The layout does not depend on the order, so it goes first: the panel can
   # ask for its view while the traces are sorted.
-  let order = rd.src.order
+  let order = move(rd.src.order)
   rd.arrange(order)
 
 proc levelOf(rd: var Reader; tile: Tile; list: openArray[int]; excluded: openArray[int];
@@ -1515,8 +1527,12 @@ proc run(r: ptr ReaderObj) {.thread.} =
       rd.dropViewWork()
       break
     try:
-      if gotSource: rd.adopt(src)
-      if gotOrder and rd.src.file != nil: rd.arrange(order)
+      if gotSource:
+        # A sort queued after this source supersedes the keys it carries.
+        if gotOrder: src.order = move order
+        rd.adopt(src)
+      elif gotOrder and rd.src.file != nil:
+        rd.arrange(order)
       if gotLevel and rd.src.file != nil and lvl.read.gen >= rd.src.gen:
         rd.owed = move lvl
         rd.hasOwed = true

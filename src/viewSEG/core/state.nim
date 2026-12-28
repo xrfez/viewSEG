@@ -4146,7 +4146,7 @@ proc drainInbox*(state: var AppState): bool =
     of mkOrder:
       let k = state.findPanel(m.orderPanel)
       if k >= 0 and m.orderGen == max(state.panels[k].sourceGen, state.panels[k].orderGen):
-        state.panels[k].setShown(move m.positions)
+        state.takeOrder(k, move m)
         inc state.panels[k].revision
     of mkUnread:
       let k = state.findPanel(m.unreadPanel)

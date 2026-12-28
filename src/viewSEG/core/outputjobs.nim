@@ -29,6 +29,8 @@
 ## reason. The part file is removed in each case. Every other failure (a
 ## destination that is refused, a write or a move that fails) keeps its own
 ## words, with the system's reason.
+## A failed header read for a Start time sort also removes the part file
+## and reports the read's reason.
 ##
 ## With no option on, samples are the source's decoded samples and headers
 ## use the writer's template (`like:`), with the SEG-Y text header supplied
@@ -1060,7 +1062,12 @@ proc writeOutput*(ctx: JobContext; file: ptr SeismicFile; source, dest: string;
           var starts: seq[float64] = @[]
           for key in opts.sortKeys:
             if key.field == hfStartTime and starts.len == 0:
-              starts = vendorStartsOf(file, source, stop)
+              try:
+                starts = vendorStartsOf(file, source, stop)
+              except JobCancelledError as e:
+                abort(sink, dest, part, claimed, e.msg, true)
+              except IOError, OSError:
+                abort(sink, dest, part, claimed, getCurrentExceptionMsg(), false)
           if starts.len > 0:
             startOf = proc (t: int): float64 {.gcsafe, raises: [].} = starts[t]
           let names = vendorNames(opts.sortKeys)

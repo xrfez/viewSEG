@@ -30,8 +30,17 @@
 ## a time-sliced gather. Without a segment boundary a repeated live station changed keys.
 ## Skipping the live, station, interval or record checks triggered extra header passes.
 ## Adding an empty problem reported one on a successful read.
+## Ignoring the clock's unread headers changed the plot's order and let Output continue.
+## Taking the last read error named the wrong byte offset, and letting the read error
+## escape the sort left the plot waiting for its order.
+## Keeping the failed keys in the plot prevented retrying the same sort. Reporting a
+## superseded sort's error or stop put a stray failure in Messages.
+## Leaving out the periodic stop check kept the drive from resuming during the sort.
+## Without the stop check after the header pass, a late Cancel reported the read error.
+## Sorting a queued source by its old keys reported a failure for the newer order.
+## Letting either sort error escape the writer left a partial file with no result sink.
 
-import std/[algorithm, assertions, math, options, os, sets, strutils, tables]
+import std/[algorithm, assertions, math, options, os, sequtils, sets, strutils, tables, times]
 import parseSEG
 import parseSEG/io/diskio
 from parseSEG/model/traceindex import mindex, unsafeCache
@@ -40,12 +49,14 @@ import parseSEG/segd/blocks
 import processSEG
 import processSEG/continuous/slice
 import viewSEG/core/[correlateview, cutfile, cutgather, cutgatherjobs, edits, filejobs,
-  filesystem, jobs, outputjobs, ownstarts, panels, recordingkind, recordingprobe, reportside,
-  segmentclock, session, shotlog, state, vendormaps]
+  filesystem, inbox, jobs, log, openchoice, outputbatch, outputjobs, ownstarts, panels,
+  recordingkind, reader, recordingprobe, reportside, segmentclock, session, shotlog, state,
+  vendormaps]
+from viewSEG/core/reads/spectra import liveTraces
 from viewSEG/core/unknownstart import takeStarts
 from utils/kindfiles import spec, writeSpecs, writeSegySpecs, writeMultiplexed
 from utils/reopenfiles import writeSeg2
-import utils/[fixtures, waiting, tilefixtures]
+import utils/[faultyfs, fixtures, waiting, tilefixtures]
 
 const
   Segments = 6
@@ -301,6 +312,22 @@ proc main*() =
         for i in 0..<far.len:
           doAssert far.traceKeys(i).firstSampleUs == some(segStart(i)), "start of " & $i
 
+        publishVendors(gps)
+        defer: publishVendors(VendorRegistry())
+        block drive_answers_during_the_sort:
+          far.unsafeCache.dropUnpinned()
+          let blocked = blindReads(farPath, rec / "blind.sgd")
+          doAssert blocked.len > 0
+          var checks = 0
+          defer:
+            if checks < 2: seeAgain(blocked)
+          doAssertRaises IOError:
+            discard vendorStartsOf(addr far, farPath, proc (): bool =
+              inc checks
+              if checks == 2: seeAgain(blocked)
+              result = false)
+          doAssert checks >= 2, "the drive did not resume during the sort"
+
         # The slice and its count plan from the same pass. The later half of the file is in
         # the cache and the earlier headers are asked of the dead drive: left to itself the
         # plan leaves those traces out, and a shot in the later half is counted and written.
@@ -312,8 +339,6 @@ proc main*() =
         doAssert shown.unread and shown.problems.len == 1 and
           shown.problems[0].startsWith("the vendor blocks of the trace cannot be read: "),
           $shown.problems
-        publishVendors(gps)
-        defer: publishVendors(VendorRegistry())
         let jobs = initJobs()
         let late = shotsAt([int64(far.len - 100) * SegLen * DtUs + 10_000])
         let opts = initCutOptions(40.0, -20.0)
@@ -1000,6 +1025,228 @@ proc main*() =
       defer: publishVendors(VendorRegistry())
       doAssert written(true) == @[5, 4, 3, 2, 1, 0], "with the map"
       doAssert written(false) == @[0, 1, 2, 3, 4, 5], "without the map"
+
+    block queued_source_and_order:
+      let path = rec / "queued-sort.sgd"
+      makeRecording(path, toSeq(0..<Segments).mapIt(gpsOf(segStart(it))))
+      var src = openSeismic(path, keys = true)
+      defer: src.close()
+      publishVendors(gps)
+      defer: publishVendors(VendorRegistry())
+      let jobs = initJobs()
+      defer: jobs.stop()
+      let box = initInbox()
+      var rd = newPanelReader(MainPanel, box.poster, jobs.holdRelease)
+      defer: rd.stop()
+      install()
+      defer:
+        releaseAll()
+        setFsHook(nil)
+        setIoHook(nil)
+      var source = ReaderSource(gen: 1, file: addr src, path: path, traces: 0..<Segments,
+        filter: TraceFilter(seismic: true), order: @[SortKey(field: hfStartTime)])
+      fault(path, fkHang, {foHeaders})
+      doAssert jobs.hold(path)
+      rd.show(source)
+      doAssert waitUntil(hung() == 1)
+      source.gen = 2
+      doAssert jobs.hold(path)
+      rd.show(source)
+      rd.sortBy(3, @[SortKey(field: hfTrace, descending: true)])
+      fault(path, fkFail, {foHeaders})
+      var messages: seq[Msg] = @[]
+      doAssert waitUntil(block:
+        box.drainInto(messages)
+        messages.anyIt(it.kind == mkOrder and it.orderGen == 3))
+      let i = messages.findIt(it.kind == mkOrder and it.orderGen == 3)
+      template reply: untyped = messages[i]
+      doAssert reply.sortFailure.text.len == 0 and reply.positions == toSeq(0..<Segments).reversed,
+        "the superseded source order answered for the newer order"
+
+    when not defined(windows):
+      block unread_start_times:
+        const TraceCount = 600
+        const Failure = "Could not sort by Start time"
+        let path = rec / "sort-retry.sgd"
+        let blind = fx.dir / "sort-blind.sgd"
+        var raw = toSeq(0..<TraceCount).mapIt(gpsOf(segStart(it)))
+        raw[1] = 0
+        makeRecording(path, raw)
+        copyFile(path, blind)
+        let outDir = fx.dir / "sort-out"
+        createDir(outDir)
+        publishVendors(gps)
+        defer: publishVendors(VendorRegistry())
+        var st = initAppState(watchEvery = initDuration(hours = 1))
+        defer: st.shutdown()
+        st.apply Command(kind: ckReopen, reopenPath: path,
+          openChoice: OpenChoice(access: acUnmapped))
+        template plotPanel: untyped = st.panel(MainPanel)
+        doAssert st.settle(st.sessions.len == 1 and plotPanel.shown.len == TraceCount)
+        let src = st.sessions[0].filePtr
+        doAssert src[].access == faUnmapped
+        let prior = @[SortKey(field: hfTrace, descending: true)]
+        st.apply Command(kind: ckSort, panel: MainPanel, order: prior)
+        let descending = toSeq(0..<TraceCount).reversed
+        doAssert st.settle(plotPanel.shown == descending)
+        var v = fitAll(plotPanel.layout, 800, 600)
+        v.traces = Span(lo: -0.5, hi: 0.5)
+        st.apply Command(kind: ckView, panel: MainPanel, view: v)
+        let pickBefore = liveTraces(st, st.findPanel(MainPanel), 0)
+        doAssert TraceCount - 1 in pickBefore[0] and 0 notin pickBefore[0], $(pickBefore[0])
+
+        install()
+        defer:
+          releaseAll()
+          setFsHook(nil)
+          setIoHook(nil)
+        let timeOrder = @[SortKey(field: hfStartTime)]
+        let orders = [timeOrder, @[SortKey(field: hfChannelSet)] & timeOrder,
+          timeOrder & @[vendorKey("firstSampleTime")]]
+        for i, order in orders:
+          fault(path, fkHang, {foHeaders})
+          st.apply Command(kind: ckSort, panel: MainPanel, order: order)
+          doAssert waitUntil(hung() == 1), "the Start time sort did not read headers"
+          src[].unsafeCache.dropUnpinned()
+          if i == 0:
+            for t in TraceCount div 2..<TraceCount:
+              doAssert not vendorTrace(src[], t, gps).unread
+          let swapped = blindReads(path, blind)
+          doAssert swapped.len > 0
+          block:
+            defer: seeAgain(swapped)
+            release(path)
+            doAssert st.settle(plotPanel.shown.len == TraceCount)
+            doAssert plotPanel.shown == descending, "an unread header changed the plot's order"
+            let problems = toSeq(st.log.items).filterIt(Failure in it.text)
+            doAssert problems.len == i + 1, "expected one Start time failure per request"
+            let why = problems[^1].text
+            let offset = src[].traceEntry(0).offset + SegdTraceHeaderSize + SegdBlockSize
+            doAssert "could not be read at byte " & $offset in why, why
+          doAssert plotPanel.layers[0].order == prior, "the failed keys blocked retry"
+          doAssert liveTraces(st, st.findPanel(MainPanel), 0) == pickBefore,
+            "the FFT picked traces from the failed order"
+
+        st.apply Command(kind: ckSpectrumPanel, onScreen: true)
+        let picked = pickBefore[0].mapIt(it + st.sessions[0].base)
+        doAssert st.settle(st.spectra[0].traces == picked and
+          not st.spectra[0].waiting and st.spectra[0].spectrum.raw.len > 0),
+          "the live FFT did not use the retained order"
+        st.apply Command(kind: ckSpectrumPanel, onScreen: false)
+
+        doAssert src[].readFailed, "the earlier read did not fail"
+        st.apply Command(kind: ckSort, panel: MainPanel, order: orders[^1])
+        let sorted = @[0] & toSeq(2..<TraceCount) & @[1]
+        doAssert st.settle(plotPanel.shown.len == TraceCount)
+        doAssert plotPanel.shown == sorted, "retry did not sort or a trace without a start is not last"
+        doAssert toSeq(st.log.items).allIt(it.text.len > 0), "a successful sort logged a failure"
+
+        let messagesBefore = toSeq(st.log.items).len
+        for fail in [true, false]:
+          fault(path, fkHang, {foHeaders})
+          st.apply Command(kind: ckSort, panel: MainPanel, order: timeOrder)
+          doAssert waitUntil(hung() == 1)
+          st.apply Command(kind: ckSort, panel: MainPanel, order: prior)
+          if fail: fault(path, fkFail, {foHeaders})
+          else: release(path)
+          doAssert st.settle(plotPanel.shown == descending), "the newer order did not win"
+          release(path)
+          doAssert toSeq(st.log.items).len == messagesBefore,
+            "a superseded sort reported a failure"
+
+        let jobs = initJobs()
+        defer: jobs.stop()
+        let options = OutputOptions(format: ofSegd, sortKeys: timeOrder)
+        let dest = outDir / "one.sgd"
+        let output = OutputSink()
+        for sink in [addr output[], nil]:
+          fault(path, fkHang, {foHeaders})
+          let one = jobs.submit(outputSpec(path, dest), outputWork(src, path, dest, options,
+            FileEdits(), @[path], sink))
+          doAssert waitUntil(hung() == 1)
+          block:
+            src[].unsafeCache.dropUnpinned()
+            let swapped = blindReads(path, blind)
+            doAssert swapped.len > 0
+            defer: seeAgain(swapped)
+            doAssert jobs.cancel(one)
+            release(path)
+            doAssert waitUntil(jobs.info(one).get.state in {jsDone, jsCancelled, jsFailed})
+          doAssert jobs.info(one).get.state == jsCancelled
+          doAssert toSeq(walkDir(outDir)).len == 0, "Cancel left a partial file"
+          if sink != nil:
+            doAssert "The sort was stopped." in output.result.reason, output.result.reason
+            doAssert output.result.removed, output.result.reason
+
+        # Keep the later header pages resident while the early reads fail.
+        src[].unsafeCache.dropUnpinned()
+        for t in TraceCount div 2..<TraceCount:
+          doAssert not vendorTrace(src[], t, gps).unread
+        let swapped = blindReads(path, blind)
+        doAssert swapped.len > 0
+        defer: seeAgain(swapped)
+        for sink in [addr output[], nil]:
+          let failed = jobs.submit(outputSpec(path, dest), outputWork(src, path, dest, options,
+            FileEdits(), @[path], sink))
+          doAssert waitUntil(jobs.info(failed).get.state in {jsDone, jsCancelled, jsFailed})
+          let job = jobs.info(failed).get
+          doAssert job.state == jsFailed
+          doAssert "vendor blocks of the trace cannot be read" in job.error,
+            "Output went past the unread headers: " & job.error
+          doAssert toSeq(walkDir(outDir)).len == 0, "A read failure left a partial file"
+          if sink != nil:
+            doAssert "vendor blocks of the trace cannot be read" in output.result.reason,
+              output.result.reason
+            doAssert output.result.removed, output.result.reason
+
+        let batch = BatchSink()
+        let ask = BatchAsk(root: rec, destRoot: outDir, options: options,
+          items: @[BatchItem(source: path, relative: path.extractFilename),
+            BatchItem(source: good, relative: good.extractFilename)])
+        let id = jobs.submit(outputBatchSpec(ask), outputBatchWork(ask, RecordsAccess(),
+          @[OpenFile(path: path, file: src)], addr batch[]))
+        doAssert waitUntil(jobs.info(id).get.state in {jsDone, jsCancelled, jsFailed})
+        doAssert batch.result.failed == 1 and batch.result.written == 1, $batch.result.items
+        doAssert batch.result.items[0].outcome == boFailed
+        doAssert "vendor blocks of the trace cannot be read" in batch.result.items[0].why,
+          batch.result.items[0].why
+        doAssert toSeq(walkDir(outDir)).len == 1
+
+      block sorting_a_cut_file:
+        let path = rec / "cut-sort.sgd"
+        makeRecording(path, toSeq(0..<600).mapIt(gpsOf(segStart(it))))
+        var src = openSeismic(path, keys = true, opts = OpenOptions(access: faMapped))
+        defer: src.close()
+        publishVendors(gps)
+        defer: publishVendors(VendorRegistry())
+        let dest = fx.dir / "cut-sort.sgy"
+        let jobs = initJobs()
+        defer: jobs.stop()
+        install()
+        defer:
+          releaseAll()
+          setFsHook(nil)
+          setIoHook(nil)
+        fault(path, fkHang, {foHeaders})
+        let output = OutputSink()
+        let id = jobs.submit(outputSpec(path, dest), outputWork(addr src, path, dest,
+          OutputOptions(format: ofSegy, sortKeys: @[SortKey(field: hfStartTime)]),
+          FileEdits(), @[path], addr output[]))
+        doAssert waitUntil(hung() == 1), "the SEG-Y write did not reach the header pass"
+        doAssert truncate(path.cstring, Off(src.traceEntry(3).offset)) == 0
+        release(path)
+        doAssert waitUntil(jobs.info(id).get.state in {jsDone, jsCancelled, jsFailed})
+        doAssert jobs.info(id).get.state == jsFailed
+        doAssert "vendor blocks of the trace cannot be read" in output.result.reason and
+          "was cut short" in output.result.reason, output.result.reason
+        doAssert output.result.removed and not fileExists(dest) and
+          toSeq(walkFiles(dest & ".part-*")).len == 0
+        setFsHook(nil)
+        var checks = 0
+        doAssertRaises JobCancelledError:
+          discard vendorStartsOf(addr src, path, proc (): bool =
+            inc checks
+            result = checks == 4) # Three checks during the pass, then one before using its result.
 
   echo "tsegmentclock ok"
 

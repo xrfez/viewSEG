@@ -555,7 +555,9 @@ refused when no table part is named, and a non-zero `offset` when more than one 
   `window settings`, `window: "output"` and the field under `windowPatch.output`.
   The source and destination, file ticks, Processing tick, inline name-pattern draft,
   run and results belong to the window. The results column explanations appear on the
-  column headers. To choose a saved pattern, template or set,
+  column headers. If a Start time sort cannot read a trace header, Output reports the
+  read error for that file and removes its partial file. A batch continues with the next
+  file. To choose a saved pattern, template or set,
   read the `items` in `project.namePatterns`, `project.textHeaders` or
   `project.binaryHeaders`. The items are also the complete values for the catalog
   commands' `save` actions.
@@ -811,7 +813,7 @@ schema (in the tool list) gives every field and value; the most used:
 | `display header` | `header` (`auto`, `fields`, the display lines in order) | Chooses the plot's automatic or manual header fields. A built-in field is named by its header name. Give a vendor field by name as a string. |
 | `back` | | Restores the panel's previous view. |
 | `correlate` | `correlate` (boolean) | Shows the record correlated with the selected reference, or restores the raw record. |
-| `sort` | `order` (`field`, `descending`) | The traces' order; `[]` is the file's. `field` is a built-in header field's name (any case), or the name of a vendor field of the file as a display line takes it (the bare name, or `block.name` when two blocks share it): traces with no value come last in either direction, and a name the file has no such field for sorts as all unknown (the order stays the file's) and is said once in Messages |
+| `sort` | `order` (`field`, `descending`) | The traces' order; `[]` is the file's. `field` is a built-in header field's name (any case), or the name of a vendor field of the file as a display line takes it (the bare name, or `block.name` when two blocks share it): traces with no value come last in either direction, and a name the file has no such field for sorts as all unknown (the order stays the file's) and is said once in Messages. If a header needed for Start time cannot be read, the previous order stays in use and Messages gives the reason. Send the same order to try again. |
 | `run missing traces`, `run trace quality` | | Runs the folder of the Missing traces or Trace quality window, with its options as `report options` set them: the same job as the window's Run button, which the window then shows. The answer gives the `job` and `run` (`running`). Refused for the reason the greyed Run button gives (a folder, relation records for Missing traces), and while the window's run is going. See [Running the folder reports](#running-the-folder-reports) |
 | `run vibrator qc` | `vibFolder` (required: a folder), `vibSubfolders` (boolean) | Lists the folder's vibrator signature files and judges every one against the project's vibrator QC configuration (set with `vibrator profile`, `qc limits` and `vibrator weights`), as the Vibrator QC window's Run button judges the files it lists. The answer gives the listing's `job` and `run` (`listing`). Refused while it is not configured, while the Files listing is being made, and while a run is going |
 | `report options` | `reportWindow` (required, `missing` or `quality`), `reportOptions` (`folder`, path or `""` for none, `subfolders`, boolean, and `untold`, `not checked`, `shot` or `receiver`) | Updates the selected report window's folder scan options. Omitted options keep their current values. View them in `state` under `missing.options` or `quality.options`. Requires keep and saves in `settings.nif` |

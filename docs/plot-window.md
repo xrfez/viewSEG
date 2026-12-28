@@ -348,7 +348,9 @@
     display header field (line, point, component, channel, channel set, trace ID code, FFID,
     source line and point, offset, CDP, inline, crossline, trace number, start time) and each ascending or descending; "Sort"
     applies them, "File order" goes back. Traces equal in every key keep the file's order,
-    and unknown values come last either way. The keys sorted by last are remembered and
+    and unknown values come last either way. If a trace header needed for a **Start time**
+    sort cannot be read, the plot keeps its previous order. Messages gives the reason
+    once, and you can pick the sort again. The last requested keys are remembered and
     offered again; the presets themselves are data in the settings (`sortPresets` in
     `settings.nif`), so a site can rename them or add its own;
   - the **record** shown: the previous and next record, and its place ("2 / 120"), which

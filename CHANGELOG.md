@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+If a Start time sort cannot read a trace header, the plot keeps its previous order and
+Messages gives the read error. The sort can be tried again. Output reports the error
+for that file and removes the partial file. Traces without a start time still sort last.
+
 Under Xwayland, viewSEG follows the desktop's display scale for each screen,
 including fractional scales and changes while the program is open. A desktop that
 answers slowly at the start is followed as soon as it answers.

@@ -181,6 +181,8 @@ type
       orderPanel*: PanelId
       orderGen*: uint64 ## the panel's newer of `sourceGen` and `orderGen` it answers
       positions*: seq[int] ## per position: the trace's index in its file
+      appliedOrder*: seq[SortKey] ## the keys used for these positions
+      sortFailure*: LogEntry ## the failure with this order, if its text is set
     of mkTile: tile*: Tile
     of mkRead:
       purpose*: ReadPurpose

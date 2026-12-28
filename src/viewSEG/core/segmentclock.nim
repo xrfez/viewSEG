@@ -50,6 +50,7 @@ type SegmentClock* = object
     ## traces whose header could not be read (a file cut short while open, a drive's failed
     ## read): they look like traces without the field, so a caller asks this before it
     ## trusts the times. Counted also when nothing else is returned.
+  unreadReason*: string ## the first failed read's problem, including the reader's words
   unevenChannels*: int
     ## stations and components whose start times do not all have the same number of traces
 
@@ -262,7 +263,8 @@ proc segmentClock*(f: SeismicFile; reg: VendorRegistry;
   ## NaN as its time (the planner leaves it out) and is counted in `leftOut`.
   ## The receivers are as the module description says. Nothing is returned
   ## (`fromHeaders` false) when no map applies or no trace has the field.
-  ## A header that cannot be read does not raise: it is counted in `unread`.
+  ## A header that cannot be read is counted in `unread`. The first failure's
+  ## message is kept in `unreadReason`.
   ## `check`, when given, is called now and then and may raise to stop (a
   ## cancel). Needs the keys of `f` (`ensureKeys`) and its mapped memory
   ## readable.
@@ -273,7 +275,9 @@ proc segmentClock*(f: SeismicFile; reg: VendorRegistry;
   for i in 0 ..< f.len:
     if check != nil and i mod CheckEvery == 0: check()
     let shown = vendorTrace(f, i, reg)
-    if shown.unread: inc result.unread
+    if shown.unread:
+      if result.unread == 0: result.unreadReason = shown.problems[0]
+      inc result.unread
     us[i] = decoder.startUs(shown)
     if us[i] >= 0: inc found
   if found == 0: return
