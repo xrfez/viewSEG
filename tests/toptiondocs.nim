@@ -1,5 +1,10 @@
 ## With Slice's alignment change replaced by a refusal, the window settings command check fails.
 ## Seen to fail: seismic.gain.agc-window has an empty explanation.
+## Removing the AGC, gain choice, plot pass band, trace pass band or trace high-cut end
+## tooltip call fails its source check. Clearing After fails the own-filter explanation check.
+## Restoring the old wording loses the scope, cutoff, Nyquist and plot-filter qualifications.
+## Pointer-based placement overlaps AGC. Dropping either edge constraint on placement lets
+## the disabled + Notch tip leave the viewport. Dropping the hover check shows help at rest.
 ## Removing the exception for a checked correlation box stops it being cleared.
 ## Changing the phase row to a different command fails the store contract.
 ## With the old Name label, the sort row fails the sortable-header label check.
@@ -84,6 +89,7 @@
 ## With the FFT phase rows restored, "FFT or live controls are out of order".
 
 import std/[assertions, importutils, json, options, os, sequtils, sets, strutils]
+import imguin/cimgui
 from parseSEG import skSegd, skSegy, skUnknown
 import viewSEG/core/[agentlevel, command, comparedocs, crsdocs, filesdocs, foldjobs, gendocs,
   headersdocs, leapdocs,
@@ -100,7 +106,9 @@ from viewSEG/core/vibfolderconf import NotConfigured, VibQcConfig
 from viewSEG/core/orientation import turnOf
 from viewSEG/core/shortcutdocs import ShortcutOptions
 import viewSEG/remote/[schema, tools]
-from viewSEG/core/geometry import Rgba
+from viewSEG/core/geometry import Rect, Rgba
+import viewSEG/ui/imgui/[geophonegroup, mapstrip, marks, plotfilters, plotgain]
+from viewSEG/view/theme import EverforestDark
 import viewSEG/view/[filetable, vibfolderwords]
 from viewSEG/view/outputwords import OutputTip
 from viewSEG/view/shotlogwords import PatternTip, NameTip, PresetsTip
@@ -115,6 +123,89 @@ proc rowOf(rows: seq[OptionDoc]; id: string): OptionDoc =
   for r in rows:
     if r.id == id: return r
   doAssert false, "no row " & id
+
+proc checkPlotTip(control: string; scale: float32) =
+  let ctx = igCreateContext(nil)
+  defer: igDestroyContext(ctx)
+  let io = igGetIO_Nil()
+  io.IniFilename = nil
+  io.DisplaySize = ImVec2_c(x: 1024, y: 768)
+  io.DeltaTime = 1.0 / 60
+  io.BackendFlags = ImGui_BackendFlags_RendererHasTextures.cint
+  let style = igGetStyle()
+  style.FontSizeBase = 13 * scale
+  ImGuiStyle_ScaleAllSizes(style, scale)
+  let filter = Processing(notches: newSeq[NotchFilter](MaxNotches))
+  let panel = Panel(id: MainPanel, layers: @[Layer(display: DisplaySettings(gain: dgAgc),
+    processing: filter)])
+  var own = OwnFilter()
+  var shift: array[32, char]
+  var shiftMs = 0.0
+  var st = initAppState()
+  defer: st.shutdown()
+  var flags: MapStripUi
+  var lowEnd: LowEndView
+  var box: GainBox
+  var askSensors = false
+  proc frame(open: bool): Rect =
+    var marks: Marks
+    var cmds: seq[Command]
+    var notes: seq[string]
+    igNewFrame()
+    igSetNextWindowPos(ImVec2_c(), 0, ImVec2_c())
+    igSetNextWindowSize(io.DisplaySize, 0)
+    discard igBegin("Plot", nil, ImGui_WindowFlags_NoTitleBar.cint)
+    let corner = if control == "plot.filters notch add":
+        ImVec2_c(x: 740 - 120 * (scale - 1), y: 440 - 325 * (scale - 1))
+      else:
+        ImVec2_c(x: 120, y: 20)
+    case control
+    of "plot.gain agc window":
+      igSetCursorScreenPos(corner)
+      if open:
+        let combo = igImHashStr("##ComboPopup", 0, igGetID_Str("##gain"))
+        discard igOpenPopupEx(combo, 0)
+      discard drawGainControls(panel, box, EverforestDark, marks, cmds, notes, io.DisplaySize.x)
+    of "plot.filters notch add":
+      igSetCursorScreenPos(corner)
+      if open: igOpenPopup_Str("##filterspopup", 0)
+      drawFilterControls(st, panel, lowEnd, flags, true, frAll, EverforestDark, marks, cmds,
+        askSensors)
+    of "plot.timeshift +500":
+      if open: openTimeShift()
+      igSetNextWindowPos(corner, 0, ImVec2_c())
+      discard drawTimeShift(shift, false, 1, 4, marks, shiftMs)
+    else:
+      if open: openOwnFilter()
+      igSetNextWindowPos(corner, 0, ImVec2_c())
+      discard drawOwnFilter(own, false, 1, 4, corner, marks)
+    igEnd()
+    igRender()
+    for (name, rect) in marks:
+      if name == control: result = rect
+
+  discard frame(true)
+  discard frame(false)
+  if control == "plot.filters notch add":
+    let item = frame(false)
+    io.DisplaySize = ImVec2_c(x: item.pos.x + item.size.x + 14 * scale,
+      y: item.pos.y + item.size.y + 6 * scale)
+  let item = frame(false)
+  doAssert item.size.x > 0 and item.size.y > 0, control & " has no item rectangle"
+  doAssert igFindWindowByName("##Tooltip_00") == nil,
+    control & " shows a tooltip without hover"
+  ImGuiIO_AddMousePosEvent(io, item.pos.x + 4 * scale, item.pos.y + 3 * scale)
+  for _ in 0..<30:
+    discard frame(false)
+  let window = igFindWindowByName("##Tooltip_00")
+  doAssert window != nil, control & " has no visible tooltip"
+  doAssert window.Active and not window.Hidden, control & " has no visible tooltip"
+  let (pos, size) = (window.Pos, window.Size)
+  doAssert pos.x >= 0 and pos.y >= 0 and pos.x + size.x <= io.DisplaySize.x and
+    pos.y + size.y <= io.DisplaySize.y, control & " tooltip leaves the viewport"
+  doAssert pos.x + size.x <= item.pos.x or pos.x >= item.pos.x + item.size.x or
+    pos.y + size.y <= item.pos.y or pos.y >= item.pos.y + item.size.y,
+    control & " tooltip overlaps its control at " & $scale
 
 proc main*() =
   block shortcutsOptions:
@@ -1257,10 +1348,12 @@ proc main*() =
     for option in SeismicOption:
       let row = seismicWords(option)
       if row.id == "seismic.gain" or row.id == "seismic.filter" or
-          row.id.startsWith("seismic.gain.") or row.id.startsWith("seismic.filter."):
+          row.id.startsWith("seismic.gain.") or row.id.startsWith("seismic.filter.") or
+          row.id.startsWith("seismic.own-filter."):
         doAssert row.explain.len > 0, row.id & " has an empty explanation"
-    const gain = staticRead("../src/viewSEG/ui/imgui/plotgain.nim")
-    const filters = staticRead("../src/viewSEG/ui/imgui/plotfilters.nim")
+    let ui = currentSourcePath().parentDir.parentDir / "src" / "viewSEG" / "ui" / "imgui"
+    let gain = readFile(ui / "plotgain.nim")
+    let filters = readFile(ui / "plotfilters.nim")
     doAssert "tip(seismicWords(soAgcWindow).explain)" in gain,
       "the AGC window box has no tooltip"
     doAssert "tip(gainChoiceTip(" in gain, "a gain type has no tooltip"
@@ -1271,6 +1364,38 @@ proc main*() =
       "the trace filter's pass band has no tooltip"
     doAssert "tip(filterF4Tip(nyq))" in filterDraws[1],
       "the trace filter's high-cut end has no tooltip"
+
+  block plotControlWords:
+    var missing: seq[string]
+    for (words, text) in [
+        (seismicWords(soFixed).explain, "at 0 dB"),
+        (seismicWords(soNormRms).explain, "RMS of the selected scope"),
+        (seismicWords(soNormPeak).explain, "largest |x| in the selected scope"),
+        (seismicWords(soNormPercentile).explain, "percentile of |x| in the selected scope"),
+        (seismicWords(soDbPerSValue).explain, "falling gain"),
+        (seismicWords(soPowerValue).explain, "falling curve"),
+        (seismicWords(soUntil).explain, "holds steady"),
+        (gainChoiceTip(dgExponential, DisplaySettings()), "holds steady after Until"),
+        (seismicWords(soNotchRemove).explain, "Removes this notch."),
+        (seismicWords(soNotchAdd).explain, "optional harmonics"),
+        (seismicWords(soNotchPreset).explain, "below Nyquist"),
+        (notchPresetTip(60), "below Nyquist"),
+        (seismicWords(soOwnAfter).explain, "applicable plot filters"),
+        (seismicWords(soRaw).explain, "plot filters"),
+        (filterRawTip(Processing()), "plot filter"),
+        (filterRawTip(Processing(band: pbHighCut)), "plot filters"),
+        (filterRawTip(Processing(band: pbHighCut, raw: true)), "plot filters"),
+        (seismicWords(soAuxFilter).explain, "plot filtering"),
+        (filterAuxTip(true), "plot filtering")]:
+      if text notin words:
+        missing.add "Expected " & text & " in " & words
+    doAssert missing.len == 0, missing.join("\n")
+
+  block plotControlTips:
+    for scale in [1'f32, 2'f32]:
+      for control in ["plot.gain agc window", "plot.filters notch add", "plot.ownfilter after",
+          "plot.timeshift +500"]:
+        checkPlotTip(control, scale)
 
   echo "toptiondocs: ok"
 

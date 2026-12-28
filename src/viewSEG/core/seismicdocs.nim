@@ -487,93 +487,76 @@ const
       "the file.",
         "command \"display\": display.clipPercentile", "", "%"),
       soAgcWindow: row("gain.agc-window", "Window",
-        "AGC scales each sample by the strength of the trace in this many " &
-          "milliseconds around it. A short window follows loud and quiet stretches " &
-          "closely; a long one evens the picture over a longer stretch.",
+        "AGC measures the trace level over this many milliseconds around each sample. " &
+          "Shorter windows follow more local changes in amplitude.",
         "command \"display\": display.agcWindowMs", "", "ms"),
       soFixed: row("gain.fixed-level", "Full scale at |x| =",
-        "The amplitude drawn at full scale, kept for every record and file. A smaller " &
-          "value makes the picture louder; a larger one makes it quieter.",
+        "The amplitude drawn at full scale at 0 dB, kept for every record and file.",
         "command \"display\": display.fixedClip", "", ""),
       soFromRecord: row("gain.from-record", "From this record",
-        "Sets that full-scale amplitude from the record shown, so later records keep " &
-          "the same scale.",
+        "Sets the fixed reference from the clip percentile of the record shown.",
         "", "The command takes an explicit level. Read the record level before setting it.", ""),
       soNormTrace: row("gain.norm-trace", "Each trace",
-        "Each trace scaled to the same level, so a quiet trace is drawn as strongly " &
-          "as a loud one.",
+        "Uses a separate reference level for each trace.",
         "command \"display\": display.normScope, display.normAround", "", ""),
       soNormPanel: row("gain.norm-panel", "The whole record",
-        "The whole record scaled by one level, so a quiet trace stays quieter than " &
-          "its neighbours.",
+        "Uses one reference level for the whole record.",
         "command \"display\": display.normScope, display.normAround", "", ""),
       soNormAround: row("gain.norm-around", "Each trace, around the first break",
-        "Each trace scaled by the level in a window around its expected first break, " &
-          "so a weak arrival stays visible when stronger energy follows.",
+        "Uses each trace's level in a window around its expected first break.",
         "command \"display\": display.normScope, display.normAround", "", ""),
       soNormBefore: row("gain.norm-before", "Window from",
-        "How many milliseconds before the expected first break the level is taken " &
-          "from. A larger value includes more of the quiet trace before the arrival.",
+        "How many milliseconds before the expected first break the window starts.",
         "command \"display\": display.normBeforeMs", "", "ms"),
       soNormAfter: row("gain.norm-after", "ms before to",
-        "How many milliseconds after the expected first break the level is taken " &
-          "from. A larger value includes more of the energy after the arrival.",
+        "How many milliseconds after the expected first break the window ends.",
         "command \"display\": display.normAfterMs", "", "ms"),
       soNormRms: row("gain.norm-rms", "RMS",
-        "The trace's RMS is drawn at full scale, so a trace with more energy overall " &
-          "is drawn quieter.",
+        "Uses the RMS of the selected scope as the full-scale reference at 0 dB.",
         "command \"display\": display.normStat", "", ""),
       soNormPeak: row("gain.norm-peak", "peak",
-        "The trace's largest |x| is drawn at full scale, so that peak reaches full " &
-          "black and the rest of the trace is quieter.",
+        "Uses the largest |x| in the selected scope as the full-scale reference at 0 dB.",
         "command \"display\": display.normStat", "", ""),
       soNormPercentile: row("gain.norm-percentile", "",
-        "That percentile of |x| is drawn at full scale. A lower percentile clips more " &
-          "of the trace to full scale; 100 is the peak.",
+        "Uses the percentile of |x| in the selected scope as the full-scale reference at 0 dB.",
         "command \"display\": display.normStat", "", ""),
       soDbPerS: row("gain.db-per-second", "dB per second",
-        "Gain rises by this many dB each second of record time, on the seismic traces " &
-          "only. A larger rate makes the later times louder sooner.",
+        "Changes seismic gain by a set number of dB per second until the cutoff.",
         "command \"display\": display.timeGain", "", ""),
       soDbPerSValue: row("gain.db-per-second.value", "",
-        "How many dB are added each second, from -60 to 60. A larger value makes " &
-          "later times louder; a negative one makes them quieter.",
+        "From -60 to 60 dB/s. Positive rates give rising gain up to Until, " &
+          "negative rates give falling gain and zero keeps gain flat.",
         "command \"display\": display.timeGain, display.dbPerS", "", "dB/s"),
       soPower: row("gain.power", "Power of time, t^",
-        "Gain rises as a power of time, on the seismic traces only. A larger power " &
-          "makes the late times louder more sharply.",
+        "Uses a power curve for seismic gain up to the cutoff.",
         "command \"display\": display.timeGain", "", ""),
       soPowerValue: row("gain.power.value", "",
-        "The power of time the gain follows, from -5 to 5. A larger value makes the " &
-          "rise sharper; zero holds the gain flat.",
+        "From -5 to 5. Positive powers give a rising curve, negative powers a falling curve " &
+          "and zero a flat curve.",
         "command \"display\": display.timeGain, display.power", "", ""),
       soUntil: row("gain.until", "Until",
-        "The gain rises until this time and holds its value after it, so late times " &
-      "(the basement) are not blown out",
+        "The time in milliseconds after which the time gain holds steady.",
         "command \"display\": display.untilMs", "", "ms"),
       soGain: row("gain", "Gain",
-        "How amplitudes are scaled for the picture. The type and its settings are in " &
-          "this list.",
+        "How amplitudes are scaled for display.",
         "command \"display\": display.gain", "", ""),
       soGainNone: row("gain.type.none", "None",
-        "The samples as recorded, one scale for the record.",
+        "One display scale for the record with no gain.",
         "command \"display\": display.gain", "", ""),
       soGainFixed: row("gain.type.fixed", "Fixed",
-        "One scale for every record and file, so they compare.",
+        "Uses the same reference amplitude across records and files.",
         "command \"display\": display.gain", "", ""),
       soGainNormalized: row("gain.type.normalized", "Normalized",
-        "Every trace, or the record, brought to the same level.",
+        "Sets the reference from each trace, a first-break window or the whole record.",
         "command \"display\": display.gain", "", ""),
       soGainExp: row("gain.type.exponential", "Exponential",
-        "More gain later in the record, on the seismic traces only. An auxiliary " &
-          "trace is left as recorded.",
+        "Seismic gain follows a curve that holds steady after Until.",
         "command \"display\": display.gain", "", ""),
       soGainFloat: row("gain.type.float", "Float",
-        "The scale follows the data in view, so the contrast stays as you pan and zoom.",
+        "The scale follows the data in view.",
         "command \"display\": display.gain", "", ""),
       soGainAgc: row("gain.type.agc", "AGC",
-        "Each sample scaled by the strength of the trace around it, over the window " &
-          "below, so a quiet stretch shows beside a loud arrival.",
+        "Adjusts each sample using the local trace level in the selected window.",
         "command \"display\": display.gain", "", ""),
       soGainLess: row("gain.less", "-",
         "Less gain, " & significant(GainStepDb, 2) & " dB; held, it repeats (" & dbKeysTip & ")",
@@ -583,7 +566,7 @@ const
       significant(MaxGainDb) &
       " to +" &
       significant(MaxGainDb) &
-      ", on top of any gain type: it rescales the display at once (" &
+      ". Rescales the display at once (" &
       dbKeysTip &
       ")",
         "command \"display\": display.gainDb", "", "dB"),
@@ -594,8 +577,7 @@ const
         "Taken off each trace before the filter: its mean, or its mean and linear trend",
         "command \"processing\": processing.dc", "", ""),
       soBand: row("filter.band", "Pass band",
-        "Which frequencies stay in the picture: none, low-cut, high-cut or band-pass, " &
-          "each by its corners in Hz.",
+        "Chooses which frequency ramps to apply.",
         "command \"processing\": processing.band", "", ""),
       soF1: row("filter.f1", "Low-cut start",
         "f1: the gain is 0 below this frequency (type it in Hz)",
@@ -620,15 +602,13 @@ const
       "x3 at 60 Hz: 60, 120 and 180 Hz), below Nyquist",
         "command \"processing\": processing.notches", "", ""),
       soNotchRemove: row("filter.notch.remove", "Remove",
-        "Takes this notch off, so that frequency is drawn again.",
+        "Removes this notch.",
         "command \"processing\": processing.notches", "", ""),
       soNotchAdd: row("filter.notch.add", "+ Notch",
-        "Adds a notch at a frequency you set, in Hz, taking that frequency and its " &
-          "harmonics out of the picture.",
+        "Adds a notch with a frequency in Hz and optional harmonics.",
         "command \"processing\": processing.notches", "", ""),
       soNoFilters: row("filter.reset", "No filters",
-        "Takes every filter away, and Restore low frequencies (the corners and notches start " &
-          "from their defaults again)",
+        "Clears the plot filters and turns off Restore low frequencies.",
         "command \"processing\": processing.dc, processing.band, processing.notches, " &
           "processing.raw, processing.geophone",
             "", ""),
@@ -636,17 +616,13 @@ const
         "What the traces go through before the gain. The plot follows as you set them.",
         "command \"processing\": processing.band", "", ""),
       soF4: row("filter.f4", "High-cut end",
-        "Frequencies above this are taken out of the picture, in Hz. A lower end " &
-          "leaves less of the high frequencies; a higher one leaves more, up to the " &
-          "highest frequency the record holds.",
+        "The frequency in Hz where the high-cut ramp reaches zero.",
         "command \"processing\": processing.f4", "", "Hz"),
       soAuxFilter: row("filter.aux", "Filter the Aux traces too",
-        "On, the auxiliary traces go through the same filters; off, they are shown " &
-          "as recorded.",
+        "Includes auxiliary traces in plot filtering.",
         "command \"processing\": processing.aux", "", ""),
       soNotchPreset: row("filter.notch.preset", "",
-        "Adds a notch at a power-line frequency and its next two harmonics, in Hz, " &
-          "so that hum is taken out of the picture.",
+        "Notches the power-line frequency and its next two harmonics, limited to below Nyquist.",
         "command \"processing\": processing.notches", "", "Hz"),
       soLowEnd: row("filter.geophone", "Restore low frequencies",
         "Undoes what the geophone lost below its natural frequency: each frequency is raised " &
@@ -663,7 +639,7 @@ const
           "first breaks",
         "command \"processing\": processing.geophone.limitDb", "", "dB"),
       soRaw: row("filter.raw", "Raw",
-        "The traces without the filters, under the same gain, so you can compare.",
+        "Shows the traces without plot filters, under the same gain.",
         "command \"processing\": processing.raw", "", ""),
       soShowPicks: row("breaks.picks", "Show picks",
         "",
@@ -731,11 +707,11 @@ const
         "Clear the controls, and run after the plot's filters", "",
         "This control acts only in the window.", ""),
       soOwnAfter: row("own-filter.after", "After the plot's filters",
-        "The trace's filter runs after the plot's filters, so both are in the picture.",
+        "Runs the trace's filter after any applicable plot filters.",
         "command \"own filter\": edited, on, processing, filterPlace: after",
         "", ""),
       soOwnInstead: row("own-filter.instead", "Instead of the plot's filters",
-        "The trace's filter replaces the plot's filters, so only this one is in the picture.",
+        "Skips plot filtering for this trace.",
         "command \"own filter\": edited, on, processing, filterPlace: instead",
         "", ""),
       soOwnCancel: row("own-filter.cancel", "Cancel",
@@ -836,12 +812,12 @@ func cutWords(b: FirstBreaks): string =
   else: "no high cut at this sample interval"
 
 func gainChoiceTip*(g: DisplayGain; d: DisplaySettings): string =
-  ## What the drop-down says after the type's name.
+  ## Describes the gain choice. For AGC, includes the window in milliseconds.
   case g
-  of dgNone: "the samples as recorded, one scale for the record"
-  of dgFixed: "one scale for every record and file, so they compare"
-  of dgNormalized: "every trace, or the record, to the same level"
-  of dgExponential: "more gain later in the record (seismic traces only)"
+  of dgNone: "one display scale for the record with no gain"
+  of dgFixed: "same reference amplitude across records and files"
+  of dgNormalized: "reference from each trace, a first-break window or the record"
+  of dgExponential: seismicWords(soGainExp).explain
   of dgFloat: "the scale follows the data in view"
   of dgAgc: "automatic gain control, " & $int(round(d.agcWindowMs)) & " ms window"
   of dgAuto: ""
@@ -893,17 +869,15 @@ func reachText*(reach: FilterReach): string =
   case reach
   of frNoTrace: "They reach none of the traces shown: every one is auxiliary, and " &
     "\"Filter the Aux traces too\" is off."
-  of frSeismic: "The auxiliary traces shown are not filtered: \"Filter the Aux traces " &
-    "too\" is off."
+  of frSeismic: "Plot filters skip the auxiliary traces shown because " &
+    "\"Filter the Aux traces too\" is off."
   of frNone, frAll: ""
 
 func filterRawTip*(pr: Processing): string =
-  ## The Raw toggle tooltip.
-  if not pr.changesPlot: "Raw: no filter is set, so the traces are shown as recorded"
-  elif pr.raw: "Raw (on): the traces without the filters, under the same gain; " &
-        "click to see them filtered (" & rawKeyTip & ")"
-  else: "Raw (off): click to see the traces without the filters, under the same " &
-        "gain (" & rawKeyTip & ")"
+  ## Explains how the Raw toggle bypasses plot filters, or why it is disabled.
+  if not pr.changesPlot: "Raw is unavailable until a plot filter or low-end restoration is set"
+  elif pr.raw: "Raw (on). Click to reapply the plot filters (" & rawKeyTip & ")"
+  else: "Raw (off). Click to bypass the plot filters under the same gain (" & rawKeyTip & ")"
 
 template gainChoiceWords*(gain: DisplayGain): untyped =
   ## The manual gain choice's row.
@@ -1020,28 +994,25 @@ func filterBandTip*(band: PassBand): string =
   ## What choosing this pass band does to the picture.
   case band
   of pbNone:
-    "No pass band: the trace's frequencies are left as they are."
+    "Turns off the pass band."
   of pbLowCut:
-    "Takes the slow frequencies out of the picture, below the low-cut corners, in Hz. " &
-      "A higher corner takes out more of them."
+    "Reduces amplitudes below the low-cut end, reaching zero gain at the low-cut start."
   of pbHighCut:
-    "Takes the fast frequencies out of the picture, above the high-cut corners, in Hz. " &
-      "A lower corner takes out more of them."
+    "Reduces amplitudes above the high-cut start, reaching zero gain at the high-cut end."
   of pbBandPass:
-    "Keeps a band of frequencies and takes out what is slower and what is faster, in Hz. " &
-      "A narrower band leaves less of the trace in the picture."
+    "Applies both the low-cut and high-cut ramps."
 
 func notchPresetLabel*(hz: float64): string =
   ## The label for a quick power-line notch.
   "+ " & $int(hz) & " Hz"
 
 func notchPresetTip*(hz: float64): string =
-  ## The tooltip for a quick power-line notch.
-  "A notch at " & $int(hz) & " Hz and its next two harmonics: power-line hum"
+  ## Names the power-line frequency and the harmonics the preset can notch.
+  "Notches " & $int(hz) & " Hz and its next two harmonics, limited to below Nyquist."
 
 func filterAuxTip*(hasAux: bool): string =
-  ## The auxiliary filter tooltip, including why it cannot be used.
-  if hasAux: "Off: the auxiliary traces (time breaks, aux references) are shown as recorded"
+  ## Explains how the Aux switch applies plot filters, or why it is disabled.
+  if hasAux: seismicWords(soAuxFilter).explain
   else: "This record has no auxiliary traces"
 
 func filtersTip*(pr: Processing; ownLine: string; reach: FilterReach; lowEnd = "";
@@ -1076,10 +1047,8 @@ func fromRecordTip*(percentile: float64): string =
 func normAroundTip*(d: DisplaySettings; around: AroundInfo): string =
   ## The normalized gain tooltip for the window around the expected first arrival.
   aroundWords(d, around) &
-    "\nThe level is taken over that window, not the whole trace, so a weak first arrival " &
-    "stays visible when stronger energy follows. It needs the record's first-break model, not " &
-    "the picks or the overlay; choosing it makes the record's first breaks as the overlay " &
-    "does, so Trace quality's noisy-trace test uses the panel's pick settings while it is on."
+    "\nUses the record's first-break model to place the window. Choosing it also makes the " &
+    "first-break picks, so Trace quality uses the panel's pick settings while it is on."
 
 func sortInUse*(order: openArray[SortKey]; presets: openArray[SortPreset]): string =
   ## What the sort drop-down names: a preset's name, "file order", or "custom".

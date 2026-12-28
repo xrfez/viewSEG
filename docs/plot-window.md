@@ -223,7 +223,7 @@
     | None | nothing; 0 dB whatever the amount (greyed) | the record's clip percentile of \|x\| (99 by default), held while panning | |
     | Fixed | nothing | one amplitude, the same for every record and file until changed, so records compare; taken from the record shown when Fixed is chosen | the amplitude; "From this record" |
     | Normalized | each trace to the same level (per trace, or per trace around its expected first break), or nothing (whole record) | that level: RMS, peak or clip percentile, of each trace, of its window around the first break, or of the record | each trace, each trace around the first break (its window), or the whole record; the level |
-    | Exponential | `10^(dB/s · t / 20)`, or `(t / 1 s)^n`, rising until a cutoff time and held at its value after it | the record's clip percentile after the gain | dB per second (6 by default), or the power of time (2); the cutoff, "until" (2 000 ms by default) |
+    | Exponential | `10^(dB/s · t / 20)` or `(max(t, 1 ms) / 1 s)^n`, held at the gain reached at the cutoff time | the record's clip percentile after the gain | dB per second (6 by default), or the power of time (2) and the **Until** cutoff (2 000 ms by default) |
     | Float | nothing | the clip percentile of the data in view, again whenever the view changes | |
     | AGC | AGC | the record's clip percentile after AGC | the window (500 ms) |
 
@@ -253,9 +253,7 @@
     `after` ms after the time the first-break model expects its first arrival (20 and
     40 ms by default, two boxes under the radio; the two numbers are kept with the other
     settings and in a display preset), and scales the whole trace so that level is
-    drawn at full scale, as the whole-trace scope does for the whole trace. A weak
-    first arrival then stays visible when stronger energy follows later on the trace. What
-    it rests on:
+    drawn at full scale at 0 dB, as the whole-trace scope does for the whole trace.
 
     - The centre is the **model's** time at the trace, never the pick (the scale does not
       jump between a picked trace and an unpicked neighbour), at the time the model bar is drawn: the
@@ -290,8 +288,8 @@
       untouched).
 
     **The clip percentile** is the drop-down's last setting, under every type's own: a
-    box for the percentile of |x| drawn at full scale (99 by default, from 50 to 100: 98
-    clips harder, 100 is the peak), with the amplitude it gives now beside it and what
+    box for the percentile of |x| drawn at full scale at 0 dB (99 by default, from 50 to
+    100, with 98 clipping harder and 100 giving the peak), with the amplitude it gives now beside it and what
     it is taken from (the record, the data in view under Float, each trace under
     Normalized per trace). A new percentile never reads the file: the panel's reader
     works the level out again, off the screen's thread, from the samples it holds (and
@@ -311,9 +309,9 @@
     neighbours can be missed: the drop-down then says which (every 4th trace, ...).
 
     **Exponential's cutoff** (the user: "with exponential the basemet gets pretty blown
-    out. maybe there should be a cutoff time"): the gain rises with time until the time
-    in its "until" box and holds the value it reached there for the rest of the record,
-    for dB per second and the power of time alike. It is processSEG's gain curve
+    out. maybe there should be a cutoff time"): the gain holds the value it reaches at
+    the time in the **Until** box for the rest of the record, for dB per second and the
+    power of time alike. It is processSEG's gain curve
     (`gainCurveOp` with knots: two for dB per second, which is a straight line in dB;
     one every 2 % of time for the power of time, within 0.001 dB of it).
 
@@ -1054,10 +1052,12 @@ order: the **DC removal** (none, the mean: `demeanOp`, or the mean and a linear 
 **high-cut** or **band-pass** by its four corners (`f1` to `f2`, the low-cut ramp; `f3`
 to `f4`, the high-cut ramp; cos² ramps, `bandPassOp(Corners)` when there is no notch),
 and the **notches** (`withNotch`: each at a frequency, with a width and a number of
-harmonics; **+ 50 Hz** and **+ 60 Hz** add the power line's with two harmonics). Then
-the polarity and the gain, as before. The corners and the notches' frequency and width are boxes you type Hz into (nine
-significant digits kept, a number that cannot be there refused with a line that says
-where it may be), each corner between its neighbours (`f1 < f2 <= f3 < f4`, `core` keeps them
+harmonics; **+ 50 Hz** and **+ 60 Hz** notch the power-line frequency and its next two
+harmonics below Nyquist). The plot runs these filters after polarity edits and time
+shifts, and before gain. The corners and the notches' frequency and width are boxes you
+type Hz into (nine significant digits kept, a number that cannot be there refused with a
+line that says where it may be), each corner between its neighbours
+(`f1 < f2 <= f3 < f4`, `core` keeps them
 so whoever sends them), and end at the file's Nyquist frequency: a corner or notch set
 for a finer interval is cut at Nyquist or left out for this file, and the drop-down says
 so; the processing never stops for it. A file whose headers give no sample interval
@@ -1101,7 +1101,7 @@ state it), and the most any frequency is raised by, 40 dB unless set (0 to 60).
 - It is a stage of its own, before the polarity, the time shifts and the filters, so a trace
   whose own filter runs instead of the plot's, and one left out of the plot's filters, are
   restored like the others. It is made on whole traces, so a zoom shows the same samples.
-- Raw shows the record as it was. New constants, another reference and another lowest
+- Raw bypasses low-end restoration. New constants, another reference and another lowest
   frequency are followed at once, from the samples at hand.
 - A correlated record is restored as it stands, and its first moments (one period of the
   lowest frequency) are approximate.
@@ -1111,18 +1111,18 @@ state it), and the most any frequency is raised by, 40 dB unless set (0 to 60).
   "The low end is not restored here." while it is on.
 
 **Raw / processed:** the **Raw** toggle beside the button, and `P` while the plot has
-the focus, show the traces without the filters, under the same gain, and filtered again;
-both are disabled while there is no filter and no low end restored. **The Aux traces** go through the filters
-only when "Filter the Aux traces too" is ticked (processSEG passes an auxiliary trace by
-otherwise); the gain still leaves them as they are. A plot of auxiliary traces alone
+the focus, bypass or reapply the plot filters under the same gain. A trace's own filter
+still runs. The toggle and shortcut are available when a plot filter or low-end
+restoration is set. **The Aux traces** go through any applicable plot filters only when
+"Filter the Aux traces too" is ticked. A plot of auxiliary traces alone
 takes its level from them, so an auxiliary trace shown alone is drawn. **Filters that reach no
 trace shown:** when every trace the plot shows is auxiliary (a vibrator record, or Aux
 alone) and the box is off, the filters set change nothing on screen, so the funnel is not
 lit but drawn in the warning colour, its tooltip says why, and the drop-down says it in
 the warning colour under the box ("They reach none of the traces shown: every one is
 auxiliary, and "Filter the Aux traces too" is off."); with seismic traces shown too, the
-button is lit and both say the auxiliary ones are not filtered. A spectrum window whose
-auxiliary traces were left unfiltered so offers **Filter the Aux traces too**, a click
+button is lit and both say the plot filters skip the auxiliary traces. A spectrum window
+whose auxiliary traces skipped the plot filters offers **Filter the Aux traces too**, a click
 that ticks this box on the plot for the current view. The plot and each unfrozen spectrum
 window follow it. Untick the box on the plot to undo it. A file of auxiliary traces alone is not filtered
 by default: the box stays the one choice, as for any record.
@@ -1705,7 +1705,7 @@ its shortcut shown there.
 | Page Down / Page Up | Next / previous gather |
 | Home / End | First / last gather |
 | Ctrl + G | Go to a record number |
-| `P` | Raw ↔ processed: the traces without the filters, under the same gain, or filtered (not Space: with keyboard navigation on, Space presses the control that has the keyboard's focus, such as the strip button clicked last) |
+| `P` | Raw ↔ processed: bypass or reapply the plot filters under the same gain (not Space: with keyboard navigation on, Space presses the control that has the keyboard's focus, such as the strip button clicked last) |
 | `K` | Kill or restore the hovered trace (or the selection, when it holds that trace) |
 | `R` | Reverse the polarity of the hovered trace, or put it back (or the selection, when it holds that trace) |
 | `F` | Amplitude spectrum (FFT) of the hovered trace (or the selection) in a new window |

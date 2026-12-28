@@ -13,7 +13,7 @@
 
 import std/math
 import imguin/cimgui
-from explainmenu import TipWidth
+from explainmenu import TipWidth, setWrappedTooltip
 import ../../core/seismicdocs
 import ../../core/[gainlabel, readout, state]
 import ../../view/theme
@@ -24,13 +24,25 @@ const
   labelCap = "Gain: normalized, around first break (-20/+40 ms)"
     ## the longest the drop-down's label is drawn: a longer one (the fallbacks of the
     ## first-break window) is cut, so the strip keeps its height; the tip has it whole
-proc tip(text: string) =
+proc plotControlTip*(text: string) =
+  ## Shows a wrapped tooltip above or below the hovered plot control's full rectangle.
   if igIsItemHovered(ImGui_HoveredFlags_ForTooltip.cint or
-      ImGui_HoveredFlags_AllowWhenDisabled.cint) and igBeginItemTooltip():
-    igPushTextWrapPos(igGetCursorPosX() + igGetFontSize() * TipWidth)
-    igTextUnformatted(text.cstring, nil)
-    igPopTextWrapPos()
-    igEndTooltip()
+      ImGui_HoveredFlags_AllowWhenDisabled.cint):
+    let a = igGetItemRectMin()
+    let b = igGetItemRectMax()
+    let bounds = igGetPopupAllowedExtentRect(igGetCurrentWindowRead())
+    let fontSize = igGetFontSize()
+    let size = igCalcTextSize(text.cstring, nil, false, fontSize * TipWidth)
+    let pad = igGetStyle().WindowPadding
+    let x = clamp(a.x, bounds.Min.x, max(bounds.Min.x, bounds.Max.x - size.x - 2 * pad.x))
+    let gap = fontSize / 4
+    let above = bounds.Max.y - b.y < a.y - bounds.Min.y
+    let y = if above: a.y - gap else: b.y + gap
+    # The pivot anchors the tooltip's bottom edge when it sits above the control.
+    igSetNextWindowPos(ImVec2_c(x: x, y: y), 0, ImVec2_c(y: float32(ord(above))))
+    setWrappedTooltip(text.cstring)
+
+proc tip(text: string) {.inline.} = plotControlTip(text)
 
 proc send(p: Panel; d: DisplaySettings; cmds: var seq[Command]) =
   cmds.add Command(kind: ckDisplay, panel: p.id, display: d)
@@ -210,7 +222,7 @@ proc settings(p: Panel; d: DisplaySettings; t: Theme; marks: var Marks;
         of normMax: soNormPeak
         of normPercentile: soNormPercentile
       tip(seismicWords(words).explain)
-    igTextUnformatted("drawn at full scale.", nil)
+    igTextUnformatted("drawn at full scale at 0 dB.", nil)
   of dgExponential:
     if igRadioButton_Bool(seismicWords(soDbPerS).label.cstring, d.timeGain == tgDbPerSecond) and
         d.timeGain != tgDbPerSecond:
@@ -257,7 +269,7 @@ proc settings(p: Panel; d: DisplaySettings; t: Theme; marks: var Marks;
     igTextUnformatted("ms, then held", nil)
   of dgFloat:
     igTextUnformatted(("Amplitudes past the " & pct & " of |x| of the data in view\n" &
-      "are drawn at full scale (the colour map's ends), so the scale changes as you pan " &
+      "are drawn at full scale at 0 dB, so the scale changes as you pan " &
       "and zoom.").cstring, nil)
   of dgAuto: discard # effectiveGain never gives it
   drawClip(p, d, marks, cmds, notes)

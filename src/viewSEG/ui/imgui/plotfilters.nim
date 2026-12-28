@@ -5,7 +5,7 @@
 ## drop-down says what the traces go through and holds every setting (DC
 ## removal, the pass band's corners, the group "Geophone" (`geophonegroup`),
 ## the notches, typed in Hz, the Aux traces), and a Raw toggle beside it that
-## shows the traces without the filters and as the geophones recorded them
+## bypasses the plot filters and low-end restoration
 ## (`P`), with what the low end is restored from beside it. Every change goes to `core` as it
 ## is made (`ckProcessing`): a number typed sends its command when it is taken
 ## (Enter, Tab or a click away), the panel's reader filters the samples it holds again off this thread, and
@@ -13,7 +13,7 @@
 
 import std/[math, strutils]
 import imguin/cimgui
-from explainmenu import TipWidth
+from plotgain import plotControlTip
 import ../../core/seismicdocs
 import ../../core/[edits, geophonefix, state]
 import ../../view/theme
@@ -25,13 +25,7 @@ func label*(pr: Processing): string =
   ## The filters in the words of the strip's drop-down.
   filterLabel(pr)
 
-proc tip(text: string) =
-  if igIsItemHovered(ImGui_HoveredFlags_ForTooltip.cint or
-      ImGui_HoveredFlags_AllowWhenDisabled.cint) and igBeginItemTooltip():
-    igPushTextWrapPos(igGetCursorPosX() + igGetFontSize() * TipWidth)
-    igTextUnformatted(text.cstring, nil)
-    igPopTextWrapPos()
-    igEndTooltip()
+proc tip(text: string) {.inline.} = plotControlTip(text)
 
 proc send(p: Panel; pr: Processing; cmds: var seq[Command]) =
   cmds.add Command(kind: ckProcessing, panel: p.id, processing: pr)
