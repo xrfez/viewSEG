@@ -1,3 +1,4 @@
+## Without the B row's availability checks, B was offered under Automatic or on a signature file.
 ## Holding the previous gone count in the frontend hook while relisting a returned file
 ## failed "the gone count did not follow the File memory listing".
 ## Restoring "Open a removal confirmation in File memory" failed the confirmation reason check.
@@ -3464,8 +3465,8 @@ proc main*() =
       st.useLiveAgentLevel(alChange)
       const ids = ["roles.link", "roles", "limits", "details", "settings", "freeze",
         "role.ref", "roles.codes", "role.gf", "polarity.gf", "role.m", "polarity.m",
-        "role.b", "swap", "judge", "harmonics", "phase", "top", "reaction", "baseplate",
-        "units", "target", "hundred", "hundred.set", "advanced", "forcescale",
+        "role.b", "polarity.b", "swap", "judge", "harmonics", "phase", "top", "reaction",
+        "baseplate", "units", "target", "hundred", "hundred.set", "advanced", "forcescale",
         "job.holddown", "job.baseplate", "job.reaction", "set", "set.b", "set.a", "reset",
         "limit.avgphase", "limit.peakphase", "limit.avgdistortion", "limit.peakdistortion",
         "limit.avgforce", "limit.peakforce", "limit.samesweep", "limit.delay", "qcwindow"]
@@ -3485,8 +3486,10 @@ proc main*() =
       doAssert "details" in rows[3]["change"].getStr and
         "groundForcePolarity" in rows[9]["change"].getStr and
         "massPolarity" in rows[11]["change"].getStr and
+        "baseplatePolarity" in rows[13]["change"].getStr and
+        "baseplatePolarity: \"as recorded\" or \"reversed\"" in rows[13]["change"].getStr and
         "plot (the window's id: " & $id & ")" in rows[5]["change"].getStr, $rows
-      for i in [0, 2, 4, 7, 13]:
+      for i in [0, 2, 4, 7, 14]:
         doAssert not rows[i].hasKey("change") and rows[i]["refused"].getStr.len > 0, $rows[i]
       doAssert rows[1]["explain"].getStr.startsWith("Ref: ") or
         rows[1]["explain"].getStr.startsWith("Roles: ") or "Roles: which trace" in
@@ -3532,7 +3535,8 @@ proc main*() =
       var applied = false
       let edited = st.runCommand(fe, $(%*{"kind": "plot display", "plot": id,
         "plotParams": {"details": true, "harmonics": 7, "qcWindowMs": 250,
-        "qc": {"avgPhaseDeg": nil}, "roles": {"groundForcePolarity": "reversed"}},
+        "qc": {"avgPhaseDeg": nil}, "roles": {"groundForcePolarity": "reversed",
+        "baseplatePolarity": "reversed"}},
         "plotFrozen": true}), applied)
       doAssert applied and not edited.isError, edited
       rows = rowsOf()
@@ -3542,9 +3546,19 @@ proc main*() =
       doAssert rows.byId("harmonics")["value"].getStr == "7" and
         rows.byId("qcwindow")["value"].getStr == "250" and
         rows.byId("limit.avgphase")["value"].getStr == "", $rows
+      doAssert rows.byId("polarity.b")["value"].getStr == "reversed"
+      let auto = st.runCommand(fe, $(%*{"kind": "plot display", "plot": id,
+        "plotParams": {"roles": {"massPolarity": "automatic"}}}), applied)
+      doAssert applied and not auto.isError, auto
+      let plate = rowsOf().byId("polarity.b")
+      doAssert not plate["available"].getBool and plate["value"].getStr == "automatic" and
+        plate["whyNot"].getStr == BaseplateAutomatic, "B was offered under Automatic"
       let tiny = st.runCommand(fe, $(%*{"kind": "plot display", "plot": id,
-        "plotParams": {"qc": {"avgPhaseDeg": 0.00001}}}), applied)
+        "plotParams": {"qc": {"avgPhaseDeg": 0.00001}, "roles": {"massPolarity": "as recorded"}}}),
+        applied)
       doAssert applied and not tiny.isError, tiny
+      doAssert rowsOf().byId("polarity.b")["value"].getStr == "reversed",
+        "B's choice was lost under Automatic"
       doAssert rowsOf().byId("limit.avgphase")["value"].getStr == "0.00001",
         "1e-05 was " & rowsOf().byId("limit.avgphase")["value"].getStr
       for suffix in ["limit.avgphase", "limit.peakphase", "limit.avgdistortion",
@@ -3562,7 +3576,7 @@ proc main*() =
       for i in [8, 9]:
         doAssert not rows[i]["available"].getBool and
           rows[i]["whyNot"].getStr == st.plots[0].result.problem, $rows[i]
-      for i in [10, 11, 12]:
+      for i in [10, 11, 12, 13]:
         doAssert rows[i]["available"].getBool, $rows[i]
       doAssert not rows.byId("judge")["available"].getBool and
         rows.byId("judge")["whyNot"].getStr == st.plots[0].result.problem,
@@ -3611,7 +3625,7 @@ proc main*() =
           doAssert not row["available"].getBool and
             row["whyNot"].getStr == NeedProjectWeights,
             "job weights were offered without a project: " & $row
-      doAssert seen.len == 42, $seen.len
+      doAssert seen.len == 43, $seen.len
 
   block vibratorRowMatchesWindow:
     ## The row says what the window shows or does: the 100 % force in the display unit
@@ -3717,12 +3731,13 @@ proc main*() =
         let blank = st.row("hundred")
         doAssert blank["value"].getStr == "", "the blank 100 % box was not blank: " &
           blank["value"].getStr
-        let mass = st.row("polarity.m")
-        doAssert not mass["available"].getBool and
-          SignatureMassPolarity in mass["whyNot"].getStr and
-          "reversed in the GF row" in mass["explain"].getStr and
-          "as recorded" in mass["refused"].getStr,
-          "signature mass polarity was offered: " & $mass
+        for id in ["polarity.m", "polarity.b"]:
+          let mass = st.row(id)
+          doAssert not mass["available"].getBool and
+            SignatureMassPolarity in mass["whyNot"].getStr and
+            "reversed in the GF row" in mass["explain"].getStr and
+            "as recorded" in mass["refused"].getStr,
+            "a signature file's " & id & " was offered: " & $mass
         let gf = st.row("polarity.gf")
         doAssert "automatic" notin gf["change"].getStr and
           "as recorded" in gf["change"].getStr and "reversed" in gf["change"].getStr,

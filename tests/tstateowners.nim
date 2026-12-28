@@ -312,7 +312,7 @@ const
     ("core/flows/plots.nim", "chosenReferenceFor", 64),
     ("core/flows/plots.nim", "askPlot", 121),
     ("core/flows/plots.nim", "openPlot", 128),
-    ("core/flows/plots.nim", "showPlot", 145),
+    ("core/flows/plots.nim", "showPlot", 144),
     ("core/flows/plots.nim", "repick", 85),
     ("core/flows/panelviews.nim", "stepTrace", 63),
     ("core/flows/files.nim", "startCorrelate", 66),

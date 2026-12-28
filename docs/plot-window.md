@@ -1415,8 +1415,10 @@ right of that line's first row. A change works it out again.
     always right (two converters put the mass and the baseplate in the other order), so
     a line above the table says who is who ("Ref trace 1 · GF trace 4 · M trace 3 · B
     trace 2 — from the trace identification codes"; its tooltip has the codes' words),
-    **Swap mass and baseplate** (beside B) puts them right in one click and **Roles from
-    the codes** (beside Ref) goes back. A hand choice is remembered per **file layout**
+    **Swap mass and baseplate** (on a line of its own under the table) puts them right in
+    one click: the two rows change places whole, each trace with its polarity. **Roles from
+    the codes** (beside Ref) puts the traces back and leaves each polarity on its row.
+    A hand choice is remembered per **file layout**
     (the record's trace count and its code sequence) in the project's `vibRole`
     entries in `project.nif`. Every later file with that layout opens with your choice. Opened on the
     recorded reference of a record that has the vibrator codes, the window takes every trace of the
@@ -1450,12 +1452,16 @@ right of that line's first row. A change works it out again.
     reference. It is never chosen for you: with no project's reference a correlation says
     so and offers the button. The choice is the window's, kept with it in the project, not
     an option remembered for new windows.
-  - **Polarity.** On a `.dat` or `.vib` only GF's can be chosen; M's is greyed, and its
-    tooltip points to the GF row. In any other file: GF as recorded, reversed, or
+  - **Polarity.** On a `.dat` or `.vib` only GF's can be chosen; M's and B's are greyed, and
+    their tooltip points to the GF row. In any other file: GF as recorded, reversed, or
     **automatic** (reversed when its mean
-    phase to the reference is past ±90°: wiring). M and B take one polarity, together
-    (the baseplate moves against the mass: one reversed alone would make their force a
-    difference); automatic needs both and both masses. Ref is the phase origin.
+    phase to the reference is past ±90°: wiring). M and B each have a polarity: reverse the
+    one whose accelerometer is wired the other way round. The table's row of the ground
+    force made from them then says **M reversed** or **B reversed**, and so do the note
+    and the folder QC's warnings. **Automatic** is chosen in the M row and decides M and B
+    together, from the force they make; it needs both and both masses. B's box is greyed
+    meanwhile, and B's own polarity comes back when M leaves Automatic. Ref is the phase
+    origin.
     The project remembers your polarity choice with the roles for that file layout.
     Later files of that layout open with it, even after a restart. If an agent swapped
     the roles, changing polarity here saves the roles you see along with the polarity.

@@ -102,7 +102,7 @@ The text names the settings in force: your filters, the reference, the units. Th
 
 **Reading it.** A ground force within a few degrees of 0° along the sweep means the vibrator follows Ref. A drift means poor control; a steady 180° means the polarity is reversed (see Polarity).
 
-**Careful.** Followed resumes at the nearest turn to the last drawn point. A turn of more than 180 degrees inside a gap cannot be recovered. The verdict and table use phase sizes within 180°. The values are as recorded, with no calibration. M and B take one polarity as a pair, because the baseplate moves against the mass.
+**Careful.** Followed resumes at the nearest turn to the last drawn point. A turn of more than 180 degrees inside a gap cannot be recovered. The verdict and table use phase sizes within 180°. The values are as recorded, with no calibration. M and B each have a polarity in Roles; Automatic decides the two together.
 
 ## Vibrator signature: force
 

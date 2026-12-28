@@ -1,3 +1,4 @@
+## Ignoring a change to B alone lost the frozen window's reversal on reopening.
 ## Without restoring saved analysis windows, the spectrogram and frozen f-k are absent.
 ## Without retaining trace order and the f-k box, the restored request changes.
 ## Without matching the path, bounds and record, a different file can feed a frozen plot.
@@ -317,6 +318,35 @@ proc main*() =
         releaseStep(phase)
       doAssert st.settle(st.plots[0].result.gen > 0 and not st.plots[0].waiting)
       doAssert st.plots[0].result.reference == "test sweep" and st.plots[0].asks == 1
+
+    block frozenPolarity:
+      # Seen to fail: with B's polarity left out of what `showPlot` compares, the choice was
+      # not kept and the window came back with B as recorded.
+      let sweep = fx.vibFourSegy()
+      block keepPolarity:
+        var st = start(config)
+        defer: st.shutdown()
+        st.openStartupProject(some(otherProject), coWindow, @[])
+        doAssert st.settle(st.project.dir == otherProject)
+        st.show(sweep)
+        st.apply Command(kind: ckOpenPlot, plotView: avVibrator,
+          plotTraces: @[st.sessions[0].base])
+        doAssert st.settle(st.plots.len == 1 and not st.plots[0].waiting)
+        var params = st.plots[0].params
+        params.roles.baseplatePolarity = poReversed
+        st.change(0, params, frozen = true)
+      block restorePolarity:
+        var st = start(config)
+        defer: st.shutdown()
+        st.openStartupProject(some(otherProject), coWindow, @[sweep])
+        doAssert st.settle(st.plots.len == 1 and st.plots[0].result.gen > 0 and
+          not st.plots[0].waiting)
+        let w = st.plots[0]
+        doAssert w.frozen and w.params.roles.massPolarity == poAsRecorded and
+          w.params.roles.baseplatePolarity == poReversed and
+          w.result.oneReversed == "B reversed",
+          "a frozen window did not come back with the baseplate's own polarity"
+        st.apply Command(kind: ckClosePlot, plot: w.id)
 
     block signature:
       let sweep = datFile(fx.dir / "data", "0042_20010203T040506.789000000Z.dat")

@@ -335,17 +335,17 @@ proc vibratorOf*(rows: openArray[seq[float32]]; names: openArray[string];
   unit.polarity[vsGroundForce] = p.roles.groundForcePolarity
   if sig.given and unit.polarity[vsGroundForce] == poAutomatic:
     unit.polarity[vsGroundForce] = poAsRecorded # (a signature file's polarity is never decided for the user)
-  var mb = p.roles.massPolarity
-  if mb == poAutomatic and not (pair and masses):
-    mb = poAsRecorded
+  var (m, b) = p.roles.accelerometerPolarities
+  if m == poAutomatic and not (pair and masses):
+    (m, b) = (poAsRecorded, poAsRecorded)
     if forceNote.len == 0: said.add "M and B as recorded (their automatic polarity is decided from the force " &
       "they make: it needs both, and both masses)"
   if signature and made:
     # the ground force the user's polarity choice reverses is the one judged: a signature file's
     # made one takes it too (its M and B have no polarity of their own), so both choices agree
-    mb = unit.polarity[vsGroundForce]
-  unit.polarity[vsMass] = mb
-  unit.polarity[vsBaseplate] = mb
+    (m, b) = (unit.polarity[vsGroundForce], unit.polarity[vsGroundForce])
+  unit.polarity[vsMass] = m
+  unit.polarity[vsBaseplate] = b
   var results: seq[UnitSignature[float32]] = @[]
   var limits = VibLimits()
   var cutMs = NaN # the judged part ends here: the shortest trace's last measurable point
@@ -448,6 +448,14 @@ proc vibratorOf*(rows: openArray[seq[float32]]; names: openArray[string];
   # choice is the user's (`roles.judge`); the recorded one is the default.
   let both = vsGroundForce in u.signals and vsWeightedSum in u.signals
   let judged = if both and made: vsWeightedSum else: main
+  # one accelerometer reversed alone is said wherever the force the two make is shown (the
+  # library calls that force reversed only when both are)
+  # A missing channel is absent from `reversed` even when both were chosen.
+  if m != b:
+    if vsMass in u.reversed: result.oneReversed = "M reversed"
+    elif vsBaseplate in u.reversed: result.oneReversed = "B reversed"
+  if result.oneReversed.len > 0:
+    said.add result.oneReversed & " for the analysis, alone: your choice in Roles"
   # a signature file's ground force made from M and B is in the unit of its recorded one (the
   # same sum), so it is judged against the same 100 % force
   let sameUnit = signature and judged == vsWeightedSum
@@ -820,7 +828,10 @@ proc vibratorOf*(rows: openArray[seq[float32]]; names: openArray[string];
     if s notin u.signals: continue
     let m = u.summaries[s]
     let trace = if s == vsWeightedSum: "M, B" else: names[at[VibRole(s)]]
-    var row = @[$s, trace, (if s in u.reversed: "reversed" else: "as recorded"),
+    let polarity = if s == vsWeightedSum and result.oneReversed.len > 0: result.oneReversed
+                   elif s in u.reversed: "reversed"
+                   else: "as recorded"
+    var row = @[$s, trace, polarity,
       number(m.meanAbsPhaseDeg), number(m.maxAbsPhaseDeg), number(m.meanThdPct),
       number(m.maxThdPct), forceCell(m.meanForce), forceCell(m.minForce),
       forceCell(m.maxPeak)]

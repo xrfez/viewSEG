@@ -86,9 +86,10 @@ proc vibFindings*(ui: var VibSettingsUi; st: AppState; w: AnalysisWindow;
 proc drawRolesPopover(ui: var VibSettingsUi; st: AppState; w: AnalysisWindow; name: string;
     planeAt: int; forceNote: string; at: ImVec2_c; t: Theme; marks: var Marks;
     p: var AnalysisParams; changed: var bool) =
-  ## The roles: a table (role, trace, polarity) in a popover under the Roles button. The one
-  ## place to reverse a polarity: GF's, and M's with B following it. A signature file's
-  ## channels are named by its codes: the traces cannot be changed, GF's polarity can.
+  ## The roles: a table (role, trace, polarity) in a popover under the Roles button, and the
+  ## swap of mass and baseplate under it. The one place to reverse a polarity: GF's, M's and
+  ## B's. A signature file's channels are named by its codes: the traces cannot be changed,
+  ## GF's polarity can.
   let names = st.vibTraceNames(w)
   var longest = igCalcTextSize("trace 00000", nil, false, -1).x
   for n in names: longest = max(longest, igCalcTextSize(n.cstring, nil, false, -1).x)
@@ -162,6 +163,7 @@ proc drawRolesPopover(ui: var VibSettingsUi; st: AppState; w: AnalysisWindow; na
             ImVec2_c(x: 0, y: 0)) and (now >= 0 or projectOn):
           (p.roles.field, changed) = (-1, true)
           if project: p.projectReference = false
+        marks.mark(name & ".role " & role & " none")
         for i, n in names:
           igPushID_Int(cint(i))
           if igSelectable_Bool(n.cstring, i == now and not projectOn, 0,
@@ -171,16 +173,18 @@ proc drawRolesPopover(ui: var VibSettingsUi; st: AppState; w: AnalysisWindow; na
           igPopID()
         igEndCombo()
       marks.mark(name & ".role " & role)
-    template polarityCombo(role: string; field: untyped; what: string) =
+    let pair = p.roles.accelerometerPolarities
+    template polarityCombo(role: string; field: untyped; now: Polarity; automatic: bool;
+        what: string) =
+      # `now` is drawn as chosen; Automatic is offered when `automatic`
       discard igTableSetColumnIndex(2)
       igSetNextItemWidth(polar)
-      if igBeginCombo(("##polarity " & role).cstring, ($p.roles.field).cstring, 0):
+      if igBeginCombo(("##polarity " & role).cstring, ($now).cstring, 0):
         for v in Polarity:
-          if v == poAutomatic and forceNote.len > 0: continue # (never offered for a signature file)
-          if igSelectable_Bool(($v).cstring, v == p.roles.field, 0, ImVec2_c(x: 0, y: 0)) and
-              v != p.roles.field:
-            (p.roles.field, changed) = (v, true)
-          marks.mark(name & ".polarity " & role & " " & $v)
+          if v != poAutomatic or automatic:
+            if igSelectable_Bool(($v).cstring, v == now, 0, ImVec2_c(x: 0, y: 0)) and v != now:
+              (p.roles.field, changed) = (v, true)
+            marks.mark(name & ".polarity " & role & " " & $v)
         igEndCombo()
       marks.mark(name & ".polarity " & role)
       tip(what)
@@ -198,22 +202,32 @@ proc drawRolesPopover(ui: var VibSettingsUi; st: AppState; w: AnalysisWindow; na
     igBeginDisabled(forceNote.len > 0)
     roleRow(vibWords(voGroundForce).label, groundForce, vibWords(voGroundForce).explain)
     igEndDisabled()
-    polarityCombo("GF", groundForcePolarity, vibWords(voGfPolarity).explain)
+    # (Automatic is never offered for a signature file)
+    polarityCombo("GF", groundForcePolarity, p.roles.groundForcePolarity, forceNote.len == 0,
+      vibWords(voGfPolarity).explain)
     igBeginDisabled(forceNote.len > 0)
     roleRow(vibWords(voMass).label, mass, vibWords(voMass).explain)
     igEndDisabled()
     igBeginDisabled(forceNote.len > 0)
-    polarityCombo("M", massPolarity, if forceNote.len > 0: SignatureMassPolarity
-      else: vibWords(voMPolarity).explain)
+    polarityCombo("M", massPolarity, pair.mass, forceNote.len == 0,
+      if forceNote.len > 0: SignatureMassPolarity else: vibWords(voMPolarity).explain)
     roleRow(vibWords(voBaseplate).label, baseplate, vibWords(voBaseplate).explain)
-    discard igTableSetColumnIndex(2)
-    if igSmallButton((vibWords(voSwap).label & "##swap").cstring):
-      swap(p.roles.mass, p.roles.baseplate)
-      changed = true
-    marks.mark(name & ".swap")
-    tip(vibWords(voSwap).explain)
+    # (B has no Automatic of its own: under M's its box is greyed and shows it)
+    igBeginDisabled(pair.mass == poAutomatic)
+    polarityCombo("B", baseplatePolarity, pair.baseplate, false,
+      if forceNote.len > 0: SignatureMassPolarity
+      elif pair.mass == poAutomatic: BaseplateAutomatic
+      else: vibWords(voBPolarity).explain)
+    igEndDisabled()
     igEndDisabled()
     igEndTable()
+  igBeginDisabled(forceNote.len > 0)
+  if igSmallButton((vibWords(voSwap).label & "##swap").cstring):
+    p.roles.swapAccelerometers()
+    changed = true
+  marks.mark(name & ".swap")
+  tip(vibWords(voSwap).explain)
+  igEndDisabled()
   if forceNote.len > 0:
     igTextDisabled(SignatureChannels)
   igEndPopup()

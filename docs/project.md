@@ -686,7 +686,9 @@ before that copy is in place leaves the earlier one. Nothing else writes that co
   preserves its id. Deleting one clears its id from the selection, even when an agent
   requested the deletion. The project remembers vibrator roles and polarity for each
   file layout. Changing a role or polarity in the window saves the roles and polarity
-  shown for that layout, even after an agent changed them. **Roles from the codes**
+  shown for that layout, even after an agent changed them. A third letter records a
+  different baseplate polarity (`a.a.r` reverses B alone). With two letters B shares
+  M's choice. If M was automatic, B returns to as recorded when you leave Automatic. **Roles from the codes**
   removes that layout's saved choice. Other layouts keep their own choices.
   An agent's temporary choices expire when the level drops below change or the project
   closes. A new project starts with no reference selected and no saved roles. Folder QC

@@ -1,3 +1,4 @@
+## Removing B's polarity box leaves the tooltip walk without its polarity B mark.
 ## With a line per trace in the correlation note, five traces' note has more than its one
 ## line; with the plot's filters joined to a note, "the note changed with the filters".
 ## A changed Refresh label in the File memory table with the old label drawn fails
@@ -946,7 +947,8 @@ proc main*() =
       f.markOf("new plot 1.role Ref").size.x > 0)
     for (id, mark) in [("role.ref", "role Ref name"), ("roles.codes", "roles from codes"),
         ("role.gf", "role GF name"), ("polarity.gf", "polarity GF"), ("role.m", "role M name"),
-        ("polarity.m", "polarity M"), ("role.b", "role B name"), ("swap", "swap")]:
+        ("polarity.m", "polarity M"), ("role.b", "role B name"), ("polarity.b", "polarity B"),
+        ("swap", "swap")]:
       vibOptionTip(id, mark)
     click("new plot 1.verdict")
     step("the roles closed", noop, proc (f: FrameInfo): bool =

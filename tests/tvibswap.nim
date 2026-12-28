@@ -13,11 +13,15 @@
 ##   the layout opens with the swapped roles ("remembered for this file layout"); the
 ##   other layouts keep the codes' roles;
 ## - "Roles from the codes" forgets it: a later file of the layout has the codes' roles;
+## - the swap exchanges the two rows whole: a reversed baseplate is the reversed mass after
+##   it, on the same trace, and the next file of the layout opens so;
 ## - a command from an agent is temporary.
 ##
 ## Seen to fail: with the choice kept nowhere (`rememberRoles` not called), the file of the
 ## same layout opened with the codes' roles ("remembered" not found);
 ## with every code read as Rev 1's, a Rev 2 trace was listed as "code 29 (optional use)".
+## Swapping only traces left the reversal on B. Swapping under Automatic lost B's choice.
+## Resetting B on a new record lost its reversal on the second gather.
 
 import std/[assertions, os, strutils]
 import viewSEG/core/[analysis, settings, state]
@@ -46,12 +50,39 @@ func places(r: VibRoles): (int, int, int, int) =
   (r.reference, r.groundForce, r.mass, r.baseplate)
 
 proc swap(st: var AppState; w: int; origin = coWindow) =
+  ## What the button "Swap mass and baseplate" does.
   var p = st.plots[w].params
-  swap(p.roles.mass, p.roles.baseplate)
+  p.roles.swapAccelerometers()
   st.apply Command(kind: ckPlotDisplay, plot: st.plots[w].id, plotParams: p, origin: origin)
   doAssert st.settle(not st.plots[w].waiting)
 
+proc rowsWhole() =
+  # Seen to fail: with the traces alone exchanged (`swapAccelerometers` without its last
+  # line), "the swap left the reversal on B's row"; with the polarities exchanged under
+  # Automatic, "Automatic left the M row".
+  var roles = VibRoles(baseplatePolarity: poReversed)
+  roles.swapAccelerometers()
+  doAssert roles.mass == 3 and roles.massPolarity == poReversed and roles.baseplate == 2 and
+    roles.baseplatePolarity == poAsRecorded, "the swap left the reversal on B's row: " & $roles
+  roles.swapAccelerometers()
+  doAssert roles == VibRoles(baseplatePolarity: poReversed), "two swaps are none: " & $roles
+  # Automatic is the pair's: it stays where it is chosen, and B's own polarity waits
+  roles = VibRoles(massPolarity: poAutomatic, baseplatePolarity: poReversed)
+  doAssert roles.accelerometerPolarities == (poAutomatic, poAutomatic)
+  roles.swapAccelerometers()
+  doAssert roles.mass == 3 and roles.baseplate == 2 and roles.massPolarity == poAutomatic and
+    roles.baseplatePolarity == poReversed, "Automatic left the M row: " & $roles
+  roles.massPolarity = poAsRecorded
+  doAssert roles.accelerometerPolarities == (poAsRecorded, poReversed),
+    "B's own polarity did not come back when Automatic was left"
+  # Automatic in B's own field alone is no choice: as recorded, and the swap leaves none on M
+  roles = VibRoles(massPolarity: poReversed, baseplatePolarity: poAutomatic)
+  doAssert roles.accelerometerPolarities == (poReversed, poAsRecorded)
+  roles.swapAccelerometers()
+  doAssert roles.accelerometerPolarities == (poAsRecorded, poReversed), $roles
+
 proc main*() =
+  rowsWhole()
   withFixtures fx:
     let dir = fx.dir / "config"
     createDir(dir)
@@ -128,6 +159,41 @@ proc main*() =
       let w = st.open(fx.vibFourSegy())
       doAssert st.plots[w].params.roles.source == rsCodes, "the choice was not forgotten"
       st.apply Command(kind: ckCloseProject)
+      discard st.shutdown()
+
+    block theSwapTakesThePolarity:
+      let dir2 = fx.dir / "config2"
+      createDir(dir2)
+      var st = initAppState()
+      st.keepSettingsIn(dir2, loadSettings(dir2 / "settings.nif"))
+      st.apply Command(kind: ckNewProject, projectPath: fx.dir / "job2", projectName: "Job")
+      doAssert st.settle(st.inProject)
+      let two = fx.dir / "two.sgy"
+      writeFile(two, readFile(fx.vibFourSegy()) & readFile(fx.vibFourAgainSegy()).substr(3600))
+      let w = st.open(two)
+      var p = st.plots[w].params
+      p.roles.baseplatePolarity = poReversed # trace 3, the baseplate by the codes' order
+      st.apply Command(kind: ckPlotDisplay, plot: st.plots[w].id, plotParams: p,
+        origin: coWindow)
+      doAssert st.settle(not st.plots[w].waiting)
+      doAssert st.vibRoleChoices == @["4/21.19.18.20 0.3.1.2 a.a.r"], $st.vibRoleChoices
+      let second = st.sessions[0].base + 4
+      st.apply Command(kind: ckGather, panel: MainPanel, gather: 1)
+      doAssert st.settle(st.plots[w].traces == @[second, second + 1, second + 2, second + 3] and
+        not st.plots[w].waiting), "the window did not follow the next record"
+      doAssert st.plots[w].params.roles.baseplatePolarity == poReversed,
+        "the next record lost B's reversal"
+      st.swap(w)
+      let r = st.plots[w].params.roles
+      doAssert r.places == (0, 3, 2, 1) and r.massPolarity == poReversed and
+        r.baseplatePolarity == poAsRecorded, "trace 3 lost its reversal at the swap: " & $r
+      doAssert st.vibRoleChoices == @["4/21.19.18.20 0.3.2.1 a.r.a"], $st.vibRoleChoices
+      let next = st.open(fx.vibFourAgainSegy())
+      let n = st.plots[next].params.roles
+      doAssert n.places == (0, 3, 2, 1) and n.massPolarity == poReversed and
+        n.baseplatePolarity == poAsRecorded and n.source == rsRemembered, $n
+      st.apply Command(kind: ckCloseProject)
+      doAssert st.settle(not st.inProject)
       discard st.shutdown()
 
     block anAgentsChoiceIsNotKept:

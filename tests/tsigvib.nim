@@ -40,6 +40,8 @@
 ## words of the three kinds of polarity beyond "opposite", "in phase" and "unclear".
 ## Averaging only the first phase changed the mean. The vector sum used to give cancelling
 ## phases a direction, and counting an infinite phase let seven points meet the minimum.
+## Without the reset on opening a signature file, B kept a reversal. Explicit trace places
+## also let a reversal through when only code-based opening reset the polarities.
 
 import std/[assertions, importutils, json, math, monotimes, os, random, sequtils, strutils, times]
 from processSEG/vibroseis/sweeptrack import wrapDeg
@@ -212,11 +214,17 @@ proc main*() =
     block:
       withFixtures fx:
         var st = initAppState()
-        let w = st.window(datFile(fx.dir, "a.dat", datOf(-1)))
+        let path = datFile(fx.dir, "a.dat", datOf(-1))
+        let w = st.window(path)
         let r = st.plots[w].result
         doAssert r.polarity.kind == pkOpposite and abs(r.polarity.meanPhaseDeg) > 160,
           r.polarity.line
         doAssert st.plots[w].params.roles.groundForcePolarity == poAsRecorded
+        var asked = st.plots[w].params
+        asked.roles.baseplatePolarity = poReversed
+        let explicit = st.window(path, asked)
+        doAssert st.plots[explicit].params.roles.baseplatePolarity == poAsRecorded,
+          "explicit trace places reversed B on a signature file"
         st.shutdown()
 
   block inPhase:
@@ -259,10 +267,19 @@ proc main*() =
         let dir = fx.dir / "config"
         createDir(dir)
         var st = started(dir)
-        let w = st.window(vibFile(fx.dir, "0007.VIB", sweepOf(-1, 0.3)))
+        let asked = VibRoles(massPolarity: poAutomatic, baseplatePolarity: poReversed)
+        let w = st.window(vibFile(fx.dir, "0007.VIB", sweepOf(-1, 0.3)),
+          AnalysisParams(roles: asked))
         var p = st.plots[w].params
+        doAssert p.roles.massPolarity == poAsRecorded and p.roles.baseplatePolarity == poAsRecorded,
+          "a signature window opened with a polarity for M or B"
         p.roles.groundForcePolarity = poReversed
+        (p.roles.massPolarity, p.roles.baseplatePolarity) = (poAutomatic, poReversed)
         st.change(w, p)
+        # (a signature file's M and B have no polarity of their own: its force is GF's)
+        doAssert st.plots[w].params.roles.massPolarity == poAsRecorded and
+          st.plots[w].params.roles.baseplatePolarity == poAsRecorded,
+          "a signature window kept a polarity for M or B"
         let r = st.plots[w].result
         # the phase is told as recorded (still opposite), and the choice is said
         doAssert r.polarity.kind == pkOpposite and abs(r.polarity.meanPhaseDeg) > 160,

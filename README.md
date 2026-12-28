@@ -21,7 +21,7 @@ where they were recorded.
 - **See why a sweep failed.** Compare phase, force, frequency and distortion
   against the planned sweep. Followed phase tracks full turns and shows gaps in the
   measurement. The verdict names findings such as a late start, a wrong frequency band
-  or reversed polarity.
+  or reversed polarity. You can reverse either accelerometer for analysis.
   [Vibrator signature QC](docs/user/signature-files.md) · [Window settings](docs/plot-window.md#new-plot)
 - **Keep looking while jobs run.** Step through records while folder reports,
   survey imports or output run in the background. Check their progress and

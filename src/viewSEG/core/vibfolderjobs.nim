@@ -8,7 +8,8 @@
 ##
 ## Polarity is reported, and never changed from what a file says: a ground force is reversed
 ## for the analysis only where the user chose so for the file's layout in a Vibrator window,
-## as that window does, and the row's polarity line says so. Job weights are never applied as
+## as that window does, and the row's polarity line says so; one accelerometer reversed alone
+## there is a line of the row's warnings. Job weights are never applied as
 ## masses: a header that disagrees is words only.
 
 import std/[math, os, sets, strutils, tables]
@@ -207,8 +208,8 @@ func chosenRoles*(roles: VibRoles; layouts: openArray[string]; codes: openArray[
     (result.reference, result.groundForce, result.mass, result.baseplate) =
       (places[0], places[1], places[2], places[3])
     (result.source, result.handFile) = (rsRemembered, "")
-    (result.groundForcePolarity, result.massPolarity, result.judge) = (polarity.gf, polarity.mb,
-      polarity.judge)
+    (result.groundForcePolarity, result.massPolarity, result.baseplatePolarity,
+      result.judge) = (polarity.gf, polarity.mass, polarity.baseplate, polarity.judge)
 
 proc folderParams*(ask: VibQcAsk; roles: VibRoles; kind: SignatureKind): AnalysisParams =
   ## The ask a Vibrator window would use, on `roles` as given (the ground force judged among
@@ -529,6 +530,10 @@ proc judgeFile(ctx: ItemContext; item: FolderListed; pairPath: string; pairInfo:
   addLine(warnings, answer.band.warning)
   addLine(warnings, answer.hundredProblem)
   addLine(warnings, answer.judgeWarning)
+  if answer.oneReversed.len > 0:
+    # (a force made with one accelerometer reversed is not the file's: the row says so)
+    addLine(warnings, answer.oneReversed & " for the analysis, alone: chosen in Roles for " &
+      "this file layout")
   addLine(warnings, answer.controllerNote)
   addLine(warnings, answer.against)
   if item.converted and ask.opensOtherwise: addLine(warnings, OwnLimitsNote)

@@ -441,8 +441,8 @@ func vibPhaseText(f: ExplainFacts): string =
       "vibrator follows Ref. A drift means poor control; a steady 180° means the " &
       "polarity is reversed (see Polarity)."),
     part("Careful", FollowedGapTip, "The verdict and table use phase sizes within 180°. " &
-      "The values are as recorded, with no calibration. M and B take one " &
-      "polarity as a pair, because the baseplate moves against the mass."))
+      "The values are as recorded, with no calibration. M and B each have a " &
+      "polarity in Roles; Automatic decides the two together."))
 
 func vibForceText(f: ExplainFacts): string =
   join4(part("Shows", "Force against sweep time in ms: the ground force's fundamental " &

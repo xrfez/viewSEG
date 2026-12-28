@@ -2,7 +2,7 @@
 ## (temporary config folders, never the real one), headless, on the
 ## synthetic four-trace files of `utils/vibfiles` (codes 21, 19, 18, 20):
 ##
-## - the polarity of GF and of M and B, chosen by hand, is remembered with the roles for the
+## - the polarity of GF, of M and of B, chosen by hand, is remembered with the roles for the
 ##   file layout: in the project. A later file of
 ##   that layout opens with it ("remembered for this file layout"), after a restart;
 ## - a choice kept before polarities were (no polarity in its text) loads as recorded;
@@ -16,11 +16,14 @@
 ##
 ## Seen to fail: with `rememberRoles` storing the places only (polarity dropped), "the polarity
 ## did not come back" in the project; with a polarity-only change not
-## remembered (the places unchanged), the same.
+## remembered (the places unchanged), the same. With B's letter never written
+## (`choiceText`), "the polarity and the judged signal did not come back"; with a choice of
+## one letter for M and B read as B Automatic under M's Automatic, the old text's assert.
 ##
 ## Which store holds what: the roles and polarity per layout `vibRole` (project),
 ## the plot options `plotOptions.vibrator.*` (settings); the typed top
 ## frequency `plotOptions.vibrator.tops` (settings) and `vibTop` (project).
+## Dropping the letter count, width or value check accepted "a", "a.rr.r" or "a.a.x".
 
 import std/[assertions, math, os, strutils]
 import viewSEG/core/[analysis, persist, settings, state]
@@ -44,7 +47,7 @@ proc open(st: var AppState; path: string): int =
 proc reverse(st: var AppState; w: int; origin = coWindow) =
   var p = st.plots[w].params
   p.roles.groundForcePolarity = poReversed
-  p.roles.massPolarity = poReversed
+  p.roles.baseplatePolarity = poReversed # (B alone: M stays as recorded)
   p.roles.judge = joWeighted
   st.apply Command(kind: ckPlotDisplay, plot: st.plots[w].id, plotParams: p, origin: origin)
   doAssert st.settle(not st.plots[w].waiting)
@@ -73,8 +76,9 @@ proc main*() =
       doAssert back.settle(back.inProject)
       let v = back.open(fx.vibFourAgainSegy())
       let r = back.plots[v].params.roles
-      doAssert r.groundForcePolarity == poReversed and r.massPolarity == poReversed and
-        r.judge == joWeighted and r.source == rsRemembered,
+      doAssert r.groundForcePolarity == poReversed and r.massPolarity == poAsRecorded and
+        r.baseplatePolarity == poReversed and r.judge == joWeighted and
+        r.source == rsRemembered,
         "the polarity and the judged signal did not come back: " & $r
       back.apply Command(kind: ckCloseProject)
       discard back.shutdown()
@@ -104,18 +108,37 @@ proc main*() =
 
     block an_older_choice_is_as_recorded:
       var places: array[4, int]
-      var polarity = ChosenPolarity(gf: poReversed, mb: poReversed, judge: joWeighted)
+      var polarity = ChosenPolarity(gf: poReversed, mass: poReversed, judge: joWeighted)
       doAssert ["4/21.19.18.20 0.3.2.1"].choiceFor("4/21.19.18.20", places, polarity)
       doAssert places == [0, 3, 2, 1] and polarity == Recorded
       doAssert choiceText("4/21.19.18.20", [0, 3, 2, 1]) == "4/21.19.18.20 0.3.2.1"
       doAssert choiceText("4/21.19.18.20", [0, 3, 2, 1],
-        ChosenPolarity(gf: poReversed, mb: poAutomatic)) == "4/21.19.18.20 0.3.2.1 r.u"
+        ChosenPolarity(gf: poReversed, mass: poAutomatic)) == "4/21.19.18.20 0.3.2.1 r.u"
       doAssert choiceText("4/21.19.18.20", [0, 3, 2, 1],
-        ChosenPolarity(gf: poReversed, mb: poAutomatic, judge: joWeighted)) ==
+        ChosenPolarity(gf: poReversed, mass: poAutomatic, judge: joWeighted)) ==
         "4/21.19.18.20 0.3.2.1 r.u.m"
       var back = Recorded
       doAssert ["4/21.19.18.20 0.3.2.1 r.u.m"].choiceFor("4/21.19.18.20", places, back)
-      doAssert back.judge == joWeighted and back.mb == poAutomatic
+      doAssert back.judge == joWeighted and back.mass == poAutomatic and
+        back.baseplate == poAsRecorded, "B has no Automatic of its own: " & $back
+      # one letter for M and B (every choice kept before B had its own): B's is M's
+      doAssert ["4/21.19.18.20 0.3.2.1 a.r"].choiceFor("4/21.19.18.20", places, back)
+      doAssert back == ChosenPolarity(mass: poReversed, baseplate: poReversed), $back
+      doAssert choiceText("4/21.19.18.20", [0, 3, 2, 1], back) == "4/21.19.18.20 0.3.2.1 a.r"
+      # B's own letter only when it is another, and what is written is read
+      for (chosen, text) in {
+          ChosenPolarity(baseplate: poReversed): "a.a.r",
+          ChosenPolarity(mass: poReversed): "a.r.a",
+          ChosenPolarity(gf: poReversed, baseplate: poReversed, judge: joWeighted): "r.a.r.m",
+          ChosenPolarity(mass: poAutomatic, baseplate: poReversed): "a.u.r",
+          ChosenPolarity(baseplate: poAutomatic): "a.a.u"}:
+        let kept = choiceText("4/21.19.18.20", [0, 3, 2, 1], chosen)
+        doAssert kept == "4/21.19.18.20 0.3.2.1 " & text, kept
+        doAssert [kept].choiceFor("4/21.19.18.20", places, back), kept
+        doAssert back == chosen, kept
+      for bad in ["", "a", "m", "a.m", "a.a..m", "a.a.x", "a.a.a.a", "a.rr.r", "a.a.m.m"]:
+        var layout: string
+        doAssert not parseChoice("4/21.19.18.20 0.3.2.1 " & bad, layout, places, back), bad
       # a top typed for "the recorded trace" alone (before tops were kept per file layout)
       # is dropped, not migrated
       doAssert ["200.0 recorded trace"].topsOf.len == 0

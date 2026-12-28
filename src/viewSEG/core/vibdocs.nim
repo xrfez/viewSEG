@@ -24,8 +24,12 @@ const
     ## The Ref combo's file entry, as the window draws it.
   SignatureMassPolarity* = "This file's ground force is reversed in the GF row. Its mass and " &
     "baseplate stay as recorded: they are channels of that same force"
-    ## Why a signature file's M polarity cannot be chosen, and where to reverse instead: the
-    ## tooltip of the greyed box, and the row's reason.
+    ## Why a signature file's M and B polarity cannot be chosen, and where to reverse instead:
+    ## the tooltip of the greyed boxes, and the rows' reason.
+  BaseplateAutomatic* = "Automatic, chosen in the M row, decides M and B together from the " &
+    "force they make. Choose as recorded or reversed there to set B's own"
+    ## Why B's polarity cannot be chosen while M's is Automatic: the tooltip of the greyed box,
+    ## and the row's reason.
   ControllerSetFinding = "The controller's QC report follows set A (probable) and this " &
     "window judges set B: choose set A in the settings wheel to compare like with like"
     # The finding when the controller's QC follows set A and the window judges set B.
@@ -66,8 +70,9 @@ type
     voGroundForce    ## the GF role's trace
     voGfPolarity     ## the ground force's polarity
     voMass           ## the M role's trace
-    voMPolarity      ## M's and B's polarity
+    voMPolarity      ## M's polarity, and Automatic for M and B
     voBaseplate      ## the B role's trace
+    voBPolarity      ## B's polarity
     voSwap           ## Swap mass and baseplate
 
 const VibWords: array[VibOption, OptionDoc] = [
@@ -94,13 +99,17 @@ const VibWords: array[VibOption, OptionDoc] = [
   voMass: OptionDoc(id: "role.m", label: "M",
     explain: "The reaction mass's acceleration"),
   voMPolarity: OptionDoc(id: "polarity.m", label: "M polarity",
-    explain: "M's and B's polarity, together (the baseplate moves against the mass). " &
-      "Automatic needs both and both masses: it is decided from the force they make"),
+    explain: "Reversed: the mass's trace times -1, for this analysis only (an accelerometer " &
+      "wired the other way round). Automatic is M's and B's together: it is decided from " &
+      "the force they make, and needs both and both masses"),
   voBaseplate: OptionDoc(id: "role.b", label: "B",
     explain: "The baseplate's acceleration"),
+  voBPolarity: OptionDoc(id: "polarity.b", label: "B polarity",
+    explain: "Reversed: the baseplate's trace times -1, for this analysis only (an " &
+      "accelerometer wired the other way round). Automatic is chosen in the M row, for both"),
   voSwap: OptionDoc(id: "swap", label: "Swap mass and baseplate",
-    explain: "B has M's polarity. This button: the mass takes the baseplate's trace and the " &
-      "baseplate the mass's. Remembered for files of this layout (the record's trace count " &
+    explain: "The mass takes the baseplate's trace and polarity, and the baseplate the " &
+      "mass's. Remembered for files of this layout (the record's trace count " &
       "and codes), in the project when one is open")]
 
 func vibWords*(option: VibOption): OptionDoc {.inline.} =
@@ -194,7 +203,8 @@ proc vibRow(st: AppState; w: AnalysisWindow; option: VibOption): OptionDoc =
   of voRoles:
     result.value = if planeAt >= 0: st.vibRolesLine(w, long = false) else: ""
     result.change = w.roleChange("reference, groundForce, mass, baseplate: a place in the " &
-      "window's traces, 0 the first, -1 none; groundForcePolarity and massPolarity")
+      "window's traces, 0 the first, -1 none; groundForcePolarity, massPolarity and " &
+      "baseplatePolarity")
   of voLimits:
     result.refused = "A button that opens the limits: each limit has its own row"
   of voDetails:
@@ -239,19 +249,28 @@ proc vibRow(st: AppState; w: AnalysisWindow; option: VibOption): OptionDoc =
       result.available = false
       result.whyNot = SignatureChannels
     result.refused = "No swap command: give `mass` and `baseplate` the other's place in " &
-      "`roles`"
-  of voGfPolarity, voMPolarity:
-    let (now, field) = if option == voGfPolarity: (roles.groundForcePolarity,
-      "groundForcePolarity") else: (roles.massPolarity, "massPolarity")
+      "`roles`. Unless M is automatic, exchange `massPolarity` and `baseplatePolarity` too"
+  of voGfPolarity, voMPolarity, voBPolarity:
+    let pair = roles.accelerometerPolarities
+    let (now, field) = case option
+      of voGfPolarity: (roles.groundForcePolarity, "groundForcePolarity")
+      of voMPolarity: (pair.mass, "massPolarity")
+      else: (pair.baseplate, "baseplatePolarity")
     result.value = $now
-    if signature and option == voMPolarity:
+    if signature and option != voGfPolarity:
       result.available = false
       result.whyNot = SignatureMassPolarity
       result.explain = SignatureMassPolarity
-      result.refused = "No command keeps a reversed mass polarity on a signature file: " &
-        "plot display sets massPolarity back to \"as recorded\""
+      result.refused = "No command keeps a reversed mass or baseplate polarity on a " &
+        "signature file: plot display sets " & field & " back to \"as recorded\""
     elif signature and option == voGfPolarity:
       result.change = w.roleChange("groundForcePolarity: \"as recorded\" or \"reversed\"")
+    elif option == voBPolarity:
+      if pair.mass == poAutomatic:
+        result.available = false
+        result.whyNot = BaseplateAutomatic
+      result.change = w.roleChange("baseplatePolarity: \"as recorded\" or \"reversed\"; " &
+        "massPolarity \"automatic\" decides both")
     else:
       result.change = w.roleChange(field & ": \"as recorded\", \"reversed\" or \"automatic\"")
   if option in {voGroundForce, voGfPolarity} and w.result.problem.len > 0:

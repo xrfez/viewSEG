@@ -2911,10 +2911,11 @@ What you see, top down:
    limit may pass here and be flagged there; the numbers are not adjusted.
 3. **A strip of icon buttons** under the verdict (each has a tooltip): **Roles**, **Limits...**,
    **Details**, the **settings wheel** and **Freeze**.
-   - **Roles** opens the roles: the trace for each role, GF's and M and B's polarity (the one
-     place to reverse a polarity; B follows M), and the project reference. The roles come
-     from the traces' vibrator codes; **Swap mass and baseplate** puts the two right when a
-     converter swapped them. On a `.dat` or `.vib` only GF's polarity can be chosen. When the
+   - **Roles** opens the roles: the trace for each role, GF's, M's and B's polarity (the one
+     place to reverse a polarity; Automatic, in the M row, decides M and B together), and the
+     project reference. The roles come from the traces' vibrator codes; **Swap mass and
+     baseplate**, under the table, puts the two right when a converter swapped them: each
+     trace keeps its polarity. On a `.dat` or `.vib` only GF's polarity can be chosen. When the
      ground force is opposite to the reference the polarity
      line under the verdict ends with **Roles...**, which opens it at the GF row.
    - The **settings wheel** opens a popover with headed groups, only those that apply to

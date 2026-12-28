@@ -27,8 +27,10 @@
 ## fields alone, it held the built-in phase limit, not the 3° the window showed; with each weight
 ## merged on its own, the profile kept a pair neither window showed.
 ## With the trace code range check removed, a code of 32768 raises RangeDefect.
+## Dropping B's kept polarity changed the folder's average phase. Omitting the warning
+## left the row without "B reversed for the analysis, alone".
 
-import std/[assertions, math, os, strutils]
+import std/[assertions, math, os, sequtils, strutils]
 import viewSEG/core/units
 import viewSEG/core/[analysis, jobs, nif, project, projectnif, settings, signatures, sigtypes,
   state, sweepinfo, threads, vibanalysis, vibfolderjobs, vibfolderqc, vibjudge, vibprofile]
@@ -275,6 +277,49 @@ proc main*() =
       doAssert plain.sentence != row.sentence, plain.sentence
       for x in plain.warnings:
         doAssert "with the two weights on the other traces" notin x, x
+      st.shutdown()
+
+  block oneAccelerometerReversed:
+    # A baseplate wired the other way round, reversed alone in the window: the folder QC,
+    # which reads the choice kept for the layout, judges the same force and says so.
+    # Seen to fail: with B's kept polarity not given to the roles (`chosenRoles`), "the
+    # folder's ... is ..., the window's ..."; without the line in `judgeFile`, the warning.
+    withFixtures fx:
+      let c = converterOf()
+      let sgy = fx.dir / "wired.sgy"
+      writeVibSegy(sgy, [c.reference, c.mass, c.plate.mapIt(-it), c.record], 1.0,
+        [21'i16, 19, 18, 20])
+      var st = initAppState()
+      let w = st.window(sgy)
+      var p = st.plots[w].params
+      (p.reactionMassKg, p.baseplateMassKg, p.forceHundredWeighted) = (Wm, Wb, 1000.0)
+      p.roles.judge = joWeighted
+      st.change(w, p)
+      let wired = st.plots[w].result.qc.rows
+      p = st.plots[w].params
+      p.roles.baseplatePolarity = poReversed
+      st.change(w, p)
+      let first = st.plots[w].result.qc.rows
+      doAssert first.len > 0 and st.plots[w].result.oneReversed == "B reversed"
+      doAssert st.vibRoleChoices == @["4/21.19.18.20 0.3.1.2 a.a.r.m"], $st.vibRoleChoices
+      func same(a, b: float64): bool =
+        abs(a - b) <= 1e-9 * max(abs(b), 1.0) or (a.isNaN and b.isNaN)
+      var moved = false
+      for i, was in wired:
+        if not same(first[i].measured, was.measured): moved = true
+      doAssert moved, "B's polarity changed nothing in the window"
+      let ask = applied(profile(joWeighted, Wm, Wb, 1000.0), []).onLayouts(st.vibRoleChoices)
+      let row = runJob(@[listed(sgy)], ask).rowOf(sgy)
+      doAssert row.outcome == foJudged, row.problem
+      for m in row.measures:
+        doAssert same(m.measured, first[ord(m.limit)].measured),
+          "the folder's " & $m.limit & " is " & $m.measured & ", the window's " &
+          $first[ord(m.limit)].measured
+      doAssert row.warnings.anyIt("B reversed for the analysis, alone" in it), $row.warnings
+      # both reversed, as the one polarity M and B had did: no such line
+      let both = runJob(@[listed(sgy)], ask.onLayouts(@["4/21.19.18.20 0.3.1.2 a.r.m"])).rowOf(sgy)
+      doAssert both.outcome == foJudged and
+        not both.warnings.anyIt("for the analysis, alone" in it), $both.warnings
       st.shutdown()
 
   block oneSetOfWeights:

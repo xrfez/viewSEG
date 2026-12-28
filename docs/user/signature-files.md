@@ -396,7 +396,7 @@ share one value (same unit, same curve).
   Nothing is changed or corrected. When it is opposite the line ends with **Roles...**, which
   opens the roles at the GF row. If you want the analysis to take the ground force the other way
   round, choose **reversed** in the GF polarity (the one
-  place to reverse the ground force; M's polarity is greyed on these files): it affects the analysis only (the
+  place to reverse the ground force; M's and B's polarity are greyed on these files): it affects the analysis only (the
   samples and the file stay as recorded), is remembered for
   this file layout in the project, and is said in the
   roles' notes ("GF reversed for the analysis: your choice") and in the polarity line. The

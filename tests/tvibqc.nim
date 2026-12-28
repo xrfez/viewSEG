@@ -38,6 +38,8 @@
 ##
 ## Peak values read a little higher or lower with processSEG 0.8.0's 16-tap peak
 ## interpolator; the tolerances below (1 %) are its error, not the old 8-tap one.
+## Taking B's polarity from M left the force at 500 %. With only the signals present
+## counted, a shared reversal was called M alone when B was missing.
 
 import std/[assertions, math, os, random, strutils]
 import viewSEG/core/units
@@ -415,6 +417,67 @@ proc fourRows(gf, m, b: SynthSweep; p: AnalysisParams; topHz = 100.0): AnalysisR
   result = vibratorOf(rows, @["R", "GF", "M", "B"], [vsReference: 0, vsGroundForce: 1,
     vsMass: 2, vsBaseplate: 3], gf.dtMs, q, -1, topHz)
   doAssert result.problem == "", result.problem
+
+proc madeCell(r: AnalysisResult): string =
+  ## The Polarity cell of the made ground force's row of the table.
+  for row in r.table:
+    if row[0] == "GF (M, B)": result = row[2]
+
+proc massesFor(phaseDeg: float64): (SynthSweep, SynthSweep)
+
+proc oneAccelerometerReversed() =
+  # The baseplate's accelerometer wired the other way round: B reads in phase with M, and the
+  # force the two make is 3000·1 + 1000·2, five times the 1000 it is.
+  # Seen to fail: with B's polarity taken from M's (`unit.polarity[vsBaseplate] = m`), "B
+  # reversed alone must give the force back"; with the made force's cell from the library's
+  # set alone, it said "as recorded".
+  var (m, b) = massesFor(1)
+  b.phaseDeg -= 180
+  var p = AnalysisParams()
+  p.roles.judge = joWeighted
+  let wired = fourRows(good(), m, b, p)
+  doAssert wired.qc.stats.avgForcePct > 400, $wired.qc.stats.avgForcePct
+  doAssert wired.oneReversed == "" and wired.madeCell == "as recorded"
+  p.roles.baseplatePolarity = poReversed
+  let fixed = fourRows(good(), m, b, p)
+  doAssert near(fixed.qc.stats.avgForcePct, 100, 1.5),
+    "B reversed alone must give the force back: " & $fixed.qc.stats.avgForcePct
+  doAssert fixed.oneReversed == "B reversed" and fixed.madeCell == "B reversed",
+    "a force made with B reversed alone must say so: " & fixed.madeCell
+  doAssert "B reversed for the analysis, alone" in fixed.note, fixed.note
+  for row in fixed.table:
+    if row[0] == "M": doAssert row[2] == "as recorded", $row
+    if row[0] == "B": doAssert row[2] == "reversed", $row
+  # M alone on the same record: the same force, the other way up
+  (p.roles.massPolarity, p.roles.baseplatePolarity) = (poReversed, poAsRecorded)
+  let other = fourRows(good(), m, b, p)
+  doAssert near(other.qc.stats.avgForcePct, 100, 1.5) and other.oneReversed == "M reversed" and
+    other.madeCell == "M reversed", other.madeCell
+  # both: what the one polarity M and B had did, in the same words
+  p.roles.baseplatePolarity = poReversed
+  let both = fourRows(good(), m, b, p)
+  doAssert both.oneReversed == "" and both.madeCell == "reversed" and
+    "for the analysis, alone" notin both.note, both.note
+  doAssert both.qc.stats.avgForcePct == wired.qc.stats.avgForcePct
+  # With B missing, the library lists only M as reversed even for the shared choice.
+  let gf = good()
+  let partial = vibratorOf(@[gf.referenceOf.sweepRow, gf.sweepRow, m.sweepRow],
+    @["R", "GF", "M"], [vsReference: 0, vsGroundForce: 1, vsMass: 2, vsBaseplate: -1],
+    gf.dtMs, p, -1, 100.0)
+  doAssert partial.problem == "", partial.problem
+  doAssert partial.oneReversed == "" and "for the analysis, alone" notin partial.note,
+    "both reversed was reported as M alone when B was missing"
+  # Automatic is the pair's: B's own polarity waits, and is not one accelerometer reversed
+  p.roles.massPolarity = poAutomatic
+  let auto = fourRows(good(), m, b, p)
+  p.roles.baseplatePolarity = poAsRecorded
+  let plain = fourRows(good(), m, b, p)
+  doAssert auto.oneReversed == "" and auto.table == plain.table and auto.note == plain.note,
+    "Automatic took B's own polarity: " & auto.note
+  # Automatic in B's field alone is as recorded
+  (p.roles.massPolarity, p.roles.baseplatePolarity) = (poAsRecorded, poAutomatic)
+  let alone = fourRows(good(), m, b, p)
+  doAssert alone.table == wired.table and alone.note == wired.note, alone.note
 
 proc massesFor(phaseDeg: float64): (SynthSweep, SynthSweep) =
   ## M of amplitude 1 and B of amplitude 2 against it: 3000·1 − 1000·2 = 1000 at `phaseDeg`.
@@ -1976,6 +2039,7 @@ proc main*() =
   roundedTopStep()
   baseTests()
   judgeChoice()
+  oneAccelerometerReversed()
   fullScalePerSignal()
   targetForce()
   bandWarnings()

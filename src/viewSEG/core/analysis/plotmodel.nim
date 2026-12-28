@@ -61,15 +61,17 @@ type
     ## A vibrator signature's roles: each one's place among the window's
     ## traces (0: the first), -1 for none; by default the order Ref, GF,
     ## M, B, or, when the traces carry the vibrator codes, as they say
-    ## (`withCodeRoles`). M and B take one polarity, as a pair (the baseplate
-    ## moves against the mass: one reversed alone would turn the force they
-    ## make into a difference).
+    ## (`withCodeRoles`). M and B each have a polarity. Automatic applies to both
+    ## (`accelerometerPolarities`).
     reference*: int = 0 ## the pilot (required)
     groundForce*: int = 1 ## the ground force, recorded
     mass*: int = 2 ## the reaction mass's acceleration
     baseplate*: int = 3 ## the baseplate's acceleration
     groundForcePolarity*: Polarity = poAsRecorded
-    massPolarity*: Polarity = poAsRecorded ## M's and B's
+    massPolarity*: Polarity = poAsRecorded
+      ## M's. `poAutomatic` here is M's and B's: it is decided from the force the two make
+    baseplatePolarity*: Polarity = poAsRecorded
+      ## B's own, as recorded or reversed; it waits while `massPolarity` is `poAutomatic`
     judge*: JudgeOn = joRecorded
       ## the verdict's signal when both ground forces exist (kept with the roles)
     source*: RoleSource = rsPosition ## where the places above came from
@@ -291,6 +293,9 @@ type
       ## a signature file's: the controller's own average force for this sweep, % of the
       ## hold-down weight; NaN: the file has none
     judged*: string ## a vibrator signature's judged signal: "GF" or "GF (M, B)"
+    oneReversed*: string
+      ## "M reversed" or "B reversed" when just one of the two accelerometers was reversed for
+      ## the analysis (the user's choice in Roles); "" when neither or both were
     bothSignals*: bool ## it has both ground forces: the user may choose which is judged
     canMake*: bool
       ## the window has the traces to make the ground force from mass and baseplate (a ground
@@ -452,6 +457,21 @@ func samePlaces*(a, b: VibRoles): bool =
   a.reference == b.reference and a.groundForce == b.groundForce and a.mass == b.mass and
     a.baseplate == b.baseplate
 
+func accelerometerPolarities*(roles: VibRoles): tuple[mass, baseplate: Polarity] =
+  ## M's and B's polarity as the analysis takes them. `poAutomatic` in `massPolarity` holds
+  ## for both, whatever B's own is. `poAutomatic` in `baseplatePolarity` alone is as recorded:
+  ## B has no Automatic of its own.
+  if roles.massPolarity == poAutomatic: (poAutomatic, poAutomatic)
+  elif roles.baseplatePolarity == poAutomatic: (roles.massPolarity, poAsRecorded)
+  else: (roles.massPolarity, roles.baseplatePolarity)
+
+proc swapAccelerometers*(roles: var VibRoles) =
+  ## Exchanges the M row and the B row whole: each trace keeps its polarity. Under Automatic,
+  ## which is the pair's, only the traces change rows.
+  let (m, b) = roles.accelerometerPolarities
+  swap(roles.mass, roles.baseplate)
+  if m != poAutomatic: (roles.massPolarity, roles.baseplatePolarity) = (b, m)
+
 func isConverterLayout*(codes: openArray[int16]): bool =
   ## Whether `codes` are exactly the external converter's SEG-Y from a vibrator signature
   ## file, four traces, as it writes them (a longer record is not taken for it): reference (21), then the two force channels coded 19 and 18, then the
@@ -508,13 +528,18 @@ func recordedTopKey*(codes: openArray[int16]; count = -1): string =
   RecordedKey & " " & layoutKey(codes, count)
 
 type ChosenPolarity* = object
-  ## What a hand choice keeps with its roles: the polarity of GF and of M and B, and the
-  ## ground force the verdict judges
-  gf*, mb*: Polarity
+  ## What a hand choice keeps with its roles: the polarity of GF, of M and of B, as
+  ## `VibRoles` holds them, and the ground force the verdict judges
+  gf*, mass*, baseplate*: Polarity
   judge*: JudgeOn
 
 const Recorded* = ChosenPolarity()
   ## what a choice kept before polarities were has (and one left as it was)
+
+func chosenPolarity*(roles: VibRoles): ChosenPolarity {.inline.} =
+  ## What a hand choice keeps of `roles` beside the places.
+  ChosenPolarity(gf: roles.groundForcePolarity, mass: roles.massPolarity,
+    baseplate: roles.baseplatePolarity, judge: roles.judge)
 
 func polarityLetter(p: Polarity): char =
   case p
@@ -530,32 +555,51 @@ func polarityOfLetter(c: char; p: var Polarity): bool =
   of 'u': p = poAutomatic
   else: result = false
 
+func pairedBaseplate(mass: Polarity): Polarity =
+  ## With one letter for both, B shares M's polarity. Under Automatic, B has no
+  ## separate choice to restore and defaults to as recorded.
+  if mass == poAutomatic: poAsRecorded else: mass
+
 func choiceText*(layout: string; places: array[4, int];
     polarity: ChosenPolarity = Recorded): string =
   ## A hand choice of roles kept for `layout`, as text: the layout, then the record's
   ## trace (from 0, -1 none) of Ref, GF, M and B: "4/21.19.18.20 0.3.1.2"; then, when a
-  ## polarity is not as recorded, GF's and M's and B's (a, r or u): "... 0.3.1.2 r.r".
+  ## polarity differs from as recorded or the made force is judged, the letters for GF
+  ## and M (a, r or u). A third letter gives B's choice when it differs from
+  ## `pairedBaseplate` ("... 0.3.1.2 a.a.r" reverses B alone). A final ".m" selects
+  ## the made ground force.
   result = layout & " "
   for i, p in places:
     if i > 0: result.add '.'
     result.add $p
   if polarity != Recorded:
-    result.add " " & polarityLetter(polarity.gf) & "." & polarityLetter(polarity.mb)
+    result.add " " & polarityLetter(polarity.gf) & "." & polarityLetter(polarity.mass)
+    if polarity.baseplate != pairedBaseplate(polarity.mass):
+      result.add "." & polarityLetter(polarity.baseplate)
     if polarity.judge == joWeighted: result.add ".m"
+
+func parsePolarities(text: string; polarity: var ChosenPolarity): bool =
+  ## Reads the last part of a choice: two or three letters, then "m" or nothing.
+  var letters = text.split('.')
+  if letters[^1] == "m":
+    polarity.judge = joWeighted
+    letters.setLen letters.len - 1
+  var read: array[3, Polarity]
+  result = letters.len in 2..3
+  if result:
+    for i, letter in letters:
+      if letter.len == 1:
+        if not polarityOfLetter(letter[0], read[i]): result = false
+      else: result = false
+    polarity.gf = read[0]
+    polarity.mass = read[1]
+    polarity.baseplate = if letters.len == 3: read[2] else: pairedBaseplate(read[1])
 
 func parseChoice*(text: string; layout: var string; places: var array[4, int];
     polarity: var ChosenPolarity): bool =
   ## Reads what `choiceText` wrote; a choice with no polarity is as recorded.
   let parts = text.split(' ')
   if parts.len notin 2 .. 3 or parts[0].len == 0: return false
-  var pol = Recorded
-  if parts.len == 3:
-    let q = parts[2]
-    if q.len notin [3, 5] or q[1] != '.' or not polarityOfLetter(q[0], pol.gf) or
-        not polarityOfLetter(q[2], pol.mb): return false
-    if q.len == 5:
-      if q[3] != '.' or q[4] != 'm': return false
-      pol.judge = joWeighted
   let ps = parts[1].split('.')
   if ps.len != 4: return false
   var got: array[4, int]
@@ -563,8 +607,10 @@ func parseChoice*(text: string; layout: var string; places: var array[4, int];
     try: got[i] = parseInt(x)
     except ValueError: return false
     if got[i] notin -1 .. 100_000_000: return false
-  (layout, places, polarity) = (parts[0], got, pol)
-  true
+  var pol = Recorded
+  result = true
+  if parts.len == 3: result = parsePolarities(parts[2], pol)
+  if result: (layout, places, polarity) = (parts[0], got, pol)
 
 func parseChoice*(text: string; layout: var string; places: var array[4, int]): bool =
   ## Reads what `choiceText` wrote, the polarity apart.

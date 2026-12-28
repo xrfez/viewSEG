@@ -3,12 +3,14 @@
 ## codes), and a damaged file is refused with one line in the Messages window and
 ## nothing shown.
 ##
-## `VIBFRIENDLY_SHOT=<folder>` saves `vibfriendly-roles.png` and `vibfriendly-damaged.png`
-## there.
+## With B's combo removed, its box is missing. With Swap in the table, its position fails.
+## Without the click handlers, B stays as recorded or Swap leaves the rows unchanged.
+## Clearing M's polarity on choosing no trace failed the trace combo check.
+## `VIBFRIENDLY_SHOT=<folder>` saves the roles, reversed, automatic and damaged views there.
 ##
 ## Needs a display: run under the tester.
 
-import std/[options, os, strutils]
+import std/[assertions, options, os, strutils]
 import viewSEG/core/[analysis, geometry, state]
 import viewSEG/ui/imgui/app
 import utils/[fixtures, vibfiles]
@@ -27,37 +29,75 @@ proc main*() =
       var frames = 0
       var opened = false
       var done = false
-      var clicked = 0 # the roles' table is a popover until the Roles button is clicked
+      const Clicks = ["roles", "polarity B", "polarity B reversed", "polarity M",
+        "polarity M automatic", "polarity B", "polarity M", "polarity M as recorded",
+        "swap", "roles from codes", "role M", "role M none"]
+      var step = 0
       proc onFrame(f: FrameInfo) =
         if f.index == 0: f.moveMouse(vec2(4, 4))
         inc frames
-        let k = f.core.findPanel(MainPanel)
-        if not opened and f.core.shownFile(k) >= 0 and f.core.panels[k].laidOut and frames > 20:
-          opened = true
-          frames = 0
-          let base = f.core.sessions[f.core.shownFile(k)].base
-          f.apply(Command(kind: ckOpenPlot, plotView: avVibrator, plotTraces: @[base]))
-        elif opened and f.core.plots.len == 1 and not f.core.plots[0].waiting and frames > 40:
-          doAssert f.core.plots[0].params.roles.source == rsCodes
-          doAssert f.markOf("new plot 1.roles").size.x > 0, "no Roles button"
-        let ready = opened and f.core.plots.len == 1 and frames > 40
-        if ready and clicked < 3 and not f.core.plots[0].waiting:
-          let r = f.markOf("new plot 1.roles")
-          let at = vec2(r.pos.x + r.size.x / 2, r.pos.y + r.size.y / 2)
-          if clicked == 0: f.moveMouse(at)
-          if clicked == 2:
-            f.pressMouse(at, true, 1)
-            f.pressMouse(at, false, 1)
-          inc clicked
-          if clicked == 3: frames = 40
-        elif clicked >= 3 and f.core.plots.len == 1 and f.markOf(
-            "new plot 1.swap").size.x > 0:
-          doAssert f.markOf("new plot 1.swap").size.x > 0, "no swap button"
-          doAssert f.markOf("new plot 1.roles from codes").size.x > 0, "no codes button"
-          if shotDir().len > 0: discard f.savePng(shotDir() / "vibfriendly-roles.png")
-          done = true
+        if f.index > 1500:
           f.stop()
-        elif frames > 1500: f.stop()
+        elif not opened:
+          let k = f.core.findPanel(MainPanel)
+          if f.core.shownFile(k) >= 0 and f.core.panels[k].laidOut and frames > 20:
+            opened = true
+            frames = 0
+            let base = f.core.sessions[f.core.shownFile(k)].base
+            f.apply(Command(kind: ckOpenPlot, plotView: avVibrator, plotTraces: @[base]))
+        elif f.core.plots.len == 1:
+          let w = f.core.plots[0]
+          if not w.waiting and frames >= (if step == 0: 40 else: 6):
+            let r = w.params.roles
+            case step
+            of 0:
+              doAssert r.source == rsCodes
+            of 1:
+              let plate = f.markOf("new plot 1.polarity B")
+              let swap = f.markOf("new plot 1.swap")
+              doAssert f.markOf("new plot 1.polarity M").size.x > 0, "no mass polarity"
+              doAssert plate.size.x > 0, "no baseplate polarity in the Roles table"
+              doAssert swap.size.x > 0 and swap.pos.x < plate.pos.x and
+                swap.pos.y >= plate.pos.y + plate.size.y,
+                "the swap is not on a line of its own under the table"
+              if shotDir().len > 0: discard f.savePng(shotDir() / "vibfriendly-roles.png")
+            of 2:
+              doAssert f.markOf("new plot 1.polarity B automatic").size.x == 0,
+                "B offered its own Automatic"
+            of 3, 8:
+              doAssert r.massPolarity == poAsRecorded and r.baseplatePolarity == poReversed,
+                "B alone should be reversed"
+              if step == 3 and shotDir().len > 0:
+                discard f.savePng(shotDir() / "vibfriendly-reversed.png")
+            of 5:
+              doAssert r.massPolarity == poAutomatic and r.baseplatePolarity == poReversed,
+                "Automatic lost B's choice"
+              if shotDir().len > 0: discard f.savePng(shotDir() / "vibfriendly-automatic.png")
+            of 6:
+              doAssert f.markOf("new plot 1.polarity B reversed").size.x == 0,
+                "B opened under Automatic"
+            of 9:
+              doAssert r.mass == 2 and r.baseplate == 1 and r.massPolarity == poReversed and
+                r.baseplatePolarity == poAsRecorded, "Swap did not exchange the rows"
+            of 10:
+              doAssert r.source == rsCodes and r.mass == 1 and r.baseplate == 2 and
+                r.massPolarity == poReversed and r.baseplatePolarity == poAsRecorded,
+                "Roles from the codes must leave polarity on the row"
+            of Clicks.len:
+              doAssert r.mass == -1 and r.massPolarity == poReversed and
+                r.baseplatePolarity == poAsRecorded, "the trace combo moved the reversal"
+              done = true
+              f.stop()
+            else: discard
+            if not done:
+              let target = f.markOf("new plot 1." & Clicks[step])
+              doAssert target.size.x > 0, "missing " & Clicks[step]
+              let at = vec2(target.pos.x + target.size.x / 2, target.pos.y + target.size.y / 2)
+              f.moveMouse(at)
+              f.pressMouse(at, true, 1)
+              f.pressMouse(at, false, 1)
+              inc step
+              frames = 0
       runOne(fx.vibFourSegy(), fx.dir, onFrame)
       doAssert done, "the window did not come"
     block damaged:

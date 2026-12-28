@@ -140,7 +140,14 @@ A target changed afterwards moves no 100 % force: a line under the box says to p
 from this sweep** again for it. When a full-scale force
 is set and the target is empty, folder QC says it uses a 100 % target. The target typed on a
 `.dat` or `.vib` is kept in the project for the next sweep and window. On those files M's
-polarity is greyed, with the way to reverse the ground force: the GF row.
+and B's polarity are greyed, with the way to reverse the ground force: the GF row.
+
+In a SEG-Y vibrator record the mass and the baseplate each have a polarity in Roles, for
+one accelerometer wired the other way round. Automatic stays in the M row and decides the
+two together. **Swap mass and baseplate** has a line of its own under the table and moves
+each trace with its polarity. Saved layout choices still apply to both. In an older
+window with no saved layout choice, or a command that sets only the mass to reversed,
+only the mass is reversed.
 
 The **Compare two traces** toolbar button opens or closes the Compare window and lights up
 while it is open. It follows Node orientation and shares its icon with the menu and window.

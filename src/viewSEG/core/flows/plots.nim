@@ -928,6 +928,10 @@ func vibRoleChoices*(state: AppState): lent seq[string] {.inline.} =
   else:
     result = state.project.doc.vibRoles
 
+proc resetAccelerometerPolarities(roles: var VibRoles) =
+  # A signature file's force is reversed only in the GF row.
+  (roles.massPolarity, roles.baseplatePolarity) = (poAsRecorded, poAsRecorded)
+
 proc rolesOf(state: AppState; s: Session; fileTraces: openArray[int]; roles: VibRoles;
     file: string; accelSet = asB): VibRoles =
   ## `roles` of a vibrator signature on `fileTraces` (indices in `s`'s file, the
@@ -943,7 +947,7 @@ proc rolesOf(state: AppState; s: Session; fileTraces: openArray[int]; roles: Vib
     if found: result = byCodes
     # the polarity the user chose for this file layout comes back (the places are the codes');
     # Automatic is never offered here, and M and B have no polarity of their own
-    result.massPolarity = poAsRecorded
+    result.resetAccelerometerPolarities()
     result.judge = joRecorded # (what the kind does unless the switch was set for this layout)
     if fileTraces.len > 0:
       let g = s.gatherOf(fileTraces[0])
@@ -974,8 +978,8 @@ proc rolesOf(state: AppState; s: Session; fileTraces: openArray[int]; roles: Vib
       (result.source, result.handFile) = (rsRemembered, "")
       # the polarity chosen with them comes back too (a choice kept before polarities
       # were, or left as recorded, is as recorded)
-      (result.groundForcePolarity, result.massPolarity, result.judge) = (polarity.gf,
-        polarity.mb, polarity.judge)
+      (result.groundForcePolarity, result.massPolarity, result.baseplatePolarity,
+        result.judge) = (polarity.gf, polarity.mass, polarity.baseplate, polarity.judge)
       return
   let (found, byCodes) = s.codeRolesIn(fileTraces, roles)
   if found: result = byCodes
@@ -1061,7 +1065,7 @@ proc rememberRoles(state: var AppState; w: int; roles: VibRoles; origin: Command
                   state.plots[w].traces[p] - s.base - first
                 else: -1
   state.chooseLayout(origin, layoutKey(s.recordCodes(g), s.gathers[g].traces.len), places,
-    ChosenPolarity(gf: roles.groundForcePolarity, mb: roles.massPolarity, judge: roles.judge))
+    roles.chosenPolarity)
 
 proc rememberSigPolarity(state: var AppState; w: int; polarity: Polarity; judge: JudgeOn;
     origin: CommandOrigin) =
@@ -1343,8 +1347,8 @@ proc openPlot*(state: var AppState; cmd: Command) =
     if samePlaces(cmd.plotParams.roles, VibRoles()):
       w.params.roles = state.rolesOf(s, traces, w.params.roles, s.name, w.params.accelSet)
     else: # the command names the places: that is a choice made on this file
-      w.params.roles.source = rsHand
-      w.params.roles.handFile = s.name
+      (w.params.roles.source, w.params.roles.handFile) = (rsHand, s.name)
+      if s.isSignature: w.params.roles.resetAccelerometerPolarities()
     if not s.isSignature and state.hasVibProfileInEffect and
         useDefaults and state.vibConverter(w):
       # a converter's file: the weights of its made ground force and that signal's 100 % force
@@ -1509,7 +1513,7 @@ proc showPlot*(state: var AppState; cmd: Command) =
     params.roles = if found: byCodes else: had
     params.roles.judge = judge
     params.roles.groundForcePolarity = pol
-    params.roles.massPolarity = poAsRecorded
+    params.roles.resetAccelerometerPolarities()
     if pol != had.groundForcePolarity or params.roles.judge != had.judge:
       state.rememberSigPolarity(w, pol, params.roles.judge, cmd.origin)
     if not (params.forceHundredPct == pw.params.forceHundredPct or
@@ -1536,8 +1540,7 @@ proc showPlot*(state: var AppState; cmd: Command) =
     elif not samePlaces(params.roles, had):
       (params.roles.source, params.roles.handFile) = (rsHand, pw.file)
       state.rememberRoles(w, params.roles, cmd.origin)
-    elif params.roles.groundForcePolarity != had.groundForcePolarity or
-        params.roles.massPolarity != had.massPolarity or params.roles.judge != had.judge:
+    elif params.roles.chosenPolarity != had.chosenPolarity:
       # a polarity chosen on the window is remembered with the roles, for the layout
       state.rememberRoles(w, params.roles, cmd.origin)
   let had = pw.params
