@@ -12,6 +12,15 @@ and the next one starts at another time, the first-break bars, the stored marks 
 reads the corrected times in `alignMs`, `drawnPickMs` and `drawnModelMs`, and its strip
 picture is cut at them.
 
+The Vibrator window, Vibrator QC, its CSV and an agent's report name what each force is a
+percent of: "Average force (% of target)" and "Peak force (% of 100 %)". The numbers judged are
+the same. The CSV's columns keep their order, but these two heads were "Average force (%)" and
+"Peak force (%)": a script that finds them by name needs the new names. So does one that reads
+an agent's `qcLimits`, `plan.limits` or Vibrator QC `measures`, which now use the names of the
+window's table. The limits table shows the average force judged first, then the force in its
+unit and in % of the 100 % force. Vibrator QC says how many files had no 100 % force, and where
+to reverse an opposite ground force that fails a phase limit.
+
 Distortion counts the harmonics up to 200 Hz, or up to the sweep's top where that is
 higher; before, only up to the top. A sweep that ends below 200 Hz (8-110 Hz, say) shows a
 higher distortion than before, and its verdict may change.

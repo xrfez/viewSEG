@@ -45,7 +45,8 @@ const
   # A higher Top frequency lets the user match electronics that count further (220 Hz on a
   # 6-220 Hz sweep gives about one percentage point more distortion than the log).
   MinHarmonicLimitHz = 200.0
-  HundredAxis = "; the axis is now in "
+  HundredAxis* = "; the axis is now in "
+    ## what `hundredProblem` says before the unit now judged in, when the typed one is another
   OrderMarginDeg* = 20.0
     ## the made ground force's mean phase to the reference must be lower by more than this with
     ## the two weights the other way round for the window to say so (a converter file's right
@@ -192,7 +193,8 @@ func announce(words: string; ms: float64; over: bool): string =
   parts.join("; ")
 
 func unusable(r: TopReading; chordHz, nyquistHz: float64): string =
-  ## Why a reading is not made the band's edge ("" when it is): the median of the estimates that fit stands in.
+  ## Why a reading is not made the sweep's top ("" when it is): the median of the estimates
+  ## that fit stands in.
   if r.hz >= nyquistHz: "it lies at or above half the sampling rate"
   elif not chordHz.isNaN and not plausible(r.hz, chordHz, nyquistHz):
     "it lies below the largest frequency Ref shows"
@@ -858,12 +860,11 @@ proc vibratorOf*(rows: openArray[seq[float32]]; names: openArray[string];
       if result.table[i][0] == $vsReference: at1 = i + 1
     result.table.insert(row, at1)
     result.forceUnits.insert(forceUnit(results[1].units[vsGroundForce]), at1 - 1)
-  let usedHz = sweepTop
   let chord = largestChordHz(u.reference)
-  result.band = BandReport(hz: usedHz, suggestedHz: (if fitted.isNaN: topFrequencyHz(
+  result.band = BandReport(hz: sweepTop, suggestedHz: (if fitted.isNaN: topFrequencyHz(
       u.reference) else: fitted), chordHz: chord,
     typed: not topHz.isNaN, exact: topHz.isNaN and not exactTopHz.isNaN)
-  if not usedHz.isNaN and not chord.isNaN and chord > 0:
+  if not sweepTop.isNaN and not chord.isNaN and chord > 0:
     # the chord is a lower bound of the top, short of it by the sweep's rate over its end
     # (a down sweep's start) taper and half the chord's length: below it by more than 0.5 % is wrong, above it by
     # more than that slack (with 25 % over and 1 % of the chord) is
@@ -898,22 +899,22 @@ proc vibratorOf*(rows: openArray[seq[float32]]; names: openArray[string];
       taperS = max(0.0, (if first > 0 and hz[first - 1] > hz[last]: e0.flatStartMs - reading.endMs
         else: reading.endMs - e0.flatEndMs)) / 1000
     let slack = rate * (taperS + 0.125) * 1.25 + 0.01 * chord
-    if usedHz < chord * 0.995 or usedHz > chord + slack:
-      result.band.warning = "top frequency " & number(usedHz, 1) & " Hz does not fit the " &
+    if sweepTop < chord * 0.995 or sweepTop > chord + slack:
+      result.band.warning = "top frequency " & number(sweepTop, 1) & " Hz does not fit the " &
         "largest frequency measured in the flat part of Ref (" &
-        number(chord, 1) & " Hz, the top lies " & (if usedHz < chord: "not below" else:
+        number(chord, 1) & " Hz, the top lies " & (if sweepTop < chord: "not below" else:
         "within " & number(slack, 1) & " Hz above") & " it): check it"
   if topHz.isNaN and exactTopHz.isNaN:
     # the top frequency was read from the reference's samples: say when it is not sure
     var said = ""
     if reading.hz.isNaN:
       said = "Ref's top frequency could not be read reliably (" & readWhy &
-        "): the band follows the median of the estimates that fit; type the top frequency to be " &
+        "): the box uses the median of the estimates that fit; type the top frequency to be " &
         "sure"
     elif reading.uncertain:
       result.band.uncertain = true
       result.band.uncertaintyHz = reading.uncertaintyHz
-      said = "the top frequency " & number(usedHz, 1) & " Hz, read from Ref, is " &
+      said = "the top frequency " & number(sweepTop, 1) & " Hz, read from Ref, is " &
         "uncertain (about " & number(reading.uncertaintyHz, 1) & " Hz either way; " &
         readWhy & "): check it, or type it"
     if said.len > 0:
@@ -946,9 +947,9 @@ proc vibratorOf*(rows: openArray[seq[float32]]; names: openArray[string];
     words.add "; enter both masses to generate GF from M and B"
   words.add "; phase plot: " & PhaseShowWords[p.phaseShow] & "; the table's phases are " &
     "sizes (|phase|)"
-  words.add "; values as recorded; in-band distortion counts harmonics up to " &
+  words.add "; values as recorded; in-band distortion counts harmonics (to the 16th) up to " &
     number(harmonicLimitHz(sweepTop), 1) & " Hz, within 80 % of Nyquist" &
-    "; sweep top frequency " & number(usedHz, 1) & " Hz (" &
+    "; sweep top frequency " & number(sweepTop, 1) & " Hz (" &
     (if not topHz.isNaN: "typed"
     elif not exactTopHz.isNaN: "from the generated reference"
     else: "estimated from Ref's frequency track") & ")"

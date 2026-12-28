@@ -201,8 +201,8 @@ func controllerRows*(s: SignatureAsk; q: QcStats; hundred: float64;
   result.add force("Force, max (% of hold-down)", c.forceMaxPct, q.peakForce)
   result.add force("Force, min (% of hold-down)", c.forceMinPct, q.minForce)
   result.add force("Force, average (% of hold-down)", c.forceAvgPct, q.avgForce)
-  const thd = "the controller's distortion is defined differently (not reproduced): compare " &
-    "its trend, not its value"
+  const thd = "the controller works its distortion out its own way: over a sweep, the two " &
+    "averages usually agree within about 1 percentage point"
   result.add ControllerRow(label: "THD, max", controller: pct(c.thdMaxPct),
     viewseg: mine(q.peakDistortionPct, 1), tip: thd)
   result.add ControllerRow(label: "THD, average", controller: pct(c.thdAvgPct),

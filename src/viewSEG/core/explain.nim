@@ -484,9 +484,11 @@ func vibDistortionText(f: ExplainFacts): string =
   join4(part("Shows", "Distortion in % up, against sweep time in ms across: the total " &
       "harmonic distortion (THD) of each ground force, and each harmonic (" & upTo & ") of " &
       "the ground force as a % of its fundamental."),
-    part("Computed from", f.vibTrace, f.rolesWords, "THD counts harmonics up to 200 Hz, " &
-      "or the Top frequency where that is higher. THD is 0 where the 2nd harmonic exceeds " &
-      "that limit. A harmonic above 80 % of Nyquist is never measured.",
+    part("Computed from", f.vibTrace, f.rolesWords, "THD counts harmonics up to " &
+      "the 16th and up to 200 Hz, or the Top frequency where that is higher. THD is 0 where " &
+      "the 2nd harmonic exceeds that limit. A harmonic above 80 % of Nyquist is never measured. " &
+      "Where the 2nd harmonic is within the limit but above 80 % of Nyquist, the curve has a " &
+      "gap and the average is of the rest.",
       f.rawClause, f.failingWords("distortion")),
     part("Reading it", "Lower is better. A smooth low THD is a clean sweep; a rise at one " &
       "point is a resonance or a stroke limit; one harmonic standing out is a specific fault."),

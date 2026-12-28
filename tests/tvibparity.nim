@@ -35,6 +35,13 @@
 ## With the harmonic limit set to the sweep's top, the 8-110 Hz sweep reports an average
 ## below 10 % in the window, folder verdict, CSV and report. With the limit at 220 Hz,
 ## the same sweep reports an average above 13 %.
+## Each force measure has one name and one number for one sweep in the window's table, the
+## folder table, the CSV and both of an agent's reports. Seen to fail: with the folder's head
+## "Average force (%)", with the window's cell opening with the % of the 100 % force, and with an
+## agent's `measures` or `qcLimits` under the bare "average force", each in `oneNameOneNumber`.
+## With a file whose force is dead counted among those with no 100 % force, "3 of 5 files"; with
+## the .vib's or the converter's unit not told apart, "for 1 of them"; with the direction for an
+## opposite ground force given whatever the phase, or to a reversed one, `oppositeNamesThePlace`.
 
 import std/[assertions, json, math, os, parsecsv, streams, strutils, tables]
 import viewSEG/core/units
@@ -313,7 +320,7 @@ proc main*() =
       for row in report["rows"]:
         let file = row[0].getStr
         for limit in [qlAvgDistortion, qlPeakDistortion]:
-          let measure = row[measuresCol][$limit]
+          let measure = row[measuresCol][limit.measureName]
           let window = windows[file].qc.rows[ord(limit)]
           doAssert same(measure["measured"].getFloat, window.measured), file & ": " & $measure
           if file == "narrow.sgy" and measure["status"].getStr != $qsFail:
@@ -486,6 +493,171 @@ proc main*() =
       doAssert "° ✗ other sweep" in resultsCsv(t), resultsCsv(t)
       doAssert said in resultsCsv(t) and t.totals.failed == 1, summaryLine(t.totals)
       st.shutdown()
+
+  block oneNameOneNumber:
+    withFixtures fx:
+      let dir = fx.dir / "config"
+      createDir(dir)
+      let sweeps = fx.dir / "sweeps"
+      let good = sweep(sweeps, "good.dat", 11, 7001, 1.0)
+      let low = sweep(sweeps, "low.dat", 11, 7002, 0.8)
+      var silent = SynthDat(samples: Samples, vibrator: 11, fileNumber: 7003)
+      silent.data[dcReference] = tone(Samples, 1)
+      silent.data[dcMass] = newSeq[int32](Samples)
+      silent.data[dcBaseplate] = newSeq[int32](Samples)
+      let dead = datFile(sweeps, "dead.dat", silent)
+      let vib = vibFile(sweeps, "other.vib")
+      let c = converterOf()
+      let sgy = sweeps / "converted.sgy"
+      writeVibSegy(sgy, [c.reference, c.mass, c.plate, c.record], 1.0, [21'i16, 19, 18, 20])
+      let files = @[listed(good), listed(low), listed(dead), listed(vib), listed(sgy)]
+      var st = initAppState()
+      defer: st.shutdown()
+      st.keepSettingsIn(dir, loadSettings(dir / "settings.nif"))
+      st.apply Command(kind: ckNewProject, projectPath: fx.dir / "job", projectName: "Job")
+      doAssert st.settle(st.inProject)
+      # no 100 % force anywhere: nothing is in "another unit"
+      let w = st.window(good)
+      var p = st.plots[w].params
+      p.harmonics = 4
+      st.change(w, p)
+      let bare = st.run(@[listed(good), listed(sgy)])
+      doAssert bare.problems[^1] == "No 100 % force for 2 of 2 files: their force limits are " &
+        "not judged.", $bare.problems
+      doAssert "another unit" notin rowOf(bare, sgy).forceWhy, rowOf(bare, sgy).forceWhy
+      let unset = st.plots[w].result.qc.tableOf(("counts", 1.0))
+      doAssert unset[5][1 .. 2] == @["Average force (% of target)", "-"], $unset[5]
+      # a force of 69.8 % of the 100 % force, at a target of 70 %
+      p = st.plots[w].params
+      p.targetPct = 70
+      p.forceHundredPct = st.plots[w].result.qc.stats.avgForce / 0.698
+      (p.forceHundredUnit, p.forceHundredHow) = ("counts", hhSweep)
+      st.change(w, p)
+      let table = st.run(files)
+      doAssert table.problems[^1] == "No 100 % force for 2 of 5 files: their force limits are " &
+        "not judged. The project's 100 % force is in another unit.", $table.problems
+      doAssert rowOf(table, dead).forceWhy.endsWith(NoForceMeasured), rowOf(table, dead).forceWhy
+      doAssert table.problems[^1] in resultsCsv(table) and table.problems[^1] in resultsText(table)
+
+      st.apply Command(kind: ckBrowse, paths: @[sweeps])
+      doAssert st.settle(not st.fileList.scanning)
+      st.useLiveAgentLevel(alChange)
+      var applied = false
+      let asked = st.runCommand(Frontend(), $(%*{"kind": "run vibrator qc", "vibFolder": sweeps}),
+        applied)
+      doAssert applied and not parseJson(asked)["isError"].getBool, asked
+      doAssert st.settle(st.folderRun(frVibrator).stage in {rsDone, rsFailed})
+      proc report(ask: JsonNode): JsonNode =
+        let answer = parseJson(st.stateReport(Frontend(), $ask))["content"][0]["text"].getStr
+        doAssert answer.startsWith("{"), answer
+        parseJson(answer)
+      let run = report(%*{"parts": ["vibratorQc"], "rows": 10})["vibratorQc"]
+      doAssert run["problems"].getElems[^1].getStr == table.problems[^1], $run["problems"]
+      let measures = run["columns"].getElems.find(%"measures")
+
+      for path in [good, low]:
+        let at = st.window(path)
+        let win = st.plots[at].result
+        let shown = win.qc.tableOf(forceLimitOf(st.plots[at].judgedForceAxis, usMetric))
+        for (limit, name) in [(qlAvgForce, "Average force (% of target)"),
+            (qlPeakForce, "Peak force (% of 100 %)")]:
+          let row = win.qc.rows[ord(limit)]
+          var cell = ""
+          for line in shown:
+            if line[1] == name: cell = line[2]
+          let column = headers().find(name)
+          doAssert column >= 0, name & " is no head of " & $headers()
+          let inTable = rowCells(rowOf(table, path))[column]
+          doAssert cell.split(" (")[0] == inTable, name & ": " & cell & " / " & inTable
+          var csv: CsvParser
+          csv.open(newStringStream(resultsCsv(table)), "Vibrator QC")
+          var csvAt = -1
+          var inCsv = ""
+          while csv.readRow():
+            if name in csv.row: csvAt = csv.row.find(name)
+            elif csvAt >= 0 and csv.row[0] == path.extractFilename: inCsv = csv.row[csvAt]
+          csv.close()
+          doAssert inCsv == inTable, name & ": " & inCsv & " / " & inTable
+          var inWindow, inRun = NaN
+          for entry in report(%*{"parts": ["plots"]})["plots"]:
+            if entry["id"].getInt == int(st.plots[at].id):
+              for one in entry["qcLimits"]:
+                if one["limit"].getStr == name: inWindow = one["measured"].getFloat
+          for line in run["rows"]:
+            if line[0].getStr == path.extractFilename and line[measures].hasKey(name):
+              inRun = line[measures][name]["measured"].getFloat
+          doAssert same(inWindow, row.measured), name & " of the window's report: " & $inWindow
+          doAssert same(inRun, row.measured), name & " of the run's report: " & $inRun
+        let average = win.qc.stats.avgForce
+        if path == good:
+          doAssert shown[5][2] == "99.7 % (" & forceNumber(average) & " counts, 69.8 % of 100 %)",
+            shown[5][2]
+      # the force made from M and B has a 100 % force of its own: the project's is no other unit's
+      let at = st.window(sgy)
+      p = st.plots[at].params
+      p.roles.judge = joWeighted
+      (p.reactionMassKg, p.baseplateMassKg) = (Wm, Wb)
+      st.change(at, p)
+      let made = st.run(@[listed(sgy)])
+      doAssert "on GF from M and B" in made.rows[0].sentence, made.rows[0].sentence
+      doAssert made.problems[^1] == "No 100 % force for 1 of 1 file: its force limits are not " &
+        "judged.", $made.problems
+
+  block oppositeNamesThePlace:
+    withFixtures fx:
+      let dir = fx.dir / "config"
+      createDir(dir)
+      let sweeps = fx.dir / "sweeps"
+      let opposite = sweep(sweeps, "opposite.dat", 11, 7001, 1.0)
+      let follows = planDat(sweeps, "follows.dat", Samples, 6, 7002)
+      let c = converterOf()
+      let sgy = sweeps / "converted.sgy"
+      var turnedOver = c.record
+      for x in turnedOver.mitems: x = -x
+      writeVibSegy(sgy, [c.reference, c.mass, c.plate, turnedOver], 1.0, [21'i16, 19, 18, 20])
+      let files = @[listed(opposite), listed(follows), listed(sgy)]
+      const place = "To reverse it, open a .dat sweep in Vibrator signature, Roles... > GF > " &
+        "reversed."
+      var st = initAppState()
+      defer: st.shutdown()
+      st.keepSettingsIn(dir, loadSettings(dir / "settings.nif"))
+      st.apply Command(kind: ckNewProject, projectPath: fx.dir / "job", projectName: "Job")
+      doAssert st.settle(st.inProject)
+      let w = st.window(opposite)
+      proc judged(polarity: Polarity; phase: float64): FolderTable =
+        var p = st.plots[w].params
+        p.roles.groundForcePolarity = polarity
+        (p.qc.avgPhaseDeg, p.qc.peakPhaseDeg) = (phase, phase)
+        st.change(w, p)
+        st.run(files)
+      let recorded = judged(poAsRecorded, 1e-6)
+      doAssert rowOf(recorded, opposite).measures[0].status == qsFail and
+        rowOf(recorded, follows).measures[0].status == qsFail, "both files fail the phase"
+      doAssert place in sentenceOf(rowOf(recorded, opposite)), sentenceOf(rowOf(recorded, opposite))
+      doAssert "wrong" notin sentenceOf(rowOf(recorded, opposite))
+      doAssert place in resultsCsv(recorded), "the CSV lacks the place"
+      doAssert "reverse" notin sentenceOf(rowOf(recorded, follows)), "said of one that follows"
+      let passes = judged(poAsRecorded, 181)
+      doAssert rowOf(passes, opposite).measures[0].status == qsPass
+      doAssert "reverse" notin sentenceOf(rowOf(passes, opposite)), "said of one that passes"
+      let turned = judged(poReversed, 1e-6)
+      doAssert rowOf(turned, opposite).measures[0].status == qsFail
+      doAssert "reverse" notin sentenceOf(rowOf(turned, opposite)), "said of a reversed one"
+      # a converter's file: its recorded force has a GF row to reverse, the one made from M and B
+      # has not (the GF row leaves it as it is)
+      let converted = sentenceOf(rowOf(turned, sgy))
+      doAssert "open a converted SEG-Y sweep in Vibrator signature, Roles... > GF" in converted,
+        converted
+      let at = st.window(sgy)
+      var q = st.plots[at].params
+      q.roles.judge = joWeighted
+      (q.reactionMassKg, q.baseplateMassKg, q.forceHundredWeighted) = (Wm, Wb, 1000.0)
+      (q.qc.avgPhaseDeg, q.qc.peakPhaseDeg) = (1e-6, 1e-6)
+      st.change(at, q)
+      let made = rowOf(st.run(files), sgy)
+      doAssert "on GF from M and B" in made.sentence and "opposite" in made.polarity and
+        made.measures[0].status == qsFail, made.sentence & " / " & made.polarity
+      doAssert "To reverse it" notin sentenceOf(made), "said of a force made from M and B"
 
   block inProject:
     withFixtures fx:

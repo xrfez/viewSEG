@@ -164,7 +164,7 @@ proc main*() =
     (p.forceHundredAtPct, p.forceHundredPct) = (60.0, NaN)
     doAssert hundredRetarget(p, 50) == "", "no 100 % force, and words for it"
     let g = hundredGuard(30, 60)
-    doAssert "about 30 % average force" in g and "set at target 60 %" in g and
+    doAssert "about 30 % average force (% of hold-down)" in g and "set at target 60 %" in g and
       "read about 120 %" in g, g
     doAssert hundredGuard(60, 60).len == 0 and hundredGuard(NaN, 60).len == 0 and
       hundredGuard(65, 60).len == 0 and hundredGuard(30, NaN).len == 0

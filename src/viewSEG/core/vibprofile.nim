@@ -118,12 +118,6 @@ type
     segyHarmonics*: int ## ... and its harmonics
     problems*: seq[string]
 
-const ForceNotJudged* = "No 100 % force: the force limits are not judged."
-  ## What a run's table says above the rows when any file's force limits were not
-  ## judged. A profile with no typed 100 % force is not a problem of its own: each
-  ## file may give its force (a `.dat` from its target force, a `.vib` from its
-  ## hold-down weight), and the file that cannot says why.
-
 const OneSetOfWeights* = "One set of weights for the project: the folder QC uses them too. " &
   "The Ground force choice (In the record or Made from mass and baseplate) is kept for each " &
   "file layout: the folder QC judges each file on its layout's choice, the recorded ground " &
@@ -309,8 +303,10 @@ func changeWords*(a, b: VibQcProfile): seq[string] =
     result)
   limitBit("peak distortion", a.limits.peakDistortionPct, b.limits.peakDistortionPct, " %",
     result)
-  limitBit("average force", a.limits.avgForcePct, b.limits.avgForcePct, " %", result)
-  limitBit("peak force", a.limits.peakForcePct, b.limits.peakForcePct, " %", result)
+  limitBit("average force", a.limits.avgForcePct, b.limits.avgForcePct,
+    " " & qlAvgForce.measureUnit, result)
+  limitBit("peak force", a.limits.peakForcePct, b.limits.peakForcePct,
+    " " & qlPeakForce.measureUnit, result)
   if not sameFloat(a.limits.sweepMatchPct, b.limits.sweepMatchPct):
     let y = b.limits.sweepMatchPct
     result.add "same sweep limit " & (if y.isNaN: "the default, 1 %" else: sensible(y) & " %")

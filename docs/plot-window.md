@@ -1503,14 +1503,15 @@ right of that line's first row. A change works it out again.
   - **The verdict.** One line at the top of the window says PASS, FAIL or NOT JUDGED, in
     words and a sign (a tick or a cross), never by colour alone; a FAIL names the worst
     failing value (the one furthest past its limit, in proportion) and the time of its
-    window ("FAIL: peak force 157 % > 120 % at 9.5 s (and 1 more)"). Under the settings an
+    window ("FAIL: peak force 157 % > 120 % of 100 % at 9.5 s (and 1 more)"). Under the settings an
     always-visible **limits table** has a row per limit: what was measured, the limit, a
     tick (✓), a cross (✗) or a dash (not judged), and where the worst window is or why the
     limit was not judged. It is judged as a vibrator controller's QC does: the mean of each
     window of the sweep (500 ms, typed in the **window** box), then the average and the worst
     window against six limits, on the sweep less its tapers (dimmed on the plots). Defaults:
     average phase at most 5°, peak phase at most 10°, average distortion 30 %, peak distortion
-    60 %, average force at least 90 % and peak force at most 120 % of the force that is 100 %.
+    60 %, average force at least 90 % of the target force and peak force at most 120 % of the
+    force that is 100 %.
     The limits, and the length of the windows, are in the **Limits...** popup; an empty box
     turns that limit off. These six are the only limits: the point-by-point limits of older
     versions are gone. The force limits need the **100 % force =** box (the force, in the
@@ -1523,8 +1524,10 @@ right of that line's first row. A change works it out again.
     (the **Target force (%)** box, 100 at first, empty on a `.dat` or `.vib`: the drive level
     the sweep was set to, a percent of the 100 % force); the minimum shown is in the same
     percent; the peak force
-    limit is a percent of the 100 % force itself (the table says "of target" and "of
-    100 %"). The **Ground force** switch (**In the record**, or **Made from mass and
+    limit is a percent of the 100 % force itself. The table names them "Average force (% of
+    target)" and "Peak force (% of 100 %)", as the Vibrator QC table, its CSV and an agent's
+    report do. The average's judged value stands first, then the force in its unit and in %
+    of the 100 % force: "99.7 % (9215 lbf, 69.8 % of 100 %)". The **Ground force** switch (**In the record**, or **Made from mass and
     baseplate**: the masses typed, the converter's weights, a `.dat`'s plain sum, a `.vib`'s
     header weights; docs/user/signature-files.md) is offered for every file with a ground
     force, M and B, and says which the window uses (plots, verdict and table); the verdict line names it.
@@ -1553,8 +1556,10 @@ right of that line's first row. A change works it out again.
     leaves the rest of the pane available to draw the curves. Scroll the plots when the
     stack is taller than the window. The fit updates when another record or file is shown
     or a setting changes the curve, unless that axis was zoomed by hand.
-  - **In-band distortion.** THD counts harmonics up to 200 Hz, or the Top frequency where
-    that is higher. THD is 0 where the 2nd harmonic exceeds that limit.
+  - **In-band distortion.** THD counts harmonics up to the 16th and up to 200 Hz, or the
+    Top frequency where that is higher. THD is 0 where the 2nd harmonic exceeds that limit.
+    Where the 2nd harmonic is within it but above 80 % of Nyquist, the curve has a gap and
+    the average is of the rest.
     The **Top frequency (Hz)** box shows the sweep's top. It is filled in from the project
     reference, with nothing typed ("(from the reference)"
     beside the box): exactly from a generated reference's top frequency, else read from the

@@ -26,7 +26,8 @@ const
   VibratorColumns* = ["file", "controller", "vibrator", "timeUtc", "ffid", "sourceLine",
     "sourcePoint", "kind", "pair", "verdict", "sentence", "measures", "phaseToRecorded",
     "recordedToPlan", "polarity", "warnings", "problem"]
-    ## the Vibrator QC table's columns; `measures` holds one per QC limit
+    ## the Vibrator QC table's columns; `measures` holds one per QC limit, under
+    ## its column's head (`measureName`)
 
 func num(x: float64): JsonNode =
   if x.classify in {fcNan, fcInf, fcNegInf}: newJNull() else: %x
@@ -179,7 +180,7 @@ proc vibratorRun*(st: AppState; run: FolderRun; page: Page): JsonNode =
   var rows = newJArray()
   for r in shown:
     var measures = newJObject()
-    for l in vibjudge.QcLimit: measures[$l] = measureJson(r.measures, l)
+    for l in vibjudge.QcLimit: measures[vibjudge.measureName(l)] = measureJson(r.measures, l)
     var warnings = r.warnings
     warnings.add r.extraWarnings
     warnings.add r.weightWords

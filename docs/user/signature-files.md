@@ -280,7 +280,8 @@ Each plot has a legend in one row across the top. Click a legend entry to hide o
 The fitted y axis leaves room above the highest value so the legend stays clear of the curves.
 
 **Two peaks, and what each says.** The average force is read from the fundamental, in % of the
-target as well as in % of the 100 % force ("121 % of 100 % force = 201 % of the 60 % target"). The
+target, which is judged, and beside it in its unit and in % of the 100 % force ("Average force
+(% of target)": "201 % (15970 lbf, 121 % of 100 %)"). The
 peak force limit stays on the raw envelope's peak (the fundamental with its harmonics), and the
 fundamental's own peak is shown beside it, both in % of the 100 % force and named apart ("peak
 force (with harmonics)", "peak fundamental force"); the Force plot's legend says which curve is

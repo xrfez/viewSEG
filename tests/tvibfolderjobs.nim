@@ -193,13 +193,14 @@ proc main*() =
     doAssert one.problem.len == 0, one.problem
     doAssert row.verdict == one.qc.verdict, $row.verdict & " / " & $one.qc.verdict
     doAssert row.sentence == one.qc.line, row.sentence & " / " & one.qc.line
-    doAssert ForceNotJudged in got.table.problems
+    const noForce = "No 100 % force for 1 of 1 file: its force limits are not judged."
+    doAssert noForce in got.table.problems, $got.table.problems
     var forceJudged = false
     for m in row.measures:
       if m.limit in {qlAvgForce, qlPeakForce} and m.status != qsNotJudged:
         forceJudged = true
     doAssert not forceJudged, "a profile with no 100 % force judged a force limit"
-    doAssert timesOf(got.table.problems, ForceNotJudged) == 1
+    doAssert timesOf(got.table.problems, noForce) == 1
 
   block reversed:
     let got = runJob(@[listed(rev)], ask)
@@ -325,6 +326,8 @@ proc main*() =
     for w in row.warnings:
       if w == "typed with no unit; the axis is now in N: type it again": said = true
     doAssert said, $row.warnings
+    # (with no unit known, nothing says that it is another)
+    doAssert "another unit" notin $got.table.problems, $got.table.problems
     for m in row.measures:
       if m.limit in {qlAvgForce, qlPeakForce}:
         doAssert m.status == qsNotJudged, $m.status
@@ -350,7 +353,8 @@ proc main*() =
       row.warnings, $row.warnings
     doAssert "Force scale: counts per lbf" in sentenceOf(row), sentenceOf(row)
     doAssert "Set from this sweep" in sentenceOf(row), sentenceOf(row)
-    doAssert ForceNotJudged in got.table.problems
+    doAssert got.table.problems[^1] == "No 100 % force for 1 of 1 file: its force limits are " &
+      "not judged.", $got.table.problems
     doAssert got.table.totals.forceNotJudged == 1
     doAssert "1 with force not judged" in summaryLine(got.table.totals)
     if row.verdict == qvPass:
@@ -368,7 +372,8 @@ proc main*() =
     doAssert vibRow.outcome == foJudged and vibRow.forceWhy.len == 0, vibRow.forceWhy
     doAssert sentenceOf(vibRow) == vibRow.sentence, sentenceOf(vibRow)
     doAssert got.table.totals.forceNotJudged == 1
-    doAssert ForceNotJudged in got.table.problems
+    doAssert got.table.problems[^1] == "No 100 % force for 1 of 2 files: its force limits are " &
+      "not judged.", $got.table.problems
     # a .vib with no constant, one whose header gives no hold-down weight
     let noConst = runJob(@[listed(vibOk)], drive)
     doAssert rowOf(noConst.table, vibOk).forceWhy.endsWith("no accelerometer constant is set"),
@@ -395,7 +400,7 @@ proc main*() =
     doAssert sentenceOf(row) == row.sentence, sentenceOf(row)
     for w in row.warnings:
       doAssert "not judged" notin w, w
-    doAssert ForceNotJudged notin got.table.problems
+    doAssert "No 100 % force" notin $got.table.problems, $got.table.problems
     doAssert got.table.totals.forceNotJudged == 0
     doAssert "force not judged" notin summaryLine(got.table.totals)
 
@@ -699,7 +704,7 @@ proc main*() =
       doAssert cfg.ask.options.targetPct == 60, $cfg.ask.options.targetPct
       doAssert cfg.ask.options.qc.avgPhaseDeg == 33
       doAssert cfg.profile.fromFile == "good.dat", cfg.profile.fromFile
-      doAssert ForceNotJudged notin cfg.ask.problems, $cfg.ask.problems
+      doAssert "No 100 % force" notin $cfg.ask.problems, $cfg.ask.problems
       p.targetPct = 70
       st.change(w, p, coAgent)
       doAssert vibQcConfig(st).ask.options.targetPct == 60, "an agent's change was stored"

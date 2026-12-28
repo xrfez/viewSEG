@@ -746,8 +746,8 @@ proc plotJson(w: AnalysisWindow; fe: Frontend; units: UnitSystem; limit: int): J
     let q = r.qc
     var limits = newJArray()
     for row in q.rows:
-      limits.add %*{"limit": $row.limit, "measured": toJson(row.measured),
-        "bound": toJson(row.bound), "unit": row.limit.unitOf.strip,
+      limits.add %*{"limit": row.limit.measureName, "measured": toJson(row.measured),
+        "bound": toJson(row.bound), "unit": row.limit.measureUnit,
         "pass": (if row.status == qsNotJudged: newJNull() else: %(row.status ==
             qsPass)),
         "status": $row.status, "worstWindowMs": toJson(row.atMs),
@@ -763,7 +763,7 @@ proc plotJson(w: AnalysisWindow; fe: Frontend; units: UnitSystem; limit: int): J
     result["qcLimits"] = limits
     var planRows = newJArray()
     for row in q.plan.rows:
-      planRows.add %*{"limit": $row.limit, "measured": toJson(row.measured),
+      planRows.add %*{"limit": row.limit.measureName, "measured": toJson(row.measured),
         "bound": toJson(row.bound), "status": $row.status, "worstWindowMs": toJson(row.atMs),
         "why": row.why}
     # the recorded reference against the project's reference (the plan), and what the verdict

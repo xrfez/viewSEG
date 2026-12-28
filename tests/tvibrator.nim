@@ -342,7 +342,7 @@ proc main*() =
         if m > lastH16: inc thdAfterH16
     doAssert nH16 > 0 and nThd > nH16 and thdAfterH16 > 20,
       "GF THD has " & $thdAfterH16 & " points past H16's (" & $nThd & " against " & $nH16 & ")"
-    doAssert "harmonics up to 200.0 Hz, within 80 % of Nyquist" in r.note, r.note
+    doAssert "harmonics (to the 16th) up to 200.0 Hz, within 80 % of Nyquist" in r.note, r.note
     doAssert "sweep top frequency 80.0 Hz" in r.note, r.note
 
   block recordedReference:

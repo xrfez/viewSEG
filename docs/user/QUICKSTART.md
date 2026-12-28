@@ -926,7 +926,12 @@ note says unavailable. When a missing setting prevents judging a file, its sente
 to set it and on which kind of file. The project has one 100 % force: for a folder of `.dat` and
 `.vib` files, set the force scale of each kind first, then the 100 % force. If the other limits pass, its Verdict reads
 "pass (force not judged)", the totals say "N with force not judged", and a line above the
-table says that some force limits were not judged.
+table says how many files had no 100 % force, and for how many of them the project's is in
+another unit.
+
+When the ground force is opposite to the reference and the file fails a phase limit, its
+sentence names where you can reverse it: in **Vibrator signature**, **Roles...**, GF, reversed.
+The verdict judges the ground force as recorded, or reversed when you chose so.
 
 Each row is judged as a Vibrator window on that file judges it, against the plan or against
 the recorded reference (see the Vibrator window above). Against the project's reference, the
@@ -2901,7 +2906,8 @@ verdict, and where the sweep failed them; the rest is one click away (**Details*
 What you see, top down:
 
 1. **The verdict line.** PASS, FAIL or NOT JUDGED, with a tick or a cross. A FAIL names the
-   worst failing value and when it happened ("FAIL: peak force 157 % > 120 % at 9.5 s").
+   worst failing value and when it happened ("FAIL: peak force 157 % > 120 % of 100 % at
+   9.5 s").
 2. **Ground force judged** (in the settings wheel, under Ground force; only when the unit has
    both ground forces and the two masses are typed). The recorded GF is the weighted sum of mass and baseplate acceleration the
    recorder wrote with its own masses; **GF from M and B** is the same sum formed here with
@@ -2941,8 +2947,10 @@ What you see, top down:
      which tracks phase through full turns. Absolute shows the size within 180° and
      Signed centres the curve around its circular mean. The limits use phase sizes.
    - **Top frequency (Hz).** The sweep's top frequency. Distortion counts harmonics up to
-     200 Hz, or the Top frequency where that is higher. THD is 0 where the 2nd harmonic
-     exceeds that limit. A harmonic above 80 % of Nyquist is never measured.
+     the 16th and up to 200 Hz, or the Top frequency where that is higher. THD is 0 where the
+     2nd harmonic exceeds that limit. A harmonic above 80 % of Nyquist is never measured. Where
+     the 2nd harmonic is within the limit but above 80 % of Nyquist, the curve has a gap and
+     the average is of the rest.
      The sweep's top is read from the project
      reference with nothing typed ("(from the reference)" beside it): a generated reference
      gives its exact top frequency. For a recorded one it is read from the reference's own
@@ -2980,7 +2988,9 @@ What you see, top down:
      beside the box says which). A project with different vibrators needs it set again, or
      another project. Left empty, the two force rows of the table say so and the other
      four limits still give the verdict.
-4. **The limits table.** One row per limit: what was measured, the limit, ✓ (met), ✗ (failed) or – (not
+4. **The limits table.** One row per limit, named with what it is a percent of (**Average force
+   (% of target)**, **Peak force (% of 100 %)**, as in the Vibrator QC table): what was
+   measured (the average force also in its unit and in % of the 100 % force), the limit, ✓ (met), ✗ (failed) or – (not
    judged, and the last column says which box to fill), and where the worst window is.
    **Limits...** opens the six limits (average phase at most 5°, peak phase at most 10°, average
    distortion 30 %, peak distortion 60 %, average force at least 90 % of the target, peak

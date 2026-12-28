@@ -80,8 +80,7 @@ type
       ## stays for; on another file the codes decide when the traces have them
 
   TopFrequency* = object
-    ## The top frequency typed for one reference (the band edge of the vibrator's
-    ## distortion), kept with it.
+    ## The top frequency typed for one reference (the sweep's top), kept with it.
     reference*: string ## the project reference's id; `RecordedKey` for the record's own trace
     hz*: float64
 
@@ -431,8 +430,8 @@ func hundredGuard*(controllerPct, targetPct: float64): string =
   ## by more than 10 percentage points. Return "" within that margin or if either is unknown.
   if controllerPct.isNaN or targetPct.isNaN or abs(controllerPct - targetPct) <= 10: return ""
   func whole(x: float64): string = $int64(round(x))
-  "The controller reports about " & whole(controllerPct) & " % average force for this " &
-    "sweep. The 100 % force is set at target " & whole(targetPct) & " %. That makes a " &
+  "The controller reports about " & whole(controllerPct) & " % average force (% of hold-down) " &
+    "for this sweep. The 100 % force is set at target " & whole(targetPct) & " %. That makes a " &
     whole(targetPct) & " % sweep read about " & whole(targetPct * targetPct / controllerPct) &
     " %."
 

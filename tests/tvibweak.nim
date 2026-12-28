@@ -110,7 +110,7 @@ proc main*() =
   block theMarkAndTheBandWhenMarked:
     # a Gaussian ramp with a ring-down at -30 dB: the reading is a little over 1 % off and its
     # uncertainty about 0.9 %: marked by the 0.6 % bound (not by one of 1.2 %), and, below 3 %,
-    # still the band's edge
+    # still the sweep's top
     var c = base(tpGaussian)
     c.tail = tnRing
     c.tailDb = -30
@@ -123,12 +123,12 @@ proc main*() =
       var d = base(shape)
       d.snrDb = 30
       doAssert "uncertain" in windowBand(d).warning, $shape & " at 30 dB not marked"
-    # a reading uncertain by more than 3 % (the noise at 3 dB) gives the band to the median of
+    # a reading uncertain by more than 3 % (the noise at 3 dB) gives the box the median of
     # the estimates that fit, and the words say so
     var e = base(tpCos2)
     e.snrDb = 3
     let lost = windowBand(e)
-    doAssert "median of the estimates that fit" in lost.warning, lost.warning
+    doAssert "the box uses the median of the estimates that fit" in lost.warning, lost.warning
     doAssert plausible(lost.hz, NaN, 250.0), $lost.hz
 
   block shapesAreWeighedNotPicked:

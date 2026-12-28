@@ -138,7 +138,7 @@ The text names the settings in force: your filters, the reference, the units. Th
 
 **Shows.** Distortion in % up, against sweep time in ms across: the total harmonic distortion (THD) of each ground force, and each harmonic (H2 up to the highest harmonic set) of the ground force as a % of its fundamental.
 
-**Computed from.** The traces of the window's roles. THD counts harmonics up to 200 Hz, or the Top frequency where that is higher. THD is 0 where the 2nd harmonic exceeds that limit. A harmonic above 80 % of Nyquist is never measured. Raw: the plot's filters and a trace's own filter are not applied against a reference, on either side (the raw trace against the raw reference). A reversed polarity and a time shift are applied as set. A stretch in the error colour is a window past a limit of the verdict.
+**Computed from.** The traces of the window's roles. THD counts harmonics up to the 16th and up to 200 Hz, or the Top frequency where that is higher. THD is 0 where the 2nd harmonic exceeds that limit. A harmonic above 80 % of Nyquist is never measured. Where the 2nd harmonic is within the limit but above 80 % of Nyquist, the curve has a gap and the average is of the rest. Raw: the plot's filters and a trace's own filter are not applied against a reference, on either side (the raw trace against the raw reference). A reversed polarity and a time shift are applied as set. A stretch in the error colour is a window past a limit of the verdict.
 
 **Reading it.** Lower is better. A smooth low THD is a clean sweep; a rise at one point is a resonance or a stroke limit; one harmonic standing out is a specific fault.
 

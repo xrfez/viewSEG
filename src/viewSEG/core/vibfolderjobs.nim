@@ -255,8 +255,8 @@ proc folderSignature*(facts: SignatureFacts; scale: ForceScale; accelSet: AccelS
 proc finish(sink: ptr FolderQcSinkObj; table: var FolderTable) =
   attachPairs(table.rows)
   table.totals = totalsOf(table.rows)
-  if table.totals.forceNotJudged > 0 and ForceNotJudged notin table.problems:
-    table.problems.add ForceNotJudged
+  let noHundred = noHundredWords(table.rows)
+  if noHundred.len > 0: table.problems.add noHundred
   if sink != nil: sink.result = table
 
 proc stopJob(sink: ptr FolderQcSinkObj; table: var FolderTable) =
@@ -393,8 +393,20 @@ func forceWhyNot(facts: SignatureFacts; ask: VibQcAsk; params: AnalysisParams;
       else:
         result.add "the header gives no hold-down weight"
     of sgNone:
-      result.add "no 100 % force is typed for a SEG-Y file's recorded ground force (the " &
-        "project's 100 % force is a signature file's, in another unit)"
+      result.add "no 100 % force is typed for a SEG-Y file's recorded ground force"
+      if typedForce(ask.options.forceHundredPct):
+        result.add " (the project's 100 % force is a signature file's, in another unit)"
+
+func hundredOf(answer: AnalysisResult; ask: VibQcAsk; params: AnalysisParams;
+    kind: SignatureKind; forceWhy: string): FolderHundred =
+  ## Whether the file of `kind`, judged as `answer` with `params`, had a 100 % force. A force
+  ## limit not judged with one (`forceWhy`: no force was measured) had it.
+  let otherUnit = if kind == sgNone:
+      answer.judged == $vsGroundForce and typedForce(ask.options.forceHundredPct)
+    else: HundredAxis in answer.hundredProblem and params.forceHundredUnit.len > 0
+  if forceWhy.len == 0 or not answer.qc.hundredPct.isNaN: fhNotMissing
+  elif otherUnit: fhOtherUnit
+  else: fhNone
 
 proc judgeFile(ctx: ItemContext; item: FolderListed; pairPath: string; pairInfo: SweepInfo;
     ask: VibQcAsk; choice: SignatureChoice; held: HeldRef): FolderRow =
@@ -549,6 +561,10 @@ proc judgeFile(ctx: ItemContext; item: FolderListed; pairPath: string; pairInfo:
     sweepFails: answer.qc.plan.sweepFails,
     partial: not answer.qc.recordedPct.isNaN, recordedPct: answer.qc.recordedPct,
     polarity: answer.polarity.line,
+    hundred: hundredOf(answer, ask, params, facts.kind, forceWhy),
+    # (a signature file's GF row reverses the made force too; a SEG-Y file's only the recorded)
+    opposite: answer.polarity.kind == pkOpposite and not answer.polarity.reversed and
+      (facts.kind != sgNone or answer.judged == $vsGroundForce),
     warnings: warnings, controllers: controllersOf(answer.controller))
 
 type

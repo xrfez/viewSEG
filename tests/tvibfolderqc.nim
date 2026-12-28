@@ -323,8 +323,8 @@ proc main*() =
     doAssert "No 100 % force" in text
     doAssert "Average phase (°)" in text and "one.dat" in text
     doAssert "Peak phase (°)" in text and "Average distortion (%)" in text
-    doAssert "Peak distortion (%)" in text and "Average force (%)" in text
-    doAssert "Peak force (%)" in text
+    doAssert "Peak distortion (%)" in text and "Average force (% of target)" in text
+    doAssert "Peak force (% of 100 %)" in text
     doAssert "Average phase (°)" in resultsCsv(table)
     doAssert "1 file, 0 passes, 1 fail" in text
     doAssert "two sets" in text

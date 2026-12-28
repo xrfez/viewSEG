@@ -425,11 +425,12 @@ proc drawVerdict(name: string; q: QcReport; t: Theme; marks: var Marks) =
     "then the average and the worst window against the limits below. Distortion counts " &
     "harmonics up to 200 Hz, or up to the sweep's top if it is higher.")
 
-proc columnWidth(cells: openArray[string]; most = 320'f32): float32 =
+proc columnWidth(cells: openArray[string]): float32 =
   ## The width a column of fixed-fit table needs for `cells`, so its first frame is right
-  ## (ImGui sizes a clipped table's columns to nothing).
+  ## (ImGui sizes a clipped table's columns to nothing). At most 22 times the font's size: a
+  ## limit in pixels cut the cells off at 200 %.
   for c in cells: result = max(result, igCalcTextSize(c.cstring, nil, false, -1).x)
-  result = min(result, most) + 12
+  result = min(result, 22 * igGetFontSize()) + 12
 
 proc drawPolarity(ui: var PlotWindowsUi; w: AnalysisWindow; name: string; signature: bool;
     t: Theme; marks: var Marks) =
@@ -491,8 +492,10 @@ proc drawController(name: string; r: AnalysisResult; t: Theme; marks: var Marks)
     igEndTable()
     marks.mark(name & ".controller")
 
-proc drawQcTable(name: string; q: QcReport; judged: string; t: Theme; marks: var Marks) =
-  ## The limits table, always shown: a row per limit with the measured value, the limit and
+proc drawQcTable(name: string; q: QcReport; judged: string;
+    force: tuple[unit: string; divisor: float64]; t: Theme; marks: var Marks) =
+  ## The limits table, always shown (`force`: the unit the average force is also told in,
+  ## `forceLimitOf`): a row per limit with the measured value, the limit and
   ## a sign as text (a tick, a cross, or a dash when not judged), then where the worst
   ## window is, or why the limit was not judged.
   # columns drag to a width (ImGui keeps them for the session), and the sign is the first
@@ -500,7 +503,7 @@ proc drawQcTable(name: string; q: QcReport; judged: string; t: Theme; marks: var
   const flags = ImGui_TableFlags_SizingFixedFit.cint or
       ImGui_TableFlags_BordersInnerH.cint or ImGui_TableFlags_Resizable.cint or
       ImGui_TableFlags_BordersInnerV.cint
-  let table = q.tableOf
+  let table = q.tableOf(force)
   let rows = q.allRows
   igPushStyleVar_Vec2(ImGui_StyleVar_CellPadding.cint, ImVec2_c(x: 4, y: 1))
   defer: igPopStyleVar(1)
@@ -508,7 +511,18 @@ proc drawQcTable(name: string; q: QcReport; judged: string; t: Theme; marks: var
     for k, c in table[0]:
       var cells: seq[string] = @[]
       for row in table: cells.add row[k]
-      igTableSetupColumn(c.cstring, 0, columnWidth(cells), 0)
+      if k == table[0].high:
+        igTableSetupColumn(c.cstring, ImGui_TableColumnFlags_WidthStretch.cint, 0, 0)
+      else:
+        let wanted = columnWidth(cells)
+        igTableSetupColumn(c.cstring, 0, wanted, 0)
+        # ImGui keeps a column's first width: a cell that outgrows every one before it (a 100 %
+        # force set, say) widens its column, and a width dragged by hand stays otherwise
+        let widest = ImGuiStorage_GetFloatRef(igGetStateStorage(),
+          igGetID_Str(("##qcwidth" & name & $k).cstring), wanted)
+        if wanted > widest[]:
+          igTableSetColumnWidth(cint(k), wanted)
+          widest[] = wanted
     igTableHeadersRow()
     for i, row in table[1 .. ^1]:
       igTableNextRow(0, 0)
@@ -521,16 +535,21 @@ proc drawQcTable(name: string; q: QcReport; judged: string; t: Theme; marks: var
           igTextUnformatted(cell.cstring, nil)
           igPopStyleColor(1)
         elif k == 4:
-          # the last column: cut to what is left, the whole text in a tooltip
+          # the last column: wrapped, or in a narrow window cut to what is left with the whole
+          # text in a tooltip
           if status == qsNotJudged:
             igPushStyleColor_Vec4(ImGui_Col_Text.cint, vec4(t.roles[rlTextDim]))
-          fittedText(cell, igGetContentRegionAvail().x)
+          let room = igGetContentRegionAvail().x
+          if room > 6 * igGetFontSize():
+            igTextWrapped("%s", cell.cstring)
+          else: fittedText(cell, room)
           if status == qsNotJudged: igPopStyleColor(1)
         else:
           igTextUnformatted(cell.cstring, nil)
           if k == 1 and i < q.rows.len and q.rows[i].limit == qlPeakForce and
               judged == "GF (M, B)":
             tip(PeakFromMassesTip)
+        marks.mark(name & ".qc cell " & $i & "." & $k)
     igEndTable()
     marks.mark(name & ".qc table")
   let s = q.stats
@@ -538,7 +557,7 @@ proc drawQcTable(name: string; q: QcReport; judged: string; t: Theme; marks: var
     var line = $s.windows & " windows of " & plain(s.windowMs, 0) &
         " ms; minimum force " &
       (if s.minForcePct.isNaN: forceNumber(s.minForce) else: plain(
-          s.minForcePct) & " %") &
+          s.minForcePct) & " " & qlAvgForce.measureUnit) &
       " at " & seconds(s.minForceAtMs)
     if q.forceNote.len > 0: line.add "; force not judged: " & q.forceNote
     igPushStyleColor_Vec4(ImGui_Col_Text.cint, vec4(t.roles[rlTextDim]))
@@ -632,7 +651,8 @@ proc drawBody(ui: var PlotWindowsUi; st: AppState; w: AnalysisWindow; t: Theme;
   # a vibrator signature's table, with its limits on; a correlation's, of several traces
   if w.view == avVibrator and r.problem.len == 0 and
       (r.qc.rows.len > 0 or r.qc.plan.delayFails):
-    drawQcTable(name, r.qc, r.judged, t, marks)
+    drawQcTable(name, r.qc, r.judged, forceLimitOf(w.judgedForceAxis, st.settings.units), t,
+      marks)
     drawController(name, r, t, marks)
   let tabled = if w.view == avCorrelation: r.table.len > 2
                elif w.view == avVibrator: r.table.len > 1 and w.params.details

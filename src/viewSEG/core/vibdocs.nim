@@ -327,9 +327,11 @@ const
       explain: "The highest harmonic drawn with Details (2 to 16)"),
     vsPhase: OptionDoc(id: "phase", label: PhaseLabel, explain: PhaseShowTip),
     vsTopFrequency: OptionDoc(id: "top", label: "Top frequency (Hz)", unit: "Hz",
-      explain: "The sweep's top frequency in Hz. Distortion counts harmonics up to 200 Hz, " &
-        "or up to the sweep's top if it is higher. THD is 0 where the 2nd harmonic exceeds " &
-        "that limit. A generated Ref fills the box with its top frequency. For another Ref, " &
+      explain: "The sweep's top frequency in Hz. Distortion counts harmonics up to the 16th " &
+        "and up to 200 Hz, or up to the sweep's top if it is higher. THD is 0 where the 2nd " &
+        "harmonic exceeds that limit. Where the 2nd harmonic is within it but above 80 % of " &
+        "Nyquist, the curve has a gap and the average is of the rest. A generated Ref " &
+        "fills the box with its top frequency. For another Ref, " &
         "the top is fitted from its frequency track and rounded to a whole hertz within " &
         "0.5 % of one. Type the sweep's design value to override the reading. " &
         "The project keeps the typed top with its reference"),
@@ -368,10 +370,11 @@ const
     vsPeakDistortion: OptionDoc(id: "limit.peakdistortion", label: "Peak distortion ≤",
       unit: "%", explain: "The largest window's mean in-band distortion, %. " & EmptyLimit),
     vsAvgForce: OptionDoc(id: "limit.avgforce", label: "Average force ≥",
-      unit: "% of target", explain: "The smallest average of the windows' mean force, % of " &
-        "the target force. " & EmptyLimit),
-    vsPeakForce: OptionDoc(id: "limit.peakforce", label: "Peak force ≤", unit: "% of 100 %",
-      explain: "The largest peak of a window, % of the 100 % force. " & EmptyLimit),
+      unit: qlAvgForce.measureUnit, explain: "The smallest average of the windows' mean " &
+        "force, % of the target force. " & EmptyLimit),
+    vsPeakForce: OptionDoc(id: "limit.peakforce", label: "Peak force ≤",
+      unit: qlPeakForce.measureUnit, explain: "The largest peak of a window, % of the " &
+        "100 % force. " & EmptyLimit),
     vsSameSweep: OptionDoc(id: "limit.samesweep", label: "Same sweep ≤", unit: "%"),
     vsDelay: OptionDoc(id: "limit.delay", label: "Delay ≤", unit: "samples",
       explain: "The largest late or early start that is matched, in samples. 0 accepts " &
@@ -545,17 +548,30 @@ proc limitsNote*(st: AppState; w: AnalysisWindow): string =
     if parts.len > 0:
       result = "The project judges with " & parts.join(", ") & "."
 
+func openSweep(kind: SignatureKind): string =
+  ## "open a .dat sweep in Vibrator signature", for a file of `kind`.
+  "open " & (case kind
+    of sgDat: "a .dat sweep"
+    of sgVib: "a .vib sweep"
+    of sgNone: "a converted SEG-Y sweep") & " in Vibrator signature"
+
+func polarityHint(row: FolderRow): string =
+  ## Where the ground force can be reversed, when it is opposite to the reference and fails a
+  ## phase limit; "" otherwise. It names the place and judges nothing: the choice is the user's.
+  if row.opposite and row.measures.anyIt(it.limit in {qlAvgPhase, qlPeakPhase} and
+      it.status == qsFail):
+    "The ground force is opposite to the reference. To reverse it, " & openSweep(row.kind) &
+      ", " & vibWords(voRolesLink).label & " > " & vibWords(voGroundForce).label & " > " &
+      $poReversed & "."
+  else: ""
+
 func setupHint(row: FolderRow): string =
   ## Where to set what kept `row` from being judged, for a file of its kind; "" when nothing
   ## is missing.
   const EnterTarget = "enter " & vibSettingWords(vsTargetForce).label & " in the settings wheel"
   const SetFromSweep = EnterTarget & ", then press " & vibSettingWords(vsSetHundred).label
   const ForcePrefix = "the force limits are not judged: "
-  let sweep = case row.kind
-    of sgDat: "a .dat sweep"
-    of sgVib: "a .vib sweep"
-    of sgNone: "a converted SEG-Y sweep"
-  let openSweep = "open " & sweep & " in Vibrator signature, "
+  let openSweep = openSweep(row.kind) & ", "
   let setHundred = "Set the 100 % force: " & openSweep & SetFromSweep
   result = ""
   if row.problem.startsWith("no Ref:"):
@@ -605,12 +621,13 @@ func setupHint(row: FolderRow): string =
           vibSettingWords(vsAdvanced).label & ")."
 
 func folderSentence*(row: FolderRow): string =
-  ## The report sentence, with setup directions when a missing setting blocked judgment.
+  ## The report sentence, with setup directions when a missing setting blocked judgment, and
+  ## where to reverse an opposite ground force that fails a phase limit.
   result = if row.sentence.len > 0: row.sentence else: row.problem
-  let hint = setupHint(row)
-  if hint.len > 0:
-    result.add(if result.endsWith("."): " " else: ". ")
-    result.add hint
+  for hint in [setupHint(row), polarityHint(row)]:
+    if hint.len > 0:
+      result.add(if result.endsWith("."): " " else: ". ")
+      result.add hint
 
 func forceScaleTip*(kind: SignatureKind): string =
   ## The force-scale box's tooltip, as the window draws it for `kind`.

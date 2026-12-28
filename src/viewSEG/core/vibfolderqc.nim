@@ -39,6 +39,12 @@ type
     byTime*: bool ## the row was found by the sweep's time, not by numbers alone
     ffid*, line*, point*: string
 
+  FolderHundred* = enum
+    ## Whether a judged file had a 100 % force to judge its force limits with.
+    fhNotMissing ## it had one, or its force limits are off
+    fhNone       ## none
+    fhOtherUnit  ## none, and the project's is in another unit than the file's force
+
   FolderRow* = object
     ## One file. `pair` is the partner's path, or "". A paired file keeps its
     ## own verdict, sentence and measures. `controller`, `vibrator` and
@@ -77,6 +83,10 @@ type
     forceWhy*: string
       ## why this judged file's force limits were not judged, in words; "": they were
       ## (or the file was not judged)
+    hundred*: FolderHundred
+    opposite*: bool
+      ## the judged ground force is opposite to the reference and nothing reverses it: its
+      ## polarity can be reversed in the Vibrator window's GF row
     extraPolarity*: string
     extraWarnings*: seq[string]
     weightWords*: seq[string]
@@ -147,6 +157,21 @@ func totalsOf*(rows: openArray[FolderRow]): FolderTotals =
       if row.partial and row.verdict == qvPass: inc result.partial
     of foProblem: inc result.problems
     of foSkipped: inc result.skipped
+
+func noHundredWords*(rows: openArray[FolderRow]): string =
+  ## How many of the files had no 100 % force, and for how many of them the project's is in
+  ## another unit; "" when each had one.
+  var none, otherUnit = 0
+  for row in rows:
+    if row.hundred != fhNotMissing: inc none
+    if row.hundred == fhOtherUnit: inc otherUnit
+  if none > 0:
+    result = "No 100 % force for " & $none & " of " & $rows.len &
+      (if rows.len == 1: " file: " else: " files: ") &
+      (if none == 1: "its" else: "their") & " force limits are not judged."
+    if otherUnit > 0:
+      result.add " The project's 100 % force is in another unit" &
+        (if otherUnit < none: " for " & $otherUnit & " of them." else: ".")
 
 func closeLb(headerLb, jobKg: float64): bool =
   ## Whether a header weight in pounds and a job weight in kilograms are the

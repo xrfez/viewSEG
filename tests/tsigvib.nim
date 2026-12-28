@@ -863,7 +863,8 @@ proc main*() =
         doAssert r.controller[3].controller == "9 %" and r.controller[4].controller == "4 %"
         # force compares only once 100 % is the controller's target force
         doAssert r.controller[0].viewseg == "—" and "target force" in r.controller[0].tip
-        doAssert "THD" in r.controller[3].label and "defined differently" in r.controller[3].tip
+        doAssert "THD" in r.controller[3].label and "within about 1 percentage point" in
+            r.controller[3].tip
         doAssert "this file" in r.controllerNote
         st.setScale(8.0, NaN)
         doAssert st.settle(st.plots[w].result.scaleWords.len > 0 and not st.plots[w].waiting)

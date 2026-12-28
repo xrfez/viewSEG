@@ -210,6 +210,7 @@ proc baseTests() =
     doAssert "peak fundamental force 100" in r.note and "peak force (with harmonics)" in r.note,
       r.note
     doAssert "points at distortion or decoupling" in r.note
+    doAssert "counts harmonics (to the 16th) up to 200.0 Hz" in r.note, r.note
 
   block phase_limits:
     var spec = good()
@@ -269,8 +270,7 @@ proc baseTests() =
     doAssert r.failing == @[qlAvgForce], $r.failing
     doAssert near(r.row(qlAvgForce).measured, 80, 1), $r.row(
         qlAvgForce).measured
-    doAssert "average force" in r.qc.line and "<" in r.qc.line and "%" in
-        r.qc.line, r.qc.line
+    doAssert "average force" in r.qc.line and " % < 90 % of target" in r.qc.line, r.qc.line
     spec = good()
     spec.burstAtS = 3.0
     spec.burstLenS = 1.0
@@ -282,9 +282,8 @@ proc baseTests() =
     doAssert near(b.row(qlAvgForce).measured, (1000 * 6.8 + 1600 * 1.0) / 7.8 /
         10, 2.5)
     doAssert b.row(qlPeakForce).atMs >= 2400 and b.row(qlPeakForce).atMs <= 4000
-    doAssert b.qc.line.startsWith("✗ FAIL: peak force") and ">" in
-        b.qc.line and
-      "120 %" in b.qc.line, b.qc.line
+    doAssert b.qc.line.startsWith("✗ FAIL: peak force") and
+      " % > 120 % of 100 % at " in b.qc.line, b.qc.line
     # the force at its own scale: the same sweep, 100 % = 2000, is 50 % and 80 %: fails the average
     var p = AnalysisParams()
     p.forceHundredPct = 2000

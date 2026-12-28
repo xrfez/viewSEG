@@ -9,7 +9,7 @@
 ## | Average distortion | mean of the windows' mean in-band THD | at most 30 % |
 ## | Peak distortion | the largest window's mean in-band THD | at most 60 % |
 ## | Average force | mean of the windows' mean fundamental, % of the target | at least 90 % |
-## | Peak force | the largest \|force\| of a window, % of the target | at most 120 % |
+## | Peak force | the largest \|force\| of a window, % of the 100 % force | at most 120 % |
 ##
 ## - The force is in percent of "100 % force =", a number in the file's own unit that
 ##   the user types; without it the two force limits are not judged, and the report
@@ -75,7 +75,8 @@ type
 
   QcLimits* = object
     ## The six limits (NaN: that limit is off). The two phases are in degrees, the two
-    ## distortions in %, the forces in % of the target ("100 % force =").
+    ## distortions in %, the average force in % of the target force, the peak force in % of the
+    ## 100 % force (`measureUnit`).
     avgPhaseDeg*: float64 = 5
     peakPhaseDeg*: float64 = 10
     avgDistortionPct*: float64 = 30
@@ -97,13 +98,11 @@ type
     atMs*: float64     ## the start of the worst window (a peak's); NaN for an average
     status*: QcStatus
     why*: string       ## when not judged
-    ofHundred*, target*: float64 = NaN
-      ## the average force row's: the same force in % of the 100 % force, and the target (%) the
-      ## measured value is a percent of
 
   QcStats* = object
-    ## The window statistics, as measured (the forces in the file's unit, and in % of
-    ## the target when there is one; each with the start of its window).
+    ## The window statistics, as measured (the forces in the file's unit, and with a 100 % force
+    ## the average and minimum in % of the target, the peak in % of the 100 % force; each with
+    ## the start of its window).
     windows*: int
     windowMs*: float64
     avgPhaseDeg*, peakPhaseDeg*, peakPhaseAtMs*: float64
@@ -158,7 +157,7 @@ type
 
   QcReport* = object
     verdict*: QcVerdict
-    line*: string        ## "FAIL: peak force 157 % > 120 % at 9.5 s"
+    line*: string        ## "FAIL: peak force 157 % > 120 % of 100 % at 9.5 s"
     rows*: seq[QcRow]    ## one per limit, in `QcLimit`'s order
     worst*: int          ## the failing row furthest past its limit; -1 for none
     stats*: QcStats
@@ -204,16 +203,29 @@ func unitOf*(l: QcLimit): string =
   of qlAvgPhase, qlPeakPhase: "°"
   of qlAvgDistortion, qlPeakDistortion, qlAvgForce, qlPeakForce: " %"
 
+func measureUnit*(l: QcLimit): string =
+  ## What the numbers of `l` are in, and for a force what they are a percent of. Every place
+  ## that names a measure or its limit reads it here.
+  case l
+  of qlAvgPhase, qlPeakPhase: "°"
+  of qlAvgDistortion, qlPeakDistortion: "%"
+  of qlAvgForce: "% of target"
+  of qlPeakForce: "% of 100 %"
+
+func measureName*(l: QcLimit): string =
+  ## The measure as a head names it: "Average phase (°)", "Average force (% of target)".
+  ($l).capitalizeAscii & " (" & l.measureUnit & ")"
+
 func isLowerBound(l: QcLimit): bool {.inline.} = l == qlAvgForce
 
+func limitText(r: QcRow): string =
+  ## The limit with its unit: "5°", "90 % of target".
+  plain(r.bound) & (if r.limit in {qlAvgPhase, qlPeakPhase}: "" else: " ") & r.limit.measureUnit
+
 func boundText*(r: QcRow): string =
-  ## "≤ 5°", "≥ 90 % of target", "≤ 120 % of full"; "off" without a limit.
-  let of100 = case r.limit
-    of qlAvgForce: " of target"
-    of qlPeakForce: " of 100 %"
-    else: ""
+  ## "≤ 5°", "≥ 90 % of target", "≤ 120 % of 100 %"; "off" without a limit.
   if r.bound.isNaN: "off"
-  else: (if r.limit.isLowerBound: "≥ " else: "≤ ") & plain(r.bound) & r.limit.unitOf & of100
+  else: (if r.limit.isLowerBound: "≥ " else: "≤ ") & r.limitText
 
 func measuredText*(r: QcRow): string =
   ## "7.2°"; "-" for none. With decimals added (up to 4, none stripped at the last) when
@@ -225,12 +237,7 @@ func measuredText*(r: QcRow): string =
   let text = if digits == 4 and plain(r.measured, 4) == plain(r.bound):
                formatFloat(r.measured, ffDecimal, 4)
              else: plain(r.measured, digits)
-  result = text & r.limit.unitOf
-  if r.limit == qlAvgForce and not r.ofHundred.isNaN and not r.target.isNaN and
-      r.target != 100:
-    # both bases in one place: the plot's axis is % of the 100 % force, the limit a % of target
-    result = plain(r.ofHundred) & " % of 100 % force = " & result & " of the " &
-      plain(r.target) & " % target"
+  text & r.limit.unitOf
 
 func markText*(r: QcRow): string =
   ## The mark as text, never colour alone: "✓", "✗", or "–" (not judged).
@@ -297,6 +304,8 @@ func judge*(s: WindowSummary; windowMs: float64; limits: QcLimits;
       else: "type the force that is 100 % in the \"100 % force =\" " &
         "box (the file's unit) to judge the force"
     else: ""
+  # (the rows' reason is short, so the table's cell holds it: `forceNote` has the whole one)
+  let noScaleShort = if noScale.len > 0: "fill in \"100 % force =\"" else: ""
   result = QcReport(verdict: qvNotJudged, worst: -1, stats: st,
     hundredPct: hundred,
     forceNote: noScale)
@@ -306,10 +315,9 @@ func judge*(s: WindowSummary; windowMs: float64; limits: QcLimits;
     rowOf(qlAvgDistortion, st.avgDistortionPct, limits.avgDistortionPct, NaN, ""),
     rowOf(qlPeakDistortion, st.peakDistortionPct, limits.peakDistortionPct,
       st.peakDistortionAtMs, ""),
-    rowOf(qlAvgForce, st.avgForcePct, limits.avgForcePct, NaN, noScale),
-    rowOf(qlPeakForce, st.peakForcePct, limits.peakForcePct, st.peakForceAtMs, noScale)]
-  result.rows[ord(qlAvgForce)].ofHundred = percent(s.meanForce, hundred)
-  result.rows[ord(qlAvgForce)].target = target
+    rowOf(qlAvgForce, st.avgForcePct, limits.avgForcePct, NaN, noScaleShort),
+    rowOf(qlPeakForce, st.peakForcePct, limits.peakForcePct, st.peakForceAtMs,
+      noScaleShort)]
   result.finishLine(on)
 
 func finishLine(q: var QcReport; on: string) =
@@ -336,7 +344,7 @@ func finishLine(q: var QcReport; on: string) =
     let cmp = if w.limit.isLowerBound: " < " else: " > "
     let at = w.atText
     q.line = "✗ FAIL" & onWords & ": " & $w.limit & " " & w.measuredText & cmp &
-      plain(w.bound) & w.limit.unitOf & (if at.len > 0: " " & at else: "") &
+      w.limitText & (if at.len > 0: " " & at else: "") &
       (if failed > 1: " (and " & $(failed - 1) & " more)" else: "")
   elif passed > 0:
     q.verdict = qvPass
@@ -516,14 +524,25 @@ func withBasis*(q: var QcReport) =
     if not has: parts.add note
   q.line = parts.join("; ")
 
-func tableOf*(r: QcReport): seq[seq[string]] =
+func forceDetail(r: QcReport; unit: string; divisor: float64): string =
+  ## The average force beside its judged value: " (9215 lbf, 69.8 % of 100 %)".
+  " (" & forceNumber(r.stats.avgForce / divisor) & (if unit.len > 0: " " else: "") & unit &
+    ", " & plain(percent(r.stats.avgForce, r.hundredPct)) & " " & qlPeakForce.measureUnit & ")"
+
+func tableOf*(r: QcReport; force: tuple[unit: string; divisor: float64] = ("", 1.0)):
+    seq[seq[string]] =
   ## The limits table: a header, then a row per limit: the mark (first, so a narrow window never
   ## cuts it off), what, measured, limit, where; then the recorded reference's rows against the
   ## plan, when it was compared, with a failed row of `SameSweepLimit` when its sweep is
-  ## another (`sweepFails`; `allRows` gives the rows in the same order).
+  ## another (`sweepFails`; `allRows` gives the rows in the same order). The average force's
+  ## judged value is followed by the force in `force.unit` (the file's own over `force.divisor`,
+  ## `forceLimitOf`) and in % of the 100 % force.
   result = @[@["Met", "Limit", "Measured", "Limit value", "Worst window"]]
   for row in r.rows:
-    result.add @[row.markText, $row.limit, row.measuredText, row.boundText,
+    let detail = if row.limit == qlAvgForce and not row.measured.isNaN:
+        r.forceDetail(force.unit, force.divisor)
+      else: ""
+    result.add @[row.markText, row.limit.measureName, row.measuredText & detail, row.boundText,
       (if row.status == qsNotJudged: row.why else: row.atText)]
   for row in r.plan.rows:
     result.add @[row.markText, planRowPrefix(r.plan.aux) & $row.limit, row.measuredText,

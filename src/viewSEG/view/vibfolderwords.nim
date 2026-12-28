@@ -38,20 +38,11 @@ const
   ArchiveMissing* = "The project's reference is not in the archive."
   RecordedReference* = "Measured against each file's recorded reference."
 
-func measureHead(l: QcLimit): string =
-  case l
-  of qlAvgPhase: "Average phase (°)"
-  of qlPeakPhase: "Peak phase (°)"
-  of qlAvgDistortion: "Average distortion (%)"
-  of qlPeakDistortion: "Peak distortion (%)"
-  of qlAvgForce: "Average force (%)"
-  of qlPeakForce: "Peak force (%)"
-
 func headers*(): seq[string] =
   ## The column labels, in order.
   result = @[ColFile, ColController, ColVibrator, ColTime, ColFfid, ColSourceLine,
     ColSourcePoint, ColKind, ColPair, ColVerdict, ColSentence]
-  for l in QcLimit: result.add measureHead(l)
+  for l in QcLimit: result.add measureName(l)
   result.add ColFileRef
   result.add ColPlan
   result.add ColPolarity
@@ -329,8 +320,8 @@ func profileLines*(p: VibQcProfile): seq[string] =
     ", peak phase " & offOr(lim.peakPhaseDeg, "°") &
     ", average distortion " & offOr(lim.avgDistortionPct, "%") &
     ", peak distortion " & offOr(lim.peakDistortionPct, "%") &
-    ", average force " & offOr(lim.avgForcePct, "%") &
-    ", peak force " & offOr(lim.peakForcePct, "%") &
+    ", average force " & offOr(lim.avgForcePct, qlAvgForce.measureUnit) &
+    ", peak force " & offOr(lim.peakForcePct, qlPeakForce.measureUnit) &
     ", same sweep " & sweepLimit(lim.sweepMatchPct) &
     ", delay " & delayLimit(lim.sweepDelaySamples) & "."
 
@@ -383,12 +374,12 @@ proc sortColumn*(name: string; col: var FolderColumn): bool =
   elif name == ColPair: col = fcPair
   elif name == ColVerdict: col = fcVerdict
   elif name == ColSentence: col = fcSentence
-  elif name == measureHead(qlAvgPhase): col = fcAvgPhase
-  elif name == measureHead(qlPeakPhase): col = fcPeakPhase
-  elif name == measureHead(qlAvgDistortion): col = fcAvgDistortion
-  elif name == measureHead(qlPeakDistortion): col = fcPeakDistortion
-  elif name == measureHead(qlAvgForce): col = fcAvgForce
-  elif name == measureHead(qlPeakForce): col = fcPeakForce
+  elif name == measureName(qlAvgPhase): col = fcAvgPhase
+  elif name == measureName(qlPeakPhase): col = fcPeakPhase
+  elif name == measureName(qlAvgDistortion): col = fcAvgDistortion
+  elif name == measureName(qlPeakDistortion): col = fcPeakDistortion
+  elif name == measureName(qlAvgForce): col = fcAvgForce
+  elif name == measureName(qlPeakForce): col = fcPeakForce
   elif name == ColPolarity: col = fcPolarity
   elif name == ColProblem: col = fcProblem
   else: return false
@@ -407,11 +398,11 @@ func columnLabel*(col: FolderColumn): string =
   of fcOutcome: "Outcome"
   of fcVerdict: ColVerdict
   of fcSentence: ColSentence
-  of fcAvgPhase: measureHead(qlAvgPhase)
-  of fcPeakPhase: measureHead(qlPeakPhase)
-  of fcAvgDistortion: measureHead(qlAvgDistortion)
-  of fcPeakDistortion: measureHead(qlPeakDistortion)
-  of fcAvgForce: measureHead(qlAvgForce)
-  of fcPeakForce: measureHead(qlPeakForce)
+  of fcAvgPhase: measureName(qlAvgPhase)
+  of fcPeakPhase: measureName(qlPeakPhase)
+  of fcAvgDistortion: measureName(qlAvgDistortion)
+  of fcPeakDistortion: measureName(qlPeakDistortion)
+  of fcAvgForce: measureName(qlAvgForce)
+  of fcPeakForce: measureName(qlPeakForce)
   of fcPolarity: ColPolarity
   of fcProblem: ColProblem
