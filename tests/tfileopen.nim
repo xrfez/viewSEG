@@ -20,6 +20,9 @@
 ## With the open's progress not handed on to the read of the starts, "from disk: progress"
 ## showed the walk's; with its answer ignored, "the read went on after the cancel".
 ##
+## Delaying the first progress call until after the mapped read left the walk's progress.
+## A failed drive used to report only the second header read.
+##
 ## Runs alone: it bounds the time stopping the jobs takes (1 s).
 
 import std/[atomics, options, os, sequtils, strutils, times]
@@ -178,7 +181,7 @@ proc main*() =
     # Each open is held at its first header read, cancelled there and let go: it must not
     # read on. The open without a current index cache walks the file first.
     withFixtures fx:
-      const Traces = 9000 # the read asks at every 4096 traces, or 256 where maps differ
+      const Traces = 9000
       let path = fx.dir / "continuous.sgd"
       writeClockRecording(path, toSeq(0 ..< Traces).mapIt(clockStart(it)))
       let mixed = fx.dir / "mixed.sgd"
@@ -228,7 +231,7 @@ proc main*() =
       let id = jobs.submit(JobSpec(title: "Open unread", lane: jlInteractive, reads: @[path]),
         proc (ctx: JobContext) {.gcsafe.} =
         let s = openSession(path)
-        if s.file.traceKeys(1).time != s.file.traceKeys(0).time or s.facts.problems.len != 1:
+        if s.file.traceKeys(1).time != s.file.traceKeys(0).time or s.facts.problems.len != 2:
           raise newException(ValueError, "starts that could not be read changed the keys, or " &
             "nothing was said: " & $s.facts.problems))
       doAssert waitUntil(jobs.info(id).get.state in {jsDone, jsFailed, jsCancelled})

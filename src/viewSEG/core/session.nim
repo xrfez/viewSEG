@@ -292,12 +292,14 @@ proc newSession*(path: string; file: sink SeismicFile; size = -1'i64;
   ## memory: `path` is still the user's file, `size` and `modified` its own, and the
   ## memory file's bytes are not mapped from `path`.
   ## Builds missing keys, uses zero for unknown delays, and applies vendor clocks to
-  ## segmented SEG-D records. Save the index cache before this call to retain header keys.
+  ## continuous SEG-D receiver gathers. Save the index cache first to retain header keys.
+  ## A failed clock read leaves the header times in place and adds a problem to the facts.
   ## `progress` follows the read of those clocks, in traces; when it returns false,
   ## `SegCancelledError` is raised.
   result = Session(path: path, file: file, size: size, modified: modified, signature: signature)
   result.unknownStarts = result.file.takeStarts()
-  discard result.file.takeOwnStarts(currentVendors(), progress)
+  let starts = result.file.takeOwnStarts(currentVendors(), progress)
+  if starts.problem.len > 0: result.facts.problems.add starts.problem
   result.gathers = result.file.gathers
   result.zeroKept = keepZeroRecords(result.file, result.gathers)
   result.records = recordRows(result.file, result.gathers)

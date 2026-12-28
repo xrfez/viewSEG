@@ -7,7 +7,7 @@
 ## disk thread and the
 ## open files' keys are read again on a job (`leapRereadWork`).
 
-import std/[atomics, os]
+import std/[atomics, os, times]
 import parseSEG
 import parseSEG/model/traceindex
 from ./ownstarts import takeOwnStarts
@@ -162,7 +162,8 @@ func resetSentence*(date: LeapDate): string =
 proc leapRereadWork*(file: ptr SeismicFile; path: string; session: SessionId;
     holds: HoldRelease; to: Poster): JobWork {.jobMaker.} =
   ## Reads `file`'s stored keys again (`refreshKeys`) after the leap table
-  ## changed, reapplies vendor clocks to segmented records, and posts `mkLeap`.
+  ## changed, reapplies vendor clocks to continuous SEG-D receiver gathers and posts `mkLeap`.
+  ## A failed clock read posts a warning to the log.
   ## Submitted with the file in `exclusive`.
   ## A reader still holding the file fails the job. A cancel before the
   ## read stops it; once committed, the read runs to its end.
@@ -191,7 +192,11 @@ proc leapRereadWork*(file: ptr SeismicFile; path: string; session: SessionId;
       let shown: Progress = proc (done, total: int64): bool =
         discard ctx.progress(done, total)
         true # committed: a cancel no longer stops the read
-      if file[].takeOwnStarts(currentVendors(), shown):
+      let starts = file[].takeOwnStarts(currentVendors(), shown)
+      if starts.problem.len > 0:
+        to.post Msg(job: ctx.id, kind: mkLog, entry: LogEntry(time: getTime(),
+          severity: sevWarning, source: "leap seconds", text: path & ": " & starts.problem))
+      if starts.changed:
         inc file[].mindex.keysRevision
         changed = true
       revision = file[].keysRevision

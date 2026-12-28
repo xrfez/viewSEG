@@ -15,9 +15,8 @@
 - **Choose an output byte order, write SEG-2, or convert to SEG-D Rev 2.**
   Output offers SEG-Y Rev 0, 1, 2.0 and 2.1, and SEG-D Rev 3 for conversion.
   A SEG-Y copy keeps its source byte order.
-  SEG-D has no word for an unknown start time and holds the years 1950 to 2049. In a
-  SEG-D file built from the trace keys, a trace without a start it can hold gets its
-  record's time, and the result says how many did.
+  SEG-D needs a recording time in the years 1950 to 2049. If the writer cannot
+  supply one, it refuses the write and explains why.
   [Output](user/QUICKSTART.md#output)
 - **Set a pre-shot start in the Slice by shot log window, slice into receiver
   gathers or correct clock drift.** The window writes shot records beginning

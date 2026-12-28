@@ -368,9 +368,10 @@
   pointer in the plot: the time at the cursor, trace (its number in the file) and
   channel, receiver line / point, source line / point, FFID, offset, amplitude and the
   shot time (the UTC time of the record's time zero: a SEG-D Rev 3 Timestamp gives the first
-  sample's time, so the trace's delay is taken off it). When a vendor map supplies different
-  starts for the same receiver and component within one continuous SEG-D record, each trace uses
-  its own clock. The shot time and UTC fields are blank for a segment with no start time.
+  sample's time, so the trace's delay is taken off it). In a SEG-D file listed as a
+  **Continuous receiver gather** with multiple segments of a receiver, each trace uses its
+  mapped start when available. A trace without one keeps the record's time. Shot records and
+  time-sliced gathers keep their header times.
   The amplitude is the sample after the display's
   processing and the gain types that change the samples (AGC, Exponential, Normalized for each
   trace), not the gain amount or the scale-only types (None, Fixed, Float, Normalized for the
@@ -959,7 +960,7 @@ time included (ticked while it holds; a click on it takes it away), and **From t
 on**, which keeps it for every file recorded from this record's time on (for the filter, the
 trace's present own filter). That time is the record's time zero, the shot time in the status
 bar, whatever the trace's own start delay, so a rule made in a record holds for the same shot
-in a receiver or CMP gather, and the other way round. In a continuous SEG-D record with per-trace
+in a receiver or CMP gather, and the other way round. In a continuous SEG-D receiver gather with per-trace
 starts, dated rules and station moves begin with the first segment whose time is at or after the
 chosen time. **From this record on** is ticked while
 a rule that starts at a time is in force for the trace, and the row is ticked when either

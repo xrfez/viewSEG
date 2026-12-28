@@ -52,7 +52,7 @@ proc main*() =
   block timeOfContinuousRecord:
     withFixtures fx:
       let path = fx.dir / "continuous.sgd"
-      writeClockRecording(path, [clockStart(5), 0'i64, clockStart(1), clockStart(3)])
+      writeClockRecording(path, [clockStart(5), clockStart(4), clockStart(1), clockStart(3)])
       publishVendors(clockRegistry(fx.dir / "maps"))
       defer: publishVendors(VendorRegistry())
       let s = newSession(path, openSeismic(path, keys = true))

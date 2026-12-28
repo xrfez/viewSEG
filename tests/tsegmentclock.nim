@@ -11,13 +11,18 @@
 ## Seen to fail with a deliberate fault: the cut's streams made from the keys
 ## with the clock unused ("components 6"); "us GPS" read as UTC ("start of 0:
 ## 1456358418.0"). With unconditional vendor clocks, ordinary keys changed. With
-## missing clocks left at the record time, the middle segment still had a timestamp.
+## the per-record check, repeated auxiliaries and a repeated live station changed shot keys.
+## Ignoring a failed first read left the problems empty.
 ## Treating an unplaced channel as a receiver, accepting invalid starts, or
 ## reading a SEG-Y map at open also failed the respective tests below.
 ## Reusing one GPS offset across a leap second changed a recorded instant.
 ## With the slice's own GPS conversion its start inside a leap second was not the keys'.
 ## Without the catch, a number past int64 raised.
-## Taking the column's first unit for both records shifted the second record's starts.
+## Reading only the first maker's clock block gave trace 7 the wrong start.
+## Erasing a missing or invalid clock lost the header time. Ignoring the file kind changed
+## a time-sliced gather. Without a segment boundary a repeated live station changed keys.
+## Skipping the live, station, interval or record checks triggered extra header passes.
+## Adding an empty problem reported one on a successful read.
 
 import std/[algorithm, assertions, math, options, os, sets, strutils, tables]
 import parseSEG
@@ -26,8 +31,8 @@ from parseSEG/model/traceindex import mindex
 import parseSEG/segd/blocks
 import processSEG
 import processSEG/continuous/slice
-import viewSEG/core/[correlateview, cutgather, cutgatherjobs, edits, filejobs, jobs, outputjobs,
-  ownstarts, panels, recordingkind, segmentclock, session, shotlog, state, vendormaps]
+import viewSEG/core/[correlateview, cutgather, cutgatherjobs, edits, filejobs, filesystem, jobs,
+  outputjobs, ownstarts, panels, recordingkind, segmentclock, session, shotlog, state, vendormaps]
 from viewSEG/core/unknownstart import takeStarts
 from utils/kindfiles import spec, writeSpecs, writeSegySpecs, writeMultiplexed
 from utils/reopenfiles import writeSeg2
@@ -65,7 +70,8 @@ proc blk(t: uint8): seq[byte] =
   result[31] = t
 
 proc makeRecording(path: string; raw: openArray[int64]; noStation = false;
-    sensor: openArray[uint8] = []; points: openArray[int32] = []; manufacturer = 77) =
+    sensor: openArray[uint8] = []; points: openArray[int32] = []; manufacturer = 77;
+    auxiliaries = 0) =
   ## One record, a trace per entry of `raw`: its vendor start-time count
   ## (0: the absent sentinel).
   let fmt = sd8058
@@ -85,11 +91,23 @@ proc makeRecording(path: string; raw: openArray[int64]; noStation = false;
       endTime: endUs, numSamples: SegLen, descaleMultiplier: 1.0, channelsInSet: uint32(raw.len),
       samplingInterval: uint32(DtUs), traceHeaderExtensions: 2, verticalStack: 1,
       blockType1: 0x30, blockType2: 0x31, blockType3: 0x32)])]
-  var traces: seq[SegdTrace]
+  let live = raw.len - auxiliaries
+  if auxiliaries > 0:
+    r.gh1.channelSetsPerScanType = 2
+    var aux = r.scanTypes[0].descriptorsRev3[0]
+    aux.channelSetNumber = 2
+    aux.channelType = 0x20
+    aux.channelsInSet = uint32(auxiliaries)
+    r.scanTypes[0].descriptorsRev3[0].channelsInSet = uint32(live)
+    r.scanTypes[0].descriptorsRev3.add aux
+  var traces: seq[SegdTrace] = @[]
   for tn in 1 .. raw.len:
     var t = SegdTrace(layout: slRev3, index: traces.len, numSamples: SegLen)
     t.header = SegdTraceHeader(fileNumber: 7, scanTypeNumber: 1, channelSetNumber: 1,
       traceNumber: tn, traceHeaderExtensions: 2)
+    if tn > live:
+      t.header.channelSetNumber = 2
+      t.header.traceNumber = tn - live
     t.ext1Rev3 = some SegdTraceHeaderExt1Rev3(
       receiverLineNumber: (if noStation: 0 else: 100),
       receiverPointNumber: (if noStation: 0 elif points.len > 0: points[tn - 1] else: 101),
@@ -145,12 +163,24 @@ proc shotsAt(offsetsUs: openArray[int64]): CutShots =
   m.dateTimePattern = EpochMicros
   shotsInTime(shots(parseShotLog(text, m), m).rows)
 
-proc sameSessionKeys(path: string) =
+proc failFirstRead(op: FsOp; path: string) {.nimcall, gcsafe, raises: [OSError].} =
+  if op == foHeaders:
+    setFsHook(nil)
+    raise newException(OSError, "Input/output error")
+
+proc sameSessionKeys(path: string; failedRead = false) =
   var original = openSeismic(path, keys = true)
   defer: original.close()
   discard original.takeStarts()
+  if failedRead: setFsHook(failFirstRead)
+  defer: setFsHook(nil)
   let s = openSession(path)
   defer: discard s.close()
+  if failedRead:
+    doAssert s.facts.problems.len == 1, "first read went unreported"
+    doAssert "own start times cannot be read now (Input/output error)" in s.facts.problems[0]
+  else:
+    doAssert s.facts.problems.len == 0, $s.facts.problems
   doAssert s.len == original.len and s.len > 0, path
   for i in 0..<s.len:
     type KeyBits = array[sizeof(TraceKeys), byte]
@@ -170,6 +200,30 @@ proc main*() =
     doAssert f.len == Segments
     for i in 1 ..< Segments:
       doAssert f.traceKeys(i).time == f.traceKeys(0).time, "the keys' time differs"
+
+    block shotsKeepHeaderKeys:
+      publishVendors(gps)
+      defer: publishVendors(VendorRegistry())
+      let a = gpsOf(segStart(0))
+      let b = gpsOf(segStart(2))
+      for allTimed in [false, true]:
+        let path = rec / ("auxiliaries-" & $allTimed & ".sgd")
+        let t = if allTimed: a else: 0'i64
+        makeRecording(path, [t, t, t, t, a, b], points = [1'i32, 2, 3, 4, 5, 5], auxiliaries = 2)
+        sameSessionKeys(path)
+        var shot = openSeismic(path, keys = true)
+        defer: shot.close()
+        doAssert shot.traceKeys(4).status == tsAuxiliary
+        discard shot.takeOwnStarts(gps, proc (done, total: int64): bool =
+          doAssert false, "auxiliaries triggered a header pass")
+      let path = rec / "live-twice.sgd"
+      makeRecording(path, [a, a + 3, 0, 0], points = [1'i32, 1, 2, 3])
+      sameSessionKeys(path)
+
+    block failedHeaderRead:
+      publishVendors(gps)
+      defer: publishVendors(VendorRegistry())
+      sameSessionKeys(good, failedRead = true)
 
     block keysChangeOnlyForSegments:
       publishVendors(gps)
@@ -200,9 +254,25 @@ proc main*() =
       var unplaced = openSeismic(path, keys = true)
       defer: unplaced.close()
       for k in unplaced.mindex.keys.mitems: k.channel = 1
-      doAssert not unplaced.takeOwnStarts(gps)
+      doAssert not unplaced.takeOwnStarts(gps, proc (done, total: int64): bool =
+        doAssert false, "an unplaced channel triggered a header pass").changed
       doAssert unplaced.traceKeys(1).firstSampleUs == some(BaseUs),
         "an unplaced channel took a vendor start"
+
+    block noRepeatedReceiverOrInterval:
+      let path = rec / "two-records.sgd"
+      let one = rec / "single.sgd"
+      makeRecording(one, [gpsOf(segStart(1))])
+      writeFile(path, readFile(one) & readFile(one))
+      var pair = openSeismic(path, keys = true)
+      defer: pair.close()
+      let unexpected: Progress = proc (done, total: int64): bool =
+        doAssert false, "unexpected header pass"
+      doAssert not pair.takeOwnStarts(gps, unexpected).changed
+      var untimed = openSeismic(good, keys = true)
+      defer: untimed.close()
+      for k in untimed.mindex.keys.mitems: k.intervalUs = NaN
+      doAssert not untimed.takeOwnStarts(gps, unexpected).changed
 
     block segyClockFieldDoesNotReadHeaders:
       let dir = fx.dir / "segy-clock"
@@ -221,7 +291,7 @@ proc main*() =
       var reads = 0
       doAssert not segy.takeOwnStarts(load.registry, proc (done, total: int64): bool =
         inc reads
-        true)
+        true).changed
       doAssert reads == 0, "the SEG-Y map read trace headers"
 
     block correlatedViewKeepsItsRawKeys:
@@ -236,19 +306,21 @@ proc main*() =
       type KeyBits = array[sizeof(TraceKeys), byte]
       doAssert cast[KeyBits](correlated.file.traceKeys(0)) == cast[KeyBits](before)
 
-    block invalidStartsAreUnknown:
+    block invalidStartsKeepHeaderTime:
       publishVendors(gps)
       defer: publishVendors(VendorRegistry())
       let path = rec / "outside-clock-range.sgd"
       makeRecording(path, [gpsOf(segStart(0)), -1'i64, gpsOf(segStart(2)), high(int64),
-        7_258_118_400_000_000'i64 - 1])
+        7_258_118_400_000_000'i64 - 1, gpsOf(segStart(3))])
       let s = openSession(path)
       defer: discard s.close()
       doAssert s.file.traceKeys(2).firstSampleUs == some(segStart(2))
-      doAssert s.file.traceKeys(1).firstSampleUs.isNone, "a negative vendor start was used"
+      doAssert s.file.traceKeys(1).firstSampleUs == some(BaseUs),
+        "negative start lost header time"
       for i in 3 .. 4:
-        doAssert s.file.traceKeys(i).firstSampleUs.isNone, "a vendor start after 2200 was used"
-      doAssert not s.filePtr[].takeOwnStarts(gps), "the same starts again were a change"
+        doAssert s.file.traceKeys(i).firstSampleUs == some(BaseUs),
+          "invalid start lost header time"
+      doAssert not s.filePtr[].takeOwnStarts(gps).changed, "the same starts again were a change"
 
     block aNumberPastInt64IsNoStart:
       let field = VendorFieldFact(name: FirstSampleTimeField, unit: UnitUtc,
@@ -259,8 +331,9 @@ proc main*() =
     block startsAcrossALeapSecond:
       publishVendors(gps)
       defer: publishVendors(VendorRegistry())
+      # Four consecutive UTC starts including one encoded inside the inserted second.
       let cutover = utcUsToGpsUs(1_483_228_800_000_000'i64) # 2017-01-01 UTC
-      let starts = [cutover - 1_250_001, cutover - 250_001, cutover, cutover + 500_003]
+      let starts = [cutover - 1_080_001, cutover, cutover - 919_999, cutover + 160_001]
       let path = rec / "leap-boundary.sgd"
       makeRecording(path, starts)
       let s = openSession(path)
@@ -287,25 +360,25 @@ proc main*() =
         doAssert cast[KeyBits](s.file.traceKeys(i)) == cast[KeyBits](f.traceKeys(i)),
           "a derived memory session took a vendor start"
 
-    block unknownSegmentAndRecords:
+    block missingStartKeepsHeaderTime:
       publishVendors(utc)
       defer: publishVendors(VendorRegistry())
       let path = rec / "missing.sgd"
       makeRecording(path, [segStart(0), 0'i64, segStart(2)])
-      let shot = rec / "shot-record.sgd"
-      makeRecording(shot, [segStart(3)])
-      let together = rec / "segments-and-shot.sgd"
-      writeFile(together, readFile(path) & readFile(shot))
+      sameSessionKeys(path) # two steps apart, so the file is time sliced
+      let last = rec / "last-segment.sgd"
+      makeRecording(last, [segStart(3)])
+      let together = rec / "two-parts.sgd"
+      writeFile(together, readFile(path) & readFile(last))
       let s = openSession(together)
       defer: discard s.close()
       doAssert s.file.recordCount == 2 and s.len == 4
       doAssert s.file.traceKeys(0).firstSampleUs == some(segStart(0))
       let missing = s.file.traceKeys(1)
-      doAssert missing.time.isNaN and missing.firstSampleUs.isNone,
-        "the missing segment read the record clock"
+      doAssert missing.firstSampleUs == some(BaseUs), "missing start lost header time"
       doAssert s.file.traceKeys(2).firstSampleUs == some(segStart(2))
-      doAssert s.file.traceKeys(3).time == toPosixSeconds(BaseUs),
-        "the shot in a separate record took a vendor start"
+      doAssert s.file.traceKeys(3).firstSampleUs == some(segStart(3)),
+        "the last segment in a separate record kept the header time"
 
     block firstRecordWithoutMappedClock:
       let shot = rec / "unmapped-shot.sgd"
@@ -325,20 +398,21 @@ proc main*() =
       createDir(dir)
       writeFile(dir / "gps.nif", mapText("us GPS"))
       writeFile(dir / "utc.nif", mapText("us UTC").replace("clock-test", "utc-clock")
-        .replace("manufacturer 77", "manufacturer 78"))
+        .replace("manufacturer 77", "manufacturer 78").replace("vendorClock", "otherClock"))
       let load = loadVendorFolders(@[VendorFolder(dir: dir, origin: voProject)])
       doAssert load.registry.maps.len == 2, $load.problems
       publishVendors(load.registry)
       defer: publishVendors(VendorRegistry())
       let utcRecord = rec / "utc-part.sgd"
-      makeRecording(utcRecord, [segStart(0), segStart(1)], manufacturer = 78)
+      makeRecording(utcRecord, [segStart(6), segStart(7)], manufacturer = 78)
       let pair = rec / "mixed-units.sgd"
       writeFile(pair, readFile(good) & readFile(utcRecord))
       let s = openSession(pair)
       defer: discard s.close()
       doAssert s.file.recordCount == 2
-      doAssert s.file.traceKeys(s.len - 1).firstSampleUs == some(segStart(1)),
-        "the second record used the first record's clock unit"
+      for i in 0..<s.len:
+        doAssert s.file.traceKeys(i).firstSampleUs == some(segStart(i)),
+          "wrong clock for trace " & $(i + 1)
 
     block six_segments_are_one_receiver:
       let c = segmentClock(f, gps)
@@ -695,7 +769,7 @@ proc main*() =
       defer: opened.close()
       for reg in [VendorRegistry(), load.registry]:
         doAssert not opened.takeOwnStarts(reg, proc (done, total: int64): bool =
-          doAssert false, "a map with no start field read trace headers")
+          doAssert false, "a map with no start field read trace headers").changed
 
     block twelve_traces_with_and_without_their_map:
       var raw: seq[int64]

@@ -49,6 +49,14 @@ trace's time. A SEG-D file written from such a record gives a trace without a st
 the record's time, and the result says how many there were. Opening can be cancelled while the
 starts are read.
 
+SEG-D files listed as **Continuous receiver gather** with multiple segments of a receiver
+now show and export each trace's mapped start when available. A missing start leaves the
+record's time in place. A failed read is reported. You can cancel opening while starts
+are read. Shot records and time-sliced gathers keep their header times.
+
+Dated rules and receiver station moves can start partway through a continuous recording.
+Recreate earlier dated rules and moves from the intended trace to use its start.
+
 An agent's `wait` no longer says idle before the result of a job that has just ended is
 shown: after a shot log import it could answer before the shot table was listed.
 

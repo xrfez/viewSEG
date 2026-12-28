@@ -85,9 +85,8 @@ from ./unknownstart import readHeaderKeys, prepareKeys
 import correlatejobs, cutfile, edits, filekinds, filesystem, geophonefix, jobs, outputnames,
     outputnamevalues,
     outputrevision,
-  outputbinary, outputtext, panels, plancache, processing, reader, recordsource,
-  recordstart, references, session, signatures, sorting, tracerules, vendorlines, vendormaps,
-  writeest
+  outputbinary, outputtext, panels, plancache, processing, reader, recordsource, references,
+  session, signatures, sorting, tracerules, vendorlines, vendormaps, writeest
 
 export outputrevision
 
@@ -1178,7 +1177,6 @@ proc writeOutput*(ctx: JobContext; file: ptr SeismicFile; source, dest: string;
           result = withOwnGeometry(result, own[0])
       proc leftOut(trace: int): bool = opts.dropKilled and edits.has(teKilled, trace)
       var sources = initRecordSources(n, keysToWrite, leftOut)
-      var starts = initRecordStarts(file)
       var samples = newSeq[float32]()
       var plans: TracePlans # one compiled filter per interval, not per trace
       var correlatedOver: seq[HeaderOverride] = @[]
@@ -1282,6 +1280,8 @@ proc writeOutput*(ctx: JobContext; file: ptr SeismicFile; source, dest: string;
             if opts.revision.isSegd:
               o.revision = SegdRevision(major: opts.revision.major, minor: opts.revision.minor)
             if correlating: o.sampleIntervalUs = outUs
+            let t0 = file[].traceKeys(head).time
+            if not t0.isNaN: o.time = t0
             w = openSeismicWriter(part, o)
           else:
             var o = SegyOutputOptions(traceSorting: 1, measurementSystem: unit.code.get(1'i16),
@@ -1436,7 +1436,7 @@ proc writeOutput*(ctx: JobContext; file: ptr SeismicFile; source, dest: string;
               w.writeTrace(file[], t, samples)
           else:
             var keys = keysToWrite(t)
-            if segdOut: keys = starts.withRecordStart(t, sources.withRecordSource(t, keys))
+            if segdOut: keys = sources.withRecordSource(t, keys)
             let channel = if keys.status == tsAuxiliary: sctOther else: sctSeismic
             if correlating:
               if segdOut: keys.intervalUs = outUs
@@ -1612,7 +1612,6 @@ proc writeOutput*(ctx: JobContext; file: ptr SeismicFile; source, dest: string;
           if unknown > 0:
             let noun = if unknown == 1: "trace has" else: "traces have"
             lines.add $unknown & " " & noun & " an unknown start time (drawn from 0)."
-        if starts.undated > 0: lines.add undatedLine(starts.undated)
         for d in log: lines.add($d)
         for d in w.revisionNotes: lines.add($d)
         if correlating:

@@ -28,8 +28,7 @@
 ## (a Rev 1 or 2 type in its Rev 3 code; 0 means seismic), and channel-set
 ## descriptors, external headers, general-header blocks and trace-header
 ## extensions are not copied. A start
-## time the headers cannot give may read back as 0; a trace without a recording time, or
-## with one outside 1950 to 2049, gets its record's (`recordstart`). A record has one source, its
+## time the headers cannot give may read back as 0. A record has one source, its
 ## seismic traces': an auxiliary trace is written with it (`recordsource`). SEG-2
 ## cannot be written in memory.
 ##
@@ -47,9 +46,10 @@ import std/[algorithm, cpuinfo, math, options, sets, strutils, tables]
 import parseSEG
 import parseSEG/model/traceindex
 import processSEG
+from ./ownstarts import seismicIntervalMs
 from ./unknownstart import readTraceKeys
-import cutfile, correlateview, edits, filesystem, jobs, processing, recordsource,
-  recordstart, references, session, threads, tracerules
+import cutfile, correlateview, edits, filesystem, jobs, processing, recordsource, references,
+  session, threads, tracerules
 
 const
   BlockTraces = 64
@@ -473,7 +473,14 @@ proc wholeMicroseconds*(dtMs: float64): float64 =
     refuse("the sample interval is not a whole number of microseconds, " &
       "so the file cannot be written.")
 
-proc openOut(file: ptr SeismicFile; name: string; listen: int; dtMs: float64): SeismicWriter =
+proc firstTime(file: ptr SeismicFile): float64 =
+  result = NaN
+  for i in 0 ..< file[].len:
+    let t = file[].traceKeys(i).time
+    if not t.isNaN and t != Inf and t != -Inf: return t
+
+proc openOut(file: ptr SeismicFile; name: string; listen: int; dtMs, time: float64):
+    SeismicWriter =
   case file[].kind
   of skSegy:
     result = openSeismicWriterBytes(file[], name, segyFormat = st5)
@@ -481,7 +488,7 @@ proc openOut(file: ptr SeismicFile; name: string; listen: int; dtMs: float64): S
     let us = wholeMicroseconds(dtMs)
     # the unit is in the text, so the writer adds none of its own
     result = openSeismicWriterBytes(SegdOutputOptions(sampleIntervalUs: us,
-      numSamples: listen, units: cuUnknown, crsText: crsToWrite(file)), name)
+      numSamples: listen, units: cuUnknown, crsText: crsToWrite(file), time: time), name)
   of skSeg2, skUnknown:
     refuse("the file cannot be written in memory.")
 
@@ -660,9 +667,9 @@ proc unreadWhy*(file: SeismicFile): string =
 
 proc writeRow(w: var SeismicWriter; file: ptr SeismicFile; trace, row, listen: int;
     src, dst: Tensor[float32]; keys: TraceKeys; sources: var RecordSources;
-    starts: var RecordStarts; fromSrc, segd: bool; intervalUs: float64) =
+    fromSrc, segd: bool; intervalUs: float64) =
   if segd:
-    var k = starts.withRecordStart(trace, sources.withRecordSource(trace, keys))
+    var k = sources.withRecordSource(trace, keys)
     k.intervalUs = intervalUs
     let ct = writtenChannelType(file.rev3TypeCode(trace))
     let rows = if fromSrc: rowBlock(src) else: rowBlock(dst)
@@ -708,7 +715,11 @@ proc run(ask: CorrelateAsk; slot: ptr CorrelateResult; ctx: JobContext) =
   let pilot = initPilot(ask.reference, ask.referenceDtMs)
   let plan = initCorrelationPlan(float32, pilot, dtMs, recordSamples)
   let segd = file[].kind == skSegd
-  var w = openOut(file, ask.path, listen, dtMs)
+  var time = NaN
+  if segd:
+    time = firstTime(file)
+    if time.isNaN: refuse("the file has no recording time, so it cannot be written.")
+  var w = openOut(file, ask.path, listen, dtMs, time)
   var src = zeros[float32](BlockTraces, recordSamples)
   var dst = zeros[float32](BlockTraces, listen)
   var pool = newProcessPool(workerCount())
@@ -718,7 +729,6 @@ proc run(ask: CorrelateAsk; slot: ptr CorrelateResult; ctx: JobContext) =
   var failed = newSeq[int]()
   let outUs = round(dtMs * 1000.0)
   var sources = recordSources(file)
-  var starts = initRecordStarts(file)
   ctx.setPhase("correlating")
   ctx.checkCancelled()
   var start = 0
@@ -747,8 +757,7 @@ proc run(ask: CorrelateAsk; slot: ptr CorrelateResult; ctx: JobContext) =
     for r in 0 ..< n:
       let trace = start + r
       let fromSrc = keys[r].status == tsAuxiliary and trace notin refs and trace notin odd
-      w.writeRow(file, trace, r, listen, src, dst, keys[r], sources, starts, fromSrc, segd,
-        outUs)
+      w.writeRow(file, trace, r, listen, src, dst, keys[r], sources, fromSrc, segd, outUs)
     let done = start + n
     if not ctx.progress(int64(done), int64(nTraces)):
       raise newException(JobCancelledError, "cancelled")
@@ -766,7 +775,6 @@ proc run(ask: CorrelateAsk; slot: ptr CorrelateResult; ctx: JobContext) =
   slot[].listenMs = float64(listen) * dtMs
   slot[].sweepMs = float64(sweepLen) * dtMs
   slot[].lines = jobLines(ask, ready, lags, refs)
-  if starts.undated > 0: slot[].lines.add undatedLine(starts.undated)
   slot[].opened = made
   slot[].ok = true
 
@@ -960,17 +968,15 @@ proc markedDtMs*(file: ptr SeismicFile; marked: openArray[AuxMark] = []): float6
   ## The record's sample interval from keys already read: the first seismic trace's, else
   ## (a file with no seismic trace) the first marked auxiliary trace's; NaN when none is
   ## known.
-  if file == nil: return NaN
-  for t in 0 ..< file[].len:
-    let k = file[].traceKeys(t)
-    if k.status != tsAuxiliary and k.intervalUs > 0 and k.intervalUs < Inf:
-      return k.intervalUs / 1000.0
-  for m in marked:
-    if m.trace in 0 ..< file[].len:
-      let k = file[].traceKeys(m.trace)
-      if k.status == tsAuxiliary and k.intervalUs > 0 and k.intervalUs < Inf:
-        return k.intervalUs / 1000.0
-  NaN
+  result = NaN
+  if file != nil:
+    result = seismicIntervalMs(file[])
+    if result.isNaN:
+      for m in marked:
+        if m.trace in 0..<file[].len:
+          let k = file[].traceKeys(m.trace)
+          if k.status == tsAuxiliary and k.intervalUs > 0 and k.intervalUs < Inf:
+            return k.intervalUs / 1000.0
 
 proc seismicDtMs*(file: ptr SeismicFile): float64 =
   ## The seismic traces' sample interval, from keys already read; NaN when none is known.

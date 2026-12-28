@@ -1,93 +1,63 @@
-## Puts vendor segment clocks into the trace keys of a continuous SEG-D record.
+## Puts vendor start times into the trace keys of a continuous SEG-D receiver gather.
 
-import std/[options, tables]
+import std/[math, sets]
 import parseSEG
 from parseSEG/model/traceindex import mindex
-from ./segmentclock import FirstSampleTimeField, StartDecoder, startFieldDeclared, startUs,
-  stationPlace
-from ./shotlog/cellnumbers import toPosixSeconds
+from ./recordingkind import describeRecording, planRecording, rkReceiverContinuous
+from ./segmentclock import startFieldDeclared, stationPlace
 from ./traceorder import StationPlace
-from ./vendormaps import vendorTrace
-import filesystem
 
-const
-  ColumnStep = 4096 # `vendorColumnInt` asks its `stop` before every 4096 traces.
-  TraceStep = 256
-
-proc readStarts(file: SeismicFile; registry: VendorRegistry; progress: Progress): seq[int64] =
-  ## Each trace's start, UTC microseconds, -1 for none. Empty when the headers cannot be read.
-  let path = file.path
-  let total = int64(file.len)
-  proc goesOn(done: int64) =
-    if progress != nil and not progress(done, total):
-      raise newException(SegCancelledError, "cancelled while the start times were read")
-    fs.mappedRead(path, headers = true) # (tests: the next pages come late)
-  result = @[]
-  var decoder = StartDecoder()
-  try:
-    var column = VendorColumnInt()
-    try:
-      var asked = 0'i64
-      # The open or exclusive re-read job owns the mapped file.
-      {.cast(gcsafe).}:
-        column = file.vendorColumnInt(registry, FirstSampleTimeField, proc (): bool =
-          goesOn(asked * ColumnStep)
-          inc asked
-          false)
-    except ValueError:
-      discard # The column's field is chosen from the first record's maps.
-    if column.values.len > 0 and not column.mixed:
-      result = move column.values
-      for us in result.mitems: us = decoder.startUs(column.unit, us)
-    else:
-      # A later record can be the first to have the field or can use another unit.
-      result = newSeq[int64](file.len)
-      for i, us in result.mpairs:
-        if i mod TraceStep == 0: goesOn(i)
-        us = decoder.startUs(file.vendorTrace(i, registry))
-  except SegTruncatedError, IOError, OSError:
-    result = @[]
-
-proc segmented(keys: openArray[TraceKeys]; starts: openArray[int64]): bool =
-  var first: Table[(StationPlace, uint8), int64]
+func receiverRepeats(file: SeismicFile): bool =
+  # Skip the header pass unless a live receiver and component repeat within one record.
+  var seen: HashSet[(StationPlace, uint8)]
   result = false
-  for i, us in starts:
-    if us >= 0:
-      let station = stationPlace(keys[i])
-      if station.how < 2:
-        if first.mgetOrPut((station, keys[i].component), us) != us:
-          return true
+  for i in 0..<file.len:
+    if i > 0 and file.index.entries[i].record != file.index.entries[i - 1].record:
+      seen.clear()
+    let k = file.index.keys[i]
+    if k.status in {tsLive, tsUnknown}:
+      let station = stationPlace(k)
+      if station.how < 2 and seen.containsOrIncl((station, k.component)): return true
 
-proc setStart(k: var TraceKeys; us: int64): bool =
-  ## Gives `k` the start `us`, or none for -1. True when that changed its clock.
-  let (first, origin) = (k.firstSampleUs, k.timeOrigin)
-  if us < 0: k.time = NaN
-  else:
-    k.time = toPosixSeconds(us)
-    k.noteRecordedTime(toFirstSample, us)
-  result = k.firstSampleUs != first or k.timeOrigin != origin
+proc seismicIntervalMs*(file: SeismicFile): float64 =
+  ## First positive finite sample interval in the non-auxiliary keys, in ms, or NaN.
+  result = NaN
+  for i in 0..<file.len:
+    let k = file.traceKeys(i)
+    if k.status != tsAuxiliary and k.intervalUs > 0 and k.intervalUs < Inf:
+      return k.intervalUs / 1000.0
 
 proc takeOwnStarts*(file: var SeismicFile; registry: VendorRegistry;
-    progress: Progress = nil): bool =
-  ## Sets the stored clocks of disk SEG-D records with two distinct starts for one
-  ## receiver and component, and returns whether one changed (`keysRevision` is the caller's
-  ## to raise). The vendor clock is the first sample's UTC microsecond instant.
-  ## Missing clocks in those records become NaN. Requires the file's stored trace keys.
-  ## `progress` gets the traces read and the file's, before every 4096 (256 where the records'
-  ## maps differ). When it returns false `SegCancelledError` is raised and no key has changed.
-  ## Header bytes that cannot be read leave the keys as they are.
-  result = false
-  if file.kind == skSegd and not file.inMemory:
-    if startFieldDeclared(file, registry):
-      let starts = readStarts(file, registry, progress)
-      var first = 0
-      while first < starts.len:
-        let record = file.index.entries[first].record
-        var last = first
-        while last + 1 < starts.len and file.index.entries[last + 1].record == record:
-          inc last
-        if last > first:
-          if segmented(file.index.keys.toOpenArray(first, last), starts.toOpenArray(first, last)):
-            for i in first..last:
-              if file.mindex.keys[i].setStart(starts[i]): result = true
-        first = last + 1
+    progress: Progress = nil): tuple[changed: bool; problem: string] =
+  ## Applies the slice reader's first-sample times to stored keys only for a continuous
+  ## SEG-D receiver gather with multiple segments. Missing starts keep the record's time.
+  ## Reports a changed clock for the caller to raise the keys revision, or a read problem.
+  ## Progress counts traces. A false reply raises SegCancelledError before any clock changes.
+  result = (false, "")
+  if file.kind == skSegd and not file.inMemory and startFieldDeclared(file, registry) and
+      receiverRepeats(file):
+    let dtMs = seismicIntervalMs(file)
+    if dtMs > 0:
+      let total = int64(file.len)
+      var done = 0'i64
+      proc check() {.gcsafe.} =
+        if progress != nil and not progress(done, total):
+          raise newException(SegCancelledError, "cancelled while the start times were read")
+      try:
+        check() # planRecording marks the mapped read before segmentClock checks trace zero.
+        let plan = planRecording(addr file, file.path, dtMs, registry, proc () {.gcsafe.} =
+          check()
+          inc done, 256) # segmentClock checks every 256 traces
+        let facts = describeRecording(plan)
+        if facts.kind == rkReceiverContinuous and facts.boundaries > 0:
+          for i, t in plan.clock.times:
+            if not t.isNaN:
+              let first = file.index.keys[i].firstSampleUs
+              let origin = file.index.keys[i].timeOrigin
+              file.mindex.keys[i].time = t
+              file.mindex.keys[i].noteRecordedTime(toFirstSample, int64(round(t * 1e6)))
+              result.changed = result.changed or origin != toFirstSample or
+                first != file.index.keys[i].firstSampleUs
+      except SegTruncatedError, IOError, OSError:
+        result.problem = "the traces' own start times cannot be read now (" &
+          getCurrentExceptionMsg() & "): every trace shows its record's time"

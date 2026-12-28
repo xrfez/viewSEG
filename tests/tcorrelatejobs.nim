@@ -22,10 +22,13 @@
 ## adopted a result instead of refusing with the file's reason.
 ## An int16 source kept format code 3, so the correlation was stored as
 ## whole numbers (`format code 3`).
-## A trace without a start took the first trace's, not the record's earliest, unsaid.
+## Erasing a missing start lost the record time. Using only the first time refused a
+## record with a later dated trace. Without the refusal a file with no time reached the writer.
+## Preferring a marked auxiliary gave the seismic traces its interval.
 
-import std/[math, options, os, sequtils, strutils]
+import std/[assertions, math, options, os, sequtils, strutils]
 import parseSEG
+from parseSEG/model/traceindex import mindex
 import processSEG
 import viewSEG/core/[correlatejobs, cutfile, jobs, session]
 from viewSEG/core/filejobs import openSession
@@ -531,23 +534,38 @@ proc main*() =
         "trace " & $i & " channel type " & $got.traceEntry(i).channelType &
         " is not " & $chFile.traceEntry(i).channelType
 
-  block unknownStarts:
+    chFile.mindex.keys[4].intervalUs = 4000
+    doAssert markedDtMs(addr chFile, marksOf([4], AuxLeadMs)) == DtMs,
+      "a marked auxiliary set the seismic interval"
+
+  block missingStart:
     # A continuous SEG-D record: the correlated copy is written from the traces' own starts.
     let path = dir / "starts.sgd"
     publishVendors(clockRegistry(dir / "clockmaps"))
     defer: publishVendors(VendorRegistry())
-    let late = utcUsToGpsUs(4_102_444_800_000_000'i64) # 2100-01-01: SEG-D holds 1950 to 2049
-    writeClockRecording(path, [0'i64, clockStart(2), late, clockStart(1)])
+    writeClockRecording(path, [clockStart(2), 0'i64, clockStart(3), clockStart(1)])
     let raw = openSession(path)
     defer: discard raw.close()
     let short = (0 ..< 8).mapIt(float32(it mod 3) - 1)
     let made = correlated(raw.filePtr[], path, short, 2.0, [])
     defer: discard made.opened.close()
-    doAssert made.lines.count("2 traces have no start time of their own: SEG-D gives them " &
-      "the record's.") == 1, $made.lines
-    for i, segment in [1, 2, 1, 1]:
+    for i, segment in [2, 0, 3, 1]:
       doAssert made.opened.file.traceKeys(i).firstSampleUs ==
         some(gpsUsToUtcUs(clockStart(segment))), "the start of trace " & $(i + 1)
+
+    raw.filePtr[].mindex.keys[0].time = NaN
+    let later = correlated(raw.filePtr[], path, short, 2.0, [])
+    defer: discard later.opened.close()
+    doAssert later.opened.file.traceKeys(0).time == raw.file.traceKeys(1).time
+    for k in raw.filePtr[].mindex.keys.mitems: k.time = NaN
+    let jobs = initJobs()
+    defer: jobs.stop()
+    var slot: CorrelateResult
+    let id = jobs.submit(spec(path), correlateWork(CorrelateAsk(
+      file: raw.filePtr, path: path, reference: short, referenceDtMs: 2.0), addr slot))
+    doAssert finish(jobs, id) == jsFailed
+    doAssert slot.failure == "the file has no recording time, so it cannot be written.",
+      slot.failure
 
   block unequalSeismic:
     let badPath = dir / "unequal.sgy"

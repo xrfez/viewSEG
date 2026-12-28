@@ -1189,10 +1189,6 @@ so the wait the user notices is never behind a long job.
 - A SEG-D record written from trace keys has one source. `core/recordsource` gives an auxiliary
   trace that states a source the one of its record's seismic traces, in the keys handed to the
   writer. The correlation job and the Output job call it; a slice holds no auxiliary trace.
-- A trace without a recording time SEG-D can hold (1950 to 2049) is written in such a record with
-  the record's: `core/recordstart` gives the earliest known of the record's traces, else the time
-  in the trace's own headers, else the first in the file, and counts the traces for the result's
-  sentence. SEG-Y output leaves the time unknown.
 - The CMP gather job (`core/cmpgather`) scans joined keys on the item pool and collects one
   survey fold bin in memory, keeping source trace indices and kill marks. On a line or a grid
   it sorts by unsigned distance between the source and receiver after the join and any station
@@ -2203,8 +2199,13 @@ full path (`filejobs.indexCacheFile`). The open job reads a cache when one exist
 why in the log). After a walk, both the open job and scans that write a cache save
 the index before creating the session. This keeps parseSEG's original delays in the
 cache, including NaN, so each open can identify the same unknown starts. The session then
-reads the start of each trace of a continuous SEG-D record (`core/ownstarts`), with the
-open's progress and cancel. A file
+checks for a repeated live receiver and component within a SEG-D record. For files with a
+mapped start field and such a repeat, `core/ownstarts` uses the slice reader (`planRecording`)
+and the file list's classification (`describeRecording`). Only a continuous receiver gather
+with more than one segment of a receiver takes per-trace starts. Traces without a start keep
+the record's time. The read follows the open's progress and cancellation. A failed read
+leaves the keys alone and adds a problem to the file facts, or a warning to Messages on a
+leap-second re-read. A file
 whose index cannot be cached (a multiplexed SEG-D file's demultiplexed copy, a file that
 changed while it was opened) opens all the same. The folder is kept under a budget
 (4 GiB by default): after a save, the caches used longest ago are deleted; reading a

@@ -20,7 +20,8 @@
 
 ## Without reapplying the vendor starts after reading the headers, the two starts collapsed.
 ## With the revision left alone when only the vendor starts changed a key, "the new starts
-## were not published".
+## were not published". Without progress before the read, the job still showed 2 of 2.
+## Without the warning, a failed read left no message about the start times.
 
 import std/[math, monotimes, os, strutils, times]
 import parseSEG
@@ -396,6 +397,13 @@ proc main*() =
       release(path)
       doAssert st.settle(s.keysRevision > rev), "the new starts were not published"
       doAssert s.file.traceKeys(1).firstSampleUs == some(gpsUsToUtcUs(clockStart(1)))
+      for entry in st.log:
+        doAssert entry.text != path & ": ", "a successful read sent a warning"
+      fault(path, fkFail, {foHeaders})
+      st.apply Command(kind: ckRemoveLeap)
+      doAssert st.settle(st.jobs.active.len == 0)
+      doAssert st.said("late-map.sgd: the traces' own start times cannot be read now"),
+        "no warning about the start times"
       useLeapTable(shipped)
 
     block noStartChanged:
