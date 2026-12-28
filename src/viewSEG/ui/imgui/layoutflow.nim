@@ -154,15 +154,15 @@ proc bringWindows*(lay: var LayoutFlow; window: ptr SDL_Window; core: var AppSta
     announce: announce)
   lay.gatherWhenPlaced(core, expired = false)
 
-proc noteDisplayGone*(lay: var LayoutFlow) =
-  ## A monitor went: look again, for the same few frames as after a layout
-  ## load, for a window left off every remaining screen. Names already
-  ## brought back stay, so a second note does not say them twice.
+proc noteScreenChange*(lay: var LayoutFlow) =
+  ## After a monitor disappears or changes scale, look for windows left off every
+  ## screen for the same few frames as after a layout load. Keep names already collected
+  ## so the log names each window once.
   lay.checkPlaces = CheckFrames
 
 proc offScreenCheck*(lay: var LayoutFlow; window: ptr SDL_Window; core: var AppState) =
-  ## Finishes gathering after the main viewport updates. After a layout change or display
-  ## removal, also brings stranded windows back as their positions arrive and logs their names.
+  ## Finishes gathering after the main viewport updates. After a layout or display change,
+  ## also brings stranded windows back as their positions arrive and logs their names.
   ## Keeps the full off-screen check until outstanding layouts have been applied or failed.
   if lay.gather.frames > 0:
     dec lay.gather.frames

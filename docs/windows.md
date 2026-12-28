@@ -50,6 +50,13 @@ and a window the desktop moves away again afterwards is left there.
 Hyprland's own maximize button may put a window that was dragged to another screen back
 on the first one.
 
+Under Xwayland, when a screen's scale changes, floating windows keep their size and
+place in points relative to that screen. Windows the desktop has already moved or
+resized keep the desktop's geometry, as do maximized and full-screen windows. A
+resize requested by viewSEG fits the window into its screen's usable area and waits
+while the window is hidden or minimized, or while a mouse button is held. A window
+left off every screen is brought back into reach.
+
 When the main window enters full screen on Linux with X11 or Xwayland, visible
 detached panels on its monitor are brought forward once. Keyboard focus returns
 to the main window, and the pointer is put back where it was. While a mouse button

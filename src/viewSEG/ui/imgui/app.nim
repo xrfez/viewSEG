@@ -937,6 +937,7 @@ proc followDisplayScale(ui: var Ui; window: ptr SDL_Window; events: DisplayEvent
   if scaleProblem.len > 0:
     ui.say("Desktop scale: " & scaleProblem & ". Using the last known scale or SDL's scale.",
       mlWarning)
+  if resizeDesktopWindows(): ui.layout.noteScreenChange()
   if events.scaleChanged or desktopScaleEnabled():
     let scale = windowScale(window)
     if events.scaleChanged or scale != ui.look.scale:
@@ -1082,7 +1083,7 @@ proc runWindow(opts: RunOptions; start: SessionStart): int =
       noteSdlEvent(event.type_field)
       let mainWindowEvent = event.window.windowID == SDL_GetWindowID(window)
       displayEvents.noteDisplayEvent(event.type_field, mainWindowEvent)
-      if event.type_field == SDL_EVENT_DISPLAY_REMOVED.uint32: ui.layout.noteDisplayGone()
+      if event.type_field == SDL_EVENT_DISPLAY_REMOVED.uint32: ui.layout.noteScreenChange()
       elif event.type_field == SDL_EVENT_QUIT.uint32:
         ui.endRun(qwSystem)
       elif event.type_field == SDL_EVENT_WINDOW_CLOSE_REQUESTED.uint32 and mainWindowEvent:

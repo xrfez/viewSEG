@@ -1028,6 +1028,16 @@ to ImGui before it creates viewports. The same scale feeds each viewport and the
 physical display scales. The main display's changes also update the style, icons
 and status bar.
 
+During the settling interval, `dpi` keeps each native window's earlier pixel
+rectangle. If the desktop left that rectangle in place, the frontend asks SDL
+for the new size and position together, relative to the output's X11 corner.
+The request is fitted to the usable area, and the original geometry in points
+is retained until the window is moved or resized independently. A detached viewport
+takes its new scale without ImGui's automatic geometry scaling for that change.
+Maximized and full-screen geometry belongs to the desktop. A hidden or minimized
+window, or one with a mouse button held, is checked again before a deferred
+request. The layout's off-screen check runs after the scale change.
+
 ## Windows: what makes the window look native
 
 There are two parts, and both are needed. SDL and GLFW cannot supply the first.

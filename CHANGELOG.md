@@ -5,6 +5,8 @@
 Under Xwayland, viewSEG follows the desktop's display scale for each screen,
 including fractional scales and changes while the program is open. A desktop that
 answers slowly at the start is followed as soon as it answers.
+Floating windows keep their size and placement in points across a live scale
+change. Windows already resized or repositioned by the desktop keep that geometry.
 
 The Reference archive opens where you left it, fitted into the main window each time you
 open it: a first open after a start no longer reaches past the window's right or bottom edge.

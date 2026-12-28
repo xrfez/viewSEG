@@ -7,6 +7,8 @@
 ##   that size, so text is sharp on every monitor.
 ## - `io.ConfigDpiScaleViewports`: ImGui resizes the windows inside a viewport
 ##   when its scale changes, e.g. when it is dragged to another monitor.
+##   On a live Xwayland output scale change, SDL geometry is authoritative
+##   for detached windows.
 ## - Style metrics (padding, spacing, scrollbar sizes) are global in ImGui: they
 ##   follow the main window's scale (`style.applyStyle`).
 
@@ -14,7 +16,8 @@ import std/math
 import sdl3_nim
 import imguin/cimgui
 when defined(linux):
-  import std/[monotimes, os, strutils, times]
+  import std/[monotimes, os, strutils, tables, times]
+  import ../../core/[geometry, screens]
   from ../../core/numbertext import parseFloatGuarded
   import ../../platform/waylandscreens
 
@@ -27,6 +30,20 @@ when defined(linux):
       id: SDL_DisplayID
       name: string
       sample: ScaleSample
+      changed: bool
+
+    WindowSample = object
+      display: SDL_DisplayID
+      pixels, requested, reference: Rect
+      scale, positionScale, sizeScale: float32
+      waiting: bool
+
+    ResizeAction {.pure.} = enum
+      Keep, Wait, Resize
+
+    ScaleResize = object
+      action: ResizeAction
+      pixels: Rect
 
     DesktopScale = object
       enabled: bool
@@ -34,6 +51,7 @@ when defined(linux):
       source: WaylandScreens
       screens: seq[ScreenScale]
       displays: seq[int] # the order used by the ImGui SDL backend
+      windows, nextWindows: Table[SDL_WindowID, WindowSample]
 
   var desktop: DesktopScale
 
@@ -115,14 +133,19 @@ when defined(linux):
         if not mode.isNil:
           pixels = max(mode.w, mode.h).int
           points = logicalSide(screen.name, desktop.displays.len, desktop.source.outputs)
+      let before = effectiveScale(screen.sample, sdl, desktop.gdk)
       screen.sample = scaleSample(screen.sample, pixels, points, now, initial)
+      screen.changed = effectiveScale(screen.sample, sdl, desktop.gdk) != before
 
-  proc desktopScale(display: SDL_DisplayID; sdl: float32): float32 =
-    result = sdl
+  proc screenFor(display: SDL_DisplayID): ScreenScale =
+    result = ScreenScale()
     for index in desktop.displays:
       let screen = desktop.screens[index]
       if screen.id == display:
-        return effectiveScale(screen.sample, sdl, desktop.gdk)
+        return screen
+
+  proc desktopScale(display: SDL_DisplayID; sdl: float32): float32 =
+    effectiveScale(screenFor(display).sample, sdl, desktop.gdk)
 
 proc startDesktopScale*() =
   ## Takes the initial Xwayland scale snapshot before window creation. A compositor
@@ -241,6 +264,123 @@ proc viewportScale(vp: ptr ImGuiViewport): cfloat {.cdecl.} =
   ## ImGui's `Platform_GetWindowDpiScale`.
   let window = windowOf(vp)
   if window.isNil: 1 else: windowScale(window)
+
+when defined(linux):
+  func scaledPixels(r: Rect; corner: Vec2; positionRatio, sizeRatio: float32): Rect =
+    Rect(
+      pos: vec2(corner.x + round((r.pos.x - corner.x) * positionRatio),
+        corner.y + round((r.pos.y - corner.y) * positionRatio)),
+      size: vec2(max(1'f32, round(r.size.x * sizeRatio)), max(1'f32, round(r.size.y * sizeRatio)))
+    )
+
+  func resizeForScale(oldScale, newScale: float32; corner: Vec2; before, current: Rect;
+      flags: SDL_WindowFlags; buttonHeld: bool): ScaleResize =
+    result = ScaleResize(action: Keep)
+    if oldScale != newScale and before == current and
+        (flags and (SDL_WINDOW_MAXIMIZED or SDL_WINDOW_FULLSCREEN)) == 0:
+      if (flags and (SDL_WINDOW_HIDDEN or SDL_WINDOW_MINIMIZED)) != 0 or buttonHeld:
+        result.action = Wait
+      else:
+        let ratio = newScale / oldScale
+        result = ScaleResize(action: Resize, pixels: scaledPixels(before, corner, ratio, ratio))
+
+  proc useNativePixels(vp: ptr ImGuiViewport) =
+    # Read back SDL geometry this frame, even if its events arrive next frame.
+    vp.PlatformRequestMove = true
+    vp.PlatformRequestResize = true
+
+  proc followWindow(window: ptr SDL_Window; vp: ptr ImGuiViewport; before: WindowSample;
+      display: SDL_DisplayID; changed: var bool): WindowSample =
+    var x, y, w, h: cint
+    discard SDL_GetWindowPosition(window, addr x, addr y)
+    discard SDL_GetWindowSize(window, addr w, addr h)
+    let pixels = rect(x.int, y.int, w.int, h.int)
+    let scale = windowScale(window)
+    result = WindowSample(display: display, pixels: pixels, scale: scale,
+      reference: pixels, positionScale: scale, sizeScale: scale)
+    let detached = SDL_GetWindowID(window) != mainWindowId
+    let screen = screenFor(display)
+    let previous = if before.display == display: screen else: screenFor(before.display)
+    if detached and (screen.changed or previous.changed):
+      # ImGui normally scales an owned viewport's window itself. For this frame its rectangle
+      # comes from SDL, including any change the desktop has already made.
+      vp.DpiScale = scale
+    if screen.sample.pending > 0 or previous.sample.pending > 0:
+      # Keep the screen and geometry from before the first sample throughout settling.
+      if before.display != 0: result = before
+    elif before.display == display:
+      if screen.changed or (before.waiting and
+          acceptsRatio(SDL_GetDisplayContentScale(display), desktop.gdk)):
+        let flags = SDL_GetWindowFlags(window)
+        var bounds: SDL_Rect
+        if SDL_GetDisplayBounds(display, addr bounds):
+          let corner = vec2(bounds.x.float32, bounds.y.float32)
+          let buttonHeld = SDL_GetGlobalMouseState(nil, nil) != 0
+          let plan = resizeForScale(before.scale, scale, corner, before.pixels, pixels, flags,
+            buttonHeld)
+          case plan.action
+          of Keep: discard
+          of Wait:
+            result = before
+            result.waiting = true
+            if detached and not igIsMouseDragging(ImGui_MouseButton_Left.cint, 0):
+              # Content at the new scale can already have a larger minimum size.
+              useNativePixels(vp)
+          of Resize:
+            # Keep the original points even if the request has to be rounded or fitted.
+            result.reference = before.reference
+            result.positionScale = before.positionScale
+            result.sizeScale = before.sizeScale
+            var target = plan.pixels
+            if before.reference != before.pixels or before.positionScale != before.scale or
+                before.sizeScale != before.scale:
+              target = scaledPixels(before.reference, corner, scale / before.positionScale,
+                scale / before.sizeScale)
+            var work: SDL_Rect
+            if not SDL_GetDisplayUsableBounds(display, addr work): work = bounds
+            target = target.fitOnto(rect(work.x.int, work.y.int, work.w.int, work.h.int))
+            result.requested = target
+            if target != pixels:
+              discard SDL_SetWindowSize(window, cint(target.size.x), cint(target.size.y))
+              discard SDL_SetWindowPosition(window, cint(target.pos.x), cint(target.pos.y))
+              useNativePixels(vp)
+              changed = true
+      elif scale == before.scale:
+        # SDL can report size and position separately. An auto-sized dialog can change its
+        # size as its content reflows while keeping the position we asked for.
+        if pixels.pos == before.pixels.pos or pixels.pos == before.requested.pos:
+          result.reference.pos = before.reference.pos
+          result.positionScale = before.positionScale
+          result.requested.pos = before.requested.pos
+        if pixels.size == before.pixels.size or pixels.size == before.requested.size:
+          result.reference.size = before.reference.size
+          result.sizeScale = before.sizeScale
+          result.requested.size = before.requested.size
+
+proc resizeDesktopWindows*(): bool =
+  ## Samples native window rectangles and applies an accepted Xwayland output scale once.
+  ## Returns true when a screen changed scale or the program requested new geometry.
+  ## Call after SDL events and before the ImGui frame, even when the main window is hidden.
+  result = false
+  when defined(linux):
+    if desktop.enabled:
+      for index in desktop.displays:
+        result = result or desktop.screens[index].changed
+      let viewports = igGetPlatformIO_Nil().Viewports
+      let data = cast[ptr UncheckedArray[ptr ImGuiViewport]](viewports.Data)
+      desktop.nextWindows.clear()
+      const transient = ImGui_ViewportFlags_NoFocusOnAppearing.cint or
+        ImGui_ViewportFlags_NoFocusOnClick.cint
+      for i in 0..<viewports.Size:
+        let vp = data[i]
+        if vp.PlatformHandle != nil and (vp.Flags and transient) != transient:
+          let window = windowOf(vp)
+          if window != nil:
+            let id = SDL_GetWindowID(window)
+            let display = SDL_GetDisplayForWindow(window)
+            let before = desktop.windows.getOrDefault(id)
+            desktop.nextWindows[id] = followWindow(window, vp, before, display, result)
+      swap(desktop.windows, desktop.nextWindows)
 
 proc monitorOf*(vp: ptr ImGuiViewport): MonitorInfo =
   ## The monitor viewport `vp` is on (the one holding most of it); a
