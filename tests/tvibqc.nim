@@ -5,7 +5,7 @@
 ##
 ## - a good sweep passes all six limits; the phase is the phase put in, the force the
 ##   amplitude put in, % of the 100 % force typed, the distortion the level of the harmonics
-##   put in that lie in band (2nd up to 50 Hz, 3rd up to 33.3 Hz of a sweep with a top of 100 Hz);
+##   put in that lie in band (2nd up to 100 Hz, 3rd up to about 66.7 Hz with a 200 Hz limit);
 ## - each limit fails alone, by a sweep made to fail that one (the other five hold): a phase
 ##   offset, a bad stretch of phase, a 2nd harmonic all along or in one stretch, a low
 ##   amplitude, a stretch of high amplitude;
@@ -40,6 +40,9 @@
 ## interpolator; the tolerances below (1 %) are its error, not the old 8-tap one.
 ## Taking B's polarity from M left the force at 500 %. With only the signals present
 ## counted, a shared reversal was called M alone when B was missing.
+## With the sweep top used as the distortion limit, the 8-110 Hz sweep loses THD at
+## 60 and 95 Hz, and its average falls below the verdict's limit. With a 220 Hz minimum,
+## the same sweep still counts the 2nd harmonic at 105 Hz and its average is too high.
 
 import std/[assertions, math, os, random, strutils]
 import viewSEG/core/units
@@ -68,7 +71,7 @@ func good(): SynthSweep =
   SynthSweep(amp: 1000, phaseDeg: 1, h2: 0.02, h3: 0.0)
 
 proc judgeOf(gf: SynthSweep; p = AnalysisParams();
-    topHz = 100.0): AnalysisResult =
+    topHz = 100.0; exactTopHz = NaN): AnalysisResult =
   ## The window's numbers for a unit of Ref, GF (no M and B), top frequency `topHz`.
   let ref0 = gf.referenceOf
   let rows = @[ref0.sweepRow, gf.sweepRow]
@@ -76,7 +79,7 @@ proc judgeOf(gf: SynthSweep; p = AnalysisParams();
   if q.forceHundredPct.isNaN: q.forceHundredPct = Hundred
   result = vibratorOf(rows, @["R", "GF"], [vsReference: 0, vsGroundForce: 1,
     vsMass: -1,
-    vsBaseplate: -1], gf.dtMs, q, -1, topHz)
+    vsBaseplate: -1], gf.dtMs, q, -1, topHz, exactTopHz)
   doAssert result.problem == "", result.problem
 
 func row(r: AnalysisResult; l: QcLimit): QcRow = r.qc.rows[ord(l)]
@@ -86,6 +89,72 @@ func failing(r: AnalysisResult): seq[QcLimit] =
     if x.status == qsFail: result.add x.limit
 
 func near(a, b, tol: float64): bool = abs(a - b) <= tol
+
+proc distortionBand() =
+  let both = hypot(12.0, 8.0)
+  var p = AnalysisParams(details: true)
+  p.qc.avgDistortionPct = 10
+  p.qc.peakDistortionPct = 13
+  var failures: seq[string] = @[]
+  for (f0, f1, dt, typed, exact) in [(8.0, 110.0, 1.0, 110.0, NaN),
+      (8.0, 110.0, 1.0, NaN, NaN), (8.0, 110.0, 1.0, NaN, 110.0),
+      (110.0, 8.0, 1.0, NaN, NaN), (8.0, 110.0, 2.0, 110.0, NaN),
+      (8.0, 110.0, 4.0, 110.0, NaN), (6.0, 220.0, 1.0, 220.0, NaN),
+      (6.0, 300.0, 1.0, 300.0, NaN)]:
+    let spec = SynthSweep(f0: f0, f1: f1, dtMs: dt, h2: 0.12, h3: 0.08,
+      seconds: 12, taperS: 0.2)
+    let tag = $f0 & "-" & $f1 & " Hz, " & $dt & " ms, typed " & $typed & ", exact " & $exact
+    let r = judgeOf(spec, p, typed, exact)
+    let top = max(f0, f1)
+    doAssert r.band.hz == top, tag & ": " & $r.band.hz
+    doAssert r.band.typed == (not typed.isNaN) and r.band.exact == (not exact.isNaN), tag
+    doAssert "does not fit" notin r.band.warning, tag & ": " & r.band.warning
+    doAssert near(r.band.suggestedHz, top, 0.02 * top), tag & ": " & $r.band.suggestedHz
+    let plot = r.plots[^1]
+    doAssert plot.title == "Distortion" and plot.curves[0].name == "GF THD", tag
+    var h2Idx, h3Idx = -1
+    for i, curve in plot.curves:
+      if curve.name == "GF H2": h2Idx = i
+      if curve.name == "GF H3": h3Idx = i
+    doAssert h2Idx >= 0 and h3Idx >= 0, tag
+    let points =
+      if top == 110: [(30.0, both), (60.0, both), (95.0, 12.0), (105.0, 0.0)]
+      elif top == 220: [(30.0, both), (60.0, both), (105.0, 12.0), (130.0, 0.0)]
+      else: [(30.0, both), (60.0, both), (98.0, both), (130.0, 12.0)]
+    for (hz, expected) in points:
+      if hz < top:
+        let time = 1000 * spec.seconds * (hz - f0) / (f1 - f0)
+        var i = 0
+        while i < plot.xs.high and plot.xs[i] < time: inc i
+        let thd = plot.curves[0].ys[i]
+        if dt == 1 or hz == 30 or (dt == 2 and hz <= 95):
+          let matches = if expected == 0: thd == 0 else: near(thd, expected, 0.4)
+          if not matches:
+            failures.add tag & ": THD at " & $hz & " Hz was " & $thd & ", expected " & $expected
+          if hz <= 105: doAssert near(plot.curves[h2Idx].ys[i], 12, 0.4), tag
+          if hz <= 60: doAssert near(plot.curves[h3Idx].ys[i], 8, 0.4), tag
+        else:
+          doAssert plot.curves[h2Idx].ys[i].isNaN, tag & ": H2 above the sampling limit"
+    if dt == 1 and not typed.isNaN and top <= 220:
+      doAssert r.band.warning.len == 0, tag & ": " & r.band.warning
+      let wrong = judgeOf(spec, p, 0.9 * top)
+      doAssert wrong.band.hz == 0.9 * top and "does not fit" in wrong.band.warning,
+        tag & ": " & wrong.band.warning
+    if dt == 1 and top == 110:
+      let thirdTime = spec.seconds * (200 / 3 - 8) / (110 - 8) - spec.taperS
+      let secondTime = spec.seconds * (200 / 2 - 8) / (110 - 8) - spec.taperS
+      let expected = (both * thirdTime + 12 * (secondTime - thirdTime)) /
+        (spec.seconds - 2 * spec.taperS)
+      let average = r.qc.stats.avgDistortionPct
+      if not near(average, expected, 0.4):
+        failures.add tag & ": average distortion was " & $average & ", expected " & $expected
+      let gf = r.table[2]
+      doAssert gf[0] == "GF", $r.table
+      if not near(parseFloat(gf[5]), expected, 0.4):
+        failures.add tag & ": table THD was " & gf[5]
+      if r.row(qlAvgDistortion).status != qsFail or r.row(qlPeakDistortion).status != qsFail:
+        failures.add tag & ": expected both distortion limits to fail: " & r.qc.line
+  doAssert failures.len == 0, failures.join("\n")
 
 proc baseTests() =
   block good_sweep_passes:
@@ -101,16 +170,16 @@ proc baseTests() =
       "phase " & $s.avgPhaseDeg & " " & $s.peakPhaseDeg
     # the force is the amplitude put in: 100 % of 1000
     doAssert near(s.avgForcePct, 100, 1), "average force " & $s.avgForcePct
-    # in-band distortion, worked out: the 2nd (5 %) up to 50 Hz, the 3rd (2 %) up to 33.3 Hz,
-    # 6 + 94 t / 8 Hz: 5.39 % to 2.30 s, 5 % to 3.745 s, none after; the flat part is
-    # 0.1 .. 7.9 s
+    # The 2nd (5 %) is in band all along, the 3rd (2 %) up to about 66.7 Hz. The flat part
+    # is 0.1 .. 7.9 s and the frequency is 6 + 94 t / 8 Hz.
     let early = sqrt(0.05 ^ 2 + 0.02 ^ 2) * 100
-    let expected = (early * (2.30 - 0.1) + 5.0 * (3.745 - 2.30)) / (7.9 - 0.1)
+    let thirdEnd = (200 / 3 - 6) * 8 / 94
+    let expected = 5 + (early - 5) * (thirdEnd - 0.1) / (7.9 - 0.1)
     doAssert near(s.avgDistortionPct, expected, 0.4), "average distortion " &
       $s.avgDistortionPct & " not " & $expected
     doAssert near(s.peakDistortionPct, early, 0.4), "peak distortion " &
         $s.peakDistortionPct
-    doAssert s.peakDistortionAtMs < 2300, "worst distortion at " &
+    doAssert s.peakDistortionAtMs < 1000 * thirdEnd, "worst distortion at " &
         $s.peakDistortionAtMs
     # peak force: the waveform's largest |sample| of the flat part, within the interpolator's 1 %
     let row = spec.sweepRow
@@ -168,7 +237,7 @@ proc baseTests() =
         b.qc.line, b.qc.line
 
   block distortion_limits:
-    # a 2nd harmonic of 40 % all along, a band to 200 Hz: it is all in band
+    # A 2nd harmonic of 40 % all along is within the 200 Hz distortion band.
     # (the harmonic makes the waveform's peak high: the peak force limit is off here)
     var noPeak = AnalysisParams()
     noPeak.qc.peakForcePct = NaN
@@ -178,13 +247,10 @@ proc baseTests() =
     doAssert r.failing == @[qlAvgDistortion], $r.failing
     doAssert near(r.row(qlAvgDistortion).measured, 40, 1)
     doAssert near(r.row(qlPeakDistortion).measured, 40, 1)
-    # the same sweep with the band at its own top (100 Hz): in band to 50 Hz only, so the
-    # average is the 40 % over the first 3.645 s of 7.8 and passes
+    # Typing the sweep's own top keeps the same harmonic limit and average.
     let narrow = judgeOf(spec, noPeak, topHz = 100)
-    doAssert narrow.failing.len == 0, $narrow.failing
-    doAssert near(narrow.row(qlAvgDistortion).measured, 40 * (3.745 - 0.1) /
-        7.8, 1.5),
-      $narrow.row(qlAvgDistortion).measured
+    doAssert narrow.failing == @[qlAvgDistortion], $narrow.failing
+    doAssert narrow.row(qlAvgDistortion).measured == r.row(qlAvgDistortion).measured
     # a stretch of 90 %: its window is over the peak limit, the average is not over its own
     spec = good()
     spec.burstAtS = 3.0
@@ -2020,6 +2086,7 @@ proc noPilotWord() =
       "the recorded reference" notin other.qc.line), other.qc.line
 
 proc main*() =
+  distortionBand()
   hundredForceUnits()
   lineTopLimits()
   forceAgreementLimits()

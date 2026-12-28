@@ -41,6 +41,10 @@ export PilotPlan, PilotPlanResult, noClearMatchWords, pilotMatchesPlan
 export roundedTop, sweepDifference
 
 const
+  # Controller logs show a harmonic cutoff near 200 Hz on both 8-110 Hz and 6-220 Hz sweeps.
+  # A higher Top frequency lets the user match electronics that count further (220 Hz on a
+  # 6-220 Hz sweep gives about one percentage point more distortion than the log).
+  MinHarmonicLimitHz = 200.0
   HundredAxis = "; the axis is now in "
   OrderMarginDeg* = 20.0
     ## the made ground force's mean phase to the reference must be lower by more than this with
@@ -65,6 +69,10 @@ const
     ## `FileRefName` for the aux reference of a seismic record
   Shown = [vsReference, vsGroundForce, vsWeightedSum, vsMass, vsBaseplate]
     ## the signals in the order the plots and the table give them
+
+func harmonicLimitHz(sweepTop: float64): float64 {.inline.} =
+  max(sweepTop, MinHarmonicLimitHz)
+
 type
   PlanAsk* = object
     ## What the reference of `vibratorOf` is.
@@ -238,9 +246,9 @@ proc vibratorOf*(rows: openArray[seq[float32]]; names: openArray[string];
   ## row, -1: none): the unit's recorded pilot when the reference is another
   ## (the project's); it is measured against the reference as a signal of its own,
   ## "Ref (recorded)": a row in the table, a line in the phase and frequency plots.
-  ## Distortion is the harmonics within a band whose edge is `topHz` (typed; NaN: none
-  ## typed), else `exactTopHz` (a generated reference's end frequency; NaN: not generated),
-  ## else the reference's own estimated top (`result.band` says which).
+  ## Distortion counts harmonics up to 200 Hz, or up to the sweep's top if higher,
+  ## within the 80 % Nyquist measurement limit. The sweep's top (`result.band`) is
+  ## `topHz` if typed, `exactTopHz` for a generated reference, or an estimate from Ref.
   ## `forceNote` describes a signature file's ground force. Typed masses do not apply.
   ## For a `.vib` without computed ground force, return `sig.forceProblem` before reading
   ## any role, with no plots or verdict.
@@ -349,7 +357,7 @@ proc vibratorOf*(rows: openArray[seq[float32]]; names: openArray[string];
   var results: seq[UnitSignature[float32]] = @[]
   var limits = VibLimits()
   var cutMs = NaN # the judged part ends here: the shortest trace's last measurable point
-  var band = NaN
+  var sweepTop = NaN
   var fitted = NaN # the top frequency read from the reference's samples
   var reading = TopReading(hz: NaN) # ... and how far to trust it
   var readWhy = "" # the sentence shown when that reading is not sure, or unusable
@@ -360,27 +368,27 @@ proc vibratorOf*(rows: openArray[seq[float32]]; names: openArray[string];
       unit.reactionMass = mass(massR, muKilogram)
       unit.baseplateMass = mass(massB, muKilogram)
     let meta = initChunkMeta(rowsOf(keys, counts), dtMs)
-    band = if topHz.isNaN: exactTopHz else: topHz
-    func planFor(band: float64): SweepTrackPlan[float32] =
+    sweepTop = if topHz.isNaN: exactTopHz else: topHz
+    func planFor(top: float64): SweepTrackPlan[float32] =
       initSweepTrackPlan(float32, TrackParams(harmonics: clamp(p.harmonics, 2, 16),
-        thdHarmonics: thAllThatFit, harmonicBandHz: band, harmonicBandAuto: band.isNaN),
+        thdHarmonics: thAllThatFit, harmonicBandHz: harmonicLimitHz(top)),
         dtMs, cols)
-    var tp = planFor(band)
+    var tp = planFor(sweepTop)
     var ws = initWorkspace()
     ws.reserve(vibratorWorkspace(tp))
     var units = @[unit]
     if withRecorded:
       units.add VibUnit(rows: [vsReference: at[vsReference], vsGroundForce: recorded,
         vsMass: -1, vsBaseplate: -1])
-    var bandSet = not band.isNaN # typed, or a generated reference's own
+    var topSet = not sweepTop.isNaN # typed, or a generated reference's own
     var cutLooked = false
     for pass in 0 .. 3:
       tp.analyzeVibrators(rowBlock(work, rows.len, cols), meta, units, limits,
           results, ws)
-      if not bandSet:
+      if not topSet:
         # no top frequency given: the reference's own, from its frequency track (the same
-        # for every record), and the pass made again with it as the band's edge
-        bandSet = true
+        # for every record), then use it to set the harmonic limit
+        topSet = true
         reading = readTop(rows[at[vsReference]], dtMs, results[0].tracks[vsReference],
           results[0].reference.extent)
         let (chord0, nyquist) = (largestChordHz(results[0].reference), 500.0 / dtMs)
@@ -396,12 +404,11 @@ proc vibratorOf*(rows: openArray[seq[float32]]; names: openArray[string];
           readWhy = unfit
         else:
           readWhy = why(reading.why)
-        if not edge.isNaN:
-          let est = roundedTop(edge)
-          (band, fitted) = (est, est)
-          tp = planFor(band)
-          ws.reserve(vibratorWorkspace(tp))
-          continue
+        fitted = roundedTop(edge)
+        sweepTop = if fitted.isNaN: topFrequencyHz(results[0].reference) else: fitted
+        tp = planFor(sweepTop)
+        ws.reserve(vibratorWorkspace(tp))
+        continue
       if cutLooked: break
       cutLooked = true
       # a trace shorter than the reference ends the judged part: its zero-padded rest is no
@@ -797,7 +804,7 @@ proc vibratorOf*(rows: openArray[seq[float32]]; names: openArray[string];
     let t = u.tracks[judged]
     # the harmonics drawn: those asked for, of the tracked ones (a band tracks all 16)
     let tracked = trackedHarmonics(TrackParams(harmonics: clamp(p.harmonics, 2, 16),
-      harmonicBandHz: band, harmonicBandAuto: band.isNaN))
+      harmonicBandHz: harmonicLimitHz(sweepTop)))
     for k in 2 .. min(t.amplitude.len, min(tracked, clamp(p.harmonics, 2, 16))):
       var pct = newSeq[float64](xs.len)
       for m in 0 ..< xs.len:
@@ -850,7 +857,7 @@ proc vibratorOf*(rows: openArray[seq[float32]]; names: openArray[string];
       if result.table[i][0] == $vsReference: at1 = i + 1
     result.table.insert(row, at1)
     result.forceUnits.insert(forceUnit(results[1].units[vsGroundForce]), at1 - 1)
-  let usedHz = u.tracks[main].bandHz
+  let usedHz = sweepTop
   let chord = largestChordHz(u.reference)
   result.band = BandReport(hz: usedHz, suggestedHz: (if fitted.isNaN: topFrequencyHz(
       u.reference) else: fitted), chordHz: chord,
@@ -938,15 +945,12 @@ proc vibratorOf*(rows: openArray[seq[float32]]; names: openArray[string];
     words.add "; enter both masses to generate GF from M and B"
   words.add "; phase plot: " & PhaseShowWords[p.phaseShow] & "; the table's phases are " &
     "sizes (|phase|)"
-  words.add "; values as recorded; distortion is the in-band one, as a vibrator controller " &
-    "reports it: the harmonics (to the 16th) whose frequency stays within the top frequency " &
-    (if usedHz.isNaN: "(none set: every harmonic to the " & $clamp(p.harmonics,
-        2, 16) &
-       "th counts)" else: number(usedHz, 1) & " Hz (" & (
-           if not topHz.isNaN: "typed"
-      elif not exactTopHz.isNaN: "the generated sweep's end frequency"
-      else: "estimated from Ref's frequency track") & ")") &
-    ", never one above 80 % of Nyquist"
+  words.add "; values as recorded; in-band distortion counts harmonics up to " &
+    number(harmonicLimitHz(sweepTop), 1) & " Hz, within 80 % of Nyquist" &
+    "; sweep top frequency " & number(usedHz, 1) & " Hz (" &
+    (if not topHz.isNaN: "typed"
+    elif not exactTopHz.isNaN: "from the generated reference"
+    else: "estimated from Ref's frequency track") & ")"
   if vsWeightedSum in u.signals and not signature:
     words.add "; GF (M, B) is uncalibrated without accelerometer sensitivities: in " &
       weightedUnit(u.units[vsWeightedSum]) & ", on an axis of its own"

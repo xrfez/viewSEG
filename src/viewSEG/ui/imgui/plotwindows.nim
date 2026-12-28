@@ -421,8 +421,8 @@ proc drawVerdict(name: string; q: QcReport; t: Theme; marks: var Marks) =
   marks.mark(name & ".verdict")
   tip("The sweep judged as a vibrator controller's QC does: the mean of each " &
     $q.stats.windowMs.int & " ms window of the sweep's flat part (its tapers are left out), " &
-    "then the average and the worst window against the limits below. Distortion is the " &
-    "in-band one (harmonics up to the sweep's top frequency)")
+    "then the average and the worst window against the limits below. Distortion counts " &
+    "harmonics up to 200 Hz, or up to the sweep's top if it is higher.")
 
 proc columnWidth(cells: openArray[string]; most = 320'f32): float32 =
   ## The width a column of fixed-fit table needs for `cells`, so its first frame is right

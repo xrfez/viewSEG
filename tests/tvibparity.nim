@@ -32,12 +32,17 @@
 ## comparison itself (`differences`) was seen to fail on a row's polarity line changed, on its
 ## reason for the force not judged changed to one the window does not give, and on a limit the
 ## row has and the window lacks.
+## With the harmonic limit set to the sweep's top, the 8-110 Hz sweep reports an average
+## below 10 % in the window, folder verdict, CSV and report. With the limit at 220 Hz,
+## the same sweep reports an average above 13 %.
 
-import std/[math, os, strutils]
+import std/[assertions, json, math, os, parsecsv, streams, strutils, tables]
 import viewSEG/core/units
 import parseSSDAT
 import viewSEG/core/[analysis, jobs, openchoice, project, references, settings, signatures,
-  state, sweepinfo, threads, vibfolderconf, vibfolderjobs, vibfolderqc, vibjudge]
+  state, sweepinfo, threads, vibdocs, vibfolderconf, vibfolderjobs, vibfolderqc, vibjudge,
+  vibprofile]
+import viewSEG/remote/tools
 import viewSEG/view/vibfolderwords
 import utils/[chosenref, fixtures, gfsynth, sigfiles, vibsynth, waiting]
 
@@ -226,6 +231,95 @@ proc planDat(dir, name: string; n: int; seconds: float64; number: int;
   datFile(dir, name, s)
 
 proc main*() =
+  block distortionInFolder:
+    withFixtures fx:
+      let dir = fx.dir / "config"
+      createDir(dir)
+      let sweeps = fx.dir / "sweeps"
+      createDir(sweeps)
+      var st = initAppState()
+      defer: st.shutdown()
+      st.keepSettingsIn(dir, loadSettings(dir / "settings.nif"))
+      st.apply Command(kind: ckNewProject, projectPath: fx.dir / "job", projectName: "Job")
+      doAssert st.settle(st.inProject)
+      let limits = QcLimits(avgDistortionPct: 10, peakDistortionPct: 13)
+      st.apply Command(kind: ckVibProfile, vibProfile: VibQcProfile(harmonics: 5, limits: limits))
+      var settings = st.settings
+      settings.plotOptions.vibrator.qc = limits
+      st.apply Command(kind: ckSettings, settings: settings)
+
+      var files: seq[FolderListed] = @[]
+      var windows: Table[string, AnalysisResult]
+      for (name, f0, top, dt) in [("narrow.sgy", 8.0, 110.0, 1.0),
+          ("wide.sgy", 6.0, 220.0, 1.0), ("slow.sgy", 8.0, 110.0, 4.0)]:
+        let spec = SynthSweep(f0: f0, f1: top, dtMs: dt, h2: 0.12, h3: 0.08,
+          seconds: 12, taperS: 0.2)
+        let reference = spec.referenceOf.sweepRow
+        let path = sweeps / name
+        writeVibSegy(path, [reference, reference, reference, spec.sweepRow], dt,
+          [21'i16, 19, 18, 20])
+        files.add listed(path)
+        let w = st.window(path)
+        let window = st.plots[w].result
+        doAssert window.problem.len == 0, name & ": " & window.problem
+        doAssert abs(window.band.hz - top) < 3, name & ": " & $window.band.hz
+        var shownTop = NaN
+        for option in st.vibratorDocs:
+          if option.label == "Top frequency (Hz)":
+            shownTop = parseFloat(option.value)
+        doAssert abs(shownTop - top) < 3, name & ": " & $shownTop
+        windows[name] = window
+        st.close(w)
+
+      let table = st.run(files)
+      doAssert table.rows.len == files.len
+      var csv: CsvParser
+      csv.open(newStringStream(resultsCsv(table)), "Vibrator QC")
+      defer: csv.close()
+      let columns = headers()
+      while csv.readRow():
+        if csv.row == columns: break
+      doAssert csv.row == columns, $csv.row
+      let avgCol = columns.find("Average distortion (%)")
+      let peakCol = columns.find("Peak distortion (%)")
+      doAssert st.settle(not st.fileList.scanning)
+      st.useLiveAgentLevel(alChange)
+      var applied = false
+      let asked = st.runCommand(Frontend(), $(%*{"kind": "run vibrator qc", "vibFolder": sweeps}),
+        applied)
+      doAssert applied and not parseJson(asked)["isError"].getBool, asked
+      doAssert st.settle(st.folderRun(frVibrator).stage in {rsDone, rsFailed})
+      let response = parseJson(st.stateReport(Frontend(), """{"parts":["vibratorQc"],"rows":10}"""))
+      let report = parseJson(response["content"][0]["text"].getStr)["vibratorQc"]
+      doAssert report["state"].getStr == "done" and report["rows"].len == files.len, $report
+      let measuresCol = report["columns"].getElems.find(%"measures")
+      doAssert measuresCol >= 0, $report["columns"]
+      var failures: seq[string] = @[]
+      for folderRow in table.rows:
+        let file = folderRow.path.extractFilename
+        let window = windows[file]
+        let avg = window.qc.stats.avgDistortionPct
+        let mismatch = differences(window, folderRow)
+        doAssert mismatch.len == 0, file & ": " & mismatch.join("; ")
+        doAssert csv.readRow() and csv.row[0] == file, file
+        let csvAvg = csv.row[avgCol]
+        let csvPeak = csv.row[peakCol]
+        doAssert csvAvg == measuredText(window.qc.rows[ord(qlAvgDistortion)]), csvAvg
+        doAssert csvPeak == measuredText(window.qc.rows[ord(qlPeakDistortion)]), csvPeak
+        if file == "narrow.sgy" and not (abs(avg - 12.4) <= 0.4):
+          failures.add "window average " & $avg & ", folder CSV " & csvAvg
+        if file == "wide.sgy": doAssert avg > 6 and avg < 7, $avg
+        if file == "slow.sgy": doAssert not avg.isNaN, file
+      for row in report["rows"]:
+        let file = row[0].getStr
+        for limit in [qlAvgDistortion, qlPeakDistortion]:
+          let measure = row[measuresCol][$limit]
+          let window = windows[file].qc.rows[ord(limit)]
+          doAssert same(measure["measured"].getFloat, window.measured), file & ": " & $measure
+          if file == "narrow.sgy" and measure["status"].getStr != $qsFail:
+            failures.add "report " & $limit & " " & $measure
+      doAssert failures.len == 0, failures.join("\n")
+
   block againstThePlan:
     # the vibrator QC judges against the plan (the project's stored reference), in the window
     # and the folder alike: a 10 s file against a 12 s plan does not line up, so it fails in

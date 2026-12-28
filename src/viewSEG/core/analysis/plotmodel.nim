@@ -119,7 +119,7 @@ type
       ## vibrator signature: the reaction mass, kg, for the ground force
       ## generated from M and B; NaN: none entered (no generated force)
     baseplateMassKg*: float64 = NaN ## vibrator signature: the baseplate's mass, kg
-    harmonics*: int = 5 ## vibrator signature: the highest harmonic tracked (2 .. 16)
+    harmonics*: int = 5 ## vibrator signature: the highest harmonic drawn with Details (2 to 16)
     forceHundredUnit*: string = ""
       ## the unit `forceHundredPct` was typed in (`HundredUnits`: "counts", "pound-counts",
       ## "N"); "" when not said (a SEG-Y window: the axis's)
@@ -134,9 +134,8 @@ type
       ## a `.vib`'s vibrator signature: the accelerometer set judged (B, the set the .dat
       ## records, by default); of this window only, never remembered
     tops*: seq[TopFrequency]
-      ## vibrator signature: the top frequency typed per reference (Hz): distortion is
-      ## the harmonics up to it; a reference with none typed takes its sweep's end
-      ## frequency (a generated one) or an estimate from its frequency track
+      ## Vibrator signature sweep tops typed per reference (Hz). With none typed, use the
+      ## generated reference's top frequency or an estimate from the reference's track.
     qcWindowMs*: float64 = 500.0
       ## vibrator signature: the window of the sweep the QC statistics are of, ms
     qc*: QcLimits ## vibrator signature: the pass or fail limits (NaN: that limit off)
@@ -216,14 +215,13 @@ type
     velocityScale*: float64 = 1.0
 
   BandReport* = object
-    ## Where a vibrator signature's distortion band ends, and how that was set.
-    hz*: float64                  ## the edge used (NaN: no band: every harmonic counted)
-    suggestedHz*: float64         ## `topFrequencyHz` of the reference (an estimate); NaN: none
+    ## A vibrator signature's sweep top, its source and any warning about it.
+    hz*: float64                  ## the sweep top used (Hz), NaN if unavailable
+    suggestedHz*: float64         ## top estimated from Ref (Hz), NaN if unavailable
     chordHz*: float64             ## `largestChordHz`: a lower bound of the top; NaN: none
-    typed*: bool                  ## the edge was typed (else prefilled)
-    exact*: bool                  ## prefilled exactly: a generated reference's end frequency
-    warning*: string              ## the estimate and the chord differ by more than 2 %, or the
-                                  ## reading of the top frequency is uncertain; "" for none
+    typed*: bool                  ## the top was typed (else prefilled)
+    exact*: bool                  ## prefilled exactly from a generated reference
+    warning*: string              ## why the top does not fit Ref or is uncertain, "" for none
     uncertain*: bool              ## the top frequency was read from the reference and is not sure
     uncertaintyHz*: float64 = NaN ## its stated uncertainty (three standard errors), Hz
 
@@ -309,7 +307,7 @@ type
     judgeWarning*: string ## the recorded GF does not match M and B with the typed masses; "" none
     judgedAxis*: string ## the judged force's axis label (its unit), for the 100 % box
     qc*: QcReport ## a vibrator signature's verdict, its limits table and window statistics
-    band*: BandReport ## a vibrator signature's distortion band: edge, source and warnings
+    band*: BandReport ## a vibrator signature's sweep top, its source and warnings
     alignment*: AlignReport ## a vibrator signature's stored reference alignment
     against*: string
       ## a vibrator signature's reference in one sentence: "Measured against the project

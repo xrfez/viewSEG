@@ -2932,10 +2932,12 @@ What you see, top down:
    - **Harmonics to** (2 to 16), drawn with Details. **Phase** defaults to Followed,
      which tracks phase through full turns. Absolute shows the size within 180° and
      Signed centres the curve around its circular mean. The limits use phase sizes.
-   - **Top frequency (Hz).** The sweep's top frequency; distortion counts only the
-     harmonics up to it, as the vibrator's own electronics do. It is read from the project
+   - **Top frequency (Hz).** The sweep's top frequency. Distortion counts harmonics up to
+     200 Hz, or the Top frequency where that is higher. THD is 0 where the 2nd harmonic
+     exceeds that limit. A harmonic above 80 % of Nyquist is never measured.
+     The sweep's top is read from the project
      reference with nothing typed ("(from the reference)" beside it): a generated reference
-     gives its exact end frequency; for a recorded one it is read from the reference's own
+     gives its exact top frequency. For a recorded one it is read from the reference's own
      samples: the sweep's frequency law is fitted to its frequency track near the top (a line
      or a parabola, straight or in log f, so a boost in dB per octave is followed) and taken to
      where the sweep ends, found from the fall of its end taper whatever that taper's shape; a
@@ -2946,7 +2948,7 @@ What you see, top down:
      about 0.6 %) the box's line says "uncertain" with how far it could be off, in hertz
      either way: check it, or type the value; a reading that cannot be right (above Nyquist,
      below the largest frequency the reference shows, or uncertain by more than 5 %) is left
-     out, the line says so and the band follows the median of the estimates that fit; so it does
+     out, the line says so and the box uses the median of the estimates that fit, as it does
      when the reading is uncertain by more than 3 %. Type a value to
      override it; that is kept with the
      reference in the project (for a recorded reference, per file layout). A line warns

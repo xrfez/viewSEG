@@ -281,7 +281,7 @@ proc vibRow(st: AppState; w: AnalysisWindow; option: VibOption): OptionDoc =
 type
   VibSetting* = enum ## Vibrator settings controls in SEG-Y draw order.
     vsJudge          ## which ground force is judged
-    vsHarmonics      ## the highest harmonic tracked
+    vsHarmonics      ## the highest harmonic drawn with Details
     vsPhase          ## how the phase is shown
     vsTopFrequency   ## the sweep's top frequency
     vsReactionMass   ## the reaction mass
@@ -321,15 +321,15 @@ const
         "and a .vib uses its header's weights. Remembered with the roles, for this file " &
         "layout"),
     vsHarmonics: OptionDoc(id: "harmonics", label: "Harmonics to",
-      explain: "The highest harmonic tracked (2 to 16): THD sums them from the 2nd"),
+      explain: "The highest harmonic drawn with Details (2 to 16)"),
     vsPhase: OptionDoc(id: "phase", label: PhaseLabel, explain: PhaseShowTip),
     vsTopFrequency: OptionDoc(id: "top", label: "Top frequency (Hz)", unit: "Hz",
-      explain: "The sweep's top frequency, Hz: distortion is the harmonics up to it (the " &
-        "in-band distortion a vibrator controller reports), shown and judged here. A " &
-        "generated Ref fills it exactly with its end frequency; another is read from its " &
-        "frequency track (a line to the sweep's end, to a whole hertz when it is within " &
-        "0.5 % of one: type the sweep's design value when it is not). Empty: from Ref. " &
-        "What is typed is kept with the project's reference"),
+      explain: "The sweep's top frequency in Hz. Distortion counts harmonics up to 200 Hz, " &
+        "or up to the sweep's top if it is higher. THD is 0 where the 2nd harmonic exceeds " &
+        "that limit. A generated Ref fills the box with its top frequency. For another Ref, " &
+        "the top is fitted from its frequency track and rounded to a whole hertz within " &
+        "0.5 % of one. Type the sweep's design value to override the reading. " &
+        "The project keeps the typed top with its reference"),
     vsReactionMass: OptionDoc(id: "reaction", label: "Reaction mass"),
     vsBaseplateMass: OptionDoc(id: "baseplate", label: "baseplate"),
     vsUnits: OptionDoc(id: "units", label: "kg"),

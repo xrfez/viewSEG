@@ -1486,8 +1486,8 @@ right of that line's first row. A change works it out again.
     or lb × when Units is Imperial; the stored numbers stay in kilograms): the recorded
     force (counts) and the weighted sum are not in one unit, so neither shares the other's
     axis. Without accelerometer sensitivities it is uncalibrated, and the window says so.
-  - **Harmonics** tracked to the 5th at first (2 to 16): the highest harmonic the
-    distortion plot draws one line for (with Details). Distortion itself is the **in-band** one (below).
+  - **Harmonics** sets the highest harmonic the distortion plot draws with Details
+    (2 to 16, 5 by default). THD uses the in-band rule below.
   - **The verdict.** One line at the top of the window says PASS, FAIL or NOT JUDGED, in
     words and a sign (a tick or a cross), never by colour alone; a FAIL names the worst
     failing value (the one furthest past its limit, in proportion) and the time of its
@@ -1539,11 +1539,11 @@ right of that line's first row. A change works it out again.
     leaves the rest of the pane available to draw the curves. Scroll the plots when the
     stack is taller than the window. The fit updates when another record or file is shown
     or a setting changes the curve, unless that axis was zoomed by hand.
-  - **In-band distortion.** The **Top frequency (Hz)** box is the sweep's top: THD sums
-    the harmonics, from the 2nd, whose frequency stays within it, as the controller's
-    distortion does, and is 0 where none is in band (the reference above half the top).
-    It is filled in from the project reference, with nothing typed ("(from the reference)"
-    beside the box): exactly from a generated reference's end frequency, else read from the
+  - **In-band distortion.** THD counts harmonics up to 200 Hz, or the Top frequency where
+    that is higher. THD is 0 where the 2nd harmonic exceeds that limit.
+    The **Top frequency (Hz)** box shows the sweep's top. It is filled in from the project
+    reference, with nothing typed ("(from the reference)"
+    beside the box): exactly from a generated reference's top frequency, else read from the
     recorded reference's samples: the sweep's frequency law, fitted to its frequency track over
     the last part of the flat part (a line or a parabola, in f or in ln f, whichever fits
     better, so a sweep with a boost in dB per octave is followed), taken to where the sweep
@@ -1562,7 +1562,7 @@ right of that line's first row. A change works it out again.
     in hertz, and `analysis.band.uncertain` is set: the number is then the reading, no surer
     than that. Most clean sweeps are marked when their end taper is long and the sweep fast;
     a reading that the sweep's frequency, Nyquist or its own uncertainty (above 5 %) makes
-    absurd is not used: the band follows the median of the estimates that fit (the reading, the line through the
+    absurd is not used. The box uses the median of the estimates that fit (the reading, the line through the
     frequency track and the library's own estimate, those below Nyquist and not below the
     largest frequency the reference shows) and the warning says so; the same when the
     reading is uncertain by more than 3 %.
@@ -1571,8 +1571,9 @@ right of that line's first row. A change works it out again.
     reference by more than 0.5 %, or above it by more than the sweep's rate over its end
     taper and half a chord, with 25 % and 1 % to spare (the chord reads a little under the
     top). A top typed for a recorded reference is kept per file layout; one kept before
-    that is dropped. The distortion plots, the table's THD
-    columns and the verdict all use it. A harmonic above 80 % of Nyquist is never measured.
+    that is dropped. The distortion plots, the table's THD columns, the verdict, and
+    folder QC including its CSV use the same harmonic limit. A harmonic above 80 % of
+    Nyquist is never measured.
   - **The project's reference's place.** When the unit has a recorded reference trace, the
     project's
     reference is aligned to it by cross-correlation and the note says the shift

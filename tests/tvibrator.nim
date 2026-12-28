@@ -25,12 +25,14 @@
 ## point taken as a sweep, `"trace 1, Ref, is not a sweep" in
 ## impulse.problem` (no problem said: every number a dash).
 ## The delayed sweep loses turns with Absolute as the default and clips with the old fit.
+## The old 80 Hz cutoff drops the 2nd harmonic above 40 Hz on this sweep.
+## With the minimum at 220 Hz, the window's THD differs from the library track limited to 200 Hz.
 
 import std/[complex, math, strutils]
 import parseSEG
 import processSEG/core/[rows, types, units, workspace]
 import processSEG/vibroseis/[sweeptrack, vibqc]
-import viewSEG/core/[analysis, sweepedge, vibanalysis]
+import viewSEG/core/[analysis, vibanalysis]
 
 const
   Dt = 1.0
@@ -80,17 +82,11 @@ proc library(rows: seq[seq[float32]]; at: array[VibRole, int]): UnitSignature[fl
   var unit = initVibUnit(at[vsReference], at[vsGroundForce], at[vsMass], at[vsBaseplate],
     mass(Mr, muKilogram), mass(Mb, muKilogram))
   var res: seq[UnitSignature[float32]] = @[]
-  # the band's edge is the reference's top frequency, fitted to its own track (as the window
-  # does): a first pass to read it, a second with it
-  var band = NaN
-  for pass in 0 .. 1:
-    let tp = initSweepTrackPlan(float32, TrackParams(thdHarmonics: thAllThatFit,
-      harmonicBandHz: band, harmonicBandAuto: band.isNaN), Dt, N)
-    ws.reserve(vibratorWorkspace(tp))
-    tp.analyzeVibrators(rowBlock(work, rows.len, N), meta, [unit], VibLimits(), res, ws)
-    if pass == 0: band = roundedTop(readTop(rows[at[vsReference]], Dt, res[0].tracks[vsReference],
-      res[0].reference.extent).hz)
-  res[0]
+  let tp = initSweepTrackPlan(float32, TrackParams(thdHarmonics: thAllThatFit,
+    harmonicBandHz: 200.0), Dt, N)
+  ws.reserve(vibratorWorkspace(tp))
+  tp.analyzeVibrators(rowBlock(work, rows.len, N), meta, [unit], VibLimits(), res, ws)
+  result = res[0]
 
 func sameAs(a, b: seq[float64]): bool =
   if a.len != b.len: return false
@@ -173,9 +169,7 @@ proc main*() =
         doAssert r.forceUnits[i] in r.plots[2].yLabel, r.forceUnits[i] & " / " & r.plots[2].yLabel
 
   block whatWasMade:
-    # (distortion is in band: the band's edge typed at 1000 Hz keeps the 2nd harmonic in it
-    # all along the sweep)
-    let r = vibratorOf(unitRows, names, inOrder, Dt, params, -1, 1000.0)
+    let r = vibratorOf(unitRows, names, inOrder, Dt, params)
     let xs = r.plots[0].xs
     let phase = r.curve(0, "GF as recorded " & AgainstFile)
     let fund = r.curve(1, "GF as recorded fundamental")
@@ -329,9 +323,7 @@ proc main*() =
     doAssert f.curves.len == 2 and f.curves[0].name == "GF fundamental", $f.curves.len
 
   block thdPastNyquist:
-    # THD at each time sums the harmonics still below 80 % of Nyquist (400 Hz at 1 ms):
-    # with 16 tracked, H16 is measured only below 25 Hz, but THD goes on to where
-    # the 2nd is (to 200 Hz, past the sweep's 80 Hz), and the note says so.
+    # The note gives both the harmonic limit and the 80 % Nyquist measurement limit.
     # Seen to fail: with the viewer asking the library for the fixed set (every one of
     # 2 .. 16 or no THD), "GF THD has 0 points past H16's".
     var p = params
@@ -350,7 +342,8 @@ proc main*() =
         if m > lastH16: inc thdAfterH16
     doAssert nH16 > 0 and nThd > nH16 and thdAfterH16 > 20,
       "GF THD has " & $thdAfterH16 & " points past H16's (" & $nThd & " against " & $nH16 & ")"
-    doAssert "never one above 80 % of Nyquist" in r.note, r.note
+    doAssert "harmonics up to 200.0 Hz, within 80 % of Nyquist" in r.note, r.note
+    doAssert "sweep top frequency 80.0 Hz" in r.note, r.note
 
   block recordedReference:
     # the project's reference as Ref, the recorded reference (here 5° off it) measured against

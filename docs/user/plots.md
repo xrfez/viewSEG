@@ -138,11 +138,11 @@ The text names the settings in force: your filters, the reference, the units. Th
 
 **Shows.** Distortion in % up, against sweep time in ms across: the total harmonic distortion (THD) of each ground force, and each harmonic (H2 up to the highest harmonic set) of the ground force as a % of its fundamental.
 
-**Computed from.** The traces of the window's roles. THD is the in-band distortion a vibrator controller reports: it sums the harmonics, from the 2nd, whose frequency stays within the top frequency box (the sweep's top, Hz); where none is in band it is 0. A harmonic above 80 % of Nyquist is never measured. Raw: the plot's filters and a trace's own filter are not applied against a reference, on either side (the raw trace against the raw reference). A reversed polarity and a time shift are applied as set. A stretch in the error colour is a window past a limit of the verdict.
+**Computed from.** The traces of the window's roles. THD counts harmonics up to 200 Hz, or the Top frequency where that is higher. THD is 0 where the 2nd harmonic exceeds that limit. A harmonic above 80 % of Nyquist is never measured. Raw: the plot's filters and a trace's own filter are not applied against a reference, on either side (the raw trace against the raw reference). A reversed polarity and a time shift are applied as set. A stretch in the error colour is a window past a limit of the verdict.
 
 **Reading it.** Lower is better. A smooth low THD is a clean sweep; a rise at one point is a resonance or a stroke limit; one harmonic standing out is a specific fault.
 
-**Careful.** Distortion falls to 0 in the later part of a sweep, where the 2nd harmonic is above the top frequency: that is how the controller reports it. A wrong top frequency changes every number (the box and the verdict use it). Read from the reference's own samples when nothing is typed, it is marked uncertain, with how far it could be off, when noise hides the end of the sweep or its taper is long and the sweep fast.
+**Careful.** The Top frequency box shows the sweep's top. A wrong value can change the distortion and verdict when it changes the harmonic limit. The top read from the reference's samples is marked uncertain, with how far it could be off, when noise hides the end of the sweep or its taper is long and the sweep fast.
 
 ## f-k
 

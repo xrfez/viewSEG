@@ -268,7 +268,6 @@ proc drawGroundForceGroup(w: AnalysisWindow; name: string; planeAt: int; box: fl
   tip(vibSettingWords(vsHarmonics).explain)
   let line = beginControlLine()
   line.phaseShowCombo(name, marks, p, changed)
-  # the top frequency of the sweep (the band distortion is judged in)
   let band = w.result.band
   let topKey = if planeAt >= 0: st.vibTopKey(st.plots[planeAt]) else: RecordedKey
   let typedTop = if planeAt >= 0: st.vibTyped(st.plots[planeAt]) else: p.tops.topOf(topKey)
