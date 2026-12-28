@@ -746,8 +746,8 @@ type
         ## ckPlotDisplay, ckPlotCursor, ckClosePlot: the window (from 1, as
         ## `state`'s `plots` lists them)
       plotView*: AnalysisView
-        ## ckOpenPlot: what it shows: a spectrogram, the envelope and
-        ## instantaneous phase, a cross-correlation
+        ## ckOpenPlot: the analysis view, such as a spectrogram, cross-correlation
+        ## or Envelope (instantaneous frequency and, with a reference, phase).
       plotOf*: PanelId
         ## ckOpenPlot: the panel whose file and filters it is of (1: the
         ## Seismic window)

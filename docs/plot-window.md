@@ -1626,8 +1626,15 @@ sweep gives a slope. Values around 180° can read 170°, 180°, 190°. The reado
 followed value with the signed angle within 180° in brackets. Gated samples leave a gap.
 After a gap the curve resumes at the angle closest to the last point drawn. A turn of
 more than 180° inside the gap cannot be recovered. Absolute shows the size from 0° to
-180°. Signed keeps the curve within 180° of its circular mean. A stored phase choice is
-kept. When there is no stored choice, the default is Followed.
+180°. Signed keeps the curve within 180° of its circular mean. Followed is the default.
+Older settings and layouts stored the same Absolute value for the default and for an
+explicit choice. Both open as Followed. Older Signed choices and newly saved choices
+are kept.
+
+**Drawing curves.** When samples outnumber the screen pixels along the axis, the
+plot keeps the extremes in each group of samples. A missing run leaves a break if
+its finite neighbors are at least one screen pixel apart. Closer gaps may close when
+zoomed out. The cursor still reads the original samples.
 
 **Drawing an image.** An image view (a spectrogram, an f-k) draws what is in view cut down
 to about the plot's pixels (at most 300 000 cells): each drawn cell is the largest value of

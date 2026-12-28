@@ -16,7 +16,7 @@
 ## four significant digits.
 
 import std/[math, strutils]
-import ../core/[geometry, orientation, valuetext, viewport]
+import ../core/[geometry, orientation, valuetext]
 import axisfit
 
 export Span, valuetext
@@ -125,17 +125,27 @@ proc takePoint(c: Curve; xs: openArray[float64]; j: int; outc: var Curve) =
   if c.reads.len > 0:
     outc.reads.add if j < c.reads.len: c.reads[j] else: NaN
 
+proc takeExtremes(c: Curve; xs: openArray[float64]; low, high: int; outc: var Curve) =
+  if low >= 0:
+    c.takePoint(xs, min(low, high), outc)
+    if high != low: c.takePoint(xs, max(low, high), outc)
+
+func axisSpan(lo, hi: float64; logX: bool): float64 {.inline.} =
+  if logX: ln(hi) - ln(lo) else: hi - lo
+
 proc forScreen*(p: CurvePlot; xLo, xHi: float64; pixels: int): seq[Curve] =
-  ## The curves to draw for x in `xLo` .. `xHi`, at most about `pixels`
-  ## points each, of at most `pixels` points in all. Each bin keeps its finite
-  ## minimum and maximum in sample order (`extremeBins`), so neither a peak
-  ## nor a notch is lost, whatever the sign of the values; a bin with none
-  ## stays a gap. A range that fits in `pixels` is every sample, so a zoom
-  ## reaches single samples. One sample either side of the range is kept, so
-  ## the line enters the view. The caller redoes this when the view changes.
+  ## Reduces each curve in `xLo` .. `xHi` to about `pixels` points. Each bin
+  ## keeps its finite extrema in sample order. A missing run whose finite
+  ## neighbors are at least one pixel apart (along the plot's x scale) splits
+  ## the bin, adding a NaN and retaining extrema on both sides. Missing runs
+  ## at the edges also keep a break. If the samples fit in `pixels`, keeps
+  ## every sample. Keeps one sample outside each end when available.
   let px = max(pixels, 1)
   let lo = min(xLo, xHi)
   let hi = max(xLo, xHi)
+  let logX = p.logX and lo > 0
+  let width = axisSpan(lo, hi, logX)
+  let pixel = if width > 0: width / float64(px) else: Inf
   for c in p.curves:
     var outc = Curve(name: c.name, colour: c.colour, width: c.width, shadeTo: c.shadeTo,
       unit: c.unit, short: c.short, marks: c.marks, overlay: c.overlay)
@@ -155,18 +165,37 @@ proc forScreen*(p: CurvePlot; xLo, xHi: float64; pixels: int): seq[Curve] =
         if left >= 0: c.takePoint(xs, left, outc)
         let bins = max(px div 2, 1)
         let step = (n + bins - 1) div bins
-        var bin = 0
-        for (lo, hi) in extremeBins(c.ys.toOpenArray(a0, b), step):
-          if lo >= 0:
-            c.takePoint(xs, a0 + lo, outc)
-            if hi != lo: c.takePoint(xs, a0 + hi, outc)
-          else:
-            let j = min(b, a0 + bin * step)
-            outc.xs.add if j < xs.len: xs[j] else: NaN
-            outc.ys.add NaN
-            if c.brackets.len > 0: outc.brackets.add NaN
-            if c.reads.len > 0: outc.reads.add NaN
-          inc bin
+        var j = a0
+        while j <= b:
+          let stop = j + min(step - (j - a0) mod step, b - j + 1)
+          var low, high: int = -1
+          var lowY = Inf
+          var highY = -Inf
+          while j < stop:
+            let y = c.ys[j]
+            if abs(y) < Inf:
+              if y < lowY: (low, lowY) = (j, y)
+              if y > highY: (high, highY) = (j, y)
+              inc j
+            else:
+              let firstMissing = j
+              inc j
+              while j <= b:
+                if abs(c.ys[j]) < Inf: break
+                inc j
+              # A gap can run into the next bin or meet a retained offscreen point.
+              var keepGap = true
+              if firstMissing > a0 and j <= b:
+                keepGap = axisSpan(xs[firstMissing - 1], xs[j], logX) >= pixel
+              if keepGap:
+                c.takeExtremes(xs, low, high, outc)
+                (low, high) = (-1, -1)
+                (lowY, highY) = (Inf, -Inf)
+                outc.xs.add xs[firstMissing]
+                outc.ys.add NaN
+                if c.brackets.len > 0: outc.brackets.add NaN
+                if c.reads.len > 0: outc.reads.add NaN
+          c.takeExtremes(xs, low, high, outc)
         if right >= 0: c.takePoint(xs, right, outc)
     result.add outc
 

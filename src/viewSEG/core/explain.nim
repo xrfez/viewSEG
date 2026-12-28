@@ -111,8 +111,7 @@ type
       ## reference name otherwise says nothing of one
     referenceMethod*, phaseMethod*: string ## how this result used the reference and phase
     against*: bool
-      ## an envelope's phase is the difference from the reference's (else the
-      ## trace's own, which turns once per cycle)
+      ## The Envelope has a usable reference and can show phase against it.
     fkFromMs*, fkToMs*: float64 = NaN
     fkRaw*: bool
     wavenumber*, velocity*: string ## an f-k's units
@@ -322,10 +321,10 @@ const ReferenceStart = "The project's reference is taken to start with the trace
 
 func rawClause(f: ExplainFacts): string =
   ## The words of a window that compares traces with a reference: raw, and the reversal.
-  var words = RawWords & " " & (if f.live and f.reversal.len > 0: closed(f.reversal)
-    elif f.live: "No trace is reversed." else: "A reversed polarity and a time shift are applied as set.")
-  if f.live and f.shift.len > 0: words.add " " & closed(f.shift)
-  words
+  result = RawWords & " " & (if f.live and f.reversal.len > 0: closed(f.reversal)
+    elif f.live: "No trace is reversed."
+    else: "A reversed polarity and a time shift are applied as set.")
+  if f.live and f.shift.len > 0: result.add " " & closed(f.shift)
 
 func instPhaseText(f: ExplainFacts): string =
   join4(part("Shows", "The instantaneous phase of the trace minus the reference's, " &
@@ -335,7 +334,8 @@ func instPhaseText(f: ExplainFacts): string =
       f.referenceMethod.orDefault(ReferenceStart),
       "The angle of the trace's analytic signal times the reference's conjugate. " &
       "The frequency gate requires that " & EnvelopeFrequencyGate & ". " &
-      "The mean and the largest magnitude of the part drawn are under the plot.",
+      "The mean and the largest phase are under the plot. In Followed, both use the " &
+      "magnitudes of the bracketed values.",
       f.rawClause),
     part("Reading it", "0 means the trace keeps step with the reference; a steady value " &
       "is a steady phase lead (above 0, the trace ahead) or lag; a line that climbs or " &

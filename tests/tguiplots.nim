@@ -186,8 +186,10 @@ proc main*() =
     freezePin("new plot 1.freeze", 0)
     click("new plot 1.plot 1.data")
     key("Right on the envelope", skRight)
-    step("held on the phase plot", noop, proc (f: FrameInfo): bool =
+    step("held on the instantaneous frequency plot", noop, proc (f: FrameInfo): bool =
       held = f.core.plots[0].cursor
+      doAssert f.core.plots[0].result.plots[1].title == "Instantaneous frequency",
+        "pane 1 should show instantaneous frequency"
       doAssert held.held and f.core.plots[0].cursorOn == 1, "Right did not hold the curve " &
         "plot's cursor: " & $held & " on " & $f.core.plots[0].cursorOn
       true)

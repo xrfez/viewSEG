@@ -97,8 +97,8 @@ type
       ## reference ("no project reference is chosen", "the project reference is not used")
     extraNote*: string ## said under the numbers, for what the choice of a reference changed
     notUsed*: string
-      ## an envelope's chosen reference that cannot be used, and why (the trace's own
-      ## phase is drawn, and the window says so)
+      ## Why an Envelope's chosen reference is unusable. The window shows the
+      ## envelope and instantaneous frequency and asks for a reference.
 
   ReaderObj = object
     lock: Lock

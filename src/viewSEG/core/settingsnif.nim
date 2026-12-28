@@ -77,7 +77,7 @@
 ## Missing settings keep their defaults. The reader silently skips old display
 ## presets, plot processing, both displays' break models, the selected reference,
 ## vibrator roles and fold bin sizes. The project document holds these choices.
-## An older `(phaseShow signed)` is taken over; any other `(phaseShow)` is skipped.
+## Older `(phaseShow absolute)` selects Followed and `(phaseShow signed)` selects Signed.
 ## Unknown settings and unusable values are reported with their line numbers and leave
 ## the corresponding defaults in effect. A document that is not NIF at
 ## all raises `NifError` (`core/nif`) instead: the caller decides what then.
@@ -1187,8 +1187,7 @@ proc readForceField[T: AnalysisParams | VibratorOptions](r: var Reading; c: NifN
 
 proc takePhase(r: var Reading; c: NifNode; show: var PhaseShow): bool =
   ## Whether `c` is the phase choice. Written as `(phasePlot name)`.
-  ## An older `(phaseShow signed)` is taken over. Any other `(phaseShow)` is skipped.
-  # absolute was the default of every older file, so it is not a choice. signed never was.
+  ## Reads legacy Absolute as Followed and legacy Signed as Signed. Skips other legacy values.
   if c.isTree(PhasePlotKey):
     r.choice(c, PhaseShowNames, show)
     result = true
@@ -1196,8 +1195,11 @@ proc takePhase(r: var Reading; c: NifNode; show: var PhaseShow): bool =
     result = true
     if c.kids.len == 1:
       let v = c.kids[0]
-      if v.kind == nkIdent and v.text == PhaseShowNames[psSigned]:
-        show = psSigned
+      if v.kind == nkIdent:
+        case v.text
+        of PhaseShowNames[psAbsolute]: show = psFollowed # Also stored as the old default.
+        of PhaseShowNames[psSigned]: show = psSigned
+        else: discard
   else:
     result = false
 
@@ -1307,7 +1309,8 @@ proc plotOptions(r: var Reading; n: NifNode; o: var PlotOptions) =
 
 proc readPlotOptions*(n: NifNode; name: string; view: AnalysisView;
     problems: var seq[string]): PlotOptions {.raises: [].} =
-  ## Reads one analysis view's options using the settings ranges and defaults.
+  ## Reads one analysis view's options using the settings ranges and built-in defaults.
+  ## Older `(phaseShow absolute)` selects Followed and `(phaseShow signed)` selects Signed.
   var r = Reading(name: name)
   result = PlotOptions()
   r.readOptions(n, view, result)
@@ -1353,8 +1356,8 @@ proc readSettings*(doc: openArray[NifNode]; name: string; base: Settings;
     problems: var seq[string]): Settings =
   ## Applies `doc` from `parseNif` over `base`. Silently skips old display presets,
   ## plot filters, both displays' first-break models, the selected reference, vibrator roles
-  ## and fold bin sizes. An older `(phaseShow signed)` is taken over; any other
-  ## `(phaseShow)` is skipped.
+  ## and fold bin sizes. Older `(phaseShow absolute)` selects Followed and
+  ## `(phaseShow signed)` selects Signed.
   ## Missing settings keep their values. Explicit clears such as empty fold offsets
   ## or a zero Fixed amplitude replace them. Unusable settings are added to `problems`, one
   ## line each (past the first `WordedProblems`, an empty line each). Raises `NifError`

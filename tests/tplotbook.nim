@@ -1,7 +1,7 @@
 ## Without reading the project's plots node, the FFT descriptions do not round-trip.
 ## Without passing over a kept display's retired phase entries, "an old kept window" has lines.
-## With an older frozen `(phaseShow absolute)` still applied, "an old frozen file with
-## absolute opened as Absolute".
+## With older `(phaseShow absolute)` still applied, "an old frozen file with absolute opened
+## as Absolute". Without taking legacy signed, "legacy Signed was not written as phasePlot signed".
 ## Without the id, repeat, entry-count, byte and run checks, invalid descriptions are admitted.
 ## Without ordered FFT runs, a saved pick can repeat or move backwards through its traces.
 ## Without clearing the warning on unfreeze, the next unkeepable pick goes unreported.
@@ -51,8 +51,8 @@ proc main*() =
     let savedDoc = layoutDocument(layout)
     doAssert "(phaseAgainst" notin savedDoc
     doAssert "(phaseShow" notin savedDoc, "a layout still wrote phaseShow"
-    doAssert "(phasePlot absolute)" in savedDoc and "(phasePlot signed)" in savedDoc and
-      "(phasePlot followed)" in savedDoc
+    doAssert "(phasePlot signed)" in savedDoc, "legacy Signed was not written as phasePlot signed"
+    doAssert "(phasePlot absolute)" in savedDoc and "(phasePlot followed)" in savedDoc
     let saved = readLayout(savedDoc, "layout.nif", problems)
     var state: PlotBookState
     let windows = state.restore(saved.plots, startup = true).plots

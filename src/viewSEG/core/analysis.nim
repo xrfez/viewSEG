@@ -6,7 +6,7 @@
 ## | View | What | From processSEG |
 ## |---|---|---|
 ## | Spectrogram | amplitude against time and frequency, in dB, an image | `averageSpectrogramInto` |
-## | Envelope | the trace, its envelope, its instantaneous phase and frequency | `analyticInto` |
+## | Envelope | trace, envelope, instantaneous frequency, phase with a reference | `analyticInto` |
 ## | Cross-correlation | each trace against a reference: against lag, and compared per frequency | `crossCorrelateInto`, `compareInto` |
 ## | Vibrator signature | a unit's Ref, GF, M and B against sweep time: phase, force, frequency, distortion (`core/vibanalysis`) | `analyzeVibrators` |
 ## | f-k | a box of traces × time: amplitude against frequency and wavenumber, an image (`core/fkanalysis`) | `fkAmplitudeInto` |

@@ -1,7 +1,7 @@
 ## The words of the analysis windows' controls and their named reads.
 ## One table per window gives each control's label and tooltip to the window that draws it and,
 ## with the value, availability and the command that sets it, to the agent. A row's ID carries
-## the window's ID: "envelope.3.against". Reset and Freeze are one label and one tooltip for
+## the window's ID: "envelope.3.show". Reset and Freeze are one label and one tooltip for
 ## every plot window; the window kinds that have no table of their own draw them from here too.
 
 import std/[math, strutils]

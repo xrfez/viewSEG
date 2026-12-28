@@ -16,6 +16,7 @@ type
 const
   FollowedGapTip* = "Followed resumes at the nearest turn to the last drawn point. " &
     "A turn of more than 180 degrees inside a gap cannot be recovered."
+    ## Shared warning for phase display controls and plot explanations.
   PhaseShowTip* = "Followed unwraps from the first point within 180 degrees of zero. " &
     FollowedGapTip & " Absolute shows how far out of phase, 0 to 180 degrees. " &
     "Signed: the phase around its own mean, so a reversed trace is a flat line at 180 " &

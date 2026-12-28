@@ -3,8 +3,10 @@
 ## Unreleased
 
 Phase in Vibrator, Envelope and Cross-correlation defaults to **Followed**. It tracks the
-difference through full turns and resumes from the last drawn value after a gap. Absolute
-and Signed remain available. Settings and layouts with a stored choice keep it.
+difference through full turns and resumes from the last drawn value after a gap. Gaps
+at least a pixel wide stay open when curves are reduced to fit the screen. Older settings
+and layouts stored the same Absolute value for the default and for an explicit choice.
+Both open as Followed. Older Signed choices and newly saved choices are kept.
 The Envelope shows phase only against a usable reference. Otherwise it shows amplitude
 and instantaneous frequency and asks you to choose a reference.
 

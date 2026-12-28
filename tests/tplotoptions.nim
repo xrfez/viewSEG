@@ -7,8 +7,8 @@
 ## - a window of a kind that is changed (ckPlotDisplay) makes its options the
 ##   kind's; a new window of that kind opens with them, a window already open
 ##   keeps its own, and a window of another kind is not touched;
-## - the node orientation has no options (the envelope's is its phase against the
-##   reference or of the trace itself); the vibrator's
+## - the node orientation has no options. The envelope shows instantaneous frequency and
+##   has a phase option when it has a reference. The vibrator's
 ##   roles and the f-k's time box are not options and are not remembered;
 ## - they are saved with the settings and read again at the next start, a
 ##   mass not set staying unset; a settings document of an older version, with
@@ -21,8 +21,10 @@
 ## Seen to fail: with `showPlot` not remembering, "a new spectrogram did not open with
 ## 64 ms"; with the writer leaving `plotOptions` out, "the restart forgot the options";
 ## with `applied` taking the f-k's time box too, "the f-k's box was remembered".
-## With an older `(phaseShow absolute)` still applied, "an old file with absolute opened
-## as Absolute".
+## Without mapping legacy absolute to Followed, "an old file with absolute opened as Signed"
+## over site defaults and "an old import with absolute opened as Signed".
+## Without taking legacy signed, "an old signed choice was not taken over".
+## Without checking for a single identifier, "a malformed legacy phase choice changed Signed".
 
 import std/[math, os, strutils]
 import viewSEG/core/[analysis, colourmaps, log, persist, plotoptions, settingsnif, state]
@@ -128,6 +130,42 @@ proc main*() =
     let kinds = problems.join("\n")
     for word in ["windowMs", "colourMap", "harmonics", "reactionMassKg", "colour", "sonar"]:
       doAssert word in kinds, word & " was not said: " & kinds
+
+  block legacyLayers:
+    withFixtures fx:
+      let user = fx.dir / SettingsFileName
+      let site = fx.dir / "site.nif"
+      const legacy = "(settings (version 1) (plotOptions " &
+        "(envelope (phaseShow absolute)) (correlation (phaseShow absolute)) " &
+        "(vibrator (phaseShow absolute))))"
+      var defaults = Settings()
+      for view in [avEnvelope, avCorrelation, avVibrator]:
+        defaults.plotOptions.remember(view, AnalysisParams(phaseShow: psSigned))
+      var problems: seq[string]
+      let malformed = readSettings("(settings (version 1) (plotOptions " &
+        "(envelope (phaseShow \"absolute\")) (correlation (phaseShow followed)) " &
+        "(vibrator (phaseShow absolute signed))))", user, defaults, problems)
+      doAssert malformed.plotOptions == defaults.plotOptions and problems.len == 0,
+        "a malformed legacy phase choice changed Signed"
+      writeFile(site, settingsDocument(defaults))
+      writeFile(user, legacy)
+      let loaded = loadSettings(user, site)
+      doAssert loaded.notes.len == 0, $loaded.notes
+      let imported = fx.dir / "imported.nif"
+      writeFile(imported, legacy)
+      var st = initAppState()
+      st.keepSettingsIn(fx.dir, loadSettings(imported & ".absent", site))
+      defer: st.shutdown()
+      st.apply Command(kind: ckImportSettings, docPath: imported)
+      doAssert st.settle("Settings imported from " & imported in st.log.lastText)
+      for view in [avEnvelope, avCorrelation, avVibrator]:
+        let siteChoice = loaded.defaults.plotOptions.applied(view, AnalysisParams()).phaseShow
+        doAssert siteChoice == psSigned, "the site's Signed default was lost"
+        let userChoice = loaded.settings.plotOptions.applied(view, AnalysisParams()).phaseShow
+        let importedChoice = st.settings.plotOptions.applied(view, AnalysisParams()).phaseShow
+        doAssert userChoice == psFollowed and importedChoice == psFollowed,
+          "an old file with absolute opened as " & $userChoice &
+          " and an old import with absolute opened as " & $importedChoice
 
   withFixtures fx:
     let dir = fx.dir / "config"

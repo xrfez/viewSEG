@@ -1034,7 +1034,8 @@ proc main*() =
     for once in ["Open References, where", "The button opens the References window",
         "reference code (21)"]:
       doAssert docs.count(once) == 1, "a second copy of the words: " & once
-    doAssert "Choose a reference to see the phase against it." notin docs, "that sentence is the analysis's"
+    doAssert "Choose a reference to see the phase against it." notin docs,
+      "that sentence is the analysis's"
 
   block spectrumRowsSayWhatTheyDo:
     var st = initAppState()
