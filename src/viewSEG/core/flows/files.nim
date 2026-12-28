@@ -1,6 +1,6 @@
 ## Open a file from the list or a shot, show it in a panel and reopen it when its
-## contents or options change. A replacement with the same trace count can keep
-## the selection, restore the survey join and update the plots of those traces.
+## contents or options change. Reopening the same traces can keep the selection.
+## A matching trace count can restore the survey join and update the plots.
 ##
 ## Identify opened files before applying remembered edits, mirror edits into
 ## receiver and CMP gathers, and queue time reads after a leap-second change. The file on
@@ -51,20 +51,15 @@ const
   MaxNotices* = 20 ## notices kept
 
 type
-  Off = seq[tuple[panel: PanelId; components: set[uint8]]]
-    ## The components panels have switched off.
-
   Carry = object
     ## What a file that is opened again keeps, taken from the open file when
-    ## the new one takes its place: its selection, geometry join, the
-    ## analysis windows of its traces and the components panels had off.
-    ## A correlated copy made again keeps its selection and components.
+    ## the new one takes its place: its selection, geometry join and analysis windows.
+    sameTraces: bool
     oldBase, count: int ## the old file's first survey-wide id, and its traces
-    selected: seq[int] ## the selected traces (indices in the file)
+    selected: seq[int] ## the selected traces, as survey-wide ids
     joined: bool
     join: Joined
     plots, spectra: seq[int] ## the ids of the windows of its traces
-    off: Off ## of the panels of the file
 
 proc hashFile*(state: var AppState; i: int) =
   ## Hashes every byte of `remembered[i]`'s file, on the lane of hashes (a
@@ -454,10 +449,12 @@ proc notify*(state: var AppState; severity: Severity; text: string)
   ## Queue a notice for the frontend, dropping the oldest above `MaxNotices`.
 
 proc reopen*(state: var AppState; i: int; now: bool)
-  ## Releases the changed file `sessions[i]` at once, keeping the display and view.
-  ## Seismic reopens it now or, with `now` false, once it stops changing. Aux follows
-  ## Seismic without waiting for the file itself. For a derived view, the origin
-  ## is opened again.
+  ## Releases the changed file `sessions[i]` and reports a dropped selection.
+  ## Seismic reopens it now or, with `now` false, once it stops changing. Returning
+  ## panels keep their display, view and component filter. Aux follows Seismic.
+  ## For a derived view, the origin is opened again.
+
+proc reopenRaw(state: var AppState; i: int; now, saySelection: bool)
 
 proc showAgain*(state: var AppState; path: string)
   ## Shows `path` in every panel that waits for it, at the gather it showed: at
@@ -500,50 +497,38 @@ proc showReturning*(state: var AppState; path: string; panel: PanelId; gather: i
         state.opening[o].returns = true
 
 func selectedIn(state: AppState; s: Session): seq[int] =
-  ## The selected traces of `s`, as indices in the file.
+  ## The survey-wide ids of the selected traces in `s`.
   result = @[]
   for t in state.selection.selected:
-    if t in s: result.add t - s.base
+    if t in s: result.add t
   result.sort()
 
-proc carryOf(state: AppState; s: Session): Carry =
-  ## What `s`, an open file about to be replaced by the same file opened
-  ## again, has that is to be kept.
-  result = Carry(oldBase: s.base, count: s.len, selected: state.selectedIn(s))
-  for p in state.panels:
-    if p.layers.len > 0 and p.layers[0].shows(s.id):
-      result.off.add (p.id, p.layers[0].filter.components)
-  let j = state.joinedOf(s.id)
+func changedUnread*(state: AppState; path: string): bool =
+  ## Whether `path` was gone or being changed since it was read: what
+  ## its size and time say of it is not enough.
+  dmUnread in state.onDiskSaid.getOrDefault(path)
+
+proc carryOf(state: AppState; was, s: Session): Carry =
+  ## What the reopened file `s` can keep from the previous session `was`.
+  result = Carry(oldBase: was.base, count: was.len, selected: state.selectedIn(was),
+    sameTraces: s.sameOpenVersion(was) and not state.changedUnread(s.path))
+  if result.sameTraces: s.noteTraceOrigin(was.traceOrigin)
+  let j = state.joinedOf(was.id)
   if j >= 0: (result.joined, result.join) = (true, state.survey.joins[j])
   for w in state.plots:
-    if w.traces.len > 0 and w.traces[0] in s: result.plots.add w.id
+    if w.traces.len > 0 and w.traces[0] in was: result.plots.add w.id
   for w in state.spectra:
-    if w.id != LiveSpectrum and w.traces.len > 0 and w.traces[0] in s: result.spectra.add w.id
+    if w.id != LiveSpectrum and w.traces.len > 0 and w.traces[0] in was: result.spectra.add w.id
 
-func componentsOff(state: AppState; path: string): Off =
-  ## What the panels that wait for `path`, a changed file, have switched off. Read it
-  ## before they are shown, which starts their components all on.
-  result = @[]
-  for r in state.reopens:
-    if r.path == path:
-      let k = state.findPanel(r.panel)
-      if state.panels[k].layers.len > 0: # (a panel first asked for the file has none)
-        result.add (r.panel, state.panels[k].layers[0].filter.components)
-
-proc switchOff(state: var AppState; off: Off) =
-  ## Gives each panel of `off` its components off again.
-  for (panel, components) in off:
-    let k = state.findPanel(panel)
-    if state.panels[k].layers[0].filter.components != components:
-      state.panels[k].layers[0].filter.components = components
-      state.newSource(k) # its reader was told all components on
+proc switchOff(state: var AppState; k: int; components: set[uint8]) =
+  ## Restores the components switched off before this panel changed files.
+  if components != {}:
+    state.panels[k].layers[0].filter.components = components
+    state.newSource(k)
 
 proc carryOver(state: var AppState; c: Carry; i: int) =
-  ## Puts what `c` kept on the file `sessions[i]`, which replaced the one it was
-  ## taken from: `c.off` always; with the same trace count, also the selection, the join
-  ## and the windows of its traces (at the new ids; an id that lay in another file is
-  ## left where it is; a frozen window keeps its picture). Says in one line what was
-  ## kept or dropped (for a correlated copy, only what was dropped).
+  ## Transfers the selection to the same traces, and carries the join and windows
+  ## by trace count. A frozen window keeps its picture. Reports what was kept or dropped.
   let s = state.sessions[i]
   var kept, dropped: seq[string]
   let windows = c.plots.len + c.spectra.len
@@ -551,14 +536,15 @@ proc carryOver(state: var AppState; c: Carry; i: int) =
   if c.selected.len > 0 or c.joined or windows > 0:
     if c.count == s.len:
       let shift = s.base - c.oldBase
-      let old = c.oldBase ..< c.oldBase + c.count
+      let old = c.oldBase..<c.oldBase + c.count
       if c.selected.len > 0:
-        var ids = newSeq[int](c.selected.len)
-        for k, t in c.selected: ids[k] = s.base + t
-        # the old ids are already gone (`closeSession`); other files' traces
-        # and the map's points stay
-        state.selection.select(ids, smAdd)
-        kept.add "the selection"
+        if c.sameTraces:
+          var ids = newSeq[int](c.selected.len)
+          for k, t in c.selected: ids[k] = t + shift
+          state.selection.select(ids, smAdd)
+          kept.add "the selection"
+        else:
+          dropped.add "the selection"
       for id in c.plots:
         let w = state.findPlot(id)
         if w >= 0:
@@ -599,7 +585,6 @@ proc carryOver(state: var AppState; c: Carry; i: int) =
           if not state.spectrumReader.isNil: state.spectrumReader.cancel(id)
           state.spectra.delete w
       if windows > 0: dropped.add wordsOf
-  state.switchOff(c.off)
   if (kept.len > 0 and not s.derived) or dropped.len > 0:
     var text = s.name & " opened again:"
     if kept.len > 0: text &= " kept " & kept.join(", ")
@@ -607,6 +592,8 @@ proc carryOver(state: var AppState; c: Carry; i: int) =
       text &= (if kept.len > 0: ";" else: "") & " dropped " & dropped.join(", ")
       if c.count != s.len:
         text &= " (it has " & plural(s.len, "trace") & ", it had " & plural(c.count, "trace") & ")"
+      elif c.selected.len > 0 and not c.sameTraces:
+        text &= " (could not confirm the same traces)"
     state.log.add(sevInfo, s.name, text & ".")
 
 proc openAsItWas*(state: var AppState; o: Pending) =
@@ -796,8 +783,8 @@ proc startCorrelate*(state: var AppState; originIndex: int; keepView: bool) =
       return
   state.dropHold()
   inc state.correlateGen
-  let hold = CorrelateHold(origin: s.diskPath, refId: plan.refId, gen: state.correlateGen,
-    job: NoJob)
+  let hold = CorrelateHold(origin: s.diskPath, traceOrigin: s.traceOrigin, refId: plan.refId,
+    gen: state.correlateGen, job: NoJob)
   let ask = CorrelateAsk(file: s.filePtr, path: s.diskPath, marked: plan.marked,
     markNotes: plan.notes, unknownStarts: s.unknownIndicesPtr, ownStarts: s.ownIndicesPtr)
   let load = plan.load
@@ -808,11 +795,6 @@ proc startCorrelate*(state: var AppState; originIndex: int; keepView: bool) =
   hold.job = job
   state.correlate = hold
   state.correlateNote = ""
-
-func changedUnread*(state: AppState; path: string): bool =
-  ## Whether `path` was gone or being changed since it was read: what
-  ## its size and time say of it is not enough.
-  dmUnread in state.onDiskSaid.getOrDefault(path)
 
 proc openHeld(state: var AppState; path: string) =
   ## Opens `path` again without showing it, then correlates it. The derived view stays
@@ -914,7 +896,7 @@ proc adoptOpened*(state: var AppState; s: sink Session; job: JobId) =
       (gather, follow, by, holdOpen, returns) = (p.gather, p.follow, p.by, p.hold,
         p.returns or p.hold)
       if p.reopened: reopened = j
-  var carry = Carry(off: state.componentsOff(s.path))
+  var carry = Carry()
   var swap = false
   if reopened >= 0:
     let o = state.opening[reopened]
@@ -948,8 +930,8 @@ proc adoptOpened*(state: var AppState; s: sink Session; job: JobId) =
     state.shots.listedRev = -1
     if old >= 0:
       swap = true
-      carry = state.carryOf(state.sessions[old])
-      state.reopen(old, now = false)
+      carry = state.carryOf(state.sessions[old], s)
+      state.reopenRaw(old, now = false, saySelection = false)
       for r in state.reopens: # the Seismic window's record; held, its copy stays shown
         if r.path == s.path:
           (panel, replacing, gather, holdOpen) = (r.panel, true, r.gather, r.held)
@@ -1031,7 +1013,7 @@ proc adoptOpened*(state: var AppState; s: sink Session; job: JobId) =
     state.showTrace(k, state.sessions.high, state.jump.trace, state.jump.record)
     state.jump = ("", -1, -1)
   state.showAgain(path) # every other panel that waits for it, too; nothing waits now
-  if swap or carry.off.len > 0: state.carryOver(carry, state.sessions.high)
+  if swap: state.carryOver(carry, state.sessions.high)
 
 proc closeDerivedOf(state: var AppState; path: string) =
   ## The held reopen of `path` failed or was cancelled: the correlated picture
@@ -1095,11 +1077,9 @@ proc showHeldBack*(state: var AppState; path: string) =
   for k in again: state.newSource(k)
 
 proc adoptDerived*(state: var AppState; s: sink Session) =
-  ## Shows a session already bound with `asDerived` in the main panel. The
-  ## file on disk stays open. Not identified, not added to the recent files,
-  ## and not watched under its own path. A derived view of that file already
-  ## open is closed once this one is shown, handing over its selection and the
-  ## main panel's components.
+  ## Shows a session already bound with `asDerived` in the main panel.
+  ## A displayed copy of the same file hands over its component filter and, when
+  ## both copies use the same raw traces, its selection.
   if s.isNil or not s.derived: return
   let origin = s.diskPath
   var previous = NoSession
@@ -1107,15 +1087,20 @@ proc adoptDerived*(state: var AppState; s: sink Session) =
     if x.derived and x.diskPath == origin: previous = x.id
   var gather = 0
   var carry = Carry()
+  var components: set[uint8]
   let k = state.findPanel(MainPanel)
-  if k >= 0 and state.panels[k].layers.len > 0:
+  if k >= 0:
     let shown = state.shownFile(k)
-    if shown >= 0 and state.sessions[shown].diskPath == origin:
-      gather = state.panels[k].layers[0].source.gather
-      if previous != NoSession: # the copy made again, not the raw file correlated
-        let old = state.sessions[state.findSession(previous)]
-        carry = Carry(oldBase: old.base, count: old.len, selected: state.selectedIn(old),
-          off: @[(MainPanel, state.panels[k].layers[0].filter.components)])
+    if shown >= 0:
+      let old = state.sessions[shown]
+      if old.diskPath == origin:
+        gather = state.panels[k].layers[0].source.gather
+        if old.derived:
+          carry = Carry(oldBase: old.base, count: old.len, selected: state.selectedIn(old),
+            sameTraces: s.traceOrigin == old.traceOrigin)
+          # A frozen window can keep the old session open after the handoff.
+          if carry.selected.len > 0: state.selection.select(carry.selected, smRemove)
+          components = state.panels[k].layers[0].filter.components
   let id = SessionId(state.nextFile)
   inc state.nextFile
   s.register(id, state.nextBase)
@@ -1123,10 +1108,12 @@ proc adoptDerived*(state: var AppState; s: sink Session) =
   gather = if s.gathers.len == 0: -1 else: clamp(gather, 0, s.gathers.high)
   state.sessions.add s
   state.watchOpen()
-  if k >= 0: state.showReplacing(k, id, gather)
+  if k >= 0:
+    state.showReplacing(k, id, gather)
+    state.switchOff(k, components)
   state.choose(origin)
   state.carryOver(carry, state.sessions.high)
-  if previous != NoSession: state.closeIfUnused(previous)
+  state.closeIfUnused(previous)
 
 proc discardHold(state: var AppState; hold: CorrelateHold) =
   ## Lets go of a result that will not be shown. The file is closed on the closer's thread.
@@ -1219,6 +1206,7 @@ proc takeCorrelate*(state: var AppState; job: JobInfo): bool =
   state.correlateRef = hold.refId
   for line in hold.result.lines:
     state.log.add(sevInfo, "correlate", ended(line))
+  opened.noteTraceOrigin(hold.traceOrigin)
   state.adoptDerived(opened)
   state.notePicks(hold.origin)
   state.discardHold(hold)
@@ -1511,7 +1499,9 @@ proc showAgain*(state: var AppState; path: string) =
   state.reopens.keepItIf(it.path != path or not open)
   let by = state.openedBy.getOrDefault(path)
   for r in waiting:
-    if not r.held: state.showReturning(path, r.panel, r.gather, by)
+    if not r.held:
+      state.showReturning(path, r.panel, r.gather, by)
+      if open: state.switchOff(state.findPanel(r.panel), r.components)
   if waiting.anyIt(it.held): state.openHeld(path)
 
 proc waitAgain(state: var AppState; path: string) =
@@ -1528,29 +1518,31 @@ proc waitAgain(state: var AppState; path: string) =
       if not state.reopens.anyIt(it.path == path and it.panel == panel):
         state.reopens.add Reopen(path: path, panel: panel, gather: o.gather, held: o.hold)
 
-proc reopen*(state: var AppState; i: int; now: bool) =
-  if state.sessions[i].derived:
-    let path = state.sessions[i].diskPath
-    var oi = -1
-    for j, x in state.sessions:
-      if not x.derived and x.diskPath == path: oi = j
-    if oi >= 0: state.reopen(oi, now)
-    return
+proc reopenRaw(state: var AppState; i: int; now, saySelection: bool) =
   let s = state.sessions[i]
   let path = s.diskPath
   let held = state.correlateOn and state.derivedShown(path)
-  for k in 0 ..< state.panels.len:
-    template p: untyped = state.panels[k]
-    if p.role != prAux and p.layers.len > 0 and p.layers[0].shows(s.id):
-      if held and p.id == MainPanel: continue
-      state.reopens.add Reopen(path: path, panel: p.id, gather: p.layers[0].source.gather)
+  for p in state.panels:
+    if p.role != prAux and p.layers.len > 0:
+      let layer = p.layers[0]
+      if layer.shows(s.id):
+        state.reopens.add Reopen(path: path, panel: p.id, gather: layer.source.gather,
+          components: layer.filter.components)
   if held:
     let k = state.findPanel(MainPanel)
-    let gather = if k >= 0 and state.panels[k].layers.len > 0:
-      state.panels[k].layers[0].source.gather else: 0
+    let gather = state.panels[k].layers[0].source.gather
     state.reopens.add Reopen(path: path, panel: MainPanel, gather: gather, held: true)
+  let selected = state.selection.selectedCount
+  let name = s.name
   state.closeSession(i, quiet = true, keepLayers = true)
+  if saySelection and state.selection.selectedCount < selected:
+    state.log.add(sevInfo, name, name & ": dropped the selection while reopening the file.")
   if now: state.showAgain(path)
+
+proc reopen*(state: var AppState; i: int; now: bool) =
+  let s = state.sessions[i]
+  let raw = if s.derived: state.originIndex(s.diskPath) else: i
+  if raw >= 0: state.reopenRaw(raw, now, saySelection = true)
 
 proc dropPrepared(state: var AppState; path: string) =
   ## `path`, prepared unseen or being prepared, changed or went: what was read
@@ -1619,8 +1611,8 @@ proc reopenWith*(state: var AppState; path: string; requested: ReopenChoice; by:
   ## Later opens take those options too. The Seismic window keeps its
   ## display, view and record when it already shows the file. The new open
   ## runs first in the background. It replaces the old file only when it has
-  ## opened with traces (`adoptOpened`), keeping the selection, the geometry
-  ## join and the plot windows when the trace count stays the same. If it fails,
+  ## opened with traces (`adoptOpened`). The selection needs the same traces.
+  ## The geometry join and plot windows need the same trace count. If it fails,
   ## the file and its choice stay as they were. The choice is written only once
   ## the new open is taken in. A superseded or cancelled reopen leaves the
   ## choice in force. An open of the file under way is no longer wanted.

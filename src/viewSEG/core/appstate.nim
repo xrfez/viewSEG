@@ -79,13 +79,13 @@ type
       ## an open made so a correlation can run again: not shown; the derived view stays
 
   Reopen* = object
-    ## A panel that showed a file another program changed: it shows the
-    ## file again once the file stops changing. Kept until the file is open
+    ## A panel waiting to show a file once it stops changing. Kept until the file is open
     ## again, the panel shows another file or the user cancels the open: a
     ## file that cannot be opened yet is tried again when it has changed.
     path: string
     panel: PanelId
     gather: int
+    components: set[uint8] ## components switched off when this panel showed the file
     held: bool ## the derived view stays; the file is opened and correlated, not shown raw
 
   DiskMark* = enum
@@ -102,6 +102,7 @@ type
     job: JobId = NoJob
     result: CorrelateResult
     origin: string ## the file on disk
+    traceOrigin: SessionId ## the raw trace order used by this job
     refId: string ## the reference it was made from
     gen: uint64 ## `correlateGen` when it was submitted; a newer one drops this result
 

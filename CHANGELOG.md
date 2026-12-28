@@ -8,8 +8,10 @@ if all are killed or dead. Selecting several traces shows their power average.
 With nothing selected, the Envelope follows the same trace as the Spectrogram.
 
 Opening the same file again, by **Reopen with options** or because it changed on disk,
-keeps the components each panel had switched off. A correlated copy that is made again
-keeps them too, with its selected traces, and stays on screen while the file is reopened.
+restores the component filter in each panel that showed it. Selections carry over only
+when viewSEG can confirm the same traces. A correlated copy stays on screen while the
+raw file is reopened. When the new copy is ready, the panel keeps its filter and the
+selection moves if both copies came from the same raw traces.
 
 Phase in Vibrator, Envelope and Cross-correlation defaults to **Followed**. It tracks the
 difference through full turns and resumes from the last drawn value after a gap. Gaps

@@ -26,9 +26,9 @@
 ## when it opened with traces: a SEG-Y file named SEG-D leaves the file, the
 ## record shown, the selection and the kills as they were, says once that it
 ## failed, and the choice is not kept (a later open reads the file as before).
-## A reopen that succeeds with the file's trace count keeps the selection,
-## the geometry join, the record and the frozen FFT windows (at the new
-## ids); with another count it drops them and says so.
+## A reopen with the same traces keeps the selection. A matching count keeps
+## the join and frozen FFT windows at the new ids. A replacement of the same size
+## and time with reordered traces drops the selection and says so.
 ##
 ## A reopen whose open has already posted is not adopted after the file was
 ## closed: the close stands, the new session is released. The choice is
@@ -77,16 +77,11 @@
 ## Every panel keeps the components it had off across a reopen and across a
 ## change on disk; another file starts with all on.
 ##
-## Seen to fail (the components): with `carryOver` not restoring `off`,
-## "reopen: the first panel lost its components"; with `adoptOpened` calling
-## `carryOver` only for a reopen with options (`if swap:`), "disk: the first
-## panel lost its components"; with the panel's `layers.len > 0` check taken
-## out, an index defect (an empty panel waiting, and in
-## `carryOf` an empty panel); with the loop of `carryOf` not collecting, "reopen:
-## the first panel lost its components"; with every waiting panel
-## read whatever its file (`r.path == path` out), no case fails, as a panel
-## shown another file stops waiting before this is read. With the
-## `newSource` after the restore out, "read unfiltered".
+## Seen to fail with only the trace count checked, "selection landed on a different
+## trace"; with the disk version, stable-read, or disappearance check removed,
+## "selection survived uncertainty"; with the joining panel taking its former file's
+## components on retry, "the joining panel carried another file's filter".
+## With `switchOff` not calling `newSource`, "read unfiltered".
 ##
 ## Seen to fail: with the choice not given to the open job (`openFileWork`
 ## called without `choice` in `showPath`), "not reopened with every header
@@ -94,7 +89,7 @@
 ## `openCached` keeping `cache`), "a named standard reads the default
 ## reading's cache".
 
-import std/[os, strutils, times]
+import std/[assertions, os, strutils, times]
 import parseSEG
 import viewSEG/core/[agentlevels, filejobs, openchoice, reopendocs]
 import viewSEG/core/state {.all.}
@@ -617,6 +612,56 @@ proc main*() =
         " traces, it had " & $count & " traces)"), "what was dropped was not said"
       st.shutdown()
 
+  when not defined(windows): # replacing a file with a mapped view requires delete sharing
+    type Replacement = enum
+      beforeOpen, duringRead, wentAway
+    for change in Replacement:
+      install()
+      defer:
+        setFsHook(nil)
+        setIoHook(nil)
+      withFixtures fx:
+        let path = canonical(fx.surveySegy())
+        var st = initAppState(watchEvery = initDuration(hours = 1))
+        st.showIt(path)
+        st.folderWatch.stop()
+        let old = st.sessions[0]
+        let oldId = old.id
+        let oldChannel = old.file.index.keys[0].channel
+        st.apply Command(kind: ckSelect, traces: @[old.base], mode: smReplace)
+        let replacement = fx.dir / "replacement.sgy"
+        let bytes = readFile(path)
+        let start = 3600 + 3200 # one extended text header
+        let step = (bytes.len - start) div old.len
+        let next = start + step
+        let rest = next + step
+        writeFile(replacement, bytes[0..<start] & bytes[next..<rest] & bytes[start..<next] &
+          bytes[rest..^1])
+        setLastModificationTime(replacement, old.modified)
+        doAssert getFileSize(replacement) == old.size
+        case change
+        of duringRead:
+          fault(path, fkHang, {foMapped})
+          st.reopenByDialog(path, OpenChoice(verifyAll: true))
+          doAssert waitUntil(hung() > 0), "reopen did not reach the index read"
+          moveFile(replacement, path)
+          releaseAll()
+        of beforeOpen:
+          moveFile(replacement, path)
+          st.reopenByDialog(path, OpenChoice(verifyAll: true))
+        of wentAway:
+          st.mailbox.post Msg(kind: mkWatched, watched: @[WatchedFile(path: path, exists: false)])
+          discard st.drainInbox()
+          st.reopenByDialog(path, OpenChoice(verifyAll: true))
+        doAssert st.settle(st.sessions.len == 1 and st.sessions[0].id != oldId and
+          st.panel(MainPanel).laidOut), "replacement was not shown"
+        if change != wentAway:
+          doAssert st.sessions[0].file.index.keys[0].channel != oldChannel, "trace did not change"
+        doAssert st.selection.selectedCount == 0, $change & ": selection survived uncertainty"
+        doAssert st.log.has("dropped the selection (could not confirm the same traces)"),
+          "selection loss was not reported"
+        st.shutdown()
+
   block closedAfterTheOpenPostedStaysClosed:
     # The open job has posted (jsDone) and the inbox has not been drained: closing
     # then does not cancel it. The new session must not undo the close.
@@ -831,6 +876,8 @@ proc main*() =
         st.panel(MainPanel).laidOut and st.panel(second).laidOut and st.jobsIdle), "not read again"
       doAssert st.off(MainPanel) == {2'u8}, "disk: the first panel lost its components"
       doAssert st.off(second) == {1'u8, 3'u8}, "disk: the other panel lost its components"
+      doAssert st.selection.selectedCount == 0 and
+        st.log.has("dropped the selection while reopening"), "disk: selection loss was not reported"
       # another file of the same folder starts with every component on
       let other = canonical(fx.dir / "other.sgd")
       copyFile(path, other)
@@ -873,6 +920,33 @@ proc main*() =
       doAssert st.settle(st.sessions.len == 1 and st.panel(MainPanel).laidOut and
         st.panel(second).laidOut), "not read again"
       doAssert st.off(MainPanel) == {2'u8} and st.off(second) == {}
+      st.shutdown()
+
+  block joiningPanelStartsUnfiltered:
+    withFixtures fx:
+      let path = canonical(fx.threeComponentSegd())
+      let other = canonical(fx.dir / "other.sgd")
+      copyFile(path, other)
+      var st = initAppState(watchEvery = initDuration(hours = 1))
+      let second = st.addPanel()
+      st.showIt(path)
+      st.folderWatch.stop()
+      st.apply Command(kind: ckShowFile, panel: second, path: other)
+      st.switchOff(MainPanel, {2'u8})
+      st.switchOff(second, {1'u8})
+      st.saw(path, changing = true, size = 1)
+      doAssert st.settle(st.sessions.len == 1 and st.sessions[0].path == other)
+      st.apply Command(kind: ckShowFile, panel: second, path: path)
+      st.saw(path, changing = true)
+      let waitingGen = st.panel(MainPanel).sourceGen
+      st.saw(path)
+      doAssert st.panel(MainPanel).sourceGen == waitingGen, "filter restored before the file opened"
+      st.apply Command(kind: ckRetry, panel: second)
+      doAssert st.log.has("Opening " & path.extractFilename & " again."), "did not retry"
+      doAssert st.settle(st.panel(MainPanel).laidOut and st.panel(second).laidOut and
+        st.jobsIdle), "not read again"
+      doAssert st.off(MainPanel) == {2'u8}, "the returning panel lost its filter on retry"
+      doAssert st.off(second) == {}, "the joining panel carried another file's filter"
       st.shutdown()
 
   block eachPanelKeepsItsRecord:

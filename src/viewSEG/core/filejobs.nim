@@ -88,8 +88,7 @@ func damagedSegyWhy*(f: SeismicFile): string =
 
 type IndexedFile = object
   file: SeismicFile
-  size: int64    ## once it was open
-  modified: Time ## from before the open
+  before, after: FileInfo ## looks just before and after the index read
   leapRead: int
 
 proc openIndex(path: string; progress: Progress; cache: string; choice: OpenChoice): IndexedFile =
@@ -100,7 +99,7 @@ proc openIndex(path: string; progress: Progress; cache: string; choice: OpenChoi
   fs.refuseDbFile(path)
   if not fs.fileExists(path):
     raise newException(IOError, "there is no such file")
-  let modified = fs.getLastModificationTime(path)
+  let info = fs.getFileInfo(path)
   fs.mappedRead(path) # the walk of its headers reads the map
   let before = leapGenNow()
   let opened = openSeismicFile(path, keys = true, progress = progress,
@@ -108,13 +107,14 @@ proc openIndex(path: string; progress: Progress; cache: string; choice: OpenChoi
   let after = leapGenNow()
   let damaged = damagedSegyWhy(opened)
   if damaged.len > 0: raise newException(IOError, damaged)
-  result = IndexedFile(file: opened, size: fs.getFileSize(path), modified: modified,
+  result = IndexedFile(file: opened, before: info, after: fs.getFileInfo(path),
     leapRead: if before == after: before else: -1)
 
 proc adopt(opened: sink IndexedFile; path: string; choice: OpenChoice;
     progress: Progress): Session =
-  result = newSession(path, opened.file, opened.size, opened.modified, choice,
-    progress = progress)
+  result = newSession(path, opened.file, opened.after.size, opened.before.lastWriteTime,
+    choice, progress = progress)
+  result.noteOpenVersion(opened.before, opened.after)
   result.noteLeapRead(opened.leapRead)
 
 proc openSession*(path: string; progress: Progress = nil; cache = "";

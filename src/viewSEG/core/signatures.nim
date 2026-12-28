@@ -148,7 +148,8 @@ proc openSignature*(path: string; choice = SignatureChoice();
   let name = path.extractFilename
   if not fs.fileExists(path):
     raise newException(IOError, "there is no such file")
-  let size = fs.getFileSize(path)
+  var before = fs.getFileInfo(path)
+  let size = before.size
   if size == 0:
     raise newException(SignatureError, name & " is empty: not opened.")
   if size > MaxSignatureBytes:
@@ -160,13 +161,15 @@ proc openSignature*(path: string; choice = SignatureChoice();
       $(MaxSignatureBytes shr 20) & " MiB): not opened")
   # The time before the read: a file that changes while it is read keeps the older stamp, so
   # the watch sees the change and opens it again (one retry when it moved meanwhile).
-  var modified = fs.getLastModificationTime(path)
   var bytes = readBytes(path, size)
-  if fs.getLastModificationTime(path) != modified:
-    modified = fs.getLastModificationTime(path)
-    bytes = readBytes(path, fs.getFileSize(path))
+  var after = fs.getFileInfo(path)
+  if after.lastWriteTime != before.lastWriteTime:
+    before = after
+    bytes = readBytes(path, before.size)
+    after = fs.getFileInfo(path)
   var log: DiagLog
-  result = decodeToSession(bytes, path, modified, choice, log, pair)
+  result = decodeToSession(bytes, path, before.lastWriteTime, choice, log, pair)
+  result.noteOpenVersion(before, after)
 
 proc openSignatureWork*(path: string; to: Poster; choice = SignatureChoice();
     pair = SignaturePair()): JobWork {.jobMaker.} =

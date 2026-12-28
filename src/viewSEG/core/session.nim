@@ -29,16 +29,17 @@
 ## while a view of it exists: close the view first, as a derived view is closed
 ## before its origin.
 
-import std/[atomics, math, os, strutils, times]
+import std/[atomics, math, options, os, strutils, times]
 from std/algorithm import binarySearch
 import parseSEG
 from ./ownstarts import takeOwnStarts
 from ./unknownstart import takeStarts
 from ./vendormaps import currentVendors
-import correlateview, filesystem, headers, records, sigtypes, stationmoves
+import correlateview, filesystem, headers, sigtypes, stationmoves
+import records as recordTypes
 from surveyunit import SurveyUnit, suNotGiven
 
-export headers, records, sigtypes
+export headers, recordTypes, sigtypes
 
 type
   SessionId* = distinct int
@@ -85,6 +86,11 @@ type
     okCorrelatedView ## a raw file seen correlated, on demand
     okCorrelatedCopy ## a correlated copy of a raw file, held in memory
 
+  DiskVersion = object
+    id: typeof(default(FileInfo).id)
+    size: int64
+    lastWriteTime, creationTime: Time
+
   Session* {.acyclic.} = ref object
     ## An open seismic file. A `ref`, so that workers can hold a stable
     ## `ptr SeismicFile` into it (docs/architecture.md, "Threads"); only the
@@ -102,6 +108,8 @@ type
     columns: set[RecordColumn]
     size: int64 ## the file's size when it was opened; -1 when not known
     modified: Time ## its modification time just before it was opened
+    openVersion: Option[DiskVersion]
+    traceOrigin: SessionId ## the raw session that supplied this trace order
     checkedAgainst: string ## the relation file its records were checked against; "" none
     checkNote: string ## why its records are not checked ("" when they are, or nothing says)
     crs: FileCrs ## what its headers say of its coordinates
@@ -472,6 +480,27 @@ proc register*(s: Session; id: SessionId; base: int) =
   ## does this when it adopts the session).
   s.id = id
   s.base = base
+
+func version(info: FileInfo): DiskVersion =
+  DiskVersion(id: info.id, size: info.size, lastWriteTime: info.lastWriteTime,
+    creationTime: info.creationTime)
+
+proc noteOpenVersion*(s: Session; before, after: FileInfo) =
+  ## Records the disk version when the two looks around the index read agree.
+  let opened = before.version
+  if opened == after.version: s.openVersion = some(opened)
+
+func sameOpenVersion*(a, b: Session): bool =
+  ## Whether both index reads saw the same disk version and trace format.
+  a.openVersion.isSome and a.openVersion == b.openVersion and a.file.kind == b.file.kind
+
+func traceOrigin*(s: Session): SessionId {.inline.} =
+  ## The raw session that established the trace order, or this session's own id.
+  if s.traceOrigin == NoSession: s.id else: s.traceOrigin
+
+proc noteTraceOrigin*(s: Session; origin: SessionId) {.inline.} =
+  ## Records the raw trace order used by a verified reopen or a derived copy.
+  s.traceOrigin = origin
 
 func signature*(s: Session): lent SignatureFacts {.inline.} = s.signature
   ## What is known of a signature file beyond its in-memory SEG-Y.

@@ -3216,12 +3216,16 @@ format is not known yet, so the dialog shows both for SEG-D and the mantissas fo
 file detected wrongly needs one reopen. Hidden choices are not applied, and are kept for
 later use.
 Point at each option for what it does. **Reopen** reads the file again
-in the Seismic window at the same record, with the Aux window following it. Kills and polarity
-reversals stay, and so do the selection, the FFT and plot windows of its traces, and the
-survey join, when the file has as many traces as before (the join is matched again:
-Messages say it was kept once that match succeeds, or that it was dropped and why if it
-fails or matches none of its traces; with another count the Messages say what was
-dropped). A frozen plot window keeps the picture it showed. The file is opened first
+in the Seismic window at the same record, with the Aux window following it. Each panel
+that showed the file keeps its own component filter. A panel opening it for the first
+time starts with all components on.
+The selection follows only if viewSEG can confirm the same traces. After a disk
+replacement, Messages reports that the selection was dropped. Kills and polarity
+reversals stay. The FFT and plot windows and survey join carry over when the file has
+as many traces as before. Messages reports the result of matching the survey again and
+what was dropped if the trace count changed. A frozen plot window keeps the picture it
+showed. When a correlated copy replaces the one shown, the panel keeps its component
+filter and the selection moves if the raw traces are the same. The file is opened first
 and replaces the one shown only when it has traces: if
 the options read it as nothing (a SEG-Y file named SEG-D), the file stays as it was, one
 message says why, and the options are not kept. The options hold for that file until

@@ -24,12 +24,13 @@
 ## whole numbers (`format code 3`).
 ## Erasing a missing start lost the record time. Using only the first time refused a
 ## record with a later dated trace. Without the refusal a file with no time reached the writer.
-## A copy made again keeps its selection and components. With `adoptDerived`
-## not calling `carryOver`, "another reference: the copy lost its components";
-## with its `previous != NoSession` check out, an index defect (no copy to take
-## from); with `carryOver` logging what a copy kept (`not s.derived` out), "a
-## copy made again was said opened"; with a held entry not holding the open
-## (`r.held` out of `adoptOpened`), "reopen: the copy lost its components".
+## A copy made from the same raw traces transfers its selection and component filter.
+## With the old ids left selected, "the selection stayed on the frozen copy".
+## Without the shared raw trace order, "the changed raw file kept its copy's selection".
+## Without the empty-filter check, "the first copy was read twice".
+## With any retained copy allowing the handoff, "the raw filter reached the new copy
+## while the old copy was held". With a held entry not holding the open (`r.held` out
+## of `adoptOpened`), "reopen: the copy lost its components".
 ## Without carrying the source indices, a continuous copy's trace 1 has no start of its own.
 ## Preferring a marked auxiliary gave the seismic traces its interval.
 
@@ -72,7 +73,7 @@ proc copyIsMadeAgain(dir: string; sweep: openArray[float32]) =
   let path = canonical(dir / "components.sgy")
   var w = openSeismicWriter(path, SegyOutputOptions(traceSorting: 1, measurementSystem: 1,
     text: @["C01 three components"]))
-  for i in 0 .. 3: # the sensor components 12, 13 and 14, then the sweep
+  for i in 0..3: # the sensor components 12, 13 and 14, then the sweep
     var k = initTraceKeys()
     (k.traceCode, k.status) = if i < 3: (int16(12 + i), tsLive) else: (5'i16, tsAuxiliary)
     (k.record, k.channel, k.intervalUs) = (7.0, float64(i + 1), DtMs * 1000.0)
@@ -87,12 +88,14 @@ proc copyIsMadeAgain(dir: string; sweep: openArray[float32]) =
   template offNow: set[uint8] = st.panel(MainPanel).layers[0].filter.components
   proc copy(st: AppState): Session =
     result = nil
-    for s in st.sessions:
-      if s.derived: result = s
+    let i = st.shownFile(st.findPanel(MainPanel))
+    if i >= 0:
+      if st.sessions[i].derived: result = st.sessions[i]
   proc ready(st: AppState; after: SessionId): bool =
     let s = st.copy
-    not s.isNil and s.id != after and not st.correlating and st.panel(MainPanel).laidOut and
-      st.jobs.active.len == 0
+    if not s.isNil:
+      result = s.id != after and not st.correlating and st.panel(MainPanel).laidOut and
+        st.jobs.active.len == 0
   proc switchOff(st: var AppState) =
     st.apply Command(kind: ckFilter, panel: MainPanel,
       filter: TraceFilter(seismic: true, components: {13'u8}))
@@ -120,15 +123,26 @@ proc copyIsMadeAgain(dir: string; sweep: openArray[float32]) =
   st.choose("long")
 
   st.switchOff() # on the raw file
+  let before = st.panel(MainPanel).requestGen
   st.apply Command(kind: ckCorrelate, panel: MainPanel, correlate: true)
   doAssert st.settle(st.ready(NoSession)), st.correlateNote
   doAssert offNow == {}, "the raw file's components went to the copy"
+  doAssert st.panel(MainPanel).sourceGen == before + 1, "the first copy was read twice"
   st.switchOff()
   st.apply Command(kind: ckSelect, traces: @[st.copy.base + 2], mode: smReplace)
 
-  var was = st.copy.id
+  let frozenCopy = st.copy.id
+  let frozenTrace = st.copy.base + 2
+  st.apply Command(kind: ckSpectrum, spectrumTraces: @[frozenTrace])
+  doAssert st.settle(st.spectra.len > 1 and st.spectra[^1].spectrum.raw.len > 0)
+  st.apply Command(kind: ckSpectrumDisplay, spectrum: st.spectra[^1].id,
+    spectrumShow: st.spectra[^1].display, frozen: true)
+  var was = frozenCopy
   st.choose("short")
   doAssert st.settle(st.ready(was)), st.correlateNote
+  doAssert st.findSession(frozenCopy) >= 0 and st.spectra[^1].traces == @[frozenTrace],
+    "the frozen FFT lost its copy"
+  doAssert frozenTrace notin st.selection.selected, "the selection stayed on the frozen copy"
   kept("another reference")
   doAssert st.saidOpened == 0, "a copy made again was said opened"
 
@@ -137,12 +151,34 @@ proc copyIsMadeAgain(dir: string; sweep: openArray[float32]) =
   doAssert st.settle(st.ready(was)), st.correlateNote
   kept("reopen")
 
+  for watched in [false, true]:
+    was = st.copy.id
+    st.apply Command(kind: ckSelect, traces: @[st.copy.base + 2], mode: smReplace)
+    setLastModificationTime(path, getLastModificationTime(path) + initDuration(seconds = 30))
+    if watched:
+      st.mailbox.post Msg(kind: mkWatched, watched: @[WatchedFile(path: path, exists: true,
+        kind: fkSegy, size: getFileSize(path), modified: getLastModificationTime(path))])
+    else:
+      st.apply Command(kind: ckReopen, reopenPath: path, openChoice: OpenChoice(verifyAll: true))
+    doAssert st.settle(st.ready(was)), st.correlateNote
+    doAssert offNow == {13'u8}, "a disk change lost the shown copy's filter"
+    doAssert st.selection.selectedCount == 0, "the changed raw file kept its copy's selection"
+  doAssert st.log.anyIt("dropped the selection" in it.text), "selection loss was not reported"
+
+  # Keep the currently shown copy open while turning Correlate off and back on.
   was = st.copy.id
-  setLastModificationTime(path, getTime() + initDuration(seconds = 30))
-  st.mailbox.post Msg(kind: mkWatched, watched: @[WatchedFile(path: path, exists: true,
-    kind: fkSegy, size: getFileSize(path), modified: getLastModificationTime(path))])
+  st.apply Command(kind: ckSpectrum, spectrumTraces: @[st.copy.base + 2])
+  doAssert st.settle(st.spectra.len > 2 and st.spectra[^1].spectrum.raw.len > 0)
+  st.apply Command(kind: ckSpectrumDisplay, spectrum: st.spectra[^1].id,
+    spectrumShow: st.spectra[^1].display, frozen: true)
+  st.apply Command(kind: ckCorrelate, panel: MainPanel, correlate: false)
+  doAssert st.settle(st.copy.isNil and st.panel(MainPanel).laidOut)
+  doAssert st.findSession(was) >= 0, "the FFT did not hold the previous copy"
+  st.switchOff()
+  st.choose("long")
+  st.apply Command(kind: ckCorrelate, panel: MainPanel, correlate: true)
   doAssert st.settle(st.ready(was)), st.correlateNote
-  kept("changed on disk")
+  doAssert offNow == {}, "the raw filter reached the new copy while the old copy was held"
   discard st.shutdown()
 
 proc state(jobs: Jobs; id: JobId): JobState =

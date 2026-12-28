@@ -2153,8 +2153,11 @@ job's format facts for the standard the file was read as. For any other standard
 every option it can have (`hiddenReopenFields`). The file
 is opened again with the choice by an open job while the open one stays shown. Only when
 that open has traces does it take the open one's place (`adoptOpened`). The Seismic
-window returns to its previous record, and the Aux window follows it. The selection,
-analysis windows and survey join carry over. Unfrozen analysis windows refresh once the
+window returns to its previous record, and the Aux window follows it. A waiting panel
+restores the component filter it held for that file. Selection transfer requires the
+same disk version and trace format, or a remake from the same raw trace order for
+correlated copies. The trace count must match for the selection, analysis windows and
+survey join to carry over. Unfrozen analysis windows refresh once the
 previous session's exclusive close allows the replacement to be read. A following window
 waits for its panel's trace order. When the open fails or has no traces, the file stays as it was and
 the choice is not kept. The choice is written to `openChoices` only at that swap. A choice
