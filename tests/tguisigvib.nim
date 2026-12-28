@@ -19,6 +19,10 @@
 ##   line says why), only a `.vib` has the accelerometer set and the weights;
 ## - Reset options (in the wheel) on a `.dat`'s window leaves no drive level and no 100 %
 ##   force typed;
+## - the target force first (`targetFirst`): with none typed Set from this sweep does nothing and
+##   the line beside it says so; 60 typed and the button pressed straight from the box gives the
+##   average over 60 %; 50 typed works it out again; the next sweep in the window and a new
+##   window have the 50. In the roles M's polarity is greyed, GF's is not;
 ## - the 100 % force box grows with a long number typed in it (uismall-counts.png): a small
 ##   one, as the box shows the number applied (nine digits, so a long run of decimals).
 ##
@@ -31,7 +35,9 @@
 ## 100 ("Reset options keeps nothing typed"); with the box's width fixed, "the 100 % force box
 ## did not grow". Calling vibFindings without a verdict failed with "the closed wheel scanned
 ## the folder without a verdict". Updating findings only while judged failed with
-## "the wheel kept a warning after the verdict was lost".
+## "the wheel kept a warning after the verdict was lost". With M's polarity offered on a `.dat`,
+## "M's polarity can be chosen on a .dat"; with the button active on an empty target, "nothing
+## says to type the target first".
 
 import std/[assertions, importutils, math, monotimes, options, os, strutils, times]
 import parseSSDAT
@@ -227,6 +233,103 @@ proc main*() =
         f.shoot("uismall-counts.png")
       do: true
       steps(path, fx.dir / "a", list)
+    block targetFirst:
+      # Set from this sweep with no target typed, the target typed after it, the next sweep, and
+      # the Roles table's M row
+      let dir = fx.dir / "target"
+      let first = datFile(dir, "0051_20010203T040506.789000000Z.dat")
+      let next = datFile(dir, "0052_20010203T040606.789000000Z.dat")
+      func params(f: FrameInfo): AnalysisParams = f.core.plots[0].params
+      func settled(f: FrameInfo): bool =
+        f.core.plots.len == 1 and f.core.plots[0].result.gen > 0 and not f.core.plots[0].waiting
+      proc average(f: FrameInfo): float64 = f.core.plots[0].result.qc.stats.avgForce
+      proc open(f: FrameInfo) =
+        f.apply Command(kind: ckOpenPlot, plotView: avVibrator,
+          plotTraces: @[f.core.sessions[^1].base])
+      proc retype(f: FrameInfo; mark, text: string) =
+        f.click(mark)
+        for key in [SimKey.skEnd, skBackspace, skBackspace, skBackspace]:
+          f.pressKey(key, true)
+          f.pressKey(key, false)
+        f.typeText(text)
+      var list: seq[Step] = @[]
+      list.step "a project":
+        f.apply Command(kind: ckNewProject, projectPath: fx.dir / "target-job")
+      do: f.core.inProject
+      list.step "the sweep shown":
+        f.apply Command(kind: ckShowFile, panel: MainPanel, path: first)
+      do: f.core.sessions.len > 0 and f.core.panel(MainPanel).laidOut
+      list.step "the window on the sweep":
+        f.open()
+      do: f.settled and f.shown(W & ".roles")
+      list.step "the roles of a signature file":
+        f.click(W & ".roles")
+      do: f.shown(W & ".roles popover")
+      list.step "the M row's polarity pressed":
+        f.shoot("target-roles.png")
+        f.click(W & ".polarity M")
+      do: true
+      list.step "the M row's polarity is not offered":
+        f.shoot("target-roles-hover.png")
+        doAssert not f.shown(W & ".polarity M reversed"), "M's polarity can be chosen on a .dat"
+        f.click(W & ".polarity GF")
+      do: f.shown(W & ".polarity GF reversed")
+      list.step "the roles closed":
+        f.click(W & ".polarity GF as recorded")
+      do: not f.shown(W & ".polarity GF reversed")
+      list.step "the popover closed":
+        f.click(W & ".verdict")
+      do: not f.shown(W & ".roles popover")
+      list.step "the wheel":
+        f.click(W & ".wheel")
+      do: f.shown(W & ".set hundred")
+      list.step "Set from this sweep, no target typed":
+        f.shoot("target-empty.png")
+        f.click(W & ".set hundred")
+      do: true
+      list.step "the target is asked for":
+        f.shoot("target-empty-pressed.png")
+        doAssert f.params.targetPct.isNaN and f.params.forceHundredPct.isNaN,
+          "no target typed, and the 100 % force became " & $f.params.forceHundredPct &
+          " of an average of " & $f.average
+        doAssert f.shown(W & ".target first"), "nothing says to type the target first"
+        doAssert f.markOf(W & ".target force").pos.y < f.markOf(W & ".force target").pos.y,
+          "the target's box stands under the 100 % force's"
+        f.retype(W & ".target force", "60")
+      do: true
+      list.step "the button pressed straight from the target's box":
+        f.click(W & ".set hundred")
+      do: f.settled and not f.params.forceHundredPct.isNaN
+      list.step "100 % is the average over 60 %":
+        doAssert f.params.targetPct == 60 and
+          abs(f.params.forceHundredPct - f.average / 0.6) < 1e-6 * f.average,
+          $f.params.forceHundredPct & " of " & $f.average
+        doAssert not f.shown(W & ".target first")
+        f.shoot("target-typed.png")
+        f.retype(W & ".target force", "50")
+        f.pressKey(skEnter, true)
+        f.pressKey(skEnter, false)
+      do: f.settled and f.params.targetPct == 50
+      list.step "worked out again for the new target":
+        doAssert abs(f.params.forceHundredPct - f.average / 0.5) < 1e-6 * f.average,
+          "the target went from 60 to 50 and the 100 % force stayed " & $f.params.forceHundredPct
+        f.moveMouse(vec2(4, 4))
+      do: true
+      list.step "the next sweep":
+        f.shoot("target-changed.png")
+        f.apply Command(kind: ckShowFile, panel: MainPanel, path: next)
+      do: f.settled and f.core.plots[0].file == next.extractFilename
+      list.step "the next sweep has the target":
+        doAssert f.params.targetPct == 50, "the next sweep's target is " & $f.params.targetPct
+        f.apply Command(kind: ckClosePlot, plot: f.core.plots[0].id)
+      do: f.core.plots.len == 0
+      list.step "a new window":
+        f.open()
+      do: f.settled
+      list.step "a new window has the target":
+        doAssert f.params.targetPct == 50, "the new window's target is " & $f.params.targetPct
+      do: true
+      steps(first, fx.dir / "t", list)
     block vib:
       let dir = fx.dir / "pair"
       var s = SynthVib()

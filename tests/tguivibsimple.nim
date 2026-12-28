@@ -7,7 +7,9 @@
 ## - "Judge" (both ground forces exist, the masses typed) is at the top, not inside Setup; the
 ##   one chosen is "GF" in every plot (and the verdict says which it is);
 ## - "Set from this sweep" puts the sweep's average force over the target's share into the
-##   100 % force box of the signal judged (the average then reads 100 % of the target);
+##   100 % force box of the signal judged (the average then reads 100 % of the target), once a
+##   target is typed: the built-in 100 is none; a target changed on another record of the file
+##   leaves the value;
 ## - Details adds the other ground force, M and B and the table of every signal;
 ## - a record past a peak limit draws the failing windows in the error colour (pixels of it in
 ##   the phase plot), the good one none.
@@ -18,6 +20,9 @@
 ## Seen to fail: with the failing stretches left out, "no error-colour pixel in the phase
 ## plot"; with Judge left inside Setup, "the Judge box is inside Setup"; with Details ignored,
 ## "details did not happen".
+## Without a SEG-Y window's built-in 100 told from a typed one, "the target is asked for did not
+## happen". With the record left out of `hundredSetHere`, "the first record's 100 % force
+## ... became ...".
 ## With the Details tooltip hardcoded to "recorded reference", "the Details tip reads"
 ## reported the wrong noun for a seismic auxiliary trace.
 ##
@@ -71,6 +76,7 @@ proc main*() =
     let path = fx.dir / "two-records.sgy"
     writeTwoRecords(path)
     var steps: seq[Step] = @[]
+    var fromFirst = NaN # the 100 % force set on record 1
     proc step(name: string; act: proc (f: FrameInfo); done: proc (f: FrameInfo): bool) =
       steps.add Step(name: name, act: act, done: done)
     proc noop(f: FrameInfo) = discard
@@ -147,6 +153,20 @@ proc main*() =
           f.markOf("new plot 1.identity").size.x == 0, "a group of a signature file"
         doAssert judge.pos.y > f.markOf("new plot 1.group Ground force").pos.y,
           "the Judge box (both ground forces exist) is under its group's heading")
+    step("the target is asked for", noop, proc (f: FrameInfo): bool =
+      result = f.markOf("new plot 1.target first").size.x > 0
+      if result: doAssert f.core.plots[0].params.targetPct == 100)
+    click("new plot 1.set hundred")
+    step("the built-in 100 is not a target", noop, proc (f: FrameInfo): bool =
+      doAssert f.core.plots[0].params.forceHundredPct.isNaN, "set with no target typed"
+      true)
+    # 100 typed over the built-in 100, and the button pressed straight from the box
+    click("new plot 1.target force")
+    step("100 typed", proc (f: FrameInfo) =
+      for key in [SimKey.skEnd, skBackspace, skBackspace, skBackspace]:
+        f.pressKey(key, true)
+        f.pressKey(key, false)
+      f.typeText("100"), after(4))
     click("new plot 1.set hundred")
     step("the 100 % force set from the sweep", noop, proc (f: FrameInfo): bool =
       let w = f.core.plots[0]
@@ -154,6 +174,7 @@ proc main*() =
       if result:
         let average = w.result.qc.stats.avgForce
         doAssert average > 0
+        fromFirst = w.params.forceHundredPct
         # (the box was set from the average, so the average reads 100 % of the target)
         doAssert abs(w.params.forceHundredPct - average) < 1e-6 * average or
           abs(w.result.qc.stats.avgForcePct - 100) < 0.5,
@@ -171,6 +192,16 @@ proc main*() =
     step("the next record", proc (f: FrameInfo) =
       f.apply(Command(kind: ckGather, panel: MainPanel, gather: 1)),
       proc (f: FrameInfo): bool = ready(f) and f.core.plots[0].result.qc.verdict == qvFail)
+    step("a target changed on another record of the file", proc (f: FrameInfo) =
+      var p = f.core.plots[0].params
+      p.targetPct = 80
+      f.apply(Command(kind: ckPlotDisplay, plot: 1, plotParams: p)), ready)
+    step("leaves what was set on the first record", noop, proc (f: FrameInfo): bool =
+      let p = f.core.plots[0].params
+      doAssert p.targetPct == 80 and abs(p.forceHundredPct - fromFirst) < 1e-9 * fromFirst,
+        "the first record's 100 % force " & $fromFirst & " became " & $p.forceHundredPct
+      f.apply(Command(kind: ckPlotDisplay, plot: 1, plotParams: (var q = p; q.targetPct = 100; q)))
+      true)
     step("settle again", noop, after(25))
     click("new plot 1.wheel")
     step("the wheel's picture", noop, proc (f: FrameInfo): bool =

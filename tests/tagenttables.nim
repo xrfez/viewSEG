@@ -3479,7 +3479,7 @@ proc main*() =
       const ids = ["roles.link", "roles", "limits", "details", "settings", "freeze",
         "role.ref", "roles.codes", "role.gf", "polarity.gf", "role.m", "polarity.m",
         "role.b", "swap", "judge", "harmonics", "phase", "top", "reaction", "baseplate",
-        "units", "hundred", "hundred.set", "target", "advanced", "forcescale",
+        "units", "target", "hundred", "hundred.set", "advanced", "forcescale",
         "job.holddown", "job.baseplate", "job.reaction", "set", "set.b", "set.a", "reset",
         "limit.avgphase", "limit.peakphase", "limit.avgdistortion", "limit.peakdistortion",
         "limit.avgforce", "limit.peakforce", "limit.samesweep", "limit.delay", "qcwindow"]
@@ -3615,6 +3615,9 @@ proc main*() =
         elif (id.endsWith(".reaction") or id.endsWith(".baseplate")) and ".job." notin id:
           doAssert not row["available"].getBool and
             row["whyNot"].getStr.startsWith("No masses are asked for this file. "), $row
+        elif id.endsWith(".hundred.set"):
+          doAssert not row["available"].getBool and
+            row["whyNot"].getStr.startsWith("Type the target force first"), $row
         elif id.endsWith(".set") or id.endsWith(".set.b") or id.endsWith(".set.a"):
           doAssert row["available"].getBool and not row.hasKey("whyNot"), $row
         elif id.endsWith(".job.holddown") or id.endsWith(".job.baseplate") or
@@ -3677,6 +3680,8 @@ proc main*() =
         doAssert st.settle(not st.plots[0].waiting and
           st.plots[0].result.judged == "GF (M, B)")
         doAssert st.plots[0].judgedWeighted, "the made force was not judged apart"
+        doAssert "The 100 in its box is only the built-in value" in
+          st.row("hundred.set")["whyNot"].getStr, "the built-in 100 passed for a target"
         let made = st.row("hundred.set")
         doAssert "forceHundredWeighted" in made["refused"].getStr and
           "forceHundredPct" notin made["refused"].getStr,
@@ -3729,6 +3734,7 @@ proc main*() =
         let mass = st.row("polarity.m")
         doAssert not mass["available"].getBool and
           SignatureMassPolarity in mass["whyNot"].getStr and
+          "reversed in the GF row" in mass["explain"].getStr and
           "as recorded" in mass["refused"].getStr,
           "signature mass polarity was offered: " & $mass
         let gf = st.row("polarity.gf")

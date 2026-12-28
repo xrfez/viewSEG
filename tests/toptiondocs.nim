@@ -1118,8 +1118,8 @@ proc main*() =
 
   block vibratorControlWords:
     const labels = ["Ground force:", "Harmonics to", PhaseLabel, "Top frequency (Hz)",
-      "Reaction mass", "baseplate", "kg", "100 % force =", "Set from this sweep",
-      "Target force (%)", "Advanced: force in pounds", "Force scale: counts per lbf",
+      "Reaction mass", "baseplate", "kg", "Target force (%)", "100 % force =",
+      "Set from this sweep", "Advanced: force in pounds", "Force scale: counts per lbf",
       "Hold-down", "Baseplate", "Reaction mass", "Judge set", "B", "A", ResetLabel,
       "Average phase ≤", "Peak phase ≤", "Average distortion ≤", "Peak distortion ≤",
       "Average force ≥", "Peak force ≤", "Same sweep ≤", "Delay ≤", "QC window"]

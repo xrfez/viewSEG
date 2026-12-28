@@ -274,8 +274,11 @@ which. The fundamental says whether the drive level is at target; a raw peak wel
 at distortion or decoupling. The fundamental's peak decides nothing.
 
 **Where the 100 % force comes from.** Beside its box a note says whether it was typed, or set
-from a sweep (on which file, which vibrator's sweep, at which target force: "set on a.dat
-(vibrator 12) at target 60 %"), or taken from the project's QC profile. Set it once on a
+from a sweep ("set from this sweep, target 60 %", or on which file, which vibrator's sweep and
+at which target force: "set on a.dat (vibrator 12) at target 60 %"; "not the 50 % typed now"
+follows when the target in the window is another), or taken from the project's QC profile. "Set
+from this sweep" waits until a target is typed, and a target changed on the sweep it was set
+from works the value out again. Set it once on a
 high-force sweep and every later sweep is read against it, so a low-force sweep simply reads low.
 There is **one 100 % force for the project**, kept in its QC profile and used for every vibrator,
 in every window and in the folder QC: "Set from this sweep" sets it for all of them, whichever
@@ -386,7 +389,7 @@ share one value (same unit, same curve).
   Nothing is changed or corrected. When it is opposite the line ends with **Roles...**, which
   opens the roles at the GF row. If you want the analysis to take the ground force the other way
   round, choose **reversed** in the GF polarity (the one
-  place to reverse a polarity; M's choice carries B with it): it affects the analysis only (the
+  place to reverse the ground force; M's polarity is greyed on these files): it affects the analysis only (the
   samples and the file stay as recorded), is remembered for
   this file layout in the project, and is said in the
   roles' notes ("GF reversed for the analysis: your choice") and in the polarity line. The
@@ -409,8 +412,9 @@ share one value (same unit, same curve).
    or the header's hold-down weight (a `.vib`), unless you typed one. A hold-down the window
    cannot show as a number gives no 100 % force; the note says unavailable.
 - **The drive level (Target force %).** On a signature file's window the box is empty until you
-  type the level the sweep was set to or the project supplies it. With an empty box, the limits
-  take 100. The window keeps its drive across a restart, separately from your SEG-Y defaults.
+  type the level the sweep was set to or the project supplies it: what you type is kept in the
+  project's QC profile, for the next sweep in this window and for the next window. With an empty
+  box, the limits take 100, and Set from this sweep is not active. The window keeps its drive across a restart, separately from your SEG-Y defaults.
   **Reset options** and clearing the box empty it again.
 - **The controller's QC beside this window's.** A table gives the controller's force, THD and
   phase numbers and the limits it tripped next to this window's; a `.vib` shows its `.dat`'s

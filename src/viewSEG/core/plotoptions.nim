@@ -43,6 +43,7 @@ type
     qcWindowMs*: float64 = 500.0
     qc*: QcLimits
     targetPct*: float64 = 100.0
+    targetTyped*: bool = false
     forceHundredPct*: float64 = NaN
     forceHundredWeighted*: float64 = NaN
 
@@ -71,7 +72,7 @@ const EmptySweepForce* = AnalysisParams(targetPct: NaN)
 
 func isVibratorForceField*(name: static[string]): bool =
   ## Whether a field belongs to the 100 % force, its provenance, or the drive level.
-  name == "targetPct" or name.startsWith("forceHundred")
+  name in ["targetPct", "targetTyped"] or name.startsWith("forceHundred")
 
 func copyVibratorForce*[T, U: AnalysisParams | VibratorOptions](dest: var T; source: U) =
   ## Copies the force and drive fields common to the destination and source type.

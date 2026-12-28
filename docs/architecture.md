@@ -198,7 +198,9 @@ re-exports every name there by list, so every importer names what it named befor
 setting ranges and `settingProblem` (a set of settings judged against them) are in
 `core/analysis/plotranges.nim`, and the analysis window's type and its names (`AnalysisWindow`,
 `viewName`, `label`, `title`, `freePlotId`) in `core/analysis/plotnames.nim`, both above
-`plotmodel`; `core/analysis` re-exports them too.
+`plotmodel`; the target force of a vibrator window and the 100 % force set from its sweep
+(`givenTarget`, `hundredSetHere`, `settleHundred`) are in `core/analysis/vibtarget.nim`, above
+`plotnames`; `core/analysis` re-exports them too.
 
 `core/flows/` holds the writers that several parts of `core/state` share or that tie parts of
 the state together. A flow imports `core/appstate`, the reads, `core/app` and the modules

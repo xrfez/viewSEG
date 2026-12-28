@@ -141,7 +141,8 @@ proc main*() =
     let params = AnalysisParams(forceHundredPct: 500, forceHundredWeighted: 600, targetPct: 70,
       forceHundredUnit: "counts", forceHundredHow: hhSweep, forceHundredFile: "sweep.sgy",
       forceHundredAtPct: 65, forceHundredSet: asA, forceHundredVibrator: 2,
-      forceHundredSetKnown: false, forceHundredFromProfile: true)
+      forceHundredSetKnown: false, forceHundredFromProfile: true, targetTyped: true,
+      forceHundredRecord: "2")
     let plots = @[AnalysisWindow(id: 1, view: avVibrator, params: params)]
     let spectra = @[SpectrumWindow(id: LiveSpectrum)]
     var state: PlotBookState

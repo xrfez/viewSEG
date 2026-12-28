@@ -32,15 +32,26 @@
 ## value and no sentence; with the entries dropped on reading, they were not in the document
 ## until a value was set.
 ##
+## A target and the value set from a sweep (`targetChanged`, `segyTarget`), seen to fail:
+## - with `targetFirstProblem` not asked in `showPlot`, "an agent set it with no target"; not
+##   asked in `openPlot`, "an agent opened a window set with no target";
+## - with `givenTarget` taking a SEG-Y window's 100 as typed, "the built-in 100 was typed";
+## - with nothing worked out again in `settleHundred`, "the target went from 60 to 50 and the
+##   100 % force is 1000.0"; worked out without `hundredSetHere`, "another sweep's changed it";
+##   without the check on a target cleared, the cleared target made the value NaN;
+## - with the wrong signal worked out, "not the signal judged was worked out";
+## - with the target not seeded in `repick`, "the next sweep's target is 75.0";
+## - with the command's own options remembered, "the settings kept the value of the old target".
+##
 ## Seen to fail under -d:addressSanitizer: with `freeze` passing the window's params straight to
 ## the command, "heap-use-after-free" in `showPlot`.
 
 import std/[math, os, strutils]
 import viewSEG/core/units
 import viewSEG/core/[analysis, jobs, log, project, projectnif, settings, signatures, sigtypes,
-  state, sweepinfo, threads, units, vibfolderjobs, vibfolderqc, vibjudge, vibprofile]
+  state, sweepinfo, threads, units, vibdocs, vibfolderjobs, vibfolderqc, vibjudge, vibprofile]
 import viewSEG/view/vibfolderwords
-import utils/[fixtures, gfsynth, sigfiles, vibsynth, waiting]
+import utils/[fixtures, gfsynth, sigfiles, vibfiles, vibsynth, waiting]
 
 template settle(st: var AppState; cond: untyped): bool =
   waitUntil((discard st.drainInbox(); cond))
@@ -93,6 +104,11 @@ proc main*() =
     doAssert hundredSource(p) ==
       "from the project's QC profile, set on a.dat (vibrator 12) at target 60 %",
       hundredSource(p)
+    p.forceHundredFromProfile = false
+    doAssert hundredSource(p, here = true) == "set from this sweep, target 60 %"
+    doAssert hundredSource(p, here = true, target = 60) == "set from this sweep, target 60 %"
+    doAssert hundredSource(p, target = 50) ==
+      "set on a.dat (vibrator 12) at target 60 %, not the 50 % typed now"
     let g = hundredGuard(30, 60)
     doAssert "about 30 % average force" in g and "target typed is 60 %" in g and
       "read about 120 %" in g, g
@@ -189,6 +205,145 @@ proc main*() =
       let back = readProject(text, "project.nif", problems)
       doAssert problems.len == 0, $problems
       doAssert back.vibProfile == next
+      st.shutdown()
+
+  block targetChanged:
+    # on made-up sweeps in a project: the target asked for, worked out again, kept and seeded
+    withFixtures fx:
+      let dir = fx.dir / "config"
+      createDir(dir)
+      var st = initAppState()
+      st.keepSettingsIn(dir, loadSettings(dir / "settings.nif"))
+      st.apply Command(kind: ckNewProject, projectPath: fx.dir / "job", projectName: "Job")
+      doAssert st.settle(st.inProject)
+      func close(a, b: float64): bool = abs(a - b) < 1e-9 * abs(b)
+      func source(w: AnalysisWindow): string =
+        hundredSource(w.params, w.hundredSetHere, w.params.givenTarget(w.forces))
+      proc retarget(st: var AppState; w: int; target: float64) =
+        var p = st.plots[w].params
+        p.targetPct = target
+        st.change(w, p)
+      proc freeze(st: var AppState; w: int; target: float64) =
+        # (the command owns its options: `apply` replaces the window's)
+        var p = st.plots[w].params
+        p.targetPct = target
+        st.apply Command(kind: ckPlotDisplay, plot: st.plots[w].id, plotFrozen: true,
+          plotParams: p, origin: coWindow)
+        doAssert st.settle(not st.plots[w].waiting)
+      proc asAgent(st: var AppState; w: int; p: AnalysisParams) =
+        st.apply Command(kind: ckPlotDisplay, plot: st.plots[w].id, plotParams: p,
+          origin: coAgent)
+      let a = datFile(fx.dir, "v11.dat", SynthDat(samples: 12000, vibrator: 11))
+      let b = datFile(fx.dir, "v12.dat", SynthDat(samples: 12000, vibrator: 12))
+      let w = st.window(a)
+
+      # an agent that gives a value of the sweep with no target is told the same as the button
+      var p = st.plots[w].params
+      (p.forceHundredPct, p.forceHundredUnit, p.forceHundredHow) = (600.0, "counts", hhSweep)
+      st.asAgent(w, p)
+      doAssert st.plots[w].params.forceHundredPct.isNaN, "an agent set it with no target"
+      doAssert st.log.has("type the target force first"), "the agent was not told why"
+      let open = st.plots.len
+      st.apply Command(kind: ckOpenPlot, plotView: avVibrator, plotParams: p,
+        plotTraces: @[st.sessions[st.sessionOf(a)].base], origin: coAgent)
+      doAssert st.plots.len == open, "an agent opened a window set with no target"
+
+      st.setFromSweep(w, 1000, 60)
+      doAssert st.plots[w].source == "set from this sweep, target 60 %", st.plots[w].source
+      # another window opened now, and frozen on its sweep, has both
+      let other = st.window(b)
+      doAssert st.plots[other].params.targetPct == 60
+      st.freeze(other, 60)
+      st.apply Command(kind: ckShowFile, panel: MainPanel, path: a)
+      doAssert st.settle(st.plots[w].file == "v11.dat" and not st.plots[w].waiting)
+
+      st.retarget(w, 50)
+      doAssert st.plots[w].params.forceHundredPct.close(1200), "the target went from 60 to " &
+        "50 and the 100 % force is " & $st.plots[w].params.forceHundredPct
+      doAssert st.plots[w].source == "set from this sweep, target 50 %", st.plots[w].source
+      let prof = st.project.doc.vibProfile
+      doAssert prof.targetPct == 50 and prof.forceHundredPct.close(1200) and
+        prof.hundredAtPct == 50 and prof.hundredHow == hhSweep, $prof.hundredOf
+      # the other window: the one 100 % force at once, its own target, and the words say so
+      doAssert st.plots[other].source == "from the project's QC profile, set on v11.dat " &
+        "(vibrator 11) at target 50 %, not the 60 % typed now", st.plots[other].source
+      # a target changed there leaves a value set on another sweep
+      st.freeze(other, 80)
+      doAssert st.plots[other].params.forceHundredPct.close(1200), "another sweep's changed it"
+
+      # cleared: the value stays, and the target typed next is counted from the one it had
+      st.retarget(w, NaN)
+      doAssert st.plots[w].params.forceHundredPct.close(1200)
+      doAssert st.plots[w].source == "set from this sweep, target 50 %", st.plots[w].source
+      st.retarget(w, 75)
+      doAssert st.plots[w].params.forceHundredPct.close(800), $st.plots[w].params.forceHundredPct
+
+      # a target typed in the other window reaches this one with its next sweep
+      st.freeze(other, 65)
+      st.apply Command(kind: ckShowFile, panel: MainPanel, path: b)
+      doAssert st.settle(st.plots[w].file == "v12.dat" and not st.plots[w].waiting)
+      doAssert st.plots[w].params.targetPct == 65, "the next sweep's target is " &
+        $st.plots[w].params.targetPct
+
+      # a typed value stays, whatever the target
+      p = st.plots[w].params
+      (p.forceHundredPct, p.forceHundredHow) = (5000.0, hhTyped)
+      st.change(w, p)
+      st.retarget(w, 40)
+      doAssert st.plots[w].params.forceHundredPct == 5000, "a typed value was changed"
+      doAssert st.settings.plotOptions == PlotOptions(),
+        "a sweep's target reached the user's settings"
+
+      # a .vib the same, its value in its own unit and set
+      let v = st.window(vibFile(fx.dir, "v13.vib"))
+      p = st.plots[v].params
+      (p.forceHundredPct, p.forceHundredUnit, p.targetPct) = (900.0, "pound-counts", 60.0)
+      p.forceHundredHow = hhSweep
+      st.change(v, p)
+      st.retarget(v, 90)
+      doAssert st.plots[v].params.forceHundredPct.close(600) and
+        st.plots[v].params.forceHundredUnit == "pound-counts", "a .vib's value was not worked out"
+      st.shutdown()
+
+  block segyTarget:
+    # a SEG-Y window: its built-in 100 is no target until it is typed; the signal judged is the
+    # one worked out again, and the user's settings follow
+    withFixtures fx:
+      let dir = fx.dir / "config"
+      createDir(dir)
+      var st = initAppState()
+      st.keepSettingsIn(dir, loadSettings(dir / "settings.nif"))
+      let w = st.window(fx.vibFourSegy())
+      doAssert st.plots[w].params.targetPct == 100 and
+        st.plots[w].params.givenTarget(st.plots[w].forces).isNaN, "the built-in 100 was typed"
+      doAssert TargetFirst in st.plots[w].setHundredWhyNot(NaN) and
+        st.plots[w].setHundredWhyNot(100) == ""
+      var p = st.plots[w].params
+      (p.forceHundredPct, p.forceHundredHow) = (1000.0, hhSweep)
+      st.apply Command(kind: ckPlotDisplay, plot: st.plots[w].id, plotParams: p, origin: coAgent)
+      doAssert st.plots[w].params.forceHundredPct.isNaN, "the built-in 100 passed for a target"
+      p.targetTyped = true
+      st.change(w, p)
+      doAssert st.plots[w].params.forceHundredPct == 1000 and
+        st.settings.plotOptions.vibrator.targetTyped
+      p = st.plots[w].params
+      p.targetPct = 50
+      st.change(w, p)
+      doAssert st.plots[w].params.forceHundredPct == 2000
+      doAssert st.settings.plotOptions.vibrator.forceHundredPct == 2000,
+        "the settings kept the value of the old target"
+      p = st.plots[w].params
+      (p.reactionMassKg, p.baseplateMassKg, p.roles.judge) = (1800.0, 900.0, joWeighted)
+      st.change(w, p)
+      doAssert st.plots[w].judgedWeighted
+      p = st.plots[w].params
+      (p.forceHundredWeighted, p.forceHundredHow) = (3.0e6, hhSweep)
+      st.change(w, p)
+      p = st.plots[w].params
+      p.targetPct = 75
+      st.change(w, p)
+      doAssert st.plots[w].params.forceHundredWeighted == 2.0e6 and
+        st.plots[w].params.forceHundredPct == 2000, "not the signal judged was worked out"
       st.shutdown()
 
   block unitRule:

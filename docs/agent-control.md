@@ -479,7 +479,7 @@ refused when no table part is named, and a non-zero `offset` when more than one 
   shortcut), the strip (Roles, Limits..., Details, Settings, Freeze), the roles table (Ref,
   Roles from the codes, GF and its polarity, M and its polarity, B, Swap mass and baseplate),
   the settings wheel (Ground force, Harmonics to, Phase, Top frequency, Reaction mass,
-  baseplate, 100 % force, Set from this sweep, Target force, Advanced, the force scale,
+  baseplate, Target force, 100 % force, Set from this sweep, Advanced, the force scale,
   Hold-down, Baseplate, Reaction mass, Judge set and its B and A, Reset options) and the
   limits (the six verdict limits, Same sweep, Delay, QC window). The kg | lb row follows
   the masses on SEG-Y and Job weights on a .dat or .vib. Each row includes its current
@@ -490,7 +490,8 @@ refused when no table part is named, and a non-zero `offset` when more than one 
   measure against the project's chosen reference; false: the trace in `roles.reference`),
   `details`, `harmonics`, `phaseShow`, `tops`, `reactionMassKg` and `baseplateMassKg`
   (kilograms), `forceHundredPct` or `forceHundredWeighted` (with `forceHundredUnit` when the
-  force is not weighted), `targetPct`, `accelSet`, `qc` and `qcWindowMs`, and `plotFrozen` for
+  force is not weighted), `targetPct` (with `targetTyped` true to mean a 100 in a SEG-Y window,
+  where 100 is also the built-in value), `accelSet`, `qc` and `qcWindowMs`, and `plotFrozen` for
   Freeze. A signature window owns its recorded and weighted 100 % forces and drive even
   when its file is closed. These values belong to the window and its project. The Job
   weights are `vibrator weights` (`vibWeights`: `holdDownKg`,
@@ -501,8 +502,12 @@ refused when no table part is named, and a non-zero `offset` when more than one 
   (`settings`, never offered): `refused` names the field (`units`; `datCountsPerLbf` on a
   `.dat`, `vibAccMvPerCount` on a `.vib`). Reset options has `refused` with the built-in
   values. A signature file's roles are named by its codes and it asks for no masses, so those
-  rows are not `available` and `whyNot` says so. Its mass polarity is not available: plot
-  display sets it back to as recorded. Its ground-force polarity is as recorded or reversed.
+  rows are not `available` and `whyNot` says so. Its mass polarity is not available (its ground
+  force is reversed in the GF row): plot display sets it back to as recorded. Set from this
+  sweep is not available until a target force is given, and a command that gives a 100 % force
+  with `forceHundredHow` "set from a sweep" and no target is refused with the same words, "type
+  the target force first". A new `targetPct` alone works out again a value set from the sweep on
+  show. Its ground-force polarity is as recorded or reversed.
   Judge set, Advanced, the force scale and the Job weights are for a signature file; Judge set
   is for a `.vib` alone. Roles... is shown only when a signature file's ground force is
   opposite the reference, or reversed. The ground force's rows, the judge row, the 100 %

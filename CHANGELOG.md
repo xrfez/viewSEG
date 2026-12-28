@@ -110,6 +110,13 @@ slots are empty. A shift you typed stays when both slots are cleared, instead of
 into 0 ms. A From or To box that you empty is unset again and the other keeps its time;
 before, the number came back and only Whole, which unsets both, removed it.
 
+In a vibrator signature window the target force now stands before the 100 % force, and **Set
+from this sweep** waits until a target is typed: with an empty box it took 100 % and failed
+good sweeps. Change the target on the sweep the value was set from and the 100 % force is
+worked out again. The target typed on a `.dat` or `.vib` is kept in the project for the next
+sweep and window. On those files M's polarity is greyed, with the way to reverse the ground
+force: the GF row.
+
 The **Compare two traces** toolbar button opens or closes the Compare window and lights up
 while it is open. It follows Node orientation and shares its icon with the menu and window.
 

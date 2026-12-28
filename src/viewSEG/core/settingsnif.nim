@@ -358,6 +358,7 @@ proc writeOptions(w: var NifWriter; o: PlotOptions; view: AnalysisView) =
       if not x.isNaN: w.value(name, x)
     w.close()
     if not o.vibrator.targetPct.isNaN: w.value("targetPct", o.vibrator.targetPct)
+    w.value("targetTyped", o.vibrator.targetTyped)
     if not o.vibrator.forceHundredPct.isNaN: w.value("forceHundredPct",
         o.vibrator.forceHundredPct)
     if not o.vibrator.forceHundredWeighted.isNaN:
@@ -1169,6 +1170,7 @@ proc readOptions(r: var Reading; k: NifNode; view: AnalysisView; o: var PlotOpti
       elif c.isTree("qcWindowMs"): r.ranged(c, WindowMsRange,
           o.vibrator.qcWindowMs)
       elif c.isTree("targetPct"): r.ranged(c, TargetPctRange, o.vibrator.targetPct)
+      elif c.isTree("targetTyped"): r.flag(c, o.vibrator.targetTyped)
       elif c.isTree("forceHundredPct"): r.ranged(c, ForceHundredRange,
           o.vibrator.forceHundredPct)
       elif c.isTree("forceHundredWeighted"): r.ranged(c, ForceHundredRange,

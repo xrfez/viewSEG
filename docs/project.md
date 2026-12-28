@@ -702,7 +702,7 @@ before that copy is in place leaves the earlier one. Nothing else writes that co
    with no known unit, to be set again) reads as the one value when only one was kept or all
    agree; values that differ give no 100 % force, are said once in Messages and stay in the
    document, as read, until one is set from a sweep, which writes the one-value form only,
-   a drive level, the reference's archive id, the top typed for that
+   the target force typed (the drive level), the reference's archive id, the top typed for that
   reference and the name of the file the Vibrator window was showing (`fromFile`, a
   label only). The profile is kept as the window's settings change. Pending profile change
   messages are cleared when the project is closed or switched. A document without it has

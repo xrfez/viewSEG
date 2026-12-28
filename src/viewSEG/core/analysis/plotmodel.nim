@@ -142,6 +142,8 @@ type
       ## (`forceHundredPct`): the average force is judged against it. NaN: a signature
       ## file's window where none was typed (judged as 100; a `.dat` then gives no 100 %
       ## force of its own)
+    targetTyped*: bool = false
+      ## the user typed `targetPct`: tells a SEG-Y window's typed 100 from the built-in 100
     forceHundredWeighted*: float64 = NaN
       ## the same for GF (M, B), which is in another unit (kg × counts): each judged signal has
       ## its own full scale, and the box shows the one of the signal judged
@@ -150,6 +152,8 @@ type
       ## limits; NaN: not given, the force limits are not judged
     forceHundredHow*: HundredHow = hhTyped ## how the 100 % force (either) was given
     forceHundredFile*: string ## the file the window showed when it was given; "": unknown
+    forceHundredRecord*: string
+      ## the record of that file, for a file that holds several sweeps; "": unknown
     forceHundredAtPct*: float64 = NaN ## the target force (%) it was given at; NaN: unknown
     forceHundredVibrator*: int
       ## the vibrator of the sweep it was set on; 0: unknown (information only)
@@ -352,21 +356,29 @@ func forceAxisLabel*(plots: openArray[AnalysisPlot]): string =
     if p.title == "Force from M and B": fromMasses = p.yLabel
   fromMasses
 
-func hundredSource*(p: AnalysisParams): string =
-  ## Where the 100 % force box's value came from, for the note beside it: "typed", "set on
+func hundredSource*(p: AnalysisParams; here = false; target = NaN): string =
+  ## Where the 100 % force box's value came from, for the note beside it: "typed", "set from
+  ## this sweep, target 60 %" (`here`: it was set on the sweep the window shows), "set on
   ## a.dat (vibrator 12) at target 60 %", "from the project's QC profile, set on a.dat
   ## (vibrator 12) at target 60 %"; the vibrator is the one of the sweep it was set on, whatever
-  ## the window shows now. "" when no value is given.
+  ## the window shows now. A `target` typed in the window (NaN: none) that is not the one the
+  ## value was set at is named after it: "..., not the 50 % typed now". "" when no value is
+  ## given.
   if p.forceHundredPct.isNaN and p.forceHundredWeighted.isNaN: return ""
   func whole(x: float64): string =
     if x == round(x): $int64(x) else: formatFloat(x, ffDecimal, 1)
   case p.forceHundredHow
   of hhTyped: result = "typed"
   of hhSweep:
-    result = "set " & (if p.forceHundredFile.len > 0: "on " & p.forceHundredFile
-      else: "from a sweep")
-    if p.forceHundredVibrator > 0: result.add " (vibrator " & $p.forceHundredVibrator & ")"
-    if not p.forceHundredAtPct.isNaN: result.add " at target " & whole(p.forceHundredAtPct) & " %"
+    let at = p.forceHundredAtPct
+    if here: result = "set from this sweep"
+    else:
+      result = "set " & (if p.forceHundredFile.len > 0: "on " & p.forceHundredFile
+        else: "from a sweep")
+      if p.forceHundredVibrator > 0: result.add " (vibrator " & $p.forceHundredVibrator & ")"
+    if not at.isNaN:
+      result.add (if here: ", target " else: " at target ") & whole(at) & " %"
+      if not target.isNaN and target != at: result.add ", not the " & whole(target) & " % typed now"
   if p.forceHundredFromProfile: result = "from the project's QC profile, " & result
 
 func hundredGuard*(controllerPct, targetPct: float64): string =

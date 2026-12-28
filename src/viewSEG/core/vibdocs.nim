@@ -22,9 +22,10 @@ const
   FileRefTip* = "The record's trace with trace identification code 21 (vibrator reference): " &
     "Ref, measured on its own, not against the project's reference"
     ## The Ref combo's file entry, as the window draws it.
-  SignatureMassPolarity* = "A signature file's mass polarity stays as recorded: plot display " &
-    "sets it back"
-    ## Why a signature file's M polarity row is not available.
+  SignatureMassPolarity* = "This file's ground force is reversed in the GF row. Its mass and " &
+    "baseplate stay as recorded: they are channels of that same force"
+    ## Why a signature file's M polarity cannot be chosen, and where to reverse instead: the
+    ## tooltip of the greyed box, and the row's reason.
   ControllerSetFinding = "The controller's QC report follows set A (probable) and this " &
     "window judges set B: choose set A in the settings wheel to compare like with like"
     # The finding when the controller's QC follows set A and the window judges set B.
@@ -41,8 +42,8 @@ const
     "pounds-force (newtons with the Units setting), and then the 100 % force box above is " &
     "in that unit too. Leave it empty and use 100 % force with Set from this sweep."
     ## The Advanced heading's note, as the window draws it.
-  AdvancedWhy* = "Only a signature file opens the force scale"          ## Why Advanced is disabled.
-  ForceScaleWhy* = "Only a signature file has a force scale"            ## Disabled force scale.
+  AdvancedWhy* = "Only a signature file opens the force scale" ## Why Advanced is disabled.
+  ForceScaleWhy* = "Only a signature file has a force scale" ## Disabled force scale.
   HoldDownLabel = "Hold-down"
   BaseplateJobLabel = "Baseplate"
   ReactionJobLabel = "Reaction mass"
@@ -50,7 +51,7 @@ const
     "applied. Empty: not set."
     # A job-weight box's tooltip when a project can store it.
   NeedProjectWeights* = "A project is needed to store the job weights." ## Disabled weight box.
-  JobWeightsWhy* = "Only a signature file has job weights"              ## Disabled Job weights.
+  JobWeightsWhy* = "Only a signature file has job weights" ## Disabled Job weights.
 
 type
   VibOption* = enum  ## A control of a Vibrator analysis window, in draw order.
@@ -246,6 +247,7 @@ proc vibRow(st: AppState; w: AnalysisWindow; option: VibOption): OptionDoc =
     if signature and option == voMPolarity:
       result.available = false
       result.whyNot = SignatureMassPolarity
+      result.explain = SignatureMassPolarity
       result.refused = "No command keeps a reversed mass polarity on a signature file: " &
         "plot display sets massPolarity back to \"as recorded\""
     elif signature and option == voGfPolarity:
@@ -266,9 +268,9 @@ type
     vsReactionMass   ## the reaction mass
     vsBaseplateMass  ## the baseplate mass
     vsUnits          ## kg | lb, the Units setting
+    vsTargetForce    ## the drive level
     vsHundredForce   ## the force that is 100 %
     vsSetHundred     ## Set from this sweep
-    vsTargetForce    ## the drive level
     vsAdvanced       ## Advanced: force in pounds
     vsForceScale     ## the signature force scale
     vsJobHoldDown    ## the job's hold-down weight
@@ -312,9 +314,9 @@ const
     vsReactionMass: OptionDoc(id: "reaction", label: "Reaction mass"),
     vsBaseplateMass: OptionDoc(id: "baseplate", label: "baseplate"),
     vsUnits: OptionDoc(id: "units", label: "kg"),
+    vsTargetForce: OptionDoc(id: "target", label: "Target force (%)", unit: "%"),
     vsHundredForce: OptionDoc(id: "hundred", label: "100 % force ="),
     vsSetHundred: OptionDoc(id: "hundred.set", label: "Set from this sweep"),
-    vsTargetForce: OptionDoc(id: "target", label: "Target force (%)", unit: "%"),
     vsAdvanced: OptionDoc(id: "advanced", label: "Advanced: force in pounds",
       explain: AdvancedNote),
     vsForceScale: OptionDoc(id: "forcescale", label: "Force scale: counts per lbf"),
@@ -366,14 +368,22 @@ func massesNote*(forceNote: string): string =
   "No masses are asked for this file. " & forceNote & ". Made from mass and baseplate " &
     "(Ground force) uses the file's own weights."
 
-func hundredFromSweep*(w: AnalysisWindow): float64 =
-  ## The 100 % force Set from this sweep would give: its average force over the target's share.
-  w.result.qc.stats.avgForce /
-    ((if w.params.targetPct > 0: w.params.targetPct else: 100.0) / 100)
+func hundredFromSweep*(w: AnalysisWindow; target: float64): float64 =
+  ## The 100 % force Set from this sweep would give: its average force over the share of
+  ## `target`, %.
+  w.result.qc.stats.avgForce / (target / 100)
 
-func judgedWeighted*(w: AnalysisWindow): bool =
-  ## Whether the signal judged is the ground force made from M and B.
-  w.result.judged == "GF (M, B)" and not w.result.sameAsRecorded
+func setHundredWhyNot*(w: AnalysisWindow; target: float64): string =
+  ## Why Set from this sweep is not active with `target` typed (NaN: none); "" when it is. A
+  ## sweep without a usable average says that first: a target would not help it.
+  let average = w.result.qc.stats.avgForce
+  if not ForceHundredRange.allows(average):
+    result = "this sweep's average force is " & (if average.isNaN: "not a number"
+      else: sensible(average)) & ", which gives no 100 % force (" & ForceHundredRange.words & ")"
+  elif target.isNaN:
+    result = TargetFirst & ": the sweep's average force is that share of the 100 % force" &
+      (if w.forces == foUser: ". The 100 in its box is only the built-in value: type it too " &
+        "when the sweep was at full scale" else: "")
 
 func judgedForceAxis*(w: AnalysisWindow): string =
   ## The axis label of the force judged: the unit of its 100 % box.
@@ -515,20 +525,21 @@ func vibSettingTip*(st: AppState; w: AnalysisWindow; setting: VibSetting): strin
       "in % of the target below. Empty: the force is not judged, and the limits table " &
       "says which box to fill"
   of vsSetHundred:
-    let fromSweep = w.hundredFromSweep
+    let target = p.givenTarget(w.forces)
+    let whyNot = w.setHundredWhyNot(target)
     "Use on a sweep where the vibrator held its target force: 100 % force becomes this " &
-      "sweep's average force divided by the target (" &
-      (if p.targetPct > 0: sensible(p.targetPct) else: "100") & " %). Kept like a typed " &
-      "value" & (if ForceHundredRange.allows(fromSweep): "" else: ". Not available here: " &
-      "this sweep's value is " & (if fromSweep.isNaN: "not a number" else: sensible(fromSweep)) &
-      ", which the setting does not take (" & ForceHundredRange.words & ")")
+      "sweep's average force divided by the target" &
+      (if target.isNaN: "" else: " (" & sensible(target) & " %)") & ". Kept like a typed " &
+      "value, and worked out again when the target is changed on this sweep" &
+      (if whyNot.len > 0: ". Not available yet: " & whyNot else: "")
   of vsTargetForce:
     "The drive level the sweep was set to, % of 100 % force (the vibrator's force setting, " &
       "e.g. 60). The average force is judged as % of this target; the peak force as % of " &
       "the 100 % force. 100 when the sweep is at full scale. Empty: 100" &
       (if st.vibForceNote(planeAt).len > 0: " for the limits, and not typed: a .dat's " &
         "100 % force from the controller's target force needs the drive level typed here, " &
-        "in this window" else: "")
+        "in this window. A project keeps what is typed for the next sweep and window" else: "") &
+      ". Set from this sweep needs it typed"
   of vsSameSweep:
     capitalizeAscii(st.vibRefWords(w)) & " against the project's reference: amplitudes " &
       "matched, then the RMS of what remains, % of the signal. A taper, a phase or an end " &
@@ -607,11 +618,8 @@ func vibSettingRow(st: AppState; w: AnalysisWindow; setting: VibSetting): Option
       ForceHundredRange.words & ", or null)" else: "plotParams (forceHundredPct: " &
       ForceHundredRange.words & ", or null, with forceHundredUnit)")
   of vsSetHundred:
-    result.available = ForceHundredRange.allows(w.hundredFromSweep)
-    if not result.available:
-      result.whyNot = "This sweep's value is " & (if w.hundredFromSweep.isNaN: "not a number"
-        else: sensible(w.hundredFromSweep)) & ", which the setting does not take (" &
-        ForceHundredRange.words & ")"
+    result.whyNot = w.setHundredWhyNot(p.givenTarget(w.forces)).capitalizeAscii
+    result.available = result.whyNot.len == 0
     if w.judgedWeighted:
       result.refused = "No command works the value out from the sweep: give " &
         "`forceHundredWeighted` the sweep's average force divided by the target's share"
@@ -623,7 +631,8 @@ func vibSettingRow(st: AppState; w: AnalysisWindow; setting: VibSetting): Option
         (if unit.len > 0: " (\"" & unit & "\")" else: "")
   of vsTargetForce:
     result.value = number(p.targetPct)
-    result.change = w.plotChange("plotParams (targetPct: " & TargetPctRange.words & ")")
+    result.change = w.plotChange("plotParams (targetPct: " & TargetPctRange.words &
+      (if w.forces == foUser: ", with targetTyped true to mean a 100" else: "") & ")")
   of vsUnits:
     result.value = massName(units)
     result.refused = settingRefused("units")

@@ -2875,7 +2875,8 @@ What you see, top down:
    - **Roles** opens the roles: the trace for each role, GF's and M and B's polarity (the one
      place to reverse a polarity; B follows M), and the project reference. The roles come
      from the traces' vibrator codes; **Swap mass and baseplate** puts the two right when a
-     converter swapped them. When the ground force is opposite to the reference the polarity
+     converter swapped them. On a `.dat` or `.vib` only GF's polarity can be chosen. When the
+     ground force is opposite to the reference the polarity
      line under the verdict ends with **Roles...**, which opens it at the GF row.
    - The **settings wheel** opens a popover with headed groups, only those that apply to
      the file: **Ground force** (which is judged, harmonics, phase, top frequency),
@@ -2908,20 +2909,24 @@ What you see, top down:
      override it; that is kept with the
      reference in the project (for a recorded reference, per file layout). A line warns
      when it does not fit the largest frequency the reference shows in its flat part.
+   - **Target force (%).** The drive level the sweep was set to, as a percent of 100 %
+     force (60 for a sweep run at 60 % drive). The average force is judged as a percent of
+     the target; the peak force as a percent of the 100 % force itself. A SEG-Y window
+     starts at 100, for a full-scale sweep; type it all the same before **Set from this
+     sweep**. On a `.dat` or `.vib` the box is empty until you type it, and the project keeps
+     it for the next sweep and the next window.
    - **100 % force =** (the file's unit, counts or N), with **Set from this sweep**. The
      full-scale force: the file cannot tell it (the recorded force is in counts and carries
      no sensor sensitivities). Take it from the vibrator's own QC, or press **Set from this
      sweep** on a sweep where the vibrator held its target force: the box becomes this
-     sweep's average force divided by the target's share. It is kept like a typed value,
+     sweep's average force divided by the target's share. The button waits until you have typed
+     the target; change the target on that same sweep and the 100 % force is worked out again.
+     It is kept like a typed value,
      per signal judged, and it is **one for the project**: it applies to every vibrator, in
      every window and in the folder QC, whichever vibrator's sweep it was set on (the note
      beside the box says which). A project with different vibrators needs it set again, or
      another project. Left empty, the two force rows of the table say so and the other
      four limits still give the verdict.
-   - **Target force (%).** The drive level the sweep was set to, as a percent of 100 %
-     force (60 for a sweep run at 60 % drive). The average force is judged as a percent of
-     the target; the peak force as a percent of the 100 % force itself. 100 (the default)
-     for a full-scale sweep.
 4. **The limits table.** One row per limit: what was measured, the limit, ✓ (met), ✗ (failed) or – (not
    judged, and the last column says which box to fill), and where the worst window is.
    **Limits...** opens the six limits (average phase at most 5°, peak phase at most 10°, average

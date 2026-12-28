@@ -37,7 +37,8 @@
 ## Omitting reset picking basis, colours or Fixed amplitude brought the site's value
 ## back in `resetDisplayOverSite`. Rejecting 0 or keeping it as an amplitude also failed.
 ## Writing a negative Fixed amplitude verbatim failed `invalidFixedAmplitude`.
-## `clearedVibratorOverSite` fails when the vibrator's setupOpen is not written.
+## `clearedVibratorOverSite` fails when the vibrator's setupOpen is not written, or its
+## targetTyped only when it is set.
 ## With the retired phase entries' `discard` left out, `retiredSpectrumPhase` found "(phase) in
 ## (live) is not a setting this version knows".
 ## Refusing empty offsets, zero sectors or zero tolerance made a saved file report problems.
@@ -979,7 +980,8 @@ proc main*() =
     let site = dir / "site.nif"
     let user = dir / SettingsFileName
     var defaults = Settings()
-    defaults.plotOptions.vibrator = VibratorOptions(setupOpen: true, setupSet: true)
+    defaults.plotOptions.vibrator = VibratorOptions(setupOpen: true, setupSet: true,
+      targetTyped: true)
     writeFile(site, settingsDocument(defaults))
     let first = loadSettings(user, site)
     doAssert first.notes.len == 0, $first.notes
@@ -988,11 +990,14 @@ proc main*() =
     st.keepSettingsIn(dir, first)
     var s = st.settings
     s.plotOptions.vibrator.setupOpen = false
+    s.plotOptions.vibrator.targetTyped = false
     st.apply Command(kind: ckSettings, settings: s)
     st.shutdown()
     let next = loadSettings(user, site)
     doAssert next.notes.len == 0, $next.notes
     doAssert not next.settings.plotOptions.vibrator.setupOpen, "setupOpen came back"
+    doAssert first.settings.plotOptions.vibrator.targetTyped and
+      not next.settings.plotOptions.vibrator.targetTyped, "targetTyped came back"
 
   block debounce:
     let dir = tmp / "app2"

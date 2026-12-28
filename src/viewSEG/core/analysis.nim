@@ -29,7 +29,7 @@ import processSEG/core/types except StopCheck
 import colourmaps, matchpeak, panels, phaseshow, plotcursor, sigjudge,
     signalend, vibjudge
 
-import analysis/[plotmodel, plotnames, plotranges]
+import analysis/[plotmodel, plotnames, plotranges, vibtarget]
 
 export ColourMap, PlotCursor, Polarity, VibLimits
 export phaseshow
@@ -63,6 +63,7 @@ export plotnames.AnalysisWindow, plotnames.ForceOwner, plotnames.MaxAnalysisWind
   plotnames.viewName, plotnames.awaitingWords, plotnames.ownLine, plotnames.shiftLine,
   plotnames.reverseLine, plotnames.headLine, plotnames.label, plotnames.title,
   plotnames.identityCopy, plotnames.reference, plotnames.freePlotId
+export vibtarget
 
 # ------------------------------------------------------------ orientation --
 

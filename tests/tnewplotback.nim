@@ -343,7 +343,7 @@ proc main*() =
         st.apply Command(kind: ckPlotDisplay, plot: 1, plotParams: params, plotFrozen: true,
           origin: coAgent)
         params = st.plots[0].params
-        params.targetPct = 80
+        params.targetPct = 80 # (the force set on this sweep at 65 % is worked out again)
         st.apply Command(kind: ckPlotDisplay, plot: 1, plotParams: params, plotFrozen: true,
           origin: coAgent)
         doAssert st.project.doc.vibProfile.forceHundredPct == 900
@@ -352,13 +352,14 @@ proc main*() =
       st.openStartupProject(some(otherProject), coWindow, @[])
       doAssert st.settle(st.project.dir == otherProject)
       doAssert st.plots[0].params.roles.source != rsCodes, "startup read the signature file"
-      doAssert st.plots[0].params.has(950, 80), "the saved force and drive were lost on startup"
+      let atEighty = 950.0 * (65 / 80)
+      doAssert st.plots[0].params.has(atEighty, 80), "the saved force and drive were lost on startup"
       st.show(sweep)
       doAssert st.settle(st.plots[0].result.gen > 0 and not st.plots[0].waiting)
       doAssert st.plots[0].params.roles == roles, "the signature's roles were not worked out"
       let p = st.plots[0].params
-      doAssert p.has(950, 80), "the signature lost the frozen force or drive level"
-      doAssert p.forceHundredFile == sweep.extractFilename and p.forceHundredAtPct == 65 and
+      doAssert p.has(atEighty, 80), "the signature lost the frozen force or drive level"
+      doAssert p.forceHundredFile == sweep.extractFilename and p.forceHundredAtPct == 80 and
         p.forceHundredHow == hhSweep and p.forceHundredUnit == "counts",
         "the signature lost where and at what drive the force was set"
 

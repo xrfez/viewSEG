@@ -88,7 +88,7 @@ proc drawRolesPopover(ui: var VibSettingsUi; st: AppState; w: AnalysisWindow; na
     p: var AnalysisParams; changed: var bool) =
   ## The roles: a table (role, trace, polarity) in a popover under the Roles button. The one
   ## place to reverse a polarity: GF's, and M's with B following it. A signature file's
-  ## channels are named by its codes: the traces cannot be changed, the polarity can.
+  ## channels are named by its codes: the traces cannot be changed, GF's polarity can.
   let names = st.vibTraceNames(w)
   var longest = igCalcTextSize("trace 00000", nil, false, -1).x
   for n in names: longest = max(longest, igCalcTextSize(n.cstring, nil, false, -1).x)
@@ -184,8 +184,8 @@ proc drawRolesPopover(ui: var VibSettingsUi; st: AppState; w: AnalysisWindow; na
         igEndCombo()
       marks.mark(name & ".polarity " & role)
       tip(what)
-    # (a signature file's channels are named by its codes: its traces are not chosen, but a
-    # polarity is)
+    # (a signature file's channels are named by its codes: its traces are not chosen, but its
+    # ground force's polarity is)
     igBeginDisabled(forceNote.len > 0)
     roleRow(vibWords(voRef).label, reference, vibWords(voRef).explain)
     discard igTableSetColumnIndex(2)
@@ -202,8 +202,9 @@ proc drawRolesPopover(ui: var VibSettingsUi; st: AppState; w: AnalysisWindow; na
     igBeginDisabled(forceNote.len > 0)
     roleRow(vibWords(voMass).label, mass, vibWords(voMass).explain)
     igEndDisabled()
-    polarityCombo("M", massPolarity, vibWords(voMPolarity).explain)
     igBeginDisabled(forceNote.len > 0)
+    polarityCombo("M", massPolarity, if forceNote.len > 0: SignatureMassPolarity
+      else: vibWords(voMPolarity).explain)
     roleRow(vibWords(voBaseplate).label, baseplate, vibWords(voBaseplate).explain)
     discard igTableSetColumnIndex(2)
     if igSmallButton((vibWords(voSwap).label & "##swap").cstring):
@@ -363,7 +364,7 @@ proc drawMassesGroup(w: AnalysisWindow; name: string; planeAt: int; box: float32
 proc drawForceGroup(w: AnalysisWindow; name: string; planeAt: int; box: float32;
     kind: SignatureKind; forceNote: string; t: Theme; marks: var Marks;
     p: var AnalysisParams; changed: var bool; res: var PlotWindowsOutput; st: AppState) =
-  ## The 100 % force (and Set from this sweep), the target force and, for a signature file, the
+  ## The target force, the 100 % force (and Set from this sweep) and, for a signature file, the
   ## force scale. Nothing here changes a sample or a sign.
   var typed = 0.0
   template label(text: string) =
@@ -372,6 +373,23 @@ proc drawForceGroup(w: AnalysisWindow; name: string; planeAt: int; box: float32;
     igSameLine(0, -1)
   let units = st.settings.units
   group("Force", name, marks)
+  # the target first: Set from this sweep divides by it
+  label(vibSettingWords(vsTargetForce).label)
+  # (a signature file's window: empty until typed, and emptied by clearing it; the limits
+  # then take 100)
+  let sigTarget = forceNote.len > 0 or w.forces == foSignature
+  if limitBox("##targetpct", p.targetPct, box, typed):
+    if TargetPctRange.allows(typed):
+      if typed != p.givenTarget(w.forces): # (a NaN, none given, is never equal)
+        (p.targetPct, p.targetTyped, changed) = (typed, true, true)
+    elif typed.isNaN:
+      if not p.givenTarget(w.forces).isNaN:
+        (p.targetPct, p.targetTyped, changed) = ((if sigTarget: NaN else: 100.0), false, true)
+    else:
+      res.notes.add "The target force must be " & TargetPctRange.words & ", not " &
+        sensible(typed) & "."
+  marks.mark(name & ".target force")
+  tip(st.vibSettingTip(w, vsTargetForce))
   # the unit of the judged force (GF counts, or GF from M and B's kg x counts)
   let judgedAxis = w.judgedForceAxis
   let forceShown = forceLimitOf(judgedAxis, units)
@@ -408,7 +426,7 @@ proc drawForceGroup(w: AnalysisWindow; name: string; planeAt: int; box: float32;
     marks.mark(name & ".force unit")
   # where the value came from: typed, or set on a sweep (which file, which vibrator, which
   # target); it is the project's one, used for every vibrator
-  let source = hundredSource(p)
+  let source = hundredSource(p, w.hundredSetHere, p.givenTarget(w.forces))
   # (the sentence of a project that kept different values: made once a frame, and only when shown)
   let said = if source.len > 0: source
              elif planeAt >= 0 and p.forceHundredPct.isNaN: st.hundredConflictNote(w)
@@ -432,7 +450,7 @@ proc drawForceGroup(w: AnalysisWindow; name: string; planeAt: int; box: float32;
   if hint.len > 0:
     wrapped(hint, t, colour = rlWarning)
     marks.mark(name & ".hundred hint")
-  if p.forceHundredHow == hhSweep and p.forceHundredFile == w.file:
+  if w.hundredSetHere:
     # set on this very sweep: when the controller reports another force for it than the target
     # typed, say so (the value is set all the same)
     let guard = hundredGuard(w.result.controllerAvgForcePct, p.forceHundredAtPct)
@@ -440,10 +458,12 @@ proc drawForceGroup(w: AnalysisWindow; name: string; planeAt: int; box: float32;
       wrapped(guard, t, colour = rlWarning)
       marks.mark(name & ".hundred guard")
   # 100 % from this very sweep: its average force (the verdict's) over the target's share
-  let fromSweep = w.hundredFromSweep
-  let fromSweepOk = ForceHundredRange.allows(fromSweep)
-  igBeginDisabled(not fromSweepOk)
+  # (`p`, not the window's own: a target typed and left by pressing this button counts)
+  let target = p.givenTarget(w.forces)
+  let whyNot = w.setHundredWhyNot(target)
+  igBeginDisabled(whyNot.len > 0)
   if igSmallButton((vibSettingWords(vsSetHundred).label & "##hundred").cstring):
+    let fromSweep = w.hundredFromSweep(target)
     if weighted: p.forceHundredWeighted = fromSweep
     else: (p.forceHundredPct, p.forceHundredUnit) = (fromSweep, judgedUnit)
     p.forceHundredHow = hhSweep
@@ -451,22 +471,11 @@ proc drawForceGroup(w: AnalysisWindow; name: string; planeAt: int; box: float32;
   igEndDisabled()
   marks.mark(name & ".set hundred")
   tip(st.vibSettingTip(w, vsSetHundred))
-  label(vibSettingWords(vsTargetForce).label)
-  # (a signature file's window: empty until typed, and emptied by clearing it; the limits
-  # then take 100)
-  let sigTarget = forceNote.len > 0 or w.forces == foSignature
-  if limitBox("##targetpct", p.targetPct, box, typed):
-    if TargetPctRange.allows(typed):
-      if typed != p.targetPct: (p.targetPct, changed) = (typed, true)
-    elif typed.isNaN:
-      if sigTarget:
-        if not p.targetPct.isNaN: (p.targetPct, changed) = (NaN, true)
-      elif p.targetPct != 100: (p.targetPct, changed) = (100.0, true)
-    else:
-      res.notes.add "The target force must be " & TargetPctRange.words & ", not " &
-        sensible(typed) & "."
-  marks.mark(name & ".target force")
-  tip(st.vibSettingTip(w, vsTargetForce))
+  if whyNot.startsWith(TargetFirst):
+    igSameLine(0, -1)
+    igTextDisabled(TargetFirst)
+    marks.mark(name & ".target first")
+    tip(st.vibSettingTip(w, vsSetHundred))
 
   if kind != sgNone:
     let open = igCollapsingHeader_TreeNodeFlags("Advanced: force in pounds##advanced", 0)

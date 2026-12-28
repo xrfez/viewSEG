@@ -1206,7 +1206,9 @@ proc openPlot*(state: var AppState; cmd: Command) =
   if state.plots.len >= MaxAnalysisWindows:
     state.ignore(cmd, $MaxAnalysisWindows & " plot windows are open; close one first")
     return
-  let problem = settingProblem(cmd.plotParams, cmd.plotView, state.sessions[i].isSignature)
+  var problem = settingProblem(cmd.plotParams, cmd.plotView, state.sessions[i].isSignature)
+  if problem.len == 0 and cmd.plotView == avVibrator:
+    problem = targetFirstProblem(AnalysisParams(), cmd.plotParams, foUser)
   if problem.len > 0:
     state.ignore(cmd, problem)
     return
@@ -1373,7 +1375,9 @@ proc showPlot*(state: var AppState; cmd: Command) =
   template pw: untyped = state.plots[w]
   let sigFile = if pw.view == avVibrator: state.vibWindowFile(w) else: -1
   let signature = sigFile >= 0 and state.sessions[sigFile].isSignature
-  let problem = settingProblem(cmd.plotParams, pw.view, signature or pw.forces == foSignature)
+  var problem = settingProblem(cmd.plotParams, pw.view, signature or pw.forces == foSignature)
+  if problem.len == 0 and pw.view == avVibrator:
+    problem = targetFirstProblem(pw.params, cmd.plotParams, pw.forces)
   if problem.len > 0:
     state.ignore(cmd, problem)
     return
@@ -1460,19 +1464,8 @@ proc showPlot*(state: var AppState; cmd: Command) =
     state.project.doc.vibTops = kept.topTexts
     state.projectChanged()
   if pw.view == avVibrator:
-    # a 100 % force given now: where, and at which target (the note beside its box), and a word
-    # when "Set from this sweep" was pressed on a sweep the controller reports another force for
-    func sameValue(x, y: float64): bool = x == y or (x.isNaN and y.isNaN)
-    let (a, b) = (params.forceHundredPct, params.forceHundredWeighted)
-    if not sameValue(a, pw.params.forceHundredPct) or
-        not sameValue(b, pw.params.forceHundredWeighted):
-      params.forceHundredFile = if a.isNaN and b.isNaN: "" else: pw.file
-      params.forceHundredAtPct = if a.isNaN and b.isNaN: NaN else: params.targetPct
-      params.forceHundredVibrator = if a.isNaN and b.isNaN: 0 else: state.vibratorOf(pw)
-      params.forceHundredFromProfile = false
-      if params.forceHundredHow == hhSweep and not (a.isNaN and b.isNaN):
-        let guard = hundredGuard(pw.result.controllerAvgForcePct, params.targetPct)
-        if guard.len > 0: state.log.add(sevWarning, pw.file, guard)
+    let warning = pw.settleHundred(state.vibratorOf(pw), params)
+    if warning.len > 0: state.log.add(sevWarning, pw.file, warning)
   # (unfolding the roles or the set-up is no reason to measure again)
   var measured = params
   measured.rolesOpen = pw.params.rolesOpen
@@ -1530,10 +1523,10 @@ proc showPlot*(state: var AppState; cmd: Command) =
         if judgeMoved: next.judge = pw.params.roles.judge
       state.keepVibProfile(stored, next)
   var remembered = state.settings.plotOptions
-  remembered.remember(pw.view, cmd.plotParams, pw.forces)
+  remembered.remember(pw.view, params, pw.forces)
   if remembered != state.settings.plotOptions:
     state.change(cmd.origin, x):
-      x.plotOptions.remember(pw.view, cmd.plotParams, pw.forces)
+      x.plotOptions.remember(pw.view, params, pw.forces)
   state.setFrozen(w, cmd.plotFrozen)
   if changed and not pw.waitsToAsk and not state.askPlot(w):
     state.log.add(sevWarning, "New plot", "The file of " & pw.title & " is not open any " &
@@ -1783,18 +1776,14 @@ proc repick(state: var AppState; w, k, i: int): bool =
       # A returning sweep has no live values yet. Seed it just like a change of file kind.
       pw.params.copyVibratorForce(if s.isSignature: EmptySweepForce else:
         state.settings.plotOptions.applied(avVibrator, AnalysisParams()))
-      if s.isSignature and state.hasVibProfileInEffect:
-        pw.params.seedHundred(state.vibProfileInEffect)
-        pw.params.targetPct = state.vibProfileInEffect.targetPct
-      elif s.isSignature and not state.inProject:
-        pw.params.seedHundred(state.sessionHundreds, fromProject = false)
-    elif s.isSignature:
-      # another sweep, of any vibrator: the one 100 % force of the project's profile, else of
-      # this run, whatever vibrator it was set on (it may have been set since the window opened)
-      if state.hasVibProfileInEffect:
-        pw.params.seedHundred(state.vibProfileInEffect)
-      elif not state.inProject:
-        pw.params.seedHundred(state.sessionHundreds, fromProject = false)
+    if s.isSignature and (state.hasVibProfileInEffect or not state.inProject):
+      # another sweep, of any vibrator: the one 100 % force and the target of the project's
+      # profile, else of this run, whatever vibrator the force was set on (they may have been
+      # given since the window opened)
+      let fromProject = state.hasVibProfileInEffect
+      let source = if fromProject: state.vibProfileInEffect else: state.sessionHundreds
+      pw.params.seedHundred(source, fromProject)
+      pw.params.targetPct = source.targetPct
   pw.first = seed[0]
   pw.processing = pr
   if state.askPlot(w):

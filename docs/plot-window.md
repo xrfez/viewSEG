@@ -1449,7 +1449,9 @@ right of that line's first row. A change works it out again.
     reference. It is never chosen for you: with no project's reference a correlation says
     so and offers the button. The choice is the window's, kept with it in the project, not
     an option remembered for new windows.
-  - **Polarity.** GF as recorded, reversed, or **automatic** (reversed when its mean
+  - **Polarity.** On a `.dat` or `.vib` only GF's can be chosen; M's is greyed, and its
+    tooltip points to the GF row. In any other file: GF as recorded, reversed, or
+    **automatic** (reversed when its mean
     phase to the reference is past ±90°: wiring). M and B take one polarity, together
     (the baseplate moves against the mass: one reversed alone would make their force a
     difference); automatic needs both and both masses. Ref is the phase origin.
@@ -1494,8 +1496,9 @@ right of that line's first row. A change works it out again.
     and the other four limits still give the verdict. A trace shorter than its reference
     is judged to its own end (the note says so).
   - **Target force and which GF.** The average force limit is a percent of the *target*
-    (the **Target force (%)** box, 100 at first: the drive level the sweep was set to, a
-    percent of the 100 % force); the minimum shown is in the same percent; the peak force
+    (the **Target force (%)** box, 100 at first, empty on a `.dat` or `.vib`: the drive level
+    the sweep was set to, a percent of the 100 % force); the minimum shown is in the same
+    percent; the peak force
     limit is a percent of the 100 % force itself (the table says "of target" and "of
     100 %"). The **Ground force** switch (**In the record**, or **Made from mass and
     baseplate**: the masses typed, the converter's weights, a `.dat`'s plain sum, a `.vib`'s
@@ -1576,11 +1579,17 @@ right of that line's first row. A change works it out again.
     Hover over a shortened axis label to read it in full.
     In a short window the plots can scroll together. Stepping to the next record keeps the
     window's size and place and only updates it.
-  - **Set from this sweep** (beside **100 % force =**) sets the judged signal's 100 % force to
+  - **Set from this sweep** (under **100 % force =**) sets the judged signal's 100 % force to
     this record's average force divided by the target's share (the verdict's average force,
     in the stored unit, over Target force / 100): for a sweep where the vibrator held its
-    target. It is a hand change, kept like a typed value (per signal judged), also after a
-    restart.
+    target. The **Target force (%)** box stands first, and the button is not active until a
+    target is typed: the line beside it says "type the target force first". In a SEG-Y window
+    the 100 the box opens with is built in, not typed: type it when the sweep was at full
+    scale. Change the target while the window shows the sweep the value was set from, and the
+    value is worked out again for the new target ("set from this sweep, target 60 %"). A typed
+    value and one set from another sweep stay; the words beside the box say when that sweep's
+    target is not the one typed now. It is a hand change, kept like a typed value (per signal
+    judged), also after a restart.
   - **Limits...** opens the six pass or fail limits (always applied), **Same sweep ≤** (the
     recorded reference against the project's reference, amplitudes matched, then the RMS of what
     remains as a percent of the signal, 1 by default; empty keeps that default; a value not
