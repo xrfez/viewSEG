@@ -76,6 +76,10 @@ its places, and the message names the main window when it was moved too.
 On Linux with X11 or Xwayland, visible detached panels on the same monitor stay in
 front when the main window enters full screen and keyboard focus returns to the main window.
 The pointer is put back where it was. While a mouse button is held, this waits until it is released.
+On Linux with X11 or Xwayland, an outside window that the desktop opens on another screen
+than the one you left it on moves back to its saved place once, about 0.15 seconds after a
+start shows it. A mouse button pressed or a layout loaded in that time leaves it where the
+desktop put it.
 
 "Let viewSEG choose" gives a CMP gather AGC, as other gathers before stack. A stacked file is
 left out of Missing traces and Trace quality, which say how many they left out. It was taken for

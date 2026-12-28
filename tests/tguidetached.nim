@@ -45,6 +45,31 @@
 ## Without skipping blanks after an icon, Map kept its padding.
 ## Without the fallback, an all-icon title became empty.
 ## Without the title callback, SDL reports the Map's icon in the desktop title.
+## A window the start's layout brings up outside is looked at once, 150 ms after it is made,
+## on X11 alone, and moved back when the desktop put it on another screen than its saved
+## place. These starts have a clock, a mouse button and two screens of their own (Xvfb's one,
+## split at x = 960), and a move of the Map's native window stands in for the desktop's
+## placing; one start has the program's own clock and button. No case names a frame: each
+## waits for what it needs. With the look switched off, "after the look: the window is at
+## (x: 300.0, y: 300.0)". Each guard switched off alone, and what failed:
+## - the X11 driver: "Wayland was asked to move a window"
+## - only the start's layout, when the window is made: "a window of a later layout is
+##   remembered"
+## - only the first two frames: "a window opened after the start is remembered"
+## - no menu or tooltip: "a menu or a tooltip is remembered"
+## - no button held when the window is made: "a window made under a held button is remembered"
+## - a layout is the start's before the first frame alone, and a later one ends the look
+##   (each): "a layout loaded before the look: the window is at (x: 1080.0, y: 200.0)"
+## - a held button ends the look: "a held button did not end the look"
+## - not before 150 ms: "moved before its time"
+## - the window may be gone: the program crashed (SIGSEGV) after the Map was closed
+## - a waiting move event delays the look: "a move event in the look's frame: the window is
+##   at (x: 300.0, y: 300.0)"
+## - not to a place on no screen: "moved to a place on no screen"
+## - only from another screen: "moved though it stands on its own screen"
+## - once: "the window is looked at again"
+## - no look once nothing is left: "the desktop is asked for its buttons after the look"
+## Without the reset when the frames are installed, "moved after a layout was loaded".
 
 import std/[assertions, importutils, options, os, strutils]
 when defined(linux):
@@ -52,6 +77,11 @@ when defined(linux):
 import imguin/cimgui
 import sdl3_nim
 import viewSEG/core/[geometry, screens, state]
+when defined(linux):
+  from viewSEG/core/layouts import Layout, layoutDocument
+  from viewSEG/core/settings import Settings, WindowPlacement
+  from viewSEG/core/settingsnif import settingsDocument
+  from utils/defaultproj import defaultLayoutIn, makeDefaultProject
 import viewSEG/ui/imgui/[app, shell]
 import viewSEG/ui/imgui/frames {.all.}
 from viewSEG/ui/imgui/icons import IconMap, IconPulse
@@ -963,9 +993,441 @@ proc checkDesktopTitle() =
     doAssert desktopTitle(IconMap & "  " & IconPulse & "\t") == "viewSEG",
       "all-icon title lost the viewSEG fallback"
 
+proc checkStartupPlaced() =
+  doAssert startupPlaced("x11", true, 1, false) == defined(linux),
+    "a window of the start's layout is not remembered on X11, or is on another system"
+  doAssert not startupPlaced("wayland", true, 1, false), "Wayland was asked to move a window"
+  doAssert not startupPlaced("x11", false, 1, false), "a window of a later layout is remembered"
+  doAssert not startupPlaced("x11", true, 3, false),
+    "a window opened after the start is remembered"
+  doAssert not startupPlaced("x11", true, 1, true), "a menu or a tooltip is remembered"
+
+when defined(linux):
+  privateAccess(StartupLook)
+  privateAccess(StartupPlacement)
+
+  const
+    StartFrames = 300 ## the frames a start may take; a case stops its run when it is through
+    QuietFrames = 6   ## the frames after which a move that has not come is taken as not coming
+
+  const
+    mapSize = vec2(440, 330)
+    saved = vec2(1080, 200)   ## where the start's layout has the Map: the second screen
+    desktops = vec2(300, 300) ## where the desktop puts it: the first screen, over the main window
+    another = vec2(300, 700)  ## a place on the first screen that the main window leaves free
+
+  var
+    testMs: uint64 ## what `testClock` says
+    testHeld: bool ## what `testButtonHeld` says
+    heldAsked: int ## how often `testButtonHeld` was asked since the start
+
+  proc testClock(): uint64 {.cdecl.} = testMs
+
+  proc testButtonHeld(): bool {.nimcall.} =
+    inc heldAsked
+    result = testHeld
+
+  proc heldUntilMade(): bool {.nimcall.} =
+    ## A button that is let go as soon as a window of the start's layout is made.
+    startupLook.placements.len == 0
+
+  proc halves(bounds: SDL_Rect): SDL_DisplayID {.nimcall.} =
+    ## Two screens side by side out of Xvfb's one: left of x = 960 and right of it. The main
+    ## window (80,80, 800x600) is on the first.
+    if bounds.x + bounds.w div 2 < 960: SDL_DisplayID(1) else: SDL_DisplayID(2)
+
+  proc nativePlace(): Vec2 =
+    let window = SDL_GetWindowFromID(mapWindowId())
+    doAssert SDL_SyncWindow(window)
+    var x, y: cint
+    doAssert SDL_GetWindowPosition(window, addr x, addr y)
+    result = vec2(x.float32, y.float32)
+
+  proc imguiPlace(): Vec2 =
+    let pos = mapViewport().Pos
+    result = vec2(pos.x, pos.y)
+
+  proc desktopMoves(to = desktops) =
+    ## Moves the Map's window behind Dear ImGui's back, as a desktop that places a new window
+    ## does. Dear ImGui gets the move event in the next frame.
+    doAssert SDL_SetWindowPosition(SDL_GetWindowFromID(mapWindowId()), cint(to.x), cint(to.y))
+    doAssert nativePlace() == to, "the stand-in for the desktop did not move the Map"
+
+  proc bothAt(place: Vec2; what: string) =
+    doAssert nativePlace() == place, what & ": the window is at " & $nativePlace()
+    doAssert imguiPlace() == place, what & ": Dear ImGui has it at " & $imguiPlace()
+
+  proc made(f: FrameInfo): bool =
+    ## Whether the Map has its window outside the main one.
+    result = false
+    if f.windowPlace("map").apart:
+      result = mapViewport().PlatformWindowCreated
+
+  proc arrives(f: FrameInfo; place: Vec2; what: string): bool =
+    ## Whether the Map's window and Dear ImGui both have `place`. They must in the last frame
+    ## a start may take.
+    result = nativePlace() == place and imguiPlace() == place
+    if not result and f.index == StartFrames - 1:
+      bothAt(place, what)
+
+  proc quiet(frames: var int): bool =
+    ## True once `QuietFrames` calls have passed since `frames` was 0.
+    inc frames
+    result = frames > QuietFrames
+
+  proc startLayout(fx: Fixtures; group: bool; at: Vec2; onX11: var bool): string =
+    ## The layout text of a run with the Map, or a dock group of it and Files, outside at `at`.
+    var text = ""
+    var x11 = false
+    var stage, frames = 0
+    proc onFrame(f: FrameInfo) =
+      case stage
+      of 0:
+        x11 = SDL_GetCurrentVideoDriver() == cstring("x11")
+        f.moveMainWindow(80, 80)
+        inc stage
+      of 1:
+        if f.mainWindowRect.pos == vec2(80, 80) and f.windowPlace("map").docked:
+          floatTogether(if group: @["map", "files"] else: @["map"], at, mapSize)
+          inc stage
+      of 2:
+        if not f.windowPlace("map").docked:
+          # A window alone in its group keeps its own place, inside the main window.
+          if not group: doAssert f.moveFloatingWindow("Map", at.x, at.y), "no floating Map"
+          inc stage
+      of 3:
+        # The dock group's own place follows its window's some frames later.
+        if f.windowPlace("map").apart and imguiPlace() == at and quiet(frames):
+          text = f.layoutText()
+          inc stage
+          f.stop()
+      else: discard
+    discard run(RunOptions(windowSize: (800, 600), configDir: some(fx.dir / "make"),
+      logDir: some(fx.dir / "logs"), indexCacheDir: some(fx.dir / "cache"),
+      userThemeDir: some(fx.dir / "no-user-themes"), maxFrames: StartFrames, onFrame: onFrame))
+    doAssert text.len > 0, "the Map did not get outside at " & $at
+    onX11 = x11
+    result = text
+
+  proc startWith(fx: Fixtures; layout: string; step: proc (f: FrameInfo): bool;
+      pace = false) =
+    ## Starts the program with `layout` as its project's, the clock at 0 and no button held,
+    ## and calls `step` in every frame until it returns true, which ends the run.
+    let config = fx.dir / "start"
+    if not dirExists(config):
+      discard makeDefaultProject(config)
+    let settings = Settings(window: WindowPlacement(x: 80, y: 80, width: 800, height: 600))
+    writeFile(config / SettingsFileName, settingsDocument(settings))
+    writeFile(defaultLayoutIn(config), layoutDocument(Layout(imgui: layout)))
+    testMs = 0
+    testHeld = false
+    heldAsked = 0
+    var through = false
+    proc onFrame(f: FrameInfo) =
+      if not through:
+        through = step(f)
+        if through: f.stop()
+    let opts = RunOptions(windowSize: (0, 0), persist: true, configDir: some(config),
+      logDir: some(fx.dir / "logs"), indexCacheDir: some(fx.dir / "cache"),
+      userThemeDir: some(fx.dir / "no-user-themes"), maxFrames: StartFrames, keepPace: pace,
+      onFrame: onFrame)
+    doAssert run(opts) == 0 and through, "the start did not get through its steps"
+
+  proc checkMovedBack(fx: Fixtures; layout: string; group: bool) =
+    ## Saved on the second screen and put on the first by the desktop: moved back, once,
+    ## when its time has come.
+    var stage, frames, asked = 0
+    fx.startWith(layout, proc (f: FrameInfo): bool =
+      result = false
+      case stage
+      of 0:
+        if f.made:
+          doAssert startupLook.placements.len == 1,
+            "the window of the start's layout is not remembered"
+          bothAt(saved, "at the start")
+          desktopMoves()
+          inc stage
+      of 1:
+        if f.arrives(desktops, "before the look"):
+          doAssert f.windowPlace("map").apart, "the main window took in the Map it covers"
+          testMs = StartupLookMs - 1
+          inc stage
+      of 2:
+        if quiet(frames):
+          doAssert startupLook.moves == 0, "moved before its time"
+          bothAt(desktops, "before the look")
+          testMs = StartupLookMs
+          inc stage
+      of 3:
+        if f.arrives(saved, "after the look"):
+          doAssert startupLook.moves == 1, "moved " & $startupLook.moves & " times"
+          doAssert startupLook.placements.len == 0, "the window is looked at again"
+          asked = heldAsked
+          frames = 0
+          inc stage
+      else:
+        if quiet(frames):
+          bothAt(saved, "some frames after the look")
+          doAssert startupLook.moves == 1, "moved again after the one look"
+          doAssert heldAsked == asked, "the desktop is asked for its buttons after the look"
+          doAssert f.windowPlace("map").apart, "the Map is not outside any more"
+          if group:
+            doAssert f.windowPlace("files").apart and igFindWindowByName("###map").DockNode ==
+              igFindWindowByName("###files").DockNode, "the dock group fell apart"
+          result = true)
+
+  proc checkOwnScreen(fx: Fixtures; layout: string) =
+    ## Saved on the main window's screen and put elsewhere on it: left where the desktop has it.
+    var stage, frames = 0
+    fx.startWith(layout, proc (f: FrameInfo): bool =
+      result = false
+      case stage
+      of 0:
+        if f.made:
+          desktopMoves()
+          inc stage
+      of 1:
+        if f.arrives(desktops, "before the look"):
+          testMs = StartupLookMs
+          inc stage
+      else:
+        if startupLook.placements.len == 0 and quiet(frames):
+          doAssert startupLook.moves == 0, "moved though it stands on its own screen"
+          bothAt(desktops, "the desktop's place on the window's own screen")
+          result = true)
+
+  proc checkButton(fx: Fixtures; layout: string) =
+    ## A mouse button held before the look: the window stays where the desktop put it.
+    var stage, frames = 0
+    fx.startWith(layout, proc (f: FrameInfo): bool =
+      result = false
+      case stage
+      of 0:
+        if f.made:
+          desktopMoves()
+          inc stage
+      of 1:
+        if f.arrives(desktops, "before the button"):
+          testHeld = true
+          inc stage
+      of 2:
+        doAssert startupLook.placements.len == 0, "a held button did not end the look"
+        testHeld = false
+        testMs = StartupLookMs
+        inc stage
+      else:
+        if quiet(frames):
+          doAssert startupLook.moves == 0, "moved back after a button was held"
+          bothAt(desktops, "after a held button")
+          result = true)
+
+  proc checkMadeUnderButton(fx: Fixtures; layout: string) =
+    ## A button held while the window is made and let go at once: not remembered.
+    startupLook.buttonHeld = heldUntilMade
+    defer: startupLook.buttonHeld = testButtonHeld
+    fx.startWith(layout, proc (f: FrameInfo): bool =
+      result = f.made
+      if result:
+        doAssert startupLook.placements.len == 0,
+          "a window made under a held button is remembered")
+
+  proc checkLayoutLoaded(fx: Fixtures; layout, other: string) =
+    ## A layout loaded in the frame the look is due in: its place stands.
+    var stage, frames = 0
+    fx.startWith(layout, proc (f: FrameInfo): bool =
+      result = false
+      case stage
+      of 0:
+        if f.made:
+          desktopMoves()
+          inc stage
+      of 1:
+        if f.arrives(desktops, "before the layout"):
+          f.arrangeWindows(other)
+          testMs = StartupLookMs
+          inc stage
+      else:
+        if f.arrives(another, "a layout loaded before the look") and quiet(frames):
+          doAssert startupLook.moves == 0, "moved after a layout was loaded"
+          doAssert startupLook.placements.len == 0, "a later layout's window is looked at"
+          bothAt(another, "some frames after a layout was loaded")
+          result = true)
+
+  proc checkRefused(fx: Fixtures; layout: string) =
+    ## A desktop that puts the window back after the move: left there.
+    var stage, frames = 0
+    fx.startWith(layout, proc (f: FrameInfo): bool =
+      result = false
+      case stage
+      of 0:
+        if f.made:
+          desktopMoves()
+          inc stage
+      of 1:
+        if f.arrives(desktops, "before the look"):
+          testMs = StartupLookMs
+          inc stage
+      of 2:
+        if f.arrives(saved, "after the look"):
+          desktopMoves()
+          inc stage
+      else:
+        if f.arrives(desktops, "a desktop that refuses") and quiet(frames):
+          doAssert startupLook.moves == 1, "moved again after the one look"
+          bothAt(desktops, "some frames after a desktop refused")
+          result = true)
+
+  proc checkMoveEvent(fx: Fixtures; layout: string) =
+    ## The desktop's move event comes in the frame the look is due in.
+    var stage = 0
+    fx.startWith(layout, proc (f: FrameInfo): bool =
+      result = false
+      case stage
+      of 0:
+        if f.made:
+          desktopMoves()
+          testMs = StartupLookMs
+          inc stage
+      else:
+        if f.arrives(saved, "a move event in the look's frame"):
+          doAssert startupLook.moves == 1, "moved " & $startupLook.moves & " times"
+          result = true)
+
+  proc checkClosed(fx: Fixtures; layout: string) =
+    ## The Map closed before the look: nothing is left to look at.
+    var stage = 0
+    var handle: pointer = nil
+    fx.startWith(layout, proc (f: FrameInfo): bool =
+      result = false
+      case stage
+      of 0:
+        if f.made:
+          handle = mapViewport().PlatformHandle
+          var event: SDL_Event
+          event.window = struct_SDL_WindowEvent(type_field: SDL_EVENT_WINDOW_CLOSE_REQUESTED,
+            windowID: mapWindowId())
+          doAssert SDL_PushEvent(addr event), "could not send an OS close event to the Map"
+          inc stage
+      of 1:
+        if igFindViewportByPlatformHandle(handle) == nil:
+          doAssert startupLook.placements.len == 1, "a closed window is forgotten before its time"
+          testMs = StartupLookMs
+          inc stage
+      else:
+        doAssert startupLook.placements.len == 0, "a closed window is still remembered"
+        doAssert startupLook.moves == 0, "a closed window was moved"
+        result = true)
+
+  proc checkOffScreen(fx: Fixtures; layout: string) =
+    ## A saved place on no screen, with the program's own displays: the layout's own check
+    ## brings the window onto a screen before it is made, and the look leaves it there. A
+    ## window remembered at a place on no screen, as one made before that check would be,
+    ## is not moved there either.
+    let lost = layout.replace("1080,200", "5000,200")
+    doAssert "5000,200" in lost, "the layout does not hold the Map's place as text"
+    startupLook.display = displayOf
+    defer: startupLook.display = halves
+    var stage, frames = 0
+    fx.startWith(lost, proc (f: FrameInfo): bool =
+      result = false
+      case stage
+      of 0:
+        if f.made and imguiPlace().x < 1920:
+          testMs = StartupLookMs
+          inc stage
+      else:
+        if startupLook.placements.len == 0 and quiet(frames):
+          doAssert startupLook.moves == 0, "moved a window the off-screen check had brought back"
+          doAssert imguiPlace().x < 1920 and nativePlace() == imguiPlace(),
+            "the window is not where the off-screen check put it"
+          let size = mapViewport().Size
+          let noScreen = SDL_Rect(x: 5000, y: 200, w: cint(size.x), h: cint(size.y))
+          doAssert displayOf(noScreen) == 0, "a place on no screen has a display"
+          doAssert displayOf(SDL_Rect(x: 1080, y: 200, w: noScreen.w, h: noScreen.h)) != 0,
+            "a place on the screen has no display"
+          var look = StartupLook(ofStart: true, clock: testClock, buttonHeld: testButtonHeld,
+            display: displayOf, placements: @[StartupPlacement(
+              handle: mapViewport().PlatformHandle, bounds: noScreen)])
+          look.backOnOwnScreens()
+          doAssert look.moves == 0 and look.placements.len == 0, "moved to a place on no screen"
+          result = true)
+
+  proc checkOwnSeams(fx: Fixtures; layout: string) =
+    ## The program's own clock and button, at its own frame pace. Dear ImGui has the desktop's
+    ## place before the look however slow the machine is: the move event comes first. Then a
+    ## real button, pressed with xdotool where no window is (the pointer starts at the
+    ## screen's centre); SDL has the desktop's answer once it has read its events.
+    startupLook.clock = SDL_GetTicks
+    startupLook.buttonHeld = mouseButtonHeld
+    defer:
+      startupLook.clock = testClock
+      startupLook.buttonHeld = testButtonHeld
+    let xdotool = findExe("xdotool")
+    var stage = 0
+    var madeAt: uint64
+    fx.startWith(layout, pace = true, step = proc (f: FrameInfo): bool =
+      result = false
+      case stage
+      of 0:
+        if f.made:
+          # Nothing to see on a machine that took longer than the look's time to get here.
+          result = startupLook.placements.len == 0
+          if not result:
+            madeAt = startupLook.placements[0].madeAt
+            desktopMoves()
+            inc stage
+      of 1:
+        if f.arrives(saved, "the program's own clock and button"):
+          doAssert startupLook.moves == 1, "moved " & $startupLook.moves & " times"
+          doAssert SDL_GetTicks() - madeAt >= StartupLookMs, "moved back before its time"
+          doAssert not mouseButtonHeld(), "a button is held though none was pressed"
+          result = xdotool.len == 0
+          if not result:
+            doAssert execCmd(quoteShell(xdotool) & " mousedown 1") == 0
+            inc stage
+      of 2:
+        if mouseButtonHeld():
+          doAssert execCmd(quoteShell(xdotool) & " mouseup 1") == 0
+          inc stage
+        else:
+          doAssert f.index < StartFrames - 1, "a button held outside viewSEG's windows was missed"
+      else:
+        result = not mouseButtonHeld()
+        doAssert result or f.index < StartFrames - 1, "a button let go is still held")
+
+  proc checkStartupLook() =
+    startupLook.clock = testClock
+    startupLook.buttonHeld = testButtonHeld
+    startupLook.display = halves
+    defer:
+      startupLook.clock = SDL_GetTicks
+      startupLook.buttonHeld = mouseButtonHeld
+      startupLook.display = displayOf
+    withFixtures fx:
+      var onX11 = false
+      let map = fx.startLayout(false, saved, onX11)
+      if onX11:
+        let mapOther = fx.startLayout(false, another, onX11)
+        fx.checkMovedBack(map, false)
+        fx.checkLayoutLoaded(map, mapOther)
+        fx.checkOwnScreen(mapOther)
+        fx.checkButton(map)
+        fx.checkMadeUnderButton(map)
+        fx.checkRefused(map)
+        fx.checkMoveEvent(map)
+        fx.checkOffScreen(map)
+        fx.checkOwnSeams(map)
+        fx.checkClosed(map)
+        let group = fx.startLayout(true, saved, onX11)
+        fx.checkMovedBack(group, true)
+        fx.checkLayoutLoaded(group, fx.startLayout(true, another, onX11))
+      else:
+        echo "tguidetached: not on X11, the start's outside windows were not checked"
+
 proc main*() =
   checkDesktopTitle()
   checkFullscreenDecisions()
+  checkStartupPlaced()
   let native = linuxDesktop
   defer: linuxDesktop = native
   doAssert native == defined(linux), "wrong default for detached windows"
@@ -984,6 +1446,8 @@ proc main*() =
     checkMap()
     keepFftOutside()
     keepDockGroupOutside()
+  when defined(linux):
+    checkStartupLook()
 
 when isMainModule:
   main()

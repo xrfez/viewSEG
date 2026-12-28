@@ -90,6 +90,52 @@ func fullscreenRaiseSupported(driver: cstring): bool =
 func shownFullscreen(flags: uint64): bool =
   (flags and (SDL_WINDOW_FULLSCREEN or SDL_WINDOW_HIDDEN)) == SDL_WINDOW_FULLSCREEN
 
+const StartupLookMs = 150'u64
+  ## how long after a window of the start's layout is made the one look at its screen is
+  ## taken. Hyprland 0.57.2 reports where it put a new window 55 to 64 ms after the window
+  ## is shown, and one move at 100, 150 and 250 ms held each time: this is more than twice
+  ## the report's time, and the window is seen on the wrong screen for about 0.15 s.
+
+type
+  StartupPlacement = object
+    ## A window the start's layout brought up outside, until the one look at its screen.
+    handle: pointer  ## `PlatformHandle` of its viewport
+    bounds: SDL_Rect ## where the layout has it
+    madeAt: uint64   ## `StartupLook.clock`'s time at its creation, just before it is shown
+  StartupLook = object
+    ## The windows the start's layout brought up outside, and what the one look at each of
+    ## them asks. The procs are the program's own unless a test replaces them.
+    ofStart: bool ## the layout in force was loaded before the first frame
+    placements: seq[StartupPlacement] ## the windows not yet looked at
+    moves: int ## windows moved back since `installFrames` (tests)
+    clock: proc (): uint64 {.cdecl.} ## milliseconds
+    buttonHeld: proc (): bool {.nimcall.}
+      ## whether a mouse button is down anywhere on the desktop
+    display: proc (bounds: SDL_Rect): SDL_DisplayID {.nimcall.}
+      ## the display `bounds` is on, 0 on none
+
+func startupPlaced(driver: cstring; ofStart: bool; frame: cint; transient: bool): bool =
+  ## Whether a window made now is one the start's layout placed, on a desktop where the look
+  ## is taken. Dear ImGui makes those in the hidden draw or the first one shown.
+  defined(linux) and driver == cstring("x11") and ofStart and frame <= 2 and not transient
+
+proc mouseButtonHeld(): bool =
+  # The desktop's answer: Dear ImGui misses a press outside viewSEG's windows.
+  SDL_GetGlobalMouseState(nil, nil) != 0
+
+proc displayOf(bounds: SDL_Rect): SDL_DisplayID =
+  ## The display `bounds` is on, 0 when it is on none.
+  result = 0
+  let nearest = SDL_GetDisplayForRect(addr bounds)
+  var display: SDL_Rect
+  if SDL_GetDisplayBounds(nearest, addr display):
+    # SDL names the nearest display for a rectangle that is on none.
+    if SDL_HasRectIntersection(addr bounds, addr display):
+      result = nearest
+
+var startupLook = StartupLook(clock: SDL_GetTicks, buttonHeld: mouseButtonHeld,
+  display: displayOf)
+
 var
   look: ChromeLook
   haveLook = false
@@ -158,7 +204,8 @@ proc keepFocusOffPopups(vp: ptr ImGuiViewport; x11UtilityHint: bool) =
 
 proc onCreateWindow(vp: ptr ImGuiViewport) {.cdecl.} =
   ## The backend's `Platform_CreateWindow`, then the look (the window is still
-  ## hidden: the backend shows it later).
+  ## hidden: the backend shows it later). A window the start's layout placed is remembered
+  ## for `backOnOwnScreens`, unless a mouse button is held.
   var x11UtilityHint = false
   block:
     when defined(linux):
@@ -174,6 +221,13 @@ proc onCreateWindow(vp: ptr ImGuiViewport) {.cdecl.} =
   keepFocusOffPopups(vp, x11UtilityHint)
   if haveLook:
     dress(windowOf(vp), kindOf(vp), redraw = false)
+  if startupPlaced(SDL_GetCurrentVideoDriver(), startupLook.ofStart, igGetFrameCount(),
+      isTransient(vp)):
+    # Asked last: the answer is the desktop's, and no menu or tooltip waits for it.
+    if not startupLook.buttonHeld():
+      startupLook.placements.add StartupPlacement(handle: vp.PlatformHandle,
+        madeAt: startupLook.clock(), bounds: SDL_Rect(x: cint(vp.Pos.x), y: cint(vp.Pos.y),
+          w: cint(vp.Size.x), h: cint(vp.Size.y)))
 
 proc onGetWindowFocus(vp: ptr ImGuiViewport): bool {.cdecl.} =
   # On a display without a window manager even a non-focusable tip can get
@@ -212,6 +266,9 @@ proc installFrames*(mainWindow: ptr SDL_Window) =
   igGetIO_Nil().ConfigViewportsNoDecoration = defined(linux)
   mainWindowId = SDL_GetWindowID(mainWindow)
   layoutFrames = 0
+  startupLook.ofStart = false
+  startupLook.placements.setLen(0)
+  startupLook.moves = 0
   when defined(linux):
     fullscreenRaise = FullscreenRaise()
     if fullscreenRaiseSupported(SDL_GetCurrentVideoDriver()):
@@ -271,7 +328,39 @@ when defined(linux):
 
 proc windowsArranged*() =
   ## Let Dear ImGui merge windows at their saved positions on the first frame after a load.
+  ## A layout loaded before the first frame is the start's, whose outside windows
+  ## `keepDetachedViewports` looks at once; one loaded later ends that.
   layoutFrames = 1
+  startupLook.ofStart = igGetFrameCount() == 0
+
+proc backOnOwnScreens(s: var StartupLook) =
+  ## Moves each window of the start's layout that the desktop put on another screen than the
+  ## layout has it on back to its saved place, by Dear ImGui's own move, at the first call
+  ## `StartupLookMs` after the window was made; no window is looked at twice. Dear ImGui
+  ## follows the desktop before and after, so the two agree throughout. A layout loaded
+  ## since the start, or a mouse button held at a call, ends it for every window.
+  if not s.ofStart or s.buttonHeld():
+    s.placements.setLen(0) # another layout or the user's hand has the windows now
+  else:
+    let now = s.clock()
+    for i in countdown(s.placements.high, 0):
+      let p = s.placements[i]
+      if now - p.madeAt >= StartupLookMs:
+        let vp = igFindViewportByPlatformHandle(p.handle)
+        if vp == nil: # closed or docked since
+          s.placements.del(i)
+        # While a move event of the desktop's waits, Dear ImGui still has the old place: it
+        # takes the new one in this frame, and the window is looked at in the next.
+        elif not vp.PlatformRequestMove:
+          let own = s.display(p.bounds)
+          let stands = s.display(SDL_Rect(x: cint(vp.Pos.x), y: cint(vp.Pos.y),
+            w: p.bounds.w, h: p.bounds.h))
+          # A saved place on no screen is left to the layout's own off-screen check.
+          if own != 0 and stands != own:
+            inc s.moves
+            igSetWindowPos_WindowPtr(cast[ptr ImGuiViewportP](vp).Window,
+              ImVec2_c(x: cfloat(p.bounds.x), y: cfloat(p.bounds.y)), ImGui_Cond_Always.cint)
+          s.placements.del(i)
 
 proc pinOutsideWindows() =
   const noMerge = ImGui_ViewportFlags_NoAutoMerge.cint
@@ -300,10 +389,15 @@ proc keepDetachedViewports*() =
   ## On Linux with X11, raises visible panels on the main window's display once on
   ## fullscreen entry, then returns focus to the main window and puts the pointer back
   ## where it was. A mouse button held at the entry delays all of it until the release.
+  ## On Linux with X11, moves a window the start's layout brought up outside back to its
+  ## saved place once, `StartupLookMs` after it was made, when the desktop put it on another
+  ## screen; not after a mouse button was held or a layout was loaded.
   ## Call before Dear ImGui starts the frame and checks for viewport merges.
   when defined(linux):
     if fullscreenRaise.wakeEvent != 0:
       fullscreenRaise.keepFullscreenPanels(SDL_GetWindowFromID(mainWindowId))
+  if startupLook.placements.len > 0: # no button is asked for once every window was looked at
+    startupLook.backOnOwnScreens()
   if linuxDesktop:
     pinOutsideWindows()
 

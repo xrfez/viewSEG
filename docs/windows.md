@@ -39,6 +39,15 @@ Loading a layout places windows where you saved them. A window that comes up ane
 (at startup, from a loaded layout or when opened again) where the main window fully
 covers it may open inside it.
 
+On Linux with X11 or Xwayland, a desktop may open an outside window on the screen in use
+and not on the screen you left it on. At a start viewSEG moves such a window back to its
+saved place once, about 0.15 seconds after it is shown: you see it on the wrong screen for
+that moment, then it jumps. A window that came up on its own screen stays where the desktop
+put it. Nothing is moved after you pressed a mouse button or loaded a layout in that time,
+and a window the desktop moves away again afterwards is left there.
+Hyprland's own maximize button may put a window that was dragged to another screen back
+on the first one.
+
 When the main window enters full screen on Linux with X11 or Xwayland, visible
 detached panels on its monitor are brought forward once. Keyboard focus returns
 to the main window, and the pointer is put back where it was. While a mouse button
