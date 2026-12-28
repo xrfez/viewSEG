@@ -10,6 +10,7 @@
 import std/[math, sequtils, strutils]
 import agentlevel, analysis, optiondocs, phaseshow, plotdocs, plotoptions, spectrumdocs,
   state, units
+from flows/plots import vibSourceFile
 from vibfolderconf import ChooseArchived, NeedLimit
 from vibfolderqc import FolderRow
 from vibanalysis import shownHundredProblem
@@ -510,6 +511,40 @@ func forceScaleLabel*(kind: SignatureKind): string =
   ## on a `.vib`.
   if kind == sgVib: "Force scale: accelerometer constant" else: "Force scale: counts per lbf"
 
+const
+  UseWindowLimits* = "Use this window's"
+    ## The button beside `limitsNote`'s line.
+  UseWindowLimitsTip* = "Gives the project every limit and the QC window as this window " &
+    "shows them. Vibrator QC judges its folder with the project's."
+    ## That button's tooltip.
+
+proc limitsNote*(st: AppState; w: AnalysisWindow): string =
+  ## Names each project value that differs from the sweep window's boxes. A closed source
+  ## gets a note that the limits belong to the window. Otherwise returns "".
+  result = ""
+  if w.file.len > 0 and st.vibSourceFile(w) < 0:
+    result = "The file is closed. These limits belong to this window."
+  elif st.hasVibProfileInEffect and st.ofSweep(w):
+    let project = st.vibProfileInEffect
+    var parts: seq[string] = @[]
+    template differs(setting: VibSetting; own, theirs: float64) =
+      if not (own == theirs or (own.isNaN and theirs.isNaN)):
+        let words = vibSettingWords(setting)
+        parts.add(if theirs.isNaN: words.label & " none"
+          else: words.label & " " & sensible(theirs) &
+            (if words.unit == "°": "" else: " ") & words.unit)
+    differs(vsAvgPhase, w.params.qc.avgPhaseDeg, project.limits.avgPhaseDeg)
+    differs(vsPeakPhase, w.params.qc.peakPhaseDeg, project.limits.peakPhaseDeg)
+    differs(vsAvgDistortion, w.params.qc.avgDistortionPct, project.limits.avgDistortionPct)
+    differs(vsPeakDistortion, w.params.qc.peakDistortionPct, project.limits.peakDistortionPct)
+    differs(vsAvgForce, w.params.qc.avgForcePct, project.limits.avgForcePct)
+    differs(vsPeakForce, w.params.qc.peakForcePct, project.limits.peakForcePct)
+    differs(vsSameSweep, w.params.qc.sweepMatchPct, project.limits.sweepMatchPct)
+    differs(vsDelay, w.params.qc.sweepDelaySamples, project.limits.sweepDelaySamples)
+    differs(vsQcWindow, w.params.qcWindowMs, project.qcWindowMs)
+    if parts.len > 0:
+      result = "The project judges with " & parts.join(", ") & "."
+
 func setupHint(row: FolderRow): string =
   ## Where to set what kept `row` from being judged, for a file of its kind; "" when nothing
   ## is missing.
@@ -553,8 +588,10 @@ func setupHint(row: FolderRow): string =
     of ForcePrefix & "no drive level is set":
       result = "Set the target force: " & openSweep & EnterTarget & "."
     of ForcePrefix & "no 100 % force is set for the ground force made from mass and baseplate":
-      result = "Set the made ground force's 100 % force: " & openSweep & "choose " &
-        judgeShown(joWeighted) & " and " & SetFromSweep & "."
+      # (with no recorded ground force the made one is judged: there is no choice to make)
+      result = "Set the made ground force's 100 % force: " & openSweep &
+        (if row.polarity.len == 0: "" else: "choose " & judgeShown(joWeighted) & " and ") &
+        SetFromSweep & "."
     of ForcePrefix & "this file holds no target force",
         ForcePrefix & "the header gives no hold-down weight":
       result = setHundred & "."
@@ -649,6 +686,10 @@ func vibSettingTip*(st: AppState; w: AnalysisWindow; setting: VibSetting): strin
   of vsTopFrequency:
     # (a line wider than the screen is cut off by it)
     SettingWords[setting].explain.broken
+  of vsReset:
+    if st.inProject and st.ofSweep(w):
+      ResetTip & ". Also restores the project's built-in QC limits and QC window"
+    else: ResetTip
   else: SettingWords[setting].explain
 
 func vibSettingRow(st: AppState; w: AnalysisWindow; setting: VibSetting): OptionDoc =

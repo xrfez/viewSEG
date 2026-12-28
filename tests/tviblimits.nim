@@ -7,11 +7,22 @@
 ##   window", for a frozen one, one on an ordinary record and the other sweeps' windows;
 ## - with Reset options writing only what moved in its window, "Reset options left the project";
 ##   without its call where nothing moved, the same for "nothing to move" on each kind of sweep;
-##   with neither, "Reset options over remembered limits left" the project's peak phase limit.
+##   with neither, "Reset options over remembered limits left" the project's peak phase limit;
+## - with the sweep asked of the window's traces (`vibConverter` in place of `ofSweep`), "a limit
+##   typed before a trace was chosen" and "a limit set on Ref and GF alone";
+## - with no word on a profile that differs (`limitsNote` empty), the line of "Peak phase ≤ 42°";
+## - with the window layout also accepted, "four traces do not make a converter file";
+## - with a closed source's note omitted, "a closed sweep must name the window's own limits";
+## - with the shared Reset options tooltip alone, "Reset must name the project's limits";
+## - with an old file pick used after its name is cleared, "an old pick must not own limits";
+## - with the view's kind ignored, "only Vibrator windows own sweep limits";
+## - with no project profile still shown or matching limits still given a note, the matching
+##   window's popup or a popup with no QC profile gets a line;
+## - with the partial window copied as a complete profile, "awaiting traces saved made settings".
 
-import std/[assertions, json, math, os]
-import viewSEG/core/[agentlevel, analysis, project, session, settings, state, vibfolderconf,
-  vibfolderjobs, vibfolderqc, vibjudge]
+import std/[assertions, json, math, os, strutils]
+import viewSEG/core/[agentlevel, analysis, project, session, settings, state, vibdocs,
+  vibfolderconf, vibfolderjobs, vibfolderqc, vibjudge]
 import viewSEG/core/app/reportruns
 from viewSEG/core/vibprofile import VibQcProfile, sameLimits
 import viewSEG/remote/tools
@@ -274,6 +285,143 @@ proc main*() =
         doAssert st.project.doc.vibProfile.builtIn
         st.apply Command(kind: ckClosePlot, plot: st.plots[other].id)
         st.apply Command(kind: ckClosePlot, plot: st.plots[w].id)
+
+  block sweepByItsFile:
+    # whose limits a window's are is asked of its file: a window on Ref and GF alone, and one
+    # that has no trace yet, give theirs to the project as a window on all four roles does
+    withFixtures fx:
+      let sweeps = fx.dir / "sweeps"
+      createDir(sweeps)
+      let sgy = sweeps / "c.sgy"
+      copyFile(fx.vibFourSegy(), sgy)
+      for path in [sgy, datFile(sweeps, "d.dat", SynthDat(samples: 12000)),
+          vibFile(sweeps, "v.vib")]:
+        var st = initAppState()
+        st.apply Command(kind: ckNewProject, projectPath: fx.dir / ("job-" & path.extractFilename),
+          projectName: "Job")
+        doAssert st.settle(st.inProject)
+        let full = st.window(path)
+        st.apply Command(kind: ckClosePlot, plot: st.plots[full].id)
+        st.apply Command(kind: ckOpenPlot, plotView: avVibrator)
+        let empty = st.plots.high
+        doAssert st.plots[empty].traces.len == 0 and st.plots[empty].result.awaiting
+        var p = st.plots[empty].params
+        p.qc.avgPhaseDeg = 20
+        if path == sgy:
+          (p.reactionMassKg, p.baseplateMassKg, p.roles.judge) = (1.0, 2.0, joWeighted)
+        st.apply Command(kind: ckPlotDisplay, plot: st.plots[empty].id, plotParams: p,
+          origin: coWindow)
+        doAssert st.project.doc.hasVibProfile and
+          st.project.doc.vibProfile.limits.avgPhaseDeg == 20,
+          "a limit typed before a trace was chosen is not the project's: " & path
+        doAssert st.project.doc.vibProfile.madeReactionKg.isNaN and
+          st.project.doc.vibProfile.madeBaseplateKg.isNaN and
+          st.project.doc.vibProfile.judge == joRecorded, "awaiting traces saved made settings"
+        doAssert "the project's built-in QC limits and QC window" in
+          st.vibSettingTip(st.plots[empty], vsReset),
+          "Reset must name the project's limits: " & path
+        if path == sgy:
+          var unnamed = st.plots[empty]
+          unnamed.file = ""
+          doAssert not st.ofSweep(unnamed), "an old pick must not own limits"
+          var otherView = st.plots[empty]
+          otherView.view = avEnvelope
+          doAssert not st.ofSweep(otherView), "only Vibrator windows own sweep limits"
+          let base = st.sessions[st.shownFile(st.findPanel(MainPanel))].base
+          st.apply Command(kind: ckOpenPlot, plotView: avVibrator, plotTraces: @[base, base + 3])
+          let two = st.plots.high
+          doAssert st.settle(st.plots[two].result.gen > 0 and not st.plots[two].waiting)
+          doAssert st.plots[two].traces.len == 2
+          p = st.plots[two].params
+          p.qc.avgPhaseDeg = 40
+          st.change(two, p)
+          doAssert st.project.doc.vibProfile.limits.avgPhaseDeg == 40,
+            "a limit set on Ref and GF alone is not the project's"
+        st.shutdown()
+
+  block theBoxAgainstTheProject:
+    # a window keeps its own limits when another sets the project's: Limits... says which of
+    # the project's differ, and one press gives it the window's
+    withFixtures fx:
+      let sweeps = fx.dir / "sweeps"
+      createDir(sweeps)
+      let sgy = sweeps / "c.sgy"
+      copyFile(fx.vibFourSegy(), sgy)
+      var st = initAppState()
+      defer: st.shutdown()
+      doAssert st.limitsNote(AnalysisWindow(view: avVibrator)) == "",
+        "the popup must not call an unnamed source closed"
+      let record = st.window(fx.vibOtherFourSegy())
+      st.freeze(record)
+      doAssert st.limitsNote(st.plots[record]) == ""
+      st.apply Command(kind: ckNewProject, projectPath: fx.dir / "job", projectName: "Job")
+      doAssert st.settle(st.inProject)
+      let a = st.window(sgy)
+      st.freeze(a)
+      let b = st.window(sgy)
+      var beforeProfile = st.plots[a]
+      beforeProfile.params.qc.peakPhaseDeg = 42
+      doAssert st.limitsNote(beforeProfile) == "", "a line with no profile"
+      var p = st.plots[a].params
+      (p.qc.peakPhaseDeg, p.qcWindowMs) = (42.0, 250.0)
+      st.edit(a, p)
+      doAssert st.limitsNote(st.plots[a]) == "", "matching limits get a note"
+      let apart = st.limitsNote(st.plots[b])
+      doAssert apart == "The project judges with Peak phase ≤ 42°, QC window 250 ms.", apart
+      doAssert st.limitsNote(st.plots[record]) == "", "an ordinary record's window is told of " &
+        "the project's limits"
+      doAssert "project" notin st.vibSettingTip(st.plots[record], vsReset)
+      # "Use this window's", as its button sends it
+      st.apply Command(kind: ckPlotDisplay, plot: st.plots[b].id, origin: coWindow,
+        plotParams: st.plots[b].params, plotFrozen: st.plots[b].frozen, resetOptions: true)
+      doAssert sameLimits(st.project.doc.vibProfile.limits, st.plots[b].params.qc) and
+        st.project.doc.vibProfile.qcWindowMs == st.plots[b].params.qcWindowMs,
+        "the press left the project " & $st.project.doc.vibProfile.limits
+      doAssert st.limitsNote(st.plots[b]) == "" and st.limitsNote(st.plots[a]).len > 0
+
+  block layoutIsNotAFile:
+    withFixtures fx:
+      var st = initAppState()
+      defer: st.shutdown()
+      st.apply Command(kind: ckNewProject, projectPath: fx.dir / "job", projectName: "Job")
+      doAssert st.settle(st.inProject)
+      let first = st.window(fx.vibLongSegy())
+      let base = st.plots[first].traces[0]
+      st.apply Command(kind: ckOpenPlot, plotView: avVibrator,
+        plotTraces: @[base, base + 1, base + 2, base + 3])
+      let w = st.plots.high
+      doAssert st.settle(st.plots[w].result.gen > 0 and not st.plots[w].waiting)
+      doAssert st.vibConverter(st.plots[w])
+      var p = st.plots[w].params
+      p.qc.avgPhaseDeg = 24
+      st.change(w, p)
+      doAssert not st.project.doc.hasVibProfile, "four traces do not make a converter file"
+
+  block closedSweep:
+    withFixtures fx:
+      for path in [fx.vibFourSegy(), datFile(fx.dir, "d.dat", SynthDat(samples: 12000)),
+          vibFile(fx.dir, "v.vib")]:
+        var st = initAppState()
+        defer: st.shutdown()
+        st.apply Command(kind: ckNewProject, projectPath: fx.dir / ("job-" & path.extractFilename),
+          projectName: "Job")
+        doAssert st.settle(st.inProject)
+        let w = st.window(path)
+        st.freeze(w)
+        var p = st.plots[w].params
+        p.qc.avgPhaseDeg = 30
+        st.change(w, p)
+        let file = st.sessions[st.findTrace(st.plots[w].traces[0])].id
+        st.apply Command(kind: ckClose, file: file)
+        doAssert st.settle(st.findSession(file) < 0)
+        doAssert st.limitsNote(st.plots[w]) ==
+          "The file is closed. These limits belong to this window.",
+          "a closed sweep must name the window's own limits: " & path
+        p.qc.avgPhaseDeg = 9
+        st.apply Command(kind: ckPlotDisplay, plot: st.plots[w].id, plotParams: p,
+          origin: coWindow, plotFrozen: true)
+        doAssert st.plots[w].params.qc.avgPhaseDeg == 9 and
+          st.project.doc.vibProfile.limits.avgPhaseDeg == 30, path
 
 when isMainModule:
   main()

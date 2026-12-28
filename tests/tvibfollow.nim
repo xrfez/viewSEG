@@ -4,16 +4,20 @@
 ## files, or a mixture.
 ##
 ## Seen to fail: with a converted SEG-Y window's limits not kept for the project (`limitsMoved`
-## in `keepConverterProfile`), "sgy: the direction starts no profile"; with the profile's
+## in `keepSweepProfile`), "sgy: the direction starts no profile"; with the profile's
 ## direction sending to a `.dat` or `.vib` sweep, "the direction names a kind"; with the limits'
-## direction removed, "not told where to set a limit";
+## direction removed, "a limit that makes no verdict is offered";
 ## with an entry's `missing` flag not asked (`referenceChoice`), "Run is offered without the
 ## reference's file"; with the run's own word on a lost file given no direction, "the row does not
 ## say where to choose another"; with one kind named for every row, "the row names another kind"; with no
 ## word on the target beside the `.dat`'s scale, "the scale alone"; with a
 ## measurement not asked for, "a dead ground force is told to set a force"; with the ground force's direction
 ## removed, "neither the role nor the masses"; with the mixed folder's advice removed, "the scales
-## of both kinds"; with the report's bare sentence searched, "the filter hides".
+## of both kinds"; with the report's bare sentence searched, "the filter hides"; with the
+## limits' direction saying "change one", "a limit that makes no verdict is offered".
+## With the force note always given, "both force limits are off". With the made force asked
+## of the judge switch alone, "the force that is judged is not named". With the recorded-force
+## prompt used for both, "the verdict asks for the recorded force".
 
 import std/[assertions, math, os, strutils]
 import parseSSDAT
@@ -178,14 +182,23 @@ proc main*() =
       st.edit(paths[0]): p.qc = Off
       var t = st.judged(folder)
       for path in paths:
-        doAssert t.rowOf(path).said.endsWith("QC limits are off. " & NeedLimit),
-          "not told where to set a limit: " & t.rowOf(path).said
+        let row = t.rowOf(path)
+        doAssert "100 % force" notin row.sentence, "both force limits are off: " & row.sentence
+        doAssert row.said.endsWith("change Average phase or another of the first six limits."),
+          "a limit that makes no verdict is offered: " & t.rowOf(path).said
+      st.edit(paths[2]):
+        (p.qc.sweepMatchPct, p.qc.sweepDelaySamples) = (2.0, 3.0)
+      t = st.judged(folder)
+      for path in paths:
+        doAssert t.rowOf(path).verdict == qvNotJudged and "QC limits are off" in t.rowOf(path).said
       for sweep in paths:
         st.edit(sweep): p.qc = Off
         st.edit(sweep): p.qc.avgPhaseDeg = 40
         t = st.judged(folder)
         for path in paths:
-          doAssert t.rowOf(path).verdict != qvNotJudged, t.rowOf(path).said
+          let row = t.rowOf(path)
+          doAssert row.verdict != qvNotJudged, row.said
+          doAssert "100 % force" notin row.sentence, "both force limits are off: " & row.sentence
       st.shutdown()
 
   block referenceFileGone:
@@ -335,8 +348,25 @@ proc main*() =
       let none = st.rowOf(sgy).said
       doAssert "assign GF in Roles" in none and "both masses in the settings wheel" in none,
         "neither the role nor the masses: " & none
-      st.edit(sgy): (p.reactionMassKg, p.baseplateMassKg) = (Wm, Wb)
+      st.edit(sgy):
+        (p.reactionMassKg, p.baseplateMassKg) = (Wm, Wb)
+        p.forceHundredPct = 1000
       doAssert st.rowOf(sgy).verdict != qvNotJudged, st.rowOf(sgy).said
+      # the force judged now is the made one, though "In the record" is still chosen: its
+      # 100 % force is asked for, and no choice the window does not offer
+      let made = st.rowOf(sgy)
+      doAssert "made from mass and baseplate" in made.forceWhy,
+        "the force that is judged is not named: " & made.forceWhy
+      doAssert "100 % force for ground force made from M and B" in made.sentence and
+        "the file's unit" notin made.sentence, "the verdict asks for the recorded force: " &
+        made.sentence
+      doAssert "Set the made ground force's 100 % force" in made.said and
+        "choose Made" notin made.said, "the made force's direction: " & made.said
+      st.edit(sgy): p.forceHundredWeighted = 1000
+      doAssert st.rowOf(sgy).forceWhy == "", "the made 100 % force did not reach the judge"
+      st.edit(sgy):
+        p.forceHundredWeighted = NaN
+        p.forceHundredPct = NaN
       st.edit(sgy): (p.reactionMassKg, p.baseplateMassKg) = (NaN, NaN)
       doAssert st.rowOf(sgy).said == none, st.rowOf(sgy).said
       st.edit(sgy): p.roles.groundForce = 3

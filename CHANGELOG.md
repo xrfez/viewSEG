@@ -17,12 +17,12 @@ when viewSEG can confirm the same traces. A correlated copy stays on screen whil
 raw file is reopened. When the new copy is ready, the panel keeps its filter and the
 selection moves if both copies came from the same raw traces.
 
-Limits set or cleared on a converter's SEG-Y sweep now update the project and its open
-Vibrator windows. Folder QC uses them even in a folder of SEG-Y sweeps alone.
-
 Limits and the QC window set on a converter's SEG-Y sweep are now kept for the project, and
 folder QC judges with them, even in a folder of SEG-Y sweeps alone. **Reset options** on a
-sweep gives the project the built-in ones. Other open windows keep their own.
+sweep gives the project the built-in ones. Other open windows keep their own, and
+**Limits...** names the project's values that differ from a window's, with **Use this window's**
+to copy the window's values to the project. A window on Ref and GF alone, or with no trace yet,
+counts too.
 
 Vibrator QC names the setup it needs and where to set it. File results give the same
 directions in the window, CSV and agent output when a missing setting prevents a check. A

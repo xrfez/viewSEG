@@ -357,7 +357,7 @@ proc loadReference(reference: FolderReference): tuple[held: HeldRef; problem: st
     result.problem = e.msg
 
 func forceWhyNot(facts: SignatureFacts; ask: VibQcAsk; params: AnalysisParams;
-    measures: seq[FolderMeasure]; hundredProblem: string; ownHundred: bool): string =
+    measures: seq[FolderMeasure]; hundredProblem: string; judged: string): string =
   ## Why this file's force limits were not judged, in words; "" when they were (or
   ## are off). The missing piece is named from what the file and the settings it was judged
   ## with (`params`) hold.
@@ -370,13 +370,11 @@ func forceWhyNot(facts: SignatureFacts; ask: VibQcAsk; params: AnalysisParams;
   result = "the force limits are not judged: "
   if hundredProblem.len > 0:
     result.add "the typed 100 % force does not apply (" & hundredProblem & ")"
-  elif params.roles.judge == joWeighted and facts.kind == sgNone and
-      typedForce(params.reactionMassKg) and typedForce(params.baseplateMassKg):
-    # (a converter's file whose ground force is made: its own 100 % force is the one that counts)
+  elif facts.kind == sgNone and judged == $vsWeightedSum:
     result.add(if typedForce(params.forceHundredWeighted):
         "no force was measured in the judged part"
       else: "no 100 % force is set for the ground force made from mass and baseplate")
-  elif ownHundred:
+  elif typedForce(params.forceHundredPct):
     result.add "no force was measured in the judged part"
   elif ask.hundredConflict.len > 0 and facts.kind != sgNone:
     result.add "no 100 % force is set (" & ask.hundredConflict & ")"
@@ -541,8 +539,7 @@ proc judgeFile(ctx: ItemContext; item: FolderListed; pairPath: string; pairInfo:
     return FolderRow(path: path, kind: facts.kind, pair: pairPath, outcome: foProblem,
       problem: answer.problem, polarity: answer.polarity.line, warnings: warnings)
   let measures = measuresOf(answer.qc.rows)
-  let forceWhy = forceWhyNot(facts, ask, params, measures, answer.hundredProblem,
-    typedForce(params.forceHundredPct))
+  let forceWhy = forceWhyNot(facts, ask, params, measures, answer.hundredProblem, answer.judged)
   if forceWhy.len > 0:
     addLine(warnings, forceWhy.capitalizeAscii)
   FolderRow(path: path, kind: facts.kind, pair: pairPath, outcome: foJudged,

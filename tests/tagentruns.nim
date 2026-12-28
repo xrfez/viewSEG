@@ -35,6 +35,7 @@
 ## (config/settings.nif), every time. The run's comparison uses complete snapshots; a layout
 ## save queued after it has a separate flushed snapshot (`ckLayout`): with `tree` instead of
 ## `filesOf` there, "a pending layout save escaped the final flush".
+## With the limit direction saying "change one", "the agent's direction omits the verdict limits".
 
 ## Without the comparison to the current minimum the old summary survived a limit change.
 ## The old RMS wording fails the named run summary explanation check.
@@ -536,7 +537,9 @@ proc main*() =
       doAssert st.settle(st.inProject)
       let refused = st.command(%*{"kind": "run vibrator qc", "vibFolder": sigs})
       doAssert refused.isError and "Set a QC limit" in refused.body.texts and
-        "Limits..." in refused.body.texts, $refused
+        "Limits..." in refused.body.texts and
+        "Average phase or another of the first six limits." in refused.body.texts,
+        "the agent's direction omits the verdict limits: " & $refused
       # the configuration: what the user sets in a Vibrator signature window
       let one = sigs / "one.dat"
       st.apply Command(kind: ckShowFile, panel: MainPanel, path: one)

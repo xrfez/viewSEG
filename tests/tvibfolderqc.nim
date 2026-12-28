@@ -7,6 +7,8 @@
 ## With the setup directions omitted, the sentence and CSV only carry the original verdict.
 ## With the polarity line not asked, a file whose ground force gave no measurement was told to
 ## assign the GF role it has.
+## With the chooser always named, the force direction for a row without GF contains "choose".
+## Sorting by bare verdict text fails "Sentence order ignores displayed words".
 ##
   ## Seen to fail: with the measure columns untitled, `textAndCsv` does not
   ## find "Average phase (°)". With the totals always saying "files" and
@@ -67,7 +69,12 @@ proc main*() =
         "signature file's, in another unit)")
     let noMadeForce = FolderRow(path: "made.sgy", verdict: qvNotJudged, outcome: foJudged,
       measures: phase, sentence: verdict, forceWhy: "the force limits are not judged: no 100 % force is set " &
-        "for the ground force made from mass and baseplate")
+        "for the ground force made from mass and baseplate",
+      polarity: "Ground force as recorded")
+    var madeAlone = noMadeForce # GF has no role: no polarity line, and no choice to make
+    madeAlone.polarity = ""
+    doAssert "Set the made ground force's 100 % force" in sentenceOf(madeAlone) and
+      "choose" notin sentenceOf(madeAlone), sentenceOf(madeAlone)
     let noRef = FolderRow(path: "b.sgy", outcome: foProblem,
       problem: "no Ref: give the trace that holds the recorded reference that role")
     let noLimits = FolderRow(path: "c.dat", outcome: foJudged, verdict: qvNotJudged,
@@ -99,12 +106,23 @@ proc main*() =
       row("b.dat", foJudged, qvFail, sentence = "FAIL"),
       row("a.dat", foJudged, qvFail, sentence = "FAIL"),
       row("c.dat", foJudged, qvPass, sentence = "PASS")])
-    let sorted = sortedBy(table, [fcVerdict, fcPath])
+    let sorted = sortedBy(table, [fcVerdict, fcPath], folderSentence)
     doAssert sorted.rows[0].path == "a.dat", sorted.rows[0].path
     doAssert sorted.rows[1].path == "b.dat", sorted.rows[1].path
     doAssert sorted.rows[2].path == "c.dat", sorted.rows[2].path
-    let same = sortedBy(table, [])
+    let same = sortedBy(table, [], folderSentence)
     doAssert same.rows[0].path == "b.dat"
+
+  block sortDisplayedSentence:
+    let table = FolderTable(rows: @[
+      FolderRow(path: "a.dat", outcome: foJudged, sentence: "PASS",
+        forceWhy: "the force limits are not judged: no drive level is set",
+        measures: @[FolderMeasure(limit: qlAvgPhase, measured: 1, bound: 5)]),
+      FolderRow(path: "b.dat", outcome: foProblem, problem: "Trace header is incomplete"),
+      FolderRow(path: "c.dat", outcome: foJudged, sentence: "PASS")])
+    let sorted = sortedBy(table, [fcSentence], folderSentence)
+    doAssert sorted.rows[0].path == "c.dat" and sorted.rows[1].path == "a.dat" and
+      sorted.rows[2].path == "b.dat", "Sentence order ignores displayed words"
 
   block filterKeepsProblems:
     var table = FolderTable(problems: @["No 100 % force: the force limits are not judged."],

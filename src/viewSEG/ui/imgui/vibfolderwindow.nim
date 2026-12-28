@@ -417,7 +417,7 @@ proc reversedRows(rows: seq[FolderRow]): seq[FolderRow] =
     result[rows.len - 1 - i] = row
 
 proc viewOf(ui: VibFolderUi): FolderTable =
-  result = sortedBy(ui.table, [ui.sortCol])
+  result = sortedBy(ui.table, [ui.sortCol], folderSentence)
   if ui.sortDown: result.rows = reversedRows(result.rows)
   result = filtered(result, bufText(ui.filterBuf), folderSentence)
 
@@ -788,12 +788,12 @@ proc drawVibFolder*(ui: var VibFolderUi; title: string; st: var AppState;
       let line = summaryLine(ui.table.totals)
       igPushTextWrapPos(0)
       igTextUnformatted(line.cstring, nil)
-      igPopTextWrapPos()
       marks.mark("vibfolder.totals " & line)
       for p in ui.table.problems:
         let said = shownProblem(p)
         igTextUnformatted(said.cstring, nil)
         marks.mark("vibfolder.problem " & said)
+      igPopTextWrapPos() # (the problems wrap too: a narrow dock cut them off)
     if igBeginTabBar("##vibfoldertabs", tabFlags):
       var filesFlags = 0.cint
       var resultsFlags = 0.cint

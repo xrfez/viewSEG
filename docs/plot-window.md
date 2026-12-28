@@ -1403,7 +1403,7 @@ right of that line's first row. A change works it out again.
     file, it also adds traces after the first coded trace, up to 16 traces total.
     With no such codes, it takes the chosen trace and up to the next three channels
     in the record. When opened on several traces, the first four are the roles and
-    the others can be chosen (16 at most). A role can be "none" except Ref.
+    the others can be chosen (16 at most). In a SEG-Y window any role can be "none".
     When the window's traces carry the SEG-Y vibrator trace identification
     codes (21 reference, 20 estimated ground force, 18 reaction mass, 19 baseplate), the
     roles are taken from the codes instead, whatever order the traces are in, and the
@@ -1470,7 +1470,10 @@ right of that line's first row. A change works it out again.
     The masses, harmonics, limits, QC window and **Details** are remembered plot options.
     With a project open, limits and a QC window set on a sweep (a `.dat`, a `.vib` or a
     converter's SEG-Y) are kept in the project too. Folder QC judges with them, and other open
-    windows keep their own.
+    windows keep their own. **Limits...** lists the differing project values, and
+    **Use this window's** copies all the window's limits and its QC window to the project.
+    **Reset options** restores the built-in limits and QC window for the project when the
+    sweep file is open. Once that file closes, **Limits...** says the limits belong to the window.
     The **100 % force =** and target are remembered in user settings for SEG-Y windows.
     On a converter's SEG-Y, setting, typing or clearing the 100 % force of GF from M and B
     updates the project and all its converter windows, including frozen ones. Folder QC

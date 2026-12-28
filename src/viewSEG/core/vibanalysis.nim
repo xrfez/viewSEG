@@ -546,7 +546,8 @@ proc vibratorOf*(rows: openArray[seq[float32]]; names: openArray[string];
   let judgedOn = if both:
       (if judged == vsWeightedSum: "GF from M and B" else: "GF as recorded")
     else: ""
-  result.qc = judge(stats.summary, p.qcWindowMs, p.qc, hundredFor, p.targetPct, judgedOn)
+  result.qc = judge(stats.summary, p.qcWindowMs, p.qc, hundredFor, p.targetPct, judgedOn,
+    madeForce = judged == vsWeightedSum and not sameUnit)
   result.judged = $judged
   let stepMs = if xs.len > 1: xs[1] - xs[0] else: TrackParams().stepMs
   let e0 = u.reference.extent

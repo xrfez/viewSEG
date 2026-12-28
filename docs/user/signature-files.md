@@ -164,14 +164,20 @@ carries a warning sign.
   QC window, in a `.dat`, `.vib` or converter SEG-Y window updates the project's profile,
   creating it when needed. **Reset options** there gives the project all the built-in limits
   and the built-in QC window, also when the window had them already. Other open Vibrator windows
-  keep the limits they have until you edit them there. **View > Grids > Vibrator QC**
+  keep their own limits. **Limits...** lists differing project values below the boxes, such as
+  "The project judges with Peak phase ≤ 31°." Choose **Use this window's** to copy every limit
+  and the QC window to the project. This works when a sweep window shows Ref and GF alone or
+  is still awaiting a trace. Once the sweep file closes, **Limits...** says the limits belong
+  to the window.
+  **View > Grids > Vibrator QC**
   uses the profile's limits, statistics window and harmonics for both SEG-Y-only and mixed
   folders. A new converter SEG-Y window opens with your remembered settings. Its folder
   row says "Judged with the project's QC profile limits; a window on this file opens with its
   own remembered limits" if those settings differ from the profile's. With no project open, a
   limit you edit is remembered in your settings. An agent's plot edit is temporary.
   In a project with no profile yet, Vibrator QC says what to do: open any sweep in
-  **View > Analysis > Vibrator signature**, choose **Limits...** and change a limit.
+  **View > Analysis > Vibrator signature**, choose **Limits...** and change Average phase or
+  another of the first six limits.
 - **Job weights.** The wheel's *Job weights (vibrator QC)* group holds the hold-down, baseplate
   and reaction-mass weights of the job. The boxes show kg or lb according to the Units setting.
   The project stores the weights in kilograms. The boxes are inactive without a project.

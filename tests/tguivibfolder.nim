@@ -50,6 +50,8 @@
 ## on the SEG-Y sweep changes the window but leaves the project at 40.
 ## With Reset options sent as any other edit, "Reset options again, where the window has
 ## nothing to move" never ends: the project keeps its peak phase limit of 31.
+## With Use this window's sent as an ordinary edit, the project's differing limit stays.
+## With that button offered when the file is closed, the closed-window popup cannot pass.
 ##
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24"`.
 
@@ -1043,6 +1045,39 @@ proc main*() =
       f.apply Command(kind: ckVibProfile, vibProfile: profile)
       f.click(f.markOf(f.plotMark("reset")).centre), proc (f: FrameInfo): bool =
       sameLimits(f.core.project.doc.vibProfile.limits, QcLimits()))
+    step("close the settings wheel", proc (f: FrameInfo) =
+      f.pressKey(skEscape, true)
+      f.pressKey(skEscape, false), proc (f: FrameInfo): bool =
+      f.markOf(f.plotMark("reset")).size.x == 0)
+    step("Limits names the project's limit that differs from the window's", proc (f: FrameInfo) =
+      var profile = f.core.project.doc.vibProfile
+      profile.limits.peakPhaseDeg = 31
+      f.apply Command(kind: ckVibProfile, vibProfile: profile)
+      f.click(f.markOf(f.plotMark("limits")).centre), proc (f: FrameInfo): bool =
+      f.markOf(f.plotMark("qc limits note")).size.x > 0)
+    step("Use this window's gives the project the window's limits", proc (f: FrameInfo) =
+      f.click(f.markOf(f.plotMark("qc use limits")).centre), proc (f: FrameInfo): bool =
+      sameLimits(f.core.project.doc.vibProfile.limits, f.core.plots[0].params.qc) and
+        f.markOf(f.plotMark("qc limits note")).size.x == 0)
+    step("close Limits again", proc (f: FrameInfo) =
+      f.pressKey(skEscape, true)
+      f.pressKey(skEscape, false), proc (f: FrameInfo): bool =
+      f.markOf(f.plotMark(phaseBox)).size.x == 0)
+    step("freeze the sweep and close its file", proc (f: FrameInfo) =
+      let w = f.core.plots[0]
+      let file = f.core.sessions[f.core.findTrace(w.traces[0])].id
+      f.apply Command(kind: ckPlotDisplay, plot: w.id, plotParams: w.params,
+        plotFrozen: true, origin: coWindow)
+      f.apply(Command(kind: ckClose, file: file)), proc (f: FrameInfo): bool =
+      f.core.plots[0].frozen and f.core.findTrace(f.core.plots[0].traces[0]) < 0)
+    step("Limits names the closed window's own limits", proc (f: FrameInfo) =
+      f.click(f.markOf(f.plotMark("limits")).centre), proc (f: FrameInfo): bool =
+      f.markOf(f.plotMark("qc limits note")).size.x > 0 and
+        f.markOf(f.plotMark("qc use limits")).size.x == 0)
+    step("close the closed sweep's Limits popup", proc (f: FrameInfo) =
+      f.pressKey(skEscape, true)
+      f.pressKey(skEscape, false), proc (f: FrameInfo): bool =
+      f.markOf(f.plotMark(phaseBox)).size.x == 0)
 
     # Files listed in a project with no QC profile: what is missing is said, and no "Ready.".
     let bare = fx.dir / "bare"

@@ -603,6 +603,23 @@ proc holdsRecordedReference(s: Session): bool =
     for t in 0 ..< min(5, s.filePtr[].len): codes.add s.filePtr[].traceKeys(t).traceCode
   s.isSignature or isConverterLayout(codes)
 
+func vibSourceFile*(state: AppState; w: AnalysisWindow): int =
+  ## The session index of the file shown or named by `w`, or -1 if it is unavailable.
+  if w.traces.len > 0:
+    result = state.findTrace(w.traces[0])
+  else:
+    result = state.findSession(SessionId(w.pickSession))
+    if result >= 0:
+      if state.sessions[result].name != w.file: result = -1
+
+proc ofSweep*(state: AppState; w: AnalysisWindow): bool =
+  ## Whether Vibrator window `w` has an open signature file or converter SEG-Y as its source.
+  ## The file determines this even when the window holds only some of its traces or none yet.
+  result = false
+  if w.view == avVibrator:
+    let i = state.vibSourceFile(w)
+    if i >= 0: result = state.sessions[i].holdsRecordedReference
+
 proc vibRefNoun*(state: AppState; w: AnalysisWindow): string =
   let at = if w.traces.len > 0: state.findTrace(w.traces[0]) else: -1
   if at >= 0: result = refNoun(not state.sessions[at].holdsRecordedReference)
@@ -1376,9 +1393,9 @@ proc keepVibProfile(state: var AppState; had, now: VibQcProfile; reset: bool) =
   ## Writes into the project's vibrator QC profile the settings that differ between
   ## `had` and `now` (one window's before and after a change); with no profile yet,
   ## `now` is the profile. The same difference is applied to a session overlay,
-  ## when one is on, and is not copied from it into the document. After Reset options
-  ## (`reset`) both take all of `now`'s limits and its QC window. The change is said in
-  ## Messages once it has settled.
+  ## when one is on, and is not copied from it into the document. Reset options and
+  ## "Use this window's" (`reset`) give both all of `now`'s limits and its QC window.
+  ## The change is said in Messages once it has settled.
   func updated(into: VibQcProfile): VibQcProfile =
     result = merged(into, had, now)
     if reset: (result.limits, result.qcWindowMs) = (now.limits, now.qcWindowMs)
@@ -1430,22 +1447,23 @@ proc reseedHundreds*(state: var AppState; before: VibQcProfile; but = -1) =
           state.log.add(sevWarning, "New plot", "The file of " & pw.title &
             " is not open any more, or busy: it shows what it had.")
 
-proc keepConverterProfile(state: var AppState; w: int; had: AnalysisParams;
-    madeGiven, reset: bool) =
-  ## Keep the QC limits, QC window, judge, masses and made force edited in this converter
-  ## window. After Reset options (`reset`) all its limits and its QC window are kept.
+proc keepSweepProfile(state: var AppState; w: int; had: AnalysisParams;
+    madeGiven, reset, whole: bool) =
+  ## Keep changed QC limits and QC window for the project. A complete converter window
+  ## (`whole`) can also set the judge, masses and made force. With `reset`, keep all limits.
   template pw: untyped = state.plots[w]
-  let reactionMoved = not sameValue(had.reactionMassKg, pw.params.reactionMassKg)
-  let plateMoved = not sameValue(had.baseplateMassKg, pw.params.baseplateMassKg)
-  let judgeMoved = had.roles.judge != pw.params.roles.judge
+  let reactionMoved = whole and not sameValue(had.reactionMassKg, pw.params.reactionMassKg)
+  let plateMoved = whole and not sameValue(had.baseplateMassKg, pw.params.baseplateMassKg)
+  let judgeMoved = whole and had.roles.judge != pw.params.roles.judge
+  let made = whole and madeGiven
   let limitsMoved = not sameLimits(had.qc, pw.params.qc) or
     not sameValue(had.qcWindowMs, pw.params.qcWindowMs)
-  if reactionMoved or plateMoved or madeGiven or judgeMoved or limitsMoved or reset:
+  if reactionMoved or plateMoved or made or judgeMoved or limitsMoved or reset:
     let stored = state.project.doc.vibProfile
     var profileHad = stored
     (profileHad.limits, profileHad.qcWindowMs) = (had.qc, had.qcWindowMs)
     var next = stored
-    if not state.project.doc.hasVibProfile:
+    if not state.project.doc.hasVibProfile and whole:
       # Start folder QC with the window's limits, but leave its SEG-Y calibration and
       # drive in user settings. Only a force explicitly given here belongs to the project.
       next = state.vibProfileOf(pw)
@@ -1454,6 +1472,7 @@ proc keepConverterProfile(state: var AppState; w: int; had: AnalysisParams;
       (next.forceHundredWeighted, next.madeHundredOrigin) = stored.madeHundred
     else:
       (next.limits, next.qcWindowMs) = (pw.params.qc, pw.params.qcWindowMs)
+      next.fromFile = pw.file
       if reactionMoved or plateMoved:
         # If another window edited the other mass, keep the project's pair together.
         if reactionMoved or stored.madeReactionKg.isNaN:
@@ -1463,13 +1482,13 @@ proc keepConverterProfile(state: var AppState; w: int; had: AnalysisParams;
         (pw.params.reactionMassKg, pw.params.baseplateMassKg) =
           (next.madeReactionKg, next.madeBaseplateKg)
       if judgeMoved: next.judge = pw.params.roles.judge
-    if madeGiven: (next.forceHundredWeighted, next.madeHundredOrigin) = pw.params.madeHundred
+    if made: (next.forceHundredWeighted, next.madeHundredOrigin) = pw.params.madeHundred
     state.keepVibProfile(profileHad, next, reset)
 
 proc showPlot*(state: var AppState; cmd: Command) =
   ## `ckPlotDisplay`: sets an analysis window's options and frozen state.
   ## User edits to a sweep's QC limits and QC window update the project and no other window.
-  ## Reset options (`resetOptions`) gives the project all the built-in ones.
+  ## Reset options and Use this window's (`resetOptions`) send every limit and the QC window.
   ## A user edit to the 100 % force of a converter's made ground force updates the
   ## project and its other converter windows. Each window keeps its own target.
   ## Changed options request new numbers. If a reopened window is waiting to
@@ -1572,14 +1591,14 @@ proc showPlot*(state: var AppState; cmd: Command) =
     state.project.doc.vibTops = kept.topTexts
     state.projectChanged()
   let before = state.forceProfile
-  let ofProject = pw.view == avVibrator and not signature and state.inProject and
-    keeps(cmd.origin) and state.vibConverter(pw)
+  let ofProject = not signature and state.inProject and keeps(cmd.origin) and state.ofSweep(pw)
+  let whole = ofProject and state.vibConverter(pw)
   # Check before filling in the source. The button sends a bare source on a repeat press.
   let madeGiven = not sameMade(params.madeHundred, had.madeHundred)
   if pw.view == avVibrator:
     let warning = pw.settleHundred(state.vibratorOf(pw), params)
     if warning.len > 0: state.log.add(sevWarning, pw.file, warning)
-  if ofProject and not madeGiven:
+  if whole and not madeGiven:
     params.seedMade(before)
   # (unfolding the roles or the set-up is no reason to measure again)
   var measured = params
@@ -1602,7 +1621,7 @@ proc showPlot*(state: var AppState; cmd: Command) =
     if now != profileHad:
       state.sessionHundreds = merged(state.sessionHundreds, profileHad, now)
   elif ofProject:
-    state.keepConverterProfile(w, had, madeGiven, cmd.resetOptions)
+    state.keepSweepProfile(w, had, madeGiven, cmd.resetOptions, whole)
   var remembered = state.settings.plotOptions
   remembered.remember(pw.view, params, pw.forces)
   if remembered != state.settings.plotOptions:

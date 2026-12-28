@@ -8,10 +8,9 @@ import analysis, openchoice, project, references, settings, state, vibfolderqc, 
 
 const
   NeedProject = "Open or create a project in Project (Open project... or New project...)."
-  # "change one": the window opens with limits filled in, and only a changed one is kept.
   NeedLimit* = "Set a QC limit: open any sweep in Vibrator signature, choose Limits... and " &
-    "change one."
-    ## What to do when the project has no vibrator QC profile, or one with every limit off.
+    "change Average phase or another of the first six limits."
+    ## How to start a profile or enable a verdict limit. Same sweep and Delay do not make one.
   StillListing* = "The folder is still being listed: run again when the listing is done."
   ReferencesLoading* = "The references are being read."
   ChooseArchived* = "choose another in View > Grids > Reference archive (a trace of the " &

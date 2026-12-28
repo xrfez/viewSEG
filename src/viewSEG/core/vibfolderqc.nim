@@ -256,14 +256,16 @@ func cmpFloat(a, b: float64): int =
   elif a > b: 1
   else: 0
 
-func cmpCol(a, b: FolderRow; c: FolderColumn): int =
+func cmpCol(rows: seq[FolderRow]; sentences: seq[string]; i, j: int; c: FolderColumn): int =
+  template a: untyped = rows[i]
+  template b: untyped = rows[j]
   case c
   of fcPath: cmp(a.path, b.path)
   of fcKind: cmp(ord(a.kind), ord(b.kind))
   of fcPair: cmp(a.pair, b.pair)
   of fcOutcome: cmp(ord(a.outcome), ord(b.outcome))
   of fcVerdict: cmp(verdictRank(a), verdictRank(b))
-  of fcSentence: cmp(a.sentence, b.sentence)
+  of fcSentence: cmp(sentences[i], sentences[j])
   of fcPolarity: cmp(a.polarity, b.polarity)
   of fcProblem: cmp(a.problem, b.problem)
   of fcController: cmp(a.controller, b.controller)
@@ -272,18 +274,23 @@ func cmpCol(a, b: FolderRow; c: FolderColumn): int =
   of fcAvgPhase, fcPeakPhase, fcAvgDistortion, fcPeakDistortion, fcAvgForce, fcPeakForce:
     cmpFloat(measuredOf(a, limitOf(c)), measuredOf(b, limitOf(c)))
 
-proc sortedBy*(table: FolderTable; columns: openArray[FolderColumn]): FolderTable =
+proc sortedBy*(table: FolderTable; columns: openArray[FolderColumn];
+    sentence: proc (row: FolderRow): string {.nimcall, noSideEffect.}): FolderTable =
   ## `table` with its rows ordered by `columns`, the first the primary key.
-  ## Equal keys keep their order. An unmeasured number sorts last.
+  ## `sentence` gives the text shown in the Sentence column. Equal keys keep their order.
+  ## An unmeasured number sorts last.
   result = table
   if columns.len == 0 or result.rows.len < 2: return
   let rows = result.rows
   let keys = @columns
+  var sentences: seq[string] = @[]
+  if fcSentence in keys:
+    for row in rows: sentences.add sentence(row)
   var order = newSeq[int](rows.len)
   for i in 0 ..< order.len: order[i] = i
   order.sort(proc (i, j: int): int =
     for c in keys:
-      let d = cmpCol(rows[i], rows[j], c)
+      let d = cmpCol(rows, sentences, i, j, c)
       if d != 0: return d
     cmp(i, j))
   var ordered = newSeq[FolderRow](order.len)

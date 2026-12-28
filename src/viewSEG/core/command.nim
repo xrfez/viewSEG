@@ -486,8 +486,9 @@ type
     reopenHidden*: set[ReopenField]
       ## Reopen dialog metadata. Retains values for format-specific options absent from the UI.
     resetOptions*: bool
-      ## Set by a Vibrator window's Reset options for its `ckPlotDisplay`: on a sweep, the
-      ## project takes the built-in limits and QC window, also where the window had them.
+      ## Set by a Vibrator window's Reset options, and by "Use this window's" in Limits...,
+      ## for its `ckPlotDisplay`: on a sweep, the project takes every limit and the QC window
+      ## the command gives (Reset: the built-in ones), also where the window had them.
     case kind*: CommandKind
     of ckOpen, ckBrowse, ckLoadSurvey:
       paths*: seq[string]

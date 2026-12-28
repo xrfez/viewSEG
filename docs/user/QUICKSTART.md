@@ -861,7 +861,9 @@ drive level, the top frequency and the limits, and the job's weights when set. Y
 this in a Vibrator signature window (**View > Analysis > Vibrator signature**, on a signature file):
 it is kept in the project as you set it, with no button. If a project or its QC profile
 is missing, the window names what to set and **Run** stays inactive. To start a profile, open any
-sweep there (a `.dat`, a `.vib` or a converted SEG-Y file), choose **Limits...** and change a limit.
+sweep there (a `.dat`, a `.vib` or a converted SEG-Y file), choose **Limits...** and change
+Average phase or another of the first six limits. The **Sentence** column sorts by the full
+sentence shown, including setup directions and problems.
 The job's three weights (hold-down, baseplate, reaction mass) are in that
 window's settings wheel. When anything a run shown was judged with changes afterwards (a setting
 in a Vibrator window, the polarity or the ground force chosen for a file layout, a top frequency
@@ -876,8 +878,8 @@ read, the window says so and **Run** waits; to measure against each file's recor
 choose a reference that is a trace of the record (**View > Grids > Reference archive**).
 
 The line also says which ground force the run judges: **in the record** (the default) or **made
-from mass and baseplate**, the Ground force switch of the Vibrator window when you chose **Use as
-profile** (docs/user/signature-files.md, "Which ground force the window uses"). The profile keeps
+from mass and baseplate**, set in the Vibrator window's Ground force switch
+(docs/user/signature-files.md, "Which ground force the window uses"). The profile keeps
 the masses and the 100 % force that choice needs. Made from mass and baseplate judges a `.dat` on
 the plain sum of its channels, a `.vib` on its header's weights and the external converter's
 SEG-Y files (exactly four traces coded 21, 19, 18, 20, shown as **converted SEG-Y**) on the
@@ -887,7 +889,9 @@ on such a file with the reaction mass on the code-19 trace, so no swap is needed
 the choice (no weights in the profile) is judged on the record and says so in its warnings. A file
 whose layout has a choice of its own (made in a Vibrator window on a file of that layout) is judged
 on that one, as its window is; a file of a layout with no choice of its own is judged on the
-recorded ground force, as its window is. A `.vib` opened without ground force has no such
+recorded ground force, as its window is. A converter sweep with no GF role uses the made
+force when M and B have both masses. Its force limits use the made force's own 100 % value.
+A `.vib` opened without ground force has no such
 trace. Its row names the unavailable weight and gives no verdict on either set.
 
 The **Files** tab picks what to run. **Folder...** opens the system's folder dialog;

@@ -18,6 +18,9 @@
 ## With the f-k Raw tip left as "the traces as recorded", the f-k sentence pin fails.
 ## With the old plot-window.md, "the f-k Raw pages omit the edits"; with the old
 ## agent-control.md or keyboard-shortcuts.md, the assertion on its link to the filters fails.
+## With the shared Reset tip sent directly, the wheel omits the project's limits. With the old
+## Roles text the page still claims a Ref exception. With wrapping ended above the problems,
+## "folder problems must wrap with the totals".
 ##
 ## The map's options described for the window and for the agent: every filter
 ## and every layer listed has a doc with an id, a label and an explanation; ids
@@ -1033,6 +1036,8 @@ proc main*() =
       "the old Freeze sentence constant must stay removed"
     doAssert "ResetTip*" notin vibWindow,
       "Reset's tip lives in core"
+    doAssert "tip(st.vibSettingTip(w, vsReset))" in vibWindow,
+      "the vibrator wheel omits the project's limits"
     doAssert "igSmallButton((ResetLabel & \"##reset\")" in vibWindow and
       "\"Reset options##reset\"" notin vibWindow and "\", and \" & ResetLabel" in vibDocs,
       "the vibrator wheel must draw Reset's shared label"
@@ -1223,6 +1228,8 @@ proc main*() =
     doAssert fkWords(fkoMap) == spectrogramWords(sgoMap)
 
   block vibratorControlWords:
+    const plotPage = staticRead("../docs/plot-window.md")
+    doAssert "except Ref" notin plotPage, "the Roles page still claims a Ref exception"
     const labels = ["Ground force:", "Harmonics to", PhaseLabel, "Top frequency (Hz)",
       "Reaction mass", "baseplate", "kg", "Target force (%)", "100 % force =",
       "Set from this sweep", "Advanced: force in pounds", "Force scale: counts per lbf",
@@ -1237,6 +1244,9 @@ proc main*() =
     doAssert vibWords(voFreeze).explain == FreezeTip and vibWords(voFreeze).label == FreezeLabel
 
   block vibQcControlWords:
+    const folderWindow = staticRead("../src/viewSEG/ui/imgui/vibfolderwindow.nim")
+    doAssert "marks.mark(\"vibfolder.problem \" & said)\n      igPopTextWrapPos()" in folderWindow,
+      "folder problems must wrap with the totals"
     # Seen to fail: with the window's Include subfolders tip a literal again ("Also run the
     # files below"), "the window's Include subfolders tip is the table's" failed; with Cancel's
     # label given as "Stop", "the window's labels are the table's" failed; with a row's id

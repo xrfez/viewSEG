@@ -267,14 +267,15 @@ func percent(x, hundred: float64): float64 {.inline.} =
 func finishLine(q: var QcReport; on: string)
 
 func judge*(s: WindowSummary; windowMs: float64; limits: QcLimits;
-    hundredPct: float64; targetPct = 100.0; on = ""): QcReport =
+    hundredPct: float64; targetPct = 100.0; on = ""; madeForce = false): QcReport =
   ## The report of the window statistics `s` (of windows of `windowMs`) against
   ## `limits`, the forces turned to % of `hundredPct` (the file's unit; NaN or not above
   ## 0: not given, the force limits not judged). The average and the minimum force are
   ## % of the target, `hundredPct` times `targetPct` / 100 (the drive level the vibrator
   ## was set to: 60 % of full scale, say); the peak force is % of `hundredPct` itself (the
   ## hold-down's full scale). `on` names the signal judged when there is a choice
-  ## ("GF (M, B)"): the verdict line says so.
+  ## ("GF (M, B)"): the verdict line says so. `madeForce` names the ground force made
+  ## from M and B in the missing full-scale note when it uses a separate scale.
   let hundred = if hundredPct.isNaN or not (hundredPct >
       0): NaN else: hundredPct
   let target = if targetPct.isNaN or not (targetPct > 0): 100.0 else: targetPct
@@ -290,8 +291,12 @@ func judge*(s: WindowSummary; windowMs: float64; limits: QcLimits;
     avgForcePct: percent(s.meanForce, hundred * target / 100),
     minForcePct: percent(s.minForce, hundred * target / 100),
     peakForcePct: percent(s.maxPeak, hundred))
-  let noScale = if hundred.isNaN: "type the force that is 100 % in the \"100 % force =\" " &
-                  "box (the file's unit) to judge the force" else: ""
+  let noScale =
+    if hundred.isNaN and not (limits.avgForcePct.isNaN and limits.peakForcePct.isNaN):
+      if madeForce: "set the 100 % force for ground force made from M and B"
+      else: "type the force that is 100 % in the \"100 % force =\" " &
+        "box (the file's unit) to judge the force"
+    else: ""
   result = QcReport(verdict: qvNotJudged, worst: -1, stats: st,
     hundredPct: hundred,
     forceNote: noScale)

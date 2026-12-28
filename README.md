@@ -41,8 +41,8 @@ where they were recorded.
 
 ![Sweep phase, force, frequency and distortion in Vibrator QC](docs/images/vibrator.png)
 
-[Vibrator QC](docs/user/QUICKSTART.md#vibrator-qc-of-a-folder) shows where to set up the checks it
-needs for a folder.
+Vibrator QC judges a folder of sweeps with the project's limits and says where to set up
+missing checks. [Vibrator QC](docs/user/QUICKSTART.md#vibrator-qc-of-a-folder)
 
 ![FFT window of a shot trace: the recorded trace and its amplitude spectrum](docs/images/spectrum.png)
 

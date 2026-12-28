@@ -407,7 +407,7 @@ export flowPlots.plots, flowPlots.findPlot,
   flowPlots.vibTyped, flowPlots.vibratorOf, flowPlots.hundredConflictNote,
   flowPlots.vibProfileOf, flowPlots.vibConverter, flowPlots.vibRoleChoices, flowPlots.codeRoles,
   flowPlots.vibTraceNames, flowPlots.vibForceNote, flowPlots.vibSignature, flowPlots.vibWeights,
-  flowPlots.vibWeightFindings, flowPlots.vibChoiceNotes, flowPlots.vibRolesLine,
+  flowPlots.vibWeightFindings, flowPlots.vibChoiceNotes, flowPlots.vibRolesLine, flowPlots.ofSweep,
   flowPlots.plotsCanOpen, flowPlots.filesHeldByFollow, flowPlots.releaseFollowed
 
 # The file flow shares a module name with the file reads. Pass on only the public choices,

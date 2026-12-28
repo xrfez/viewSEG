@@ -3,6 +3,7 @@
 ## its module under `core/app/`; `core/appstate.nim`, `core/reads/` and `core/flows/` are the
 ## places the rest of `state.nim` may go to. The rules, each with its list here:
 ## Putting either survey preview request helper back in appstate fails the declaration check.
+## With the old FlowLong entry, the measured 147 lines of showPlot disagree with 148.
 ## - `OwnerOf` names every loose field of `AppState` (one whose type is not declared under
 ##   `core/app/`) with the group of fields it belongs to. A new field has a type from
 ##   `core/app/`. A listed field that is gone, or has such a type now, fails too: the list
@@ -312,7 +313,7 @@ const
     ("core/flows/plots.nim", "chosenReferenceFor", 64),
     ("core/flows/plots.nim", "askPlot", 121),
     ("core/flows/plots.nim", "openPlot", 128),
-    ("core/flows/plots.nim", "showPlot", 148),
+    ("core/flows/plots.nim", "showPlot", 147),
     ("core/flows/plots.nim", "repick", 85),
     ("core/flows/panelviews.nim", "stepTrace", 63),
     ("core/flows/files.nim", "startCorrelate", 66),

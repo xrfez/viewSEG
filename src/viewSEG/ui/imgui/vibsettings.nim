@@ -3,7 +3,7 @@
 
 import std/[math, strutils, tables]
 import imguin/cimgui
-from ../../core/plotdocs import PhaseLabel, ResetLabel, ResetTip
+from ../../core/plotdocs import PhaseLabel, ResetLabel
 from ../../core/vibanalysis import shownHundredProblem
 import ../../core/vibdocs
 import ../../core/[plotoptions, state, units, vibjudge, vibprofile]
@@ -639,7 +639,7 @@ proc drawWheel(ui: var VibSettingsUi; st: AppState; w: AnalysisWindow; name: str
       p = w.builtin(p, kind != sgNone)
       (changed, reset) = (true, true)
     marks.mark(name & ".reset")
-    tip(ResetTip)
+    tip(st.vibSettingTip(w, vsReset))
   igEndPopup()
 
 proc drawVibratorSettings*(ui: var VibSettingsUi; st: AppState; w: AnalysisWindow; name: string;
@@ -764,4 +764,18 @@ proc drawVibratorSettings*(ui: var VibSettingsUi; st: AppState; w: AnalysisWindo
     tip(vibSettingWords(vsQcWindow).explain)
     igSameLine(0, -1)
     igTextUnformatted(vibSettingWords(vsQcWindow).unit.cstring, nil)
+    let apart = st.limitsNote(w)
+    if apart.len > 0:
+      # the boxes are this window's: what the project judges a folder with is said, with the
+      # one press that makes them the same
+      igSeparator()
+      igPushTextWrapPos(igGetCursorPos().x + 24 * igGetFontSize())
+      igTextUnformatted(apart.cstring, nil)
+      igPopTextWrapPos()
+      marks.mark(name & ".qc limits note")
+      if st.ofSweep(w):
+        if igSmallButton((UseWindowLimits & "##uselimits").cstring):
+          (changed, reset) = (true, true)
+        marks.mark(name & ".qc use limits")
+        tip(UseWindowLimitsTip)
     igEndPopup()
