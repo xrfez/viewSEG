@@ -1113,11 +1113,16 @@ at their defaults.
 A cross-correlation or an envelope measured against the record's own reference is measured
 against it again. One measured against the project's reference uses the reference the project
 has today, also when it is frozen: a correlation's plot title and an envelope's bar name it.
-The vibrator signature works out the roles and the file's 100 % force when its traces come,
-and judges the accelerometer set it judged before. A 100 % force and a drive level that came
-from a signature file are not saved with the window: until it shows a file it has those of
-your settings. An option changed while a restored vibrator window is empty changes that one
-option in your settings and no other.
+The vibrator signature uses the same accelerometer set as before and works out the roles
+when the traces arrive. A SEG-Y window keeps its own 100 % force and drive level. If you
+left the force unset, it stays unset. A signature file's window gets these values from
+the sweep and the project's vibrator QC profile when the file opens.
+
+When you change an option, the next window of that kind opens with the set of options
+you just used. This also works in an empty window. A signature file's 100 % force and
+drive stay separate from your SEG-Y settings, even after you close the file or use
+**Reset options** in its empty window.
+
 A pick on a correlated view or a gather comes back following, as does a pick that is too
 large to save. Messages names each window that will come back following.
 

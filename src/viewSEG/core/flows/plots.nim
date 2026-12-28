@@ -671,7 +671,6 @@ proc restoreProjectPlots*(state: var AppState; book: sink PlotBook; startup: boo
   for w in restored.spectra.mitems: w.since = state.spectrumGen + 1
   for w in restored.plots.mitems: w.since = state.plotGen + 1
   state.spectra.add restored.spectra
-  state.plotBook.fillForces(restored.plots, state.settings.plotOptions.vibrator)
   state.plots = move restored.plots
 
 proc restoreProblem[W: SpectrumWindow | AnalysisWindow](w: var W;
@@ -1694,18 +1693,17 @@ proc askRestoredPlot(state: var AppState; w, i: int; traces: seq[int]): bool =
   template pw: untyped = state.plots[w]
   let s = state.sessions[i]
   let params = pw.params
+  let forces = pw.forces
   pw.traces = traces.mapIt(it + s.base)
   if pw.view == avVibrator:
     pw.params.accelSet = asB
     if s.signature.kind == sgVib:
-      let (hasSetA, _) = s.codeRolesIn(traces, VibRoles(), asA)
-      let (hasSetB, _) = s.codeRolesIn(traces, VibRoles(), asB)
-      pw.params.accelSet = state.plotBook.book.keptSet(pw.id).get(
-        if hasSetA and not hasSetB: asA else: asB)
+      pw.params.accelSet = state.plotBook.book.keptSet(pw.id).get(asB)
     if s.isSignature:
       let profile = state.vibProfileInEffect
       pw.params.seedHundred(profile)
       pw.params.targetPct = if state.hasVibProfileInEffect: profile.targetPct else: NaN
+      pw.forces = foSignature
     pw.params.roles = state.rolesOf(s, traces, pw.params.roles, s.name, pw.params.accelSet)
   result = state.askPlot(w)
   if result:
@@ -1713,6 +1711,7 @@ proc askRestoredPlot(state: var AppState; w, i: int; traces: seq[int]): bool =
   else:
     pw.traces.setLen 0
     pw.params = params
+    pw.forces = forces
 
 proc vibWindowFile(state: AppState; w: int): int =
   ## The index of the open file window `plots[w]` is of; -1 when none.
@@ -2029,9 +2028,9 @@ proc openPlot*(state: var AppState; cmd: Command) =
   if w.view == avVibrator:
     if s.signature.kind != sgVib: w.params.accelSet = asB
     if s.isSignature and cmd.plotParams.forceHundredPct.isNaN:
-      # a typed 100 % force is its window's: the file's own 100 % is never hidden by a
-      # remembered number
+      # A remembered number must never hide the file's own 100 % force.
       (w.params.forceHundredPct, w.params.forceHundredUnit) = (NaN, "")
+    if s.isSignature: w.forces = foSignature
     if s.isSignature and cmd.plotParams.targetPct == AnalysisParams().targetPct:
       # so is the drive level: a signature file's window opens with none typed (the box
       # empty), unless the command gives one other than the built-in 100
@@ -2140,7 +2139,7 @@ proc showPlot*(state: var AppState; cmd: Command) =
   template pw: untyped = state.plots[w]
   let sigFile = if pw.view == avVibrator: state.vibWindowFile(w) else: -1
   let signature = sigFile >= 0 and state.sessions[sigFile].isSignature
-  let problem = settingProblem(cmd.plotParams, pw.view, signature)
+  let problem = settingProblem(cmd.plotParams, pw.view, signature or pw.forces == foSignature)
   if problem.len > 0:
     state.ignore(cmd, problem)
     return
@@ -2244,10 +2243,10 @@ proc showPlot*(state: var AppState; cmd: Command) =
   var measured = params
   measured.rolesOpen = pw.params.rolesOpen
   (measured.setupOpen, measured.setupSet) = (pw.params.setupOpen, pw.params.setupSet)
-  # A restored pick can change display options while it waits for its file or edits.
-  let changed = pw.restore == srNone and measured != pw.params
+  let changed = pw.restore == srNone and not (pw.result.awaiting and pw.traces.len == 0) and
+    measured != pw.params
   let hundredWas = state.oneHundred
-  var remembered = state.plotBook.toRemember(pw, cmd.plotParams, state.settings.plotOptions)
+  var remembered = cmd.plotParams
   pw.params = params
   if signature and state.inProject and keeps(cmd.origin):
     # what the user sets on a signature window is the project's vibrator QC profile: one
@@ -2298,9 +2297,9 @@ proc showPlot*(state: var AppState; cmd: Command) =
         if judgeMoved: next.judge = pw.params.roles.judge
       state.keepVibProfile(stored, next)
   # what the user set becomes what a new window of the kind opens with
-  # (a signature file's typed 100 % force belongs to its window: never remembered for the kind)
-  # (nor its drive level: a new window of a signature file opens with none typed)
-  if signature:
+  # A sweep's recorded force and drive belong to its file and project even after close.
+  # Keep the user's values for windows on other files.
+  if pw.forces == foSignature:
     remembered.forceHundredPct = state.settings.plotOptions.vibrator.forceHundredPct
     remembered.targetPct = state.settings.plotOptions.vibrator.targetPct
   if pw.view.hasOptions and
@@ -2542,17 +2541,16 @@ proc repick(state: var AppState; w, k, i: int): bool =
   let oldRecord = pw.record
   let oldRoles = pw.params.roles
   let oldTyped = (pw.params.targetPct, pw.params.forceHundredPct, pw.params.forceHundredUnit)
+  let oldForces = pw.forces
   let oldAt = if oldTraces.len > 0: state.findTrace(oldTraces[0]) else: -1
-  let wasSignature = oldAt >= 0 and state.sessions[oldAt].isSignature
   pw.file = s.name
   pw.record = s.recordText(seed[0])
   pw.traces = ids
   if view == avVibrator:
     pw.params.roles = state.rolesOf(s, seed, oldRoles, s.name, pw.params.accelSet)
-    if s.isSignature != wasSignature:
-      # from another kind of file to a signature file, or back: the drive level and the 100 %
-      # force are those a window of the new kind opens with (a signature file's: none typed,
-      # then the one 100 % force of the project, else of this run)
+    if s.isSignature != (oldForces == foSignature) or (s.isSignature and oldAt < 0):
+      pw.forces = if s.isSignature: foSignature else: foUser
+      # A returning sweep has no live values yet. Seed it just like a change of file kind.
       let kind = state.settings.plotOptions.vibrator
       pw.params.forceHundredPct = if s.isSignature: NaN else: kind.forceHundredPct
       pw.params.forceHundredUnit = ""
@@ -2562,7 +2560,7 @@ proc repick(state: var AppState; w, k, i: int): bool =
         pw.params.targetPct = state.vibProfileInEffect.targetPct
       elif s.isSignature and not state.inProject:
         pw.params.seedHundred(state.sessionHundreds, fromProject = false)
-    elif s.isSignature and oldAt >= 0:
+    elif s.isSignature:
       # another sweep, of any vibrator: the one 100 % force of the project's profile, else of
       # this run, whatever vibrator it was set on (it may have been set since the window opened)
       if state.hasVibProfileInEffect:
@@ -2587,6 +2585,7 @@ proc repick(state: var AppState; w, k, i: int): bool =
   pw.record = oldRecord
   pw.params.roles = oldRoles
   (pw.params.targetPct, pw.params.forceHundredPct, pw.params.forceHundredUnit) = oldTyped
+  pw.forces = oldForces
   false
 
 proc filesHeldByFollow*(state: AppState): seq[SessionId] =

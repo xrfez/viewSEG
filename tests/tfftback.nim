@@ -2,7 +2,7 @@
 ## Without checking the saved trace bounds or record name, a changed file feeds the frozen FFT.
 ## Without waiting for the file's edits, the restored FFT misses a remembered kill.
 ## Without the restored window's generation floor, it can accept a prior window's answer.
-## Without restoring the visible time or the choice of visible traces, the FFT range or title changes.
+## Without restoring the visible time or the choice of visible traces, the range or title changes.
 ## Without updating the waiting message, an open file still looks closed while its edits wait.
 ## With restoration on the first New project, the open FFTs are lost.
 ## Without the reset notice, the discarded FFTs disappear silently.

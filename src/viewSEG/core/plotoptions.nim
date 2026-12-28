@@ -12,9 +12,8 @@
 ## state, the cursor, the axes' zoom. The node orientation has no options.
 ##
 ## An `AnalysisParams` holds a window's options with those; `remember` takes
-## the options of a kind out of one, `applied` puts them into one,
-## `builtin` puts the built-in values into one (Reset options), and
-## `withChanges` picks out what a change to an empty restored window set.
+## the options of a kind out of one, `applied` puts them into one and
+## `builtin` puts the built-in values into one (Reset options).
 
 import std/math
 import analysis, colourmaps, phaseshow
@@ -107,11 +106,10 @@ func optionsOf*(p: AnalysisParams; view: AnalysisView): PlotOptions =
   of avOrientation: discard
 
 func optionsOf*(w: AnalysisWindow): PlotOptions =
-  ## The window's settings for its project layout. The drive and the recorded 100 %
-  ## force of a window on a signature file are NaN: they are the file's and the
-  ## project's, not the user's.
+  ## The window's settings for its project layout. A signature file's drive and
+  ## recorded 100 % force stay out of the layout even after the file closes.
   result = w.params.optionsOf(w.view)
-  if w.view == avVibrator and w.sweep.given:
+  if w.view == avVibrator and w.forces == foSignature:
     (result.vibrator.forceHundredPct, result.vibrator.targetPct) = (NaN, NaN)
 
 func remember*(o: var PlotOptions; view: AnalysisView; p: AnalysisParams) =
@@ -153,38 +151,13 @@ func applied*(o: PlotOptions; view: AnalysisView; p: AnalysisParams): AnalysisPa
       o.fk.colourMap, o.fk.raw)
   of avOrientation: discard
 
-func takeUnchanged[T: object](now: var T; was, user: T) =
-  # Gives every field of `now` that is as in `was` the value `user` has.
-  for name, x, had in fieldPairs(now, was):
-    for other, own in fieldPairs(user):
-      when name == other:
-        when x is seq[TopFrequency]:
-          var tops = own
-          for t in x:
-            if had.topOf(t.reference) != t.hz: tops = tops.withTop(t.reference, t.hz)
-          for t in had:
-            if x.topOf(t.reference).isNaN: tops = tops.withTop(t.reference, NaN)
-          x = tops
-        elif x is object:
-          x.takeUnchanged(had, own)
-        elif x is float64:
-          if x == had or (x.isNaN and had.isNaN): x = own
-        else:
-          if x == had: x = own
-
-func withChanges*(user: VibratorOptions; was, now: AnalysisParams): AnalysisParams =
-  ## `now` with every vibrator option that is as in `was` taken from `user`, each QC
-  ## limit and each reference's top frequency by itself.
-  var options = now.optionsOf(avVibrator)
-  options.vibrator.takeUnchanged(was.optionsOf(avVibrator).vibrator, user)
-  if (was.setupOpen, was.setupSet) != (now.setupOpen, now.setupSet):
-    # `setupOpen` counts only when `setupSet`, so the pair is one choice.
-    (options.vibrator.setupOpen, options.vibrator.setupSet) = (now.setupOpen, now.setupSet)
-  result = options.applied(avVibrator, now)
-
 func builtin*(view: AnalysisView; p: AnalysisParams; signature = false): AnalysisParams =
   ## `p` with the options of kind `view` at their built-in values. A `signature` file's
   ## Vibrator window keeps nothing typed: no drive level, no 100 % force and no unit.
   result = PlotOptions().applied(view, p)
   if view == avVibrator and signature:
     (result.targetPct, result.forceHundredPct, result.forceHundredUnit) = (NaN, NaN, "")
+
+func builtin*(w: AnalysisWindow; p: AnalysisParams; signature = false): AnalysisParams {.inline.} =
+  ## Reset options for this window. A sweep keeps its empty drive box after its file closes.
+  builtin(w.view, p, signature or w.forces == foSignature)

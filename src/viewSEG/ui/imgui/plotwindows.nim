@@ -90,7 +90,7 @@ proc drawReset(line: ControlLine; w: AnalysisWindow; name: string; marks: var Ma
   if not w.view.hasOptions: return
   line.follow(buttonWidth(ResetLabel))
   if igSmallButton((ResetLabel & "##reset").cstring):
-    p = builtin(w.view, p, signature)
+    p = w.builtin(p, signature)
     changed = true
   marks.mark(name & ".reset")
   tip(ResetTip)

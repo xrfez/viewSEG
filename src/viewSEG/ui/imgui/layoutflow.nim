@@ -85,7 +85,7 @@ proc noteStartReset*(lay: var LayoutFlow; on: bool) =
 
 func everyWindow(core: AppState): seq[string] =
   ## The ImGui IDs of the windows that can be outside the main window: the
-  ## docked ones, the "Import survey" window and the FFT windows.
+  ## docked ones, the "Import survey" window and the FFT and analysis windows.
   for w in AppWindow: result.add $w
   result.add "join"
   result.add "memory"

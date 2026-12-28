@@ -33,8 +33,10 @@ choices. A frozen FFT fills when you open its file again.
 Projects reopen their FFT, spectrogram, envelope, cross-correlation, vibrator signature,
 f-k and node orientation windows at their saved positions and sizes, with their options,
 a correlation's or an envelope's own reference and a vibrator signature's accelerometer set.
-A frozen window fills when you open its file again. Starting with `--reset-windows`
-discards these saved windows and gives the count in Messages.
+A frozen window fills when you open its file again. Each SEG-Y window keeps its own
+100 % force and drive level, including an unset force. Closing a signature file and
+changing a plot option no longer copies the sweep's force and drive into your settings.
+Starting with `--reset-windows` discards the saved windows and gives the count in Messages.
 
 The **Compare two traces** toolbar button opens or closes the Compare window and lights up
 while it is open. It follows Node orientation and shares its icon with the menu and window.

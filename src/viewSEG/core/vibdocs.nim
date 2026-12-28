@@ -442,10 +442,10 @@ func settingsWheelTip*(base: string; findings: seq[string]): string =
   ## The settings wheel's tooltip: its words, then the findings it holds.
   base & (if findings.len > 0: "\nFindings kept here:\n" & findings.join("\n").broken else: "")
 
-func vibratorResetWords(p: AnalysisParams; signature: bool): string =
+func vibratorResetWords(w: AnalysisWindow; signature: bool): string =
   # The built-in values Reset options puts back for this window, including the reference
   # and the 100 % force unit. A signature file clears the drive level and the typed force.
-  let b = builtin(avVibrator, p, signature)
+  let b = w.builtin(w.params, signature)
   func num(x: float64): string = (if x.isNaN: "null" else: boxNumber(x))
   "harmonics " & $b.harmonics & ", phaseShow \"" & $b.phaseShow & "\", details " & $b.details &
     ", projectReference " & $b.projectReference & ", reactionMassKg " & num(b.reactionMassKg) &
@@ -670,7 +670,7 @@ func vibSettingRow(st: AppState; w: AnalysisWindow; setting: VibSetting): Option
     result = resetRow(prefix, avVibrator)
     result.explain = tip
     result.refused = "No reset command. Use `plot display` to set the `plotParams` fields " &
-      "to the built-in values: " & vibratorResetWords(p, forceNote.len > 0)
+      "to the built-in values: " & vibratorResetWords(w, forceNote.len > 0)
   of vsAvgPhase: limit("avgPhaseDeg", "degrees", p.qc.avgPhaseDeg)
   of vsPeakPhase: limit("peakPhaseDeg", "degrees", p.qc.peakPhaseDeg)
   of vsAvgDistortion: limit("avgDistortionPct", "%", p.qc.avgDistortionPct)

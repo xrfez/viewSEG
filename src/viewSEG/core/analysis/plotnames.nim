@@ -9,6 +9,11 @@ from ../spectra import SpectrumRestore, srNone
 import plotmodel
 
 type
+  ForceOwner* = enum
+    ## Whose 100 % force and drive level a vibrator window holds.
+    foUser = "user"           ## User options, including an unset force.
+    foSignature = "signature" ## A sweep's values, kept apart from user settings.
+
   AnalysisWindow* = object
     ## An analysis window (New plot): a view of traces of a plot's file,
     ## opened on the plot's selection or the trace under the pointer. Not
@@ -24,6 +29,7 @@ type
     path*: string ## the source file for a saved pick
     restore*: SpectrumRestore ## a restored frozen pick's status until it attaches
     chosenCount*: int ## the saved pick's trace count while its file is absent
+    forces*: ForceOwner ## whose 100 % force and drive `params` holds
     sweep*: SweepIdentity ## a signature file's sweep: when, which controller, vibrator and point
     record*: string ## the record's FFID, or its place in the file
     traces*: seq[int] ## survey-wide ids, in the order drawn

@@ -3,12 +3,12 @@
 ##
 ## - a first run opens an FFT window (clicks Linear) and a spectrogram (its
 ##   frame set), then quits;
-## - a second run, started again on the same folder, brings the first run's FFT
-##   window back (linear), opens another FFT window and another
-##   spectrogram: each opens with what the first run left (linear; the frame
-##   length); Reset options on the new ones (real clicks) puts the
-##   built-in options back in that window, and a third window then opens with
-##   them.
+## - a second run brings back both windows and opens another of each kind
+##   with the remembered options. Reset on the new spectrogram leaves the
+##   first at 48 ms and a third opens with the built-in frame length.
+## - after a sweep closes, Reset on its settings wheel leaves the drive empty.
+## Without using the window's force owner, Reset put 100 % in the drive box.
+## Expecting just one spectrogram on the second run timed out at "a spectrogram".
 ##
 ## Seen to fail: with the writer leaving `plotOptions` out of the settings
 ## document, "the second spectrogram opened with 128 ms"; with the Reset
@@ -16,10 +16,10 @@
 ##
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
 
-import std/[math, monotimes, options, os]
+import std/[assertions, math, monotimes, options, os]
 import viewSEG/core/[analysis, geometry, persist, spectra, state]
 import viewSEG/ui/imgui/app
-import utils/[fixtures, waiting]
+import utils/[fixtures, sigfiles, waiting]
 
 type
   Step = object
@@ -111,10 +111,14 @@ proc main*() =
         f.apply(Command(kind: ckOpenPlot, plotView: avSpectrogram, plotTraces: @[0, 1],
           plotParams: AnalysisParams())),
         proc (f: FrameInfo): bool =
-          result = f.core.plots.len == 1 and f.markOf("new plot 1.reset").size.x > 0
+          result = f.core.plots.len == (if first: 1 else: 2)
           if result:
-            doAssert f.core.plots[0].params.windowMs == (if first: 128.0 else: 48.0),
-              "the spectrogram opened with " & $f.core.plots[0].params.windowMs & " ms")
+            let newest = f.core.plots[^1]
+            result = f.markOf("new plot " & $newest.id & ".reset").size.x > 0
+            doAssert newest.params.windowMs == (if first: 128.0 else: 48.0),
+              "the spectrogram opened with " & $newest.params.windowMs & " ms"
+            if not first:
+              doAssert f.core.plots[0].params.windowMs == 48, "the restored frame changed")
 
     # the first run: Linear by a click, the frame length by a command
     openFft(true)
@@ -139,17 +143,41 @@ proc main*() =
       f.core.spectra[^1].display.scale == ssDb and
         f.core.settings.spectrum.window.scale == ssDb)
     openSpectrogram(false)
-    click("new plot 1.reset")
+    click("new plot 2.reset")
     step("reset options", noop, proc (f: FrameInfo): bool =
-      f.core.plots[0].params.windowMs == 128 and
+      f.core.plots[^1].params.windowMs == 128 and f.core.plots[0].params.windowMs == 48 and
         f.core.settings.plotOptions.spectrogram.windowMs == 128)
     step("another spectrogram", proc (f: FrameInfo) =
       f.apply(Command(kind: ckOpenPlot, plotView: avSpectrogram, plotTraces: @[0, 1])),
       proc (f: FrameInfo): bool =
-        result = f.core.plots.len == 2
+        result = f.core.plots.len == 3
         if result:
-          doAssert f.core.plots[1].params.windowMs == 128, "it did not open with the reset")
+          doAssert f.core.plots[2].params.windowMs == 128, "it did not open with the reset")
     runSteps(steps, path, config)
+    steps.setLen 0
+
+    let sweep = datFile(fx.dir / "data", "0043_20010203T040507.789000000Z.dat")
+    let sweepConfig = fx.dir / "sweep"
+    createDir(sweepConfig)
+    step("the sweep", noop, record)
+    step("a vibrator signature", proc (f: FrameInfo) =
+      f.apply(Command(kind: ckOpenPlot, plotView: avVibrator, plotTraces: @[0],
+        plotParams: AnalysisParams(targetPct: 80))),
+      proc (f: FrameInfo): bool =
+        result = f.markOf("new plot 1.wheel").size.x > 0
+        if result: result = not f.core.plots[0].waiting)
+    step("close the sweep", proc (f: FrameInfo) =
+      doAssert f.core.plots[0].params.targetPct == 80
+      f.apply(Command(kind: ckClose, file: f.core.sessions[0].id)),
+      proc (f: FrameInfo): bool = f.core.sessions.len == 0)
+    click("new plot 1.details")
+    click("new plot 1.wheel")
+    click("new plot 1.reset")
+    step("reset the closed sweep", proc (f: FrameInfo) =
+      doAssert f.core.plots[0].params.targetPct.isNaN, "Reset gave the closed sweep a drive"
+      doAssert(not f.core.plots[0].params.details, "Details stayed on after Reset"),
+      after(1))
+    runSteps(steps, sweep, sweepConfig)
     echo "tguiplotoptions: ok"
 
 when isMainModule: main()

@@ -600,7 +600,7 @@ proc drawWheel(ui: var VibSettingsUi; st: AppState; w: AnalysisWindow; name: str
   igSeparator()
   if w.view.hasOptions:
     if igSmallButton((ResetLabel & "##reset").cstring):
-      p = builtin(w.view, p, kind != sgNone)
+      p = w.builtin(p, kind != sgNone)
       changed = true
     marks.mark(name & ".reset")
     tip(ResetTip)
