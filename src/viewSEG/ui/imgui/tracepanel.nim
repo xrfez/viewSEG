@@ -1499,8 +1499,8 @@ proc drawTracePanel*(tp: var TracePanelUi; id: string; st: AppState; panel: Pane
     if win != nil and win.Viewport != nil:
       let vp = addr win.Viewport.internal_ImGuiViewport
       if vp != igGetMainViewport() and vp.PlatformRequestClose:
+        # No focus: taking it would close an open dialog without its answer.
         igSetNextWindowDockID(dockspace, ImGui_Cond_Always.cint)
-        igSetNextWindowFocus()
   let begun =
     if aux: beginClosable(awAux, title.cstring, windowFlags)
     else: igBegin(title.cstring, nil, windowFlags)

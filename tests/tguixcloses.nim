@@ -1,8 +1,12 @@
 ## GUI dismissal through the title bar, Escape and an SDL viewport close request.
 ## With About's nil open flag restored, its desktop close request leaves it open.
 ## Without Seismic's redock on desktop close, it stays outside the main dock.
+## With Seismic taking the focus as it redocks, the open dialog closes with it.
+## Without beginModal's deferral of a close request, a dialog in the same viewport closes too.
+## Without the dismissed answer, records.find leaves its database unopened and leave.ask
+## opens again.
 
-import std/[assertions, options, os, sequtils, strutils]
+import std/[assertions, monotimes, options, os, sequtils, strutils]
 import imguin/[cimgui, impl_sdl3]
 import sdl3_nim
 import viewSEG/core/[edits, geometry, state]
@@ -17,6 +21,7 @@ import viewSEG/core/store/db
 import viewSEG/ui/imgui/[app, placement]
 import utils/[fixtures, jobseed, steps]
 from utils/records import recordsReady
+from utils/waiting import overdue
 
 type
   CloseWith = enum
@@ -32,6 +37,8 @@ type
     steps: seq[string]
     seed: Seed
     insideOnly: string
+
+const CloseMain = "the desktop closes the main window" ## a step of a `Dialog`
 
 const dialogs = [
   Dialog(id: "about", cancel: "about.close", steps: @["menu.Help", "menu.About viewSEG"]),
@@ -118,6 +125,15 @@ const windowsWithX = [
 ]
 
 const
+  # Dialogs open while the desktop closes Seismic. The last one takes the place of another.
+  overSeismic = [
+    Dialog(id: "about", cancel: "about.close", steps: @["menu.Help", "menu.About viewSEG"]),
+    Dialog(id: "records.find", cancel: "records.find.new", seed: MovedDatabase),
+    Dialog(id: "leave.ask", cancel: "leave.ask.stay", seed: BusyProject,
+      steps: @["menu.File", "menu.Quit"]),
+    Dialog(id: "leave.ask", cancel: "leave.ask.stay", seed: BusyProject,
+      steps: @["menu.Help", "menu.About viewSEG", CloseMain])
+  ]
   ProjectId = "0123456789abcdef0123456789abcdef"
   ProjectSeeds = {Project, Survey, ShotLog, ShotMap, ReplaceShots,
     MovedDatabase, FolderDatabase, OtherDatabase, Reference, BusyProject, FileMemory,
@@ -195,9 +211,12 @@ proc detach(f: FrameInfo; w: ptr ImGuiWindow) =
   igSetWindowPos_WindowPtr(w, ImVec2_c(x: main.pos.x + main.size.x + 24, y: 120),
     ImGui_Cond_Always.cint)
 
-proc checkDialog(dialog: Dialog; how: CloseWith) =
+proc checkDialog(dialog: Dialog; how: CloseWith; closeSeismic = false) =
+  ## With `closeSeismic`, the desktop closes Seismic outside while the dialog is open,
+  ## and the dialog must stay open until `how` dismisses it.
   withFixtures fx:
-    let label = dialog.id & " via " & $how
+    let label = dialog.id & " via " & $how & (if closeSeismic: " after Seismic" else: "")
+    let since = getMonoTime()
     let id = if dialog.name.len > 0: dialog.name else: "###" & dialog.id
     let config = fx.dir / "config"
     var opts = RunOptions(windowSize: (1280, 980), configDir: some(config),
@@ -327,6 +346,11 @@ proc checkDialog(dialog: Dialog; how: CloseWith) =
             elif mark == "memory.gone" and f.core.memoryList.records.len == 0 or
                 mark == "memory.compact" and f.core.recordsPage.plan.len == 0:
               discard
+            elif mark == CloseMain:
+              if f.modalOpen:
+                f.sayClosed()
+                inc step
+                at = f.index
             elif f.clickMark(if mark == "projectdbs.row.": mark & otherKey else: mark):
               inc step
               at = f.index
@@ -334,11 +358,21 @@ proc checkDialog(dialog: Dialog; how: CloseWith) =
         if w != nil:
           if w.Active and not w.Hidden: inc settled
         if settled == 8:
+          if closeSeismic: f.detach(igFindWindowByName("###plot"))
           if how == Desktop: f.detach(w)
           elif how == TitleBar and w.Pos.y < 0:
             # An auto-sized popup can start above the test display's top edge.
             igSetWindowPos_WindowPtr(w, ImVec2_c(x: w.Pos.x, y: f.mainWindowRect.pos.y + 40),
               ImGui_Cond_Always.cint)
+          (phase, at) = ((if closeSeismic: 5 else: 3), f.index)
+      of 5: # the desktop closes Seismic, then the dialog's own dismissal follows
+        if age == 7: desktopClose(igFindWindowByName("###plot"))
+        if age >= 7:
+          doAssert w.Active and not w.Hidden, label & " closed with Seismic"
+        if age == 14:
+          let place = f.windowPlace("plot")
+          doAssert place.inSight and place.docked and not place.apart,
+            label & ": Seismic did not return to the dock"
           (phase, at) = (3, f.index)
       of 3:
         if how == Escape:
@@ -408,7 +442,7 @@ proc checkDialog(dialog: Dialog; how: CloseWith) =
                 not fileExists(damagedPath & ".damaged"), label & " replaced the index"
             checked = true
             f.stop()
-      if f.index > 380:
+      if overdue(f.index, 380, since):
         doAssert false, label & " did not reach dismissal, step " & $phase & "/" & $step
     doAssert run(opts) == 0 and checked, label & " was not checked"
 
@@ -527,6 +561,8 @@ proc main*() =
     for how in CloseWith:
       if how != Desktop or dialog.insideOnly.len == 0:
         check: checkDialog(dialog, how)
+  for dialog in overSeismic:
+    check: checkDialog(dialog, Button, closeSeismic = true)
   for window in windowsWithX:
     for how in [TitleBar, Desktop]:
       check: checkDialog(window, how)

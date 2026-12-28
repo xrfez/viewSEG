@@ -47,6 +47,7 @@ opened last, and the question says how many; one the move would refuse is neithe
 nor counted). **Use it here** renames that database's folder to the new key and brings back
 its survey and records. **Use this folder's database** tries to open the project's own database,
 including one that arrived while the question waited, or creates an empty one if none is there.
+The dialog's title-bar X, Esc and a desktop close choose **Use this folder's database** too.
 The kept database stays where it is and may be offered again at the next open. If the project's
 own database cannot be opened, Messages gives the reason and edits are kept for this run only.
 If the destination folder already exists, viewSEG asks only when it contains an empty
@@ -1163,7 +1164,7 @@ map-only import of the same loaded files uses the newest report for each file. E
 once, with its download address when available.
 **Datum grids...** opens this part of the chooser while the project's coordinate system
 is locked. Clearing the survey clears its grid list. The chooser stays on the grid view
-until you click **Close**.
+until you close it.
 
 While the project has a survey imported, the system is locked. **Change...** and **Clear** say
 "The project's coordinate system cannot be changed while the project has a survey: remove the

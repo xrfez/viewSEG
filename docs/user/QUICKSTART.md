@@ -2014,7 +2014,7 @@ The system is locked while a survey is imported. **Change...** and **Clear** say
 survey files to change it" (Project > Survey > Clear survey does that). When the survey's transformation
 reports missing datum grids, use **Datum grids...** to see their names and download addresses.
 After installing a grid, re-import the survey with the seismic file open to refresh the list.
-The grid view stays open until you click **Close**, even if the survey is cleared.
+The grid view stays open until you close it, even if the survey is cleared.
 
 **Project > Close project** reopens the default project. To open another project, viewSEG
 must be able to write to its folder and take its lock. If either check fails, the current

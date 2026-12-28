@@ -93,9 +93,7 @@ proc drawConfirm(ui: var MemoryUi; st: AppState; res: var MemoryOutput; marks: v
     ui.popup = false
   igSetNextWindowSize(ImVec2_c(x: igGetFontSize() * 30, y: 0), ImGui_Cond_Appearing.cint)
   centreModal(confirmId)
-  let modal = beginModal(confirmId, ImGui_WindowFlags_AlwaysAutoResize.cint)
-  var cancelled = modal.dismissed
-  if modal.shown:
+  if beginModal(confirmId, ImGui_WindowFlags_AlwaysAutoResize.cint).shown:
     marks.markWindow("memory.confirm")
     let choices = MemoryChoices(confirmingForget: true)
     let n = ui.going.len
@@ -122,12 +120,10 @@ proc drawConfirm(ui: var MemoryUi; st: AppState; res: var MemoryOutput; marks: v
     igSameLine(0, -1)
     let cancel = st.memoryDoc(moConfirmCancel, choices)
     if igButton(cancel.label.cstring, ImVec2_c(x: 0, y: 0)):
-      cancelled = true
       igCloseCurrentPopup()
     marks.mark(cancel.id)
     tip(cancel.explain)
     endModal()
-  if cancelled: ui.going.setLen 0
 
 proc drawCompact(ui: var MemoryUi; st: AppState; rows: openArray[MemoryRow];
     res: var MemoryOutput; marks: var Marks) =
