@@ -19,9 +19,8 @@ before that keeps the saved place.
 Survey placement supports a caller-managed measuring grid in metres for geographic
 coordinate systems, using the project's ellipsoid and the first survey's extent. A position
 no grid can hold, such as one at a pole, is counted and left off; the rest are placed.
-
-A survey file whose headers give its coordinates in arc seconds is read as latitude and
-longitude: it needs a datum, and is placed in the project's coordinate system as degrees are.
+The grid takes degrees only: a system in grads, and a file whose headers name another unit
+for coordinates read as latitude and longitude, are refused in a sentence, not converted.
 
 Under Xwayland, viewSEG follows the desktop's display scale for each screen,
 including fractional scales and changes while the program is open. A desktop that

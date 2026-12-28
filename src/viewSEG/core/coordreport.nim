@@ -77,9 +77,8 @@ type
       ## what the file's headers say of its unit ("\"feet\" (H20)") when that is another
       ## unit than the source system's; "" when they agree or say nothing
     placedUnit*: SurveyUnit
-      ## the positions' unit after placement. Grid placement uses metres. Other
-      ## placement uses the target's unit, or without a target the source's unit, or
-      ## arc seconds when the file's headers say so.
+      ## Metres when placement uses a measuring grid. Otherwise the target's unit,
+      ## or the source's unit if there is no target.
     withoutCoordinates*: int ## records that had no coordinates to place (left as they were)
     failedOnGrid*: int ## positions outside the usable measuring grid (set to NaNs)
     farFromMeridian*: int ## placed positions more than 180 km from the grid's meridian

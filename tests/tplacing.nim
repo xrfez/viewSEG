@@ -29,12 +29,18 @@
 ## count, and dropping the ellipsoid refusal exposed a generic grid-definition error.
 ## With a pole or a latitude past it let into the centring, the first survey raised "The
 ## survey needs finite positions between the poles"; so did an infinite longitude with the
-## limit of 360 degrees left out. With arc seconds not divided, an arc-second file
-## was left off the grid; with P1 longitudes divided too, a P1 file came out 3600 times too
-## small; without the unit of a file left as given, its arc seconds were called degrees.
-## With the table given the placer's degrees, "coordinates as read" was false. With metres
-## divided too, a header that contradicts its projected system moved the points. With the grid
-## clause on every file or on none, an empty file claimed a grid or a transform hid it.
+## limit of 360 degrees left out. With the grid clause on every file or on none, an
+## empty file claimed a grid or a transform hid it. Setting metres before checking for
+## a grid made an empty file report metres in a geographic target.
+## The grid takes degrees only: without the refusal of a header's other unit, "seconds of
+## arc", "grads" and "metres" files made a grid; without the refusal of a system in grads, so
+## did a project in one; with the refusal made after the placing, a refused file's transformed
+## points were changed; with the headers' word also held against a SEG P1 file of angles, its
+## H2000 "METRES" refused it; with it held against a projected source, a survey in metres was
+## refused. Placement without a grid is as it was before the grid: with "seconds of arc" read
+## as a unit of angle and divided by 3600, its file's unit said arc seconds and its numbers
+## moved. Without the geographic target check or either overload's grid check, placement
+## with no target tried to read a missing system.
 
 import std/[assertions, importutils, math, options, streams, strutils]
 import parseSEG
@@ -555,7 +561,8 @@ proc emptyMeasuringGrid() =
   var parts = [spsPart(spsPoint("1", "1", NaN, 0.0))]
   var p = newPlacing(fp)
   p.place(parts, grid)
-  doAssert grid.isNone and p.finish().placedUnit == suMetres, "Empty file cannot centre a grid"
+  doAssert grid.isNone and p.finish().placedUnit == suDegrees,
+    "Without a grid the unit stays degrees"
 
   let words = $coordWords(p.finish(), fp.name)
   doAssert "on the measuring grid" notin words, "Nothing is on a grid: " & words
@@ -635,100 +642,206 @@ proc allPointsBad() =
 proc headed(gridUnits: string): HeadUnit =
   headUnitOf("H20 Description of grid units   " & gridUnits & ";\n", jkSps)
 
-proc arcSeconds() =
-  let places = [(-99.0, 32.0), (-98.98, 32.02)]
-  for target in ["EPSG:4326", "EPSG:4269", "EPSG:32614"]:
-    var degrees = [spsPart(spsPoint("1", "1", places[0][0], places[0][1]),
-      spsPoint("1", "2", places[1][0], places[1][1]))]
-    var seconds = degrees
-    var card = p1Of()
-    for point in seconds[0].points.mitems:
-      point.easting *= 3600.0
-      point.northing *= 3600.0
-      card.files[0].records.add p1Record("1", "1", NaN, NaN, point.easting, point.northing)
-    var fp = wgs84()
-    fp.target = tgt(target)
-    var degreeGrid, secondGrid, cardGrid = none(GridDef)
-    var d = newPlacing(fp)
-    d.place(degrees, degreeGrid)
-    fp.headUnit = headed("seconds of arc")
-    var s = newPlacing(fp)
-    s.place(seconds, secondGrid)
-    var c = newPlacing(fp)
-    c.place(card, cardGrid)
-    for i, want in degrees[0].points:
-      let got = seconds[0].points[i]
-      let record = card.files[0].records[i]
-      doAssert near(got.easting, want.easting, 1e-6) and near(got.northing, want.northing, 1e-6),
-        target & ": SPS arc seconds misplaced: " & $got.easting & " for " & $want.easting
-      doAssert near(record.easting, want.easting, 1e-6) and
-        near(record.northing, want.northing, 1e-6), target & ": P1 arc seconds misplaced"
-    let report = s.finish()
-    doAssert report.placedUnit == suMetres and report.failedOnGrid == 0, $report
+proc p1Headed(gridUnits: string): HeadUnit =
+  ## A SEG P1 file's H2000 record: the unit of its grid columns.
+  headUnitOf(alignLeft("H2000 GRID UNITS", 32) & gridUnits & "\n", jkP1)
 
-  block nearZero: # small enough to be taken for degrees
-    var parts = [spsPart(spsPoint("1", "1", 36.0, 72.0), spsPoint("1", "2", -36.0, 0.0))]
+const DegreesOnly = ": the measuring grid takes degrees only."
+
+func sameBits(a, b: float): bool =
+  a.bits == b.bits or (a.isNaN and b.isNaN)
+
+func samePlaces(a, b: openArray[SpsPoint]): bool =
+  ## Whether the points have the same eastings and northings, bit for bit.
+  result = a.len == b.len
+  if result:
+    for i, point in a:
+      if not (sameBits(point.easting, b[i].easting) and sameBits(point.northing, b[i].northing)):
+        return false
+
+proc degreesOnly() =
+  # The grid's one rule of units: degrees reach it, any other unit is refused before
+  # anything is placed, and nothing is converted.
+  const Places = [(-99.0, 32.0), (-98.98, 32.02)]
+  proc survey(): array[1, SpsFile] =
+    [spsPart(spsPoint("1", "1", Places[0][0], Places[0][1]),
+      spsPoint("1", "2", Places[1][0], Places[1][1]))]
+  proc card(angles: bool): P1File =
+    result = p1Of()
+    for (x, y) in Places:
+      result.files[0].records.add(if angles: p1Record("1", "1", x, y, NaN, NaN)
+        else: p1Record("1", "1", NaN, NaN, x, y))
+  var want = survey()
+  var wantGrid = none(GridDef)
+  var w = newPlacing(wgs84())
+  w.place(want, wantGrid)
+  doAssert wantGrid.isSome and want[0].points[0].easting != Places[0][0], "Degrees go on the grid"
+
+  proc refusal(fp: FilePlace; p1 = false): string =
+    ## The refusal of the grid placement, which leaves the points and the grid as they were.
+    var parts = survey()
+    var file = card(angles = false)
     var grid = none(GridDef)
-    var p = newPlacing(wgs84(headed("arc seconds")))
+    var p = newPlacing(fp)
+    try:
+      if p1: p.place(file, grid) else: p.place(parts, grid)
+    except CoordError as e:
+      result = e.msg
+    doAssert grid.isNone, "A refused file made a grid: " & result
+    for i, (x, y) in Places:
+      let s = parts[0].points[i]
+      let r = file.files[0].records[i]
+      doAssert (s.easting.bits, s.northing.bits) == (x.bits, y.bits) and
+        (r.easting.bits, r.northing.bits) == (x.bits, y.bits), "A refused file was changed"
+
+  block headerWords: # numbers read as they stand in a geographic system
+    for unit in ["seconds of arc", "arcsec", "grads", "degrees, minutes and seconds",
+        "metres"]:
+      let head = headed(unit)
+      doAssert head.unit != suDegrees, unit
+      let said = "bad.sps's headers give its coordinates in \"" & unit & "\" (H20)" & DegreesOnly
+      var assumed = wgs84(head)
+      assumed.source = none(SourceCrs)
+      var transformed = wgs84(head)
+      transformed.source = src("EPSG:4267", coUser)
+      for fp in [assumed, wgs84(head), transformed]:
+        doAssert refusal(fp) == said, unit & ": " & refusal(fp)
+        doAssert refusal(fp, p1 = true) == said, unit & " (P1 grid columns): " & refusal(fp, true)
+
+  block gradsSystem:
+    # A system in grads is refused by the library in any transform, so it reaches the grid
+    # only as the file's own system: named for it, or taken to be the project's.
+    var project = wgs84()
+    (project.source, project.target) = (src("EPSG:4807"), tgt("EPSG:4807"))
+    let inGrads = refusal(project)
+    doAssert inGrads.startsWith("bad.sps cannot be placed in ") and "EPSG:4807" in inGrads and
+      inGrads.endsWith("latitude and longitude in grad" & DegreesOnly), inGrads
+    project.source = none(SourceCrs)
+    doAssert refusal(project) == inGrads, refusal(project)
+    doAssert refusal(project, p1 = true) == inGrads, refusal(project, p1 = true)
+    for (source, target) in [("EPSG:4807", "EPSG:4326"), ("EPSG:32631", "EPSG:4807")]:
+      doAssertRaises(CoordError):
+        discard newPlacing(FilePlace(source: src(source), target: tgt(target)))
+
+  block taken:
+    # No unit named, or degrees named: the file's own numbers are degrees.
+    for (head, latLon) in [(headed(""), false), (headed("degrees"), true)]:
+      var fp = wgs84(head)
+      fp.latLon = latLon
+      var parts = survey()
+      var grid = none(GridDef)
+      var p = newPlacing(fp)
+      p.place(parts, grid)
+      doAssert grid == wantGrid and samePlaces(parts[0].points, want[0].points), $head
+    # A projected source reaches the grid through its transform, whatever its unit's word.
+    var utm = wgs84(headed("metres"))
+    utm.source = src("EPSG:32614")
+    var parts = [spsPart(spsPoint("1", "1", 500_000.0, 3_540_000.0))]
+    var grid = none(GridDef)
+    var p = newPlacing(utm)
     p.place(parts, grid)
-    doAssert parts[0].points[0].easting < 2_000.0, "72 arc seconds are 2.2 km: " & $parts
+    doAssert grid.isSome and p.finish().placedUnit == suMetres, "A projected survey was refused"
 
-  block p1Angles: # parseSEG has made them degrees, whatever H2000 says of the grid
-    var fp = wgs84(HeadUnit(unit: suArcSeconds, said: "arc seconds"))
-    fp.latLon = true
-    var file = p1Of(p1Record("1", "1", -99.0, 32.0, NaN, NaN))
-    var p = newPlacing(fp)
-    p.place(file)
-    doAssert file.files[0].records[0].easting == -99.0, "P1 degrees were divided"
+  block p1Angles:
+    # parseSEG has made a SEG P1 file's angles degrees (from degrees, minutes and seconds
+    # or from grads); H2000 names the unit of its grid columns. The rows a project keeps
+    # of such a file are placed as SPS points with that header.
+    for unit in ["", "1METRES 1.000000", "arc seconds", "2GRADS"]:
+      var fp = wgs84(p1Headed(unit))
+      fp.latLon = true
+      var file = card(angles = true)
+      var held = survey()
+      var (fileGrid, heldGrid) = (none(GridDef), none(GridDef))
+      var (p, q) = (newPlacing(fp), newPlacing(fp))
+      p.place(file, fileGrid)
+      q.place(held, heldGrid)
+      doAssert fileGrid == wantGrid and heldGrid == wantGrid, unit
+      for i, point in want[0].points:
+        let r = file.files[0].records[i]
+        doAssert (r.easting.bits, r.northing.bits) == (point.easting.bits, point.northing.bits),
+          "H2000 \"" & unit & "\" moved the P1 file's angles: " & $r.easting
+        doAssert samePlaces([held[0].points[i]], [point]),
+          "H2000 \"" & unit & "\" moved the kept rows: " & $held[0].points[i].easting
 
-  block noTarget:
-    var fp = wgs84(headed("arc seconds"))
-    fp.target = none(CrsDef)
-    fp.latLon = true
-    var part = spsPart(spsPoint("1", "1", -356_400.0, 115_200.0))
-    var p = newPlacing(fp)
-    p.place(part)
-    doAssert part.points[0].easting == -356_400.0 and p.finish().placedUnit == suArcSeconds,
-      "With no project system the file is drawn as it is, in arc seconds"
-
-  block flagged:
-    var fp = wgs84(headed("arc seconds"))
-    (fp.source, fp.target) = (src("EPSG:4267"), tgt("EPSG:4269"))
-    var part = spsPart(spsPoint("1", "1", -356_400.0, 360_000.0))
-    var card = p1Of(p1Record("1", "1", NaN, NaN, -356_400.0, 360_000.0))
-    var (p, q) = (newPlacing(fp), newPlacing(fp))
-    p.place(part)
-    q.place(card)
-    for report in [p.finish(), q.finish()]:
-      var r = report
-      r.buildFlaggedStationTable(fp.name)
-      var words: seq[string] = @[]
-      words.moveFlaggedStationWords(r)
-      doAssert words[^1].endsWith("| failed | -356400.0 | 360000.0 (arc seconds)"), $words
-
-  block projectedSystem: # the system's unit is used, as the conflict note says
-    var fp = wgs84(headed("arc seconds"))
-    (fp.source, fp.target) = (src("EPSG:32614"), tgt("EPSG:32614"))
-    var part = spsPart(spsPoint("1", "1", 500_000.0, 3_540_000.0))
-    var p = newPlacing(fp)
-    p.place(part)
-    doAssert part.points[0].easting == 500_000.0 and p.finish().unitConflict.len > 0,
-      "Metres were divided as arc seconds"
-
-proc unknownAngles() =
-  # No unit the import knows: numbers no degree can be are left off, never wrapped.
-  for unit in ["", "grads", "degrees, minutes and seconds", "DMS"]:
-    let head = headed(unit)
-    doAssert head.unit == suNotGiven, unit & ": " & $head
-    let fp = FilePlace(target: tgt("EPSG:4326"), name: "unknown.sps", headUnit: head)
+  block outOfRange: # with no unit named, a number no degree can be is left off, never wrapped
+    let fp = FilePlace(target: tgt("EPSG:4326"), name: "unknown.sps")
     var parts = [spsPart(spsPoint("1", "1", -990_130.0, 320_000.0),
       spsPoint("1", "2", -990_130.0, 30.0), spsPoint("1", "3", -99.0, 32.0))]
     var grid = none(GridDef)
     var p = newPlacing(fp)
     p.place(parts, grid)
     doAssert "2 survey points could not be placed on the measuring grid" in
-      $coordWords(p.finish(), fp.name), unit
-    doAssert grid.get.origin == LonLat(lon: -99.0, lat: 32.0), unit
+      $coordWords(p.finish(), fp.name)
+    doAssert grid.get.origin == LonLat(lon: -99.0, lat: 32.0)
+
+proc asBefore() =
+  # Placement without a grid is what it was before there was one: a unit's word in the
+  # headers scales nothing and asks for nothing. With no target and in the same system the
+  # coordinate bits stay; through a transform they are the library's of the file's numbers.
+  const Places = [(-99.0, 32.0), (-356_400.0, 115_200.0), (36.0, 72.0), (-36.0, 0.5)]
+  for unit in ["", "seconds of arc", "arcsec", "grads", "metres"]:
+    let head = headed(unit)
+    doAssert head.unit in {suNotGiven, suMetres}, unit & ": " & $head
+    doAssert not latLonOf("H20 Description of grid units   " & unit & ";\n", jkSps), unit
+    for (source, target) in [(src("EPSG:4326"), none(CrsDef)), (none(SourceCrs), none(CrsDef)),
+        (src("EPSG:4326"), tgt("EPSG:4326")), (none(SourceCrs), tgt("EPSG:4326")),
+        (src("EPSG:4267"), tgt("EPSG:4269")), (src("EPSG:4326"), tgt("EPSG:32614")),
+        (src("EPSG:32614"), tgt("EPSG:32614")), (src("EPSG:32614"), tgt("EPSG:32615"))]:
+      let where = "\"" & unit & "\", " & (if source.isSome: source.get.def.code else: "no source") &
+        " to " & (if target.isSome: target.get.code else: "no target")
+      let fp = FilePlace(source: source, target: target, name: "before.sps", headUnit: head)
+      var part = SpsFile()
+      var file = p1Of()
+      var held = SpsFile() # the rows a project keeps of a SEG P1 file of angles
+      for (x, y) in Places:
+        part.points.add spsPoint("1", "1", x, y)
+        file.files[0].records.add p1Record("1", "1", NaN, NaN, x, y)
+        held.points.add spsPoint("1", "1", x, y)
+      var (xs, ys) = (newSeq[float](), newSeq[float]())
+      for (x, y) in Places:
+        xs.add x
+        ys.add y
+      let transformed = source.isSome and target.isSome and source.get.def.code != target.get.code
+      if transformed:
+        var raw = newPlacer(source.get.def, target.get)
+        raw.place(xs, ys, proc (i: int): string = "")
+      var (p, q) = (newPlacing(fp), newPlacing(fp))
+      var gridFile = file
+      p.place(part)
+      q.place(file)
+      let report = p.finish()
+      for i, original in Places:
+        let s = part.points[i]
+        let r = file.files[0].records[i]
+        doAssert sameBits(s.easting, xs[i]) and sameBits(s.northing, ys[i]),
+          where & ": SPS " & $original & " became " & $s.easting & ", " & $s.northing
+        doAssert sameBits(r.easting, xs[i]) and sameBits(r.northing, ys[i]),
+          where & ": P1 " & $original & " became " & $r.easting & ", " & $r.northing
+      let system = if target.isSome: report.target else: report.source
+      doAssert report.placedUnit == system.unit, where & ": " & $report.placedUnit
+      if target.isSome and source.isSome and source.get.def.code == "EPSG:4326":
+        # the kept rows of a P1 file of angles: degrees, under the file's old H2000
+        var angles = fp
+        angles.latLon = true
+        angles.headUnit = p1Headed(unit)
+        var again = newPlacing(angles)
+        again.place(held)
+        if not transformed:
+          for i, (x, y) in Places:
+            doAssert sameBits(held.points[i].easting, x) and sameBits(held.points[i].northing, y),
+              where & ": kept rows moved: " & $held.points[i].easting
+      if target.isNone or target.get.code notin ["EPSG:4326", "EPSG:4269"]:
+        # a target that is not geographic has no grid: the grid's rule changes nothing there
+        var parts = [SpsFile()]
+        for (x, y) in Places: parts[0].points.add spsPoint("1", "1", x, y)
+        var grid = none(GridDef)
+        var g = newPlacing(fp)
+        g.place(parts, grid)
+        doAssert grid.isNone and samePlaces(parts[0].points, part.points) and
+          g.finish() == report, where
+        var card = newPlacing(fp)
+        card.place(gridFile, grid)
+        doAssert grid.isNone and card.finish() == q.finish(), "P1 grid placement changed " & where
 
 proc gridSaid() =
   proc words(fp: FilePlace; x, y: float): string =
@@ -750,8 +863,8 @@ proc gridSaid() =
 proc main*() =
   onWorker(badPoints)
   onWorker(allPointsBad)
-  onWorker(arcSeconds)
-  onWorker(unknownAngles)
+  onWorker(degreesOnly)
+  onWorker(asBefore)
   onWorker(gridSaid)
   onWorker(measuringGrid)
   onWorker(gridEllipsoid)

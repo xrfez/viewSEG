@@ -556,17 +556,6 @@ when HaveCoords:
       doAssert gd.len == 2 and abs(gd[0][0] - 500_000.0) < 1.0, $gd
       doAssert sd.fileLayer(deg).layerUnit == suMetres and sd.surveyLengthUnit == suMetres
       doAssert sd.unitsDisagree == "", sd.unitsDisagree
-      # and so is one of arc seconds, in the same places
-      let sec = fx.dir / "sec.r"
-      writeSpsFile(sec, [("00", "SPS format version num.", "SPS 2.1;"),
-        ("12", "Geodetic datum spheroid", "WGS 84;"),
-        ("20", "Description of grid units", "seconds of arc;")],
-        [(-356_400.0, 99_000.0), (-356_364.0, 99_000.0)])
-      sd.load sec
-      doAssert sd.settle(sd.survey.findFile(sec) >= 0 and sd.idle()), sd.log.lastLines
-      let gs = sd.fileLayer(sec).receivers
-      doAssert gs.len == 2 and gs[0] == gd[0] and abs(gs[1][0] - gs[0][0] - 987.7) < 0.1 and
-        sd.fileLayer(sec).layerUnit == suMetres, $gs & " after " & $gd
       sd.shutdown()
 
   proc namedDatum() =

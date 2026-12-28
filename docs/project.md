@@ -1001,13 +1001,20 @@ a transverse Mercator in metres on the project's ellipsoid, with scale one at it
 The caller keeps its definition and passes it back for each later survey. The coordinate report
 counts positions more than 180 km east or west of the meridian in one warning per file.
 A position at or beyond a pole, or past 360 degrees of longitude, is left off the map and
-counted in a warning; it does not count for the centre. A file with no other position sets no
-grid.
+counted in a warning; it does not count for the centre. A file with no usable position sets no
+grid. Until a grid exists the report keeps the geographic system's unit. On the grid it
+reports metres.
 
-Survey coordinates whose headers give arc seconds (SPS H20, "arc seconds" or "seconds of arc")
-become degrees before they are placed in the project's system. With no project system they are
-drawn as the file gives them. Headers that name grads or packed degrees, minutes and seconds
-are read as naming no known unit.
+The measuring grid takes degrees only, and no unit is converted to reach it. Degrees are what
+a transform into the project's system gives, what a SEG P1 file's latitudes and longitudes are
+once read (written as degrees, minutes and seconds or as grads), and an SPS file's own numbers
+when its headers (H20) say degrees or name no unit. A grid placement refuses the rest before
+it places anything: a project system whose angles are not degrees ("... cannot be placed in
+..., which gives latitude and longitude in grad: the measuring grid takes degrees only."), and
+a file read as it stands in a geographic system whose headers name another unit, such as
+metres, arc seconds or grads ("...'s headers give its coordinates in "seconds of arc" (H20):
+the measuring grid takes degrees only."). Placement without a grid reads no unit of angle but
+degrees from a file's headers and scales nothing.
 
 **When an original changes.** After open, a separate background job checks each
 original against its latest import. The Project window offers **Update from the

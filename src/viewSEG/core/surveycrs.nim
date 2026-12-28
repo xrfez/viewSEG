@@ -14,7 +14,9 @@
 ##
 ## `Placing` is the seam through which one survey file's points are put into
 ## the project's system (`place`, `finish`). The grid-aware `place` overloads
-## then put geographic positions on a survey measuring grid in metres.
+## then put geographic positions on a survey measuring grid in metres. The grid takes
+## degrees only: `takesGrid` holds that rule, refuses every other unit of angle and
+## converts none.
 ## **For job threads only**, as `core/coords` is. PROJ is reached through that module alone.
 ## A file that gives latitude and longitude and is to be placed into a system is refused in a
 ## build with no coordinate library, even when the two systems are the same code.
@@ -160,8 +162,8 @@ proc headCrsOf*(head: string; kind: JoinFileKind; whole = false): HeadCrs =
       if result.datum.len == 0 and not result.datumsDisagree: fromSegP1(lines, result)
 
 proc latLonOf*(head: string; kind: JoinFileKind; whole = false): bool =
-  ## Whether the headers give the coordinates as angles (SPS H20 and H201:
-  ## degrees, arc seconds, or degrees, minutes and seconds).
+  ## Whether the headers give the coordinates as angles (SPS H20: degrees, the
+  ## only unit of angle read from a survey file's headers).
   headUnitOf(head, kind, whole).unit in {suDegrees, suArcSeconds, suDms}
 
 # ------------------------------------------------------------------ placing --
@@ -174,7 +176,7 @@ type
     gridFolders*: seq[string]  ## ordered paths the job checks for datum grids
     latLon*: bool              ## the file gives latitude and longitude only
     name*: string              ## the file's name, for messages
-    headUnit*: HeadUnit        ## what the file's headers say of the unit, for the conflict note
+    headUnit*: HeadUnit        ## the header unit for conflict notes and measuring-grid placement
     headDatum*: string
       ## the datum the headers name when they state no system (as written); "" for none: said
       ## in the report when the file is taken to be in the target's system
@@ -193,9 +195,6 @@ type
     mode: PlaceMode
     placer: Placer
     report: CoordReport ## of the modes that do not use the library
-    perDegree: float = 1.0
-      ## how many units of the file's coordinates make a degree: 3600 for arc seconds in a
-      ## geographic system, else 1 (degrees, or no angle)
     xs, ys: seq[float]
     at: seq[int] ## the index in the part of each point in the buffers
 
@@ -354,8 +353,6 @@ proc newPlacing*(fp: FilePlace): Placing =
     result.report.headerDatum = fp.headDatum
     result.report.datumSame = targetDatumIsSame(fp.target.get, fp.headDatumEpsg)
   result.report.sourceFromHeader = src.origin == coHeader
-  result.perDegree =
-    if fp.headUnit.unit == suArcSeconds and labelOf(src.def).geographic: 3600.0 else: 1.0
   if fp.target.isNone:
     result.mode = pmNone
     result.report.noTarget = true
@@ -373,14 +370,6 @@ proc newPlacing*(fp: FilePlace): Placing =
 proc usable(x, y: float): bool {.inline.} =
   not (x.isNaN or y.isNaN)
 
-func writes(p: Placing): bool =
-  ## Whether `place` changes the coordinates it was given.
-  p.mode == pmPlacer or (p.mode == pmSame and p.perDegree != 1.0)
-
-func arcSecondsText(x, y: float): string =
-  ## Coordinates read in arc seconds, as the flagged table shows them.
-  $x & " | " & $y & " (arc seconds)"
-
 proc gather(p: var Placing) =
   p.xs.setLen 0
   p.ys.setLen 0
@@ -397,15 +386,14 @@ proc run(p: var Placing; label: proc (i: int): string; tableLabel: proc (i: int)
 proc place*(p: var Placing; part: var SpsFile) =
   ## Places the points of `part` (SPS R and S records): their easting and northing
   ## become the system's, a point that fails becomes NaN in both. A record with no
-  ## coordinates is left alone and counted. Arc seconds (`headUnit`) become degrees first
-  ## when there is a target system. May be called for each part of a file; `finish` reports
-  ## them all. Raises `CoordError`.
+  ## coordinates is left alone and counted. May be called for each part of a file;
+  ## `finish` reports them all. Raises `CoordError`.
   p.gather()
   let pts = addr part.points
   for i in 0 ..< pts[].len:
     if usable(pts[][i].easting, pts[][i].northing):
-      p.xs.add pts[][i].easting / p.perDegree
-      p.ys.add pts[][i].northing / p.perDegree
+      p.xs.add pts[][i].easting
+      p.ys.add pts[][i].northing
       p.at.add i
     else:
       inc p.report.withoutCoordinates
@@ -419,13 +407,8 @@ proc place*(p: var Placing; part: var SpsFile) =
       let line = if r.line.isNaN: r.lineName else: $r.line
       let point = if r.point.isNaN: r.pointName else: $r.point
       result = line & "/" & point
-  let arcSeconds = p.perDegree != 1.0
-  let writtenCoordinates = proc (k: int): string =
-    if arcSeconds:
-      let r = addr pts[][at[][k]]
-      result = arcSecondsText(r.easting, r.northing)
-  p.run(label, tableLabel, writtenCoordinates)
-  if p.writes:
+  p.run(label, tableLabel)
+  if p.mode == pmPlacer:
     for k, i in p.at:
       pts[][i].easting = p.xs[k]
       pts[][i].northing = p.ys[k]
@@ -457,11 +440,9 @@ proc place*(p: var Placing; pf: var P1File) =
   ## latitude (degrees, negative west and south, as parseSEG reads them) and the results
   ## go into its easting and northing; a record with neither is left alone and counted.
   ## Without it the input is the records' easting and northing, and a record with none
-  ## is left alone and counted; arc seconds (`headUnit`) become degrees first. With no
-  ## target system nothing is written. Raises `CoordError`. The flagged table uses the angular fields as written in a P1 card.
+  ## is left alone and counted. With no target system nothing is written. Raises
+  ## `CoordError`. The flagged table uses the angular fields as written in a P1 card.
   let latLon = p.fp.latLon
-  if latLon: p.perDegree = 1.0 # parseSEG has made the longitude and latitude degrees
-  let arcSeconds = p.perDegree != 1.0
   for lf in pf.files.mitems:
     p.gather()
     let recs = addr lf.records
@@ -469,8 +450,8 @@ proc place*(p: var Placing; pf: var P1File) =
       let r = addr recs[][i]
       let (x, y) = if latLon: (r.longitude, r.latitude) else: (r.easting, r.northing)
       if usable(x, y):
-        p.xs.add x / p.perDegree
-        p.ys.add y / p.perDegree
+        p.xs.add x
+        p.ys.add y
         p.at.add i
       else:
         inc p.report.withoutCoordinates
@@ -480,13 +461,10 @@ proc place*(p: var Placing; pf: var P1File) =
       r.lineName & "/" & r.pointName
     let p1Angles = latLon and lf.format == pfP1
     let writtenCoordinates = proc (k: int): string =
-      let r = addr recs[][at[][k]]
       if p1Angles:
-        result = p1WrittenCoordinates(r[])
-      elif arcSeconds:
-        result = arcSecondsText(r.easting, r.northing)
+        result = p1WrittenCoordinates(recs[][at[][k]])
     p.run(label, writtenCoordinates = writtenCoordinates)
-    if p.writes or (latLon and p.mode == pmSame):
+    if p.mode == pmPlacer or (latLon and p.mode == pmSame):
       for k, i in p.at:
         recs[][i].easting = p.xs[k]
         recs[][i].northing = p.ys[k]
@@ -502,55 +480,95 @@ iterator gridPoints(file: var P1File; angles: bool): var P1Record =
       if not angles or usable(point.longitude, point.latitude):
         yield point
 
-template applyGrid(p: var Placing; grid: var Option[GridDef]; points: untyped) =
+const DegreesOnly = ": the measuring grid takes degrees only."
+  ## How every refusal of `takesGrid` ends.
+
+func namesOtherUnit(h: HeadUnit): bool =
+  ## Whether the headers name a unit that is not degrees: a unit known, or a word that is
+  ## none (`said` quotes it: "\"seconds of arc\" (H20)").
+  h.unit notin {suNotGiven, suDegrees} or (h.unit == suNotGiven and '"' in h.said)
+
+proc takesGrid(p: Placing): bool =
+  ## Whether this file's positions go on a measuring grid: its target is geographic.
+  ## Holds the one rule of units there: a position reaches the grid as degrees, and
+  ## nothing is converted to make it so. Degrees are what a transform into a target in
+  ## degrees gives, what parseSEG makes of SEG P1 latitudes and longitudes (written as
+  ## degrees, minutes and seconds or as grads), and a file's own numbers when its headers
+  ## say degrees or name no unit. Raises `CoordError` with one sentence for the rest: a
+  ## target whose angles are not degrees (grads; the library refuses such a system in a
+  ## transform, so here it is the file's too), and a file read as it stands in a
+  ## geographic system whose headers name another unit (a length, arc seconds, grads).
+  ## Called before anything is placed, so a refused file is unchanged.
   let target = if p.mode == pmPlacer: p.placer.targetLabel else: p.report.target
-  if target.geographic:
-    var positions: seq[LonLat] = @[] # of the survey that centres the grid
+  result = target.geographic
+  if result:
+    if target.unit != suDegrees:
+      let unit = if target.unitName.len > 0: target.unitName else: "a unit that is not degrees"
+      raise newException(CoordError, p.fp.name & " cannot be placed in " &
+        named(p.fp.target.get) & ", which gives latitude and longitude in " & unit & DegreesOnly)
+    # The numbers are angles as they stand when the file's system is geographic: the
+    # target itself (the same system, or none named and taken to be in it) or another.
+    let angles = p.mode != pmPlacer or p.fp.source.isNone or
+      labelOf(p.fp.source.get.def).geographic
+    # With `latLon` the headers say degrees (SPS) or parseSEG has made them (SEG P1,
+    # whose H2000 is the unit of its grid columns, not of its angles).
+    if angles and not p.fp.latLon and namesOtherUnit(p.fp.headUnit):
+      raise newException(CoordError, p.fp.name & "'s headers give its coordinates in " &
+        p.fp.headUnit.said & DegreesOnly)
+
+template applyGrid(p: var Placing; grid: var Option[GridDef]; points: untyped) =
+  var positions: seq[LonLat] = @[] # of the survey that centres the grid
+  for point in points:
+    if usable(point.easting, point.northing):
+      # A longitude past 360 is no degrees, and the grid would wrap it to a false place.
+      if abs(point.northing) < 90.0 and abs(point.easting) <= 360.0:
+        if grid.isNone:
+          positions.add LonLat(lon: point.easting, lat: point.northing)
+      else:
+        (point.easting, point.northing) = (NaN, NaN)
+        inc p.report.failedOnGrid
+  if positions.len > 0:
+    grid = some(initSurveyGrid(p.fp.target.get, positions))
+  if grid.isSome:
+    p.report.placedUnit = suMetres
+    let g = initMeasureGrid(grid.get)
     for point in points:
       if usable(point.easting, point.northing):
-        # A longitude past 360 is no degrees, and the grid would wrap it to a false place.
-        if abs(point.northing) < 90.0 and abs(point.easting) <= 360.0:
-          if grid.isNone:
-            positions.add LonLat(lon: point.easting, lat: point.northing)
-        else:
-          (point.easting, point.northing) = (NaN, NaN)
+        let xy = toGrid(g, LonLat(lon: point.easting, lat: point.northing))
+        (point.easting, point.northing) = xy
+        if xy.x.isNaN:
           inc p.report.failedOnGrid
-    if positions.len > 0:
-      grid = some(initSurveyGrid(p.fp.target.get, positions))
-    p.report.placedUnit = suMetres
-    if grid.isSome:
-      let g = initMeasureGrid(grid.get)
-      for point in points:
-        if usable(point.easting, point.northing):
-          let xy = toGrid(g, LonLat(lon: point.easting, lat: point.northing))
-          (point.easting, point.northing) = xy
-          if xy.x.isNaN:
-            inc p.report.failedOnGrid
-          elif abs(xy.x) > 180_000.0:
-            # At this easting the length distortion reaches about 400 ppm.
-            inc p.report.farFromMeridian
+        elif abs(xy.x) > 180_000.0:
+          # At this easting the length distortion reaches about 400 ppm.
+          inc p.report.farFromMeridian
 
 proc place*(p: var Placing; parts: var openArray[SpsFile]; grid: var Option[GridDef]) =
   ## Places SPS parts in the target system and onto `grid` in a geographic target.
   ## Pass all parts of the first survey together so their positions can centre an
   ## empty `grid`. Reuse the definition for later surveys in that target. Raises `CoordError`
-  ## if the transform or grid cannot be made. A point at or beyond a pole or past 360 degrees
+  ## if the transform or grid cannot be made, and, before anything is placed, if the
+  ## positions would not reach the grid as degrees (a system in grads, headers that name
+  ## another unit). A point at or beyond a pole or past 360 degrees
   ## of longitude does not count for the centre; it, and a point outside the grid, becomes NaNs
   ## and is counted. With no other point an empty `grid` stays empty.
+  let onGrid = p.takesGrid
   for part in parts.mitems:
     p.place(part)
-  p.applyGrid(grid, gridPoints(parts))
+  if onGrid: p.applyGrid(grid, gridPoints(parts))
 
 proc place*(p: var Placing; file: var P1File; grid: var Option[GridDef]) =
   ## Places P1 records in the target system and onto `grid` in a geographic target.
   ## An empty `grid` is centred on the placed positions across the file. Raises
-  ## `CoordError` if the transform or grid cannot be made. Points no grid can hold are left
-  ## off as for SPS parts, with NaNs in easting and northing.
+  ## `CoordError` if the transform or grid cannot be made, and, before anything is placed,
+  ## if the positions would not reach the grid as degrees, as for SPS parts. Points no grid
+  ## can hold are left off as for SPS parts, with NaNs in easting and northing.
+  let onGrid = p.takesGrid
   p.place(file)
-  p.applyGrid(grid, gridPoints(file, p.fp.latLon))
+  if onGrid: p.applyGrid(grid, gridPoints(file, p.fp.latLon))
 
 proc finish*(p: var Placing): CoordReport =
-  ## Reports every point placed so far, in metres for measuring-grid placement.
+  ## Reports every point placed so far. A geographic target keeps its unit
+  ## unless placement used a measuring grid, in which case the unit is metres.
   ## Raises `CoordError`.
   if p.mode == pmPlacer:
     result = p.placer.finish()
@@ -562,7 +580,6 @@ proc finish*(p: var Placing): CoordReport =
   result.placedUnit =
     if p.report.placedUnit == suMetres: suMetres
     elif p.fp.target.isSome: result.target.unit
-    elif p.perDegree != 1.0: suArcSeconds # left as the file gives them
     else: result.source.unit
   result.failedOnGrid = p.report.failedOnGrid
   result.farFromMeridian = p.report.farFromMeridian
