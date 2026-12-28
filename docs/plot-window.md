@@ -1222,7 +1222,11 @@ does not.
   selection when that trace is in it.
 
 Each view is a window of its own that docks, titled by what it shows ("Spectrogram 2:
-3 traces · FFID 1 · shots.sgy"). Its numbers are worked out off the screen's thread,
+3 traces · FFID 1 · shots.sgy"). If it is detached, click **Put back into the main
+window** beside the X to return it to its previous dock or to the Seismic tabs.
+The same control is available on detached FFT and Compare windows.
+
+The numbers are worked out off the screen's thread,
 from the traces read whole, through the Seismic window's filters (an auxiliary
 trace only when "Filter the Aux traces too" is ticked, as in the plot; a trace whose own
 filter runs instead of the plot's does not go through them), then each with its own

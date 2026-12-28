@@ -11,7 +11,7 @@ import imguin/cimgui
 import ../../core/[geometry, screens, state]
 from frames import windowsArranged
 from spectrumwindow import SpectrumWindowTitle
-import icons, marks, messages, placement, style, windows
+import dockback, icons, marks, messages, placement, style, windows
 
 type
   Gather = object
@@ -44,6 +44,7 @@ type
     fullscreen: FullscreenHold
       ## a fullscreen start's hold on the saved place
     layoutDone: bool                           ## the docking layout has been built
+    dockBack: DockBack
 
 const
   CheckFrames = 8 ## frames after a layout arrives or a display goes away to find lost windows
@@ -107,6 +108,7 @@ proc noteShown*(lay: var LayoutFlow; window: ptr SDL_Window; now: MonoTime) =
 proc clearDone*(lay: var LayoutFlow) =
   ## The default docking layout is built next frame, as at a first start.
   lay.layoutDone = false
+  lay.dockBack = DockBack()
 
 proc queueArrange*(lay: var LayoutFlow; text: string) =
   ## Arranges the windows as Dear ImGui's layout `text` says, after this frame.
@@ -248,6 +250,55 @@ proc buildLayout(lay: var LayoutFlow; dockId: ImGuiID; size: ImVec2_c) =
   lay.layoutDone = true
   igMarkIniSettingsDirty_Nil() # saved as the arrangement a moment later
 
+proc defaultDock(key: string; space: ImGuiID): ImGuiID =
+  ## Uses the panel's default split, rebuilding it if the neighbouring panel also left.
+  proc dockOf(w: AppWindow): ImGuiID =
+    result = 0
+    let win = igFindWindowByName(("###" & $w).cstring)
+    if win != nil:
+      if igDockBuilderGetNode(win.DockId).mainLeaf(space): result = win.DockId
+  proc split(base: ImGuiID; dir: ImGuiDir; proportion: cfloat): ImGuiID =
+    var id: ImGuiID
+    discard igDockBuilderSplitNode(base, dir, proportion, addr id, nil)
+    result = id
+
+  let plot = dockOf(awSeismic)
+  let plots = if plot != 0: plot else: igDockBuilderGetCentralNode(space).ID
+  let files = dockOf(awFiles)
+  let records = dockOf(awRecords)
+  let map = dockOf(awMap)
+  let spectrum = dockOf(awSpectrum)
+  let mapTabs = if map != 0: map else: spectrum
+  let headers = dockOf(awHeaders)
+  let jobs = dockOf(awJobs)
+  let messages = dockOf(awMessages)
+  case key
+  of $awFiles:
+    result = if records != 0: split(records, ImGuiDir_Up, 0.6)
+      else: split(space, ImGuiDir_Left, 0.22)
+  of $awRecords:
+    result = if files != 0: split(files, ImGuiDir_Down, 0.4)
+      else: split(space, ImGuiDir_Left, 0.22)
+  of $awMap, $awSpectrum:
+    result = if mapTabs != 0: mapTabs
+      elif headers != 0: split(headers, ImGuiDir_Up, 0.65)
+      else: split(space, ImGuiDir_Right, 0.34)
+  of $awHeaders:
+    result = if mapTabs != 0: split(mapTabs, ImGuiDir_Down, 0.35)
+      else: split(space, ImGuiDir_Right, 0.34)
+  of $awJobs:
+    result = if messages != 0: messages else: split(plots, ImGuiDir_Down, 0.3)
+  of $awMessages:
+    result = if jobs != 0: jobs else: split(plots, ImGuiDir_Down, 0.3)
+  of $awAux:
+    result = split(plots, ImGuiDir_Right, 0.3)
+  else:
+    result = plots
+
+proc drawReturnButtons*(lay: var LayoutFlow; wins: WindowsUi; marks: var Marks) =
+  ## Adds a return button to each detached title or tab bar.
+  lay.dockBack.draw(wins.dockspace, marks)
+
 proc drawDockSpace*(lay: var LayoutFlow; wins: var WindowsUi; theme: Theme) =
   ## The dockspace over the rest of the main window, on the backdrop colour,
   ## with a gap around and between the panels (the splitters).
@@ -270,6 +321,10 @@ proc drawDockSpace*(lay: var LayoutFlow; wins: var WindowsUi; theme: Theme) =
   wins.dockspace = dockId
   if not lay.layoutDone:
     lay.buildLayout(dockId, igGetContentRegionAvail())
+  if lay.dockBack.restore(dockId, defaultDock):
+    let window = SDL_GetWindowFromID(SDL_WindowID(cast[uint](vp.PlatformHandle)))
+    if (SDL_GetWindowFlags(window) and SDL_WINDOW_MINIMIZED) != 0:
+      discard SDL_RestoreWindow(window)
   igPushStyleColor_Vec4(ImGui_Col_Border.cint, backdrop) # ImGui draws splitters in it
   discard igDockSpace(dockId, ImVec2_c(x: 0, y: 0), 0, nil)
   igPopStyleColor(1)
@@ -356,6 +411,7 @@ proc arrange*(lay: var LayoutFlow; wins: var WindowsUi; text: string) =
   ## name is docked beside its neighbours, and after the next frame a
   ## window it puts off every screen is brought onto the main window's. A
   ## gather that still waits (`bringWindows`) is dropped: the layout came later.
+  lay.dockBack = DockBack()
   igClearIniSettings()
   igLoadIniSettingsFromMemory(text.cstring, csize_t(text.len))
   windowsArranged()

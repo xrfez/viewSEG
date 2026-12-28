@@ -39,6 +39,10 @@ first-break bars or noise area until the picture in the new order comes. An agen
 picture of the first breaks is refused until then. Shift + click then selects the trace
 clicked alone, and Alt + arrow does nothing.
 
+Detached dockable windows have a **Put back into the main window** button beside
+the X. It returns a single window or the whole detached group to its previous
+docks, with a default place for windows that have no previous dock available.
+
 Under Xwayland, viewSEG follows the desktop's display scale for each screen,
 including fractional scales and changes while the program is open. A desktop that
 answers slowly at the start is followed as soon as it answers.

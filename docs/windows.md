@@ -17,8 +17,13 @@ so tiling desktops can let it float at its own size. Drag it by its viewSEG titl
 On Linux, detached windows stay separate when the main window covers them, even
 those pushed out when you shrank it and those the desktop's own move puts over it.
 On Windows and macOS, a detached window returns inside when the main window fully covers it.
-Drag a detached window back by its viewSEG title bar or use
-Window > Bring all windows onto this screen. Window > Reset the windows restores
+Click **Put back into the main window**, the arrow beside the X in viewSEG's own
+title or tab bar, to dock a detached window and bring it forward. The button
+returns every window in a detached group to its own dock. When there is no
+previous dock or it is gone, panels return to their default area and other
+windows join the Seismic tabs. The previous dock and floating size are remembered
+until you load or reset the layout or quit. You can also drag a window by its viewSEG title bar
+or use Window > Bring all windows onto this screen. Window > Reset the windows restores
 the default docking layout (Ctrl+Shift+R does the same). Both commands first fit
 the main window wholly onto its screen, using the primary screen if its title bar is
 out of reach. They then fit open floating windows into the main window's work area,

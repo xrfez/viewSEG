@@ -54,6 +54,7 @@ const
   IconLayers* = ""           ## nf-cod-layers
   IconTarget* = ""           ## nf-cod-target
   IconLocation* = ""         ## nf-cod-location
+  IconDockBack* = "\u{EA6F}"    ## nf-cod-sign_in
   IconQuit* = "\u{EA6E}"        ## nf-cod-sign_out
   IconStop* = "\u{EAD7}"        ## nf-cod-debug_stop
   IconRemove* = "\u{EB3B}"      ## nf-cod-remove
@@ -101,7 +102,7 @@ const
     IconOrientation, IconCompare,
     IconRuler,
     IconLayers, IconTarget, IconLocation, IconQuit, IconStop, IconRemove, IconRefresh,
-    IconReset, IconHome, IconSync, IconSurvey, IconSliders, IconMemory, IconLoading,
+    IconReset, IconHome, IconSync, IconSurvey, IconSliders, IconMemory, IconLoading, IconDockBack,
     IconLayout, IconArrowUp, IconArrowDown, IconTrash, IconCopy, IconClearAll, IconTasks,
     IconList, IconGoTo, IconExport, IconHistory, IconRecordBack, IconRecordNext,
     IconRecords, IconNew, IconWriting, IconFollow, IconAgent, IconUndo, IconRedo,

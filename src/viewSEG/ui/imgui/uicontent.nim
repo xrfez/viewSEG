@@ -158,6 +158,10 @@ proc showErrors(ui: var Ui) =
     s.messages.hidden.excl sevError
     ui.core.apply Command(kind: ckSettings, settings: s)
 
+proc drawWindowOverlays(ui: var Ui) =
+  ui.notices.drawNotices(ui.core, ui.look.theme, ui.marks, ui.windows)
+  ui.layout.drawReturnButtons(ui.windows, ui.marks)
+
 proc drawUi*(ui: var Ui): set[MenuAction] =
   ## Draws one frame of the main window and returns the menu actions the
   ## frame loop applies between frames: the menu, the toolbar, each docked
@@ -531,7 +535,7 @@ proc drawUi*(ui: var Ui): set[MenuAction] =
     for c in jobs.commands.mitems:
       ui.core.apply move c
   ui.drawMessages(result)
-  ui.notices.drawNotices(ui.core, ui.look.theme, ui.marks, ui.windows)
+  ui.drawWindowOverlays()
   when defined(imguiDemo):
     igShowDemoWindow(nil)
     ImPlot_ShowDemoWindow(nil)
