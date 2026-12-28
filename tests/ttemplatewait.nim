@@ -14,8 +14,8 @@
 ##
 ## Seen to fail: with `newSource` reading the record at once whatever `templatePending` says
 ## (`if false and`), the plot never waited (`waited`) and laid out all 63 traces first.
-## With `settle` waiting on every untaken end, including ones listed after `takeFinished`
-## while the record check still runs, `stopped` timed out on the wait for `templateWait`.
+## Letting the second record's check finish before `settle` drained its answer made
+## `stopped` time out when it only accepted a check in progress.
 
 import std/os
 import parseSEG
@@ -84,8 +84,11 @@ proc main*() =
       doAssert st.jobs.active.len == 0
 
     block stopped:
+      let previous = st.recordQc.key.file
       st.show second
-      doAssert st.settle(st.panel.templateWait or st.recordQc.job != NoJob)
+      doAssert st.settle(st.recordQc.key.file notin [NoSession, previous] and
+        (st.panel.templateWait or st.recordQc.job != NoJob or
+          (st.panel.laidOut and st.panel.layout.traces == 30)))
       discard st.jobs.cancel(st.recordQc.job)
       doAssert st.settle(st.panel.laidOut and not st.panel.templateWait and
         st.jobs.active.len == 0)
