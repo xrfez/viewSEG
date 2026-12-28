@@ -21,6 +21,8 @@
 ## -0.15360254 vs -0.08667881", and shifted it by 2 samples, not 4: "shift:
 ## sample 3 0.46603155 vs 0.0".
 
+## Without the session starts, SEG-Y output wrote every segment at the first start.
+
 import std/[math, os, sequtils, strutils, tables]
 when defined(windows):
   from std/winlean import nil
@@ -33,6 +35,9 @@ import processSEG/pipeline
 import processSEG/core/[basic, rows, types, workspace]
 import viewSEG/core/[cutfile, edits, filekinds, filesystem, jobs, outputjobs, panels, processing,
     sorting, state]
+from viewSEG/core/filejobs import openSession
+from viewSEG/core/vendormaps import publishVendors
+from utils/kindfiles import clockRegistry, clockStart, writeClockRecording
 import utils/[faultyfs, sigfiles, waiting, tilefixtures]
 
 const root = currentSourcePath().parentDir.parentDir
@@ -206,6 +211,27 @@ proc main*() =
   createDir(dir)
   var srcBytes = readFile(segy)
   var sgdBytes = readFile(segd)
+
+  block continuousStartsInWrittenFiles:
+    let sourceDir = dir / "continuous"
+    createDir(sourceDir)
+    let path = sourceDir / "continuous.sgd"
+    writeClockRecording(path, toSeq(0..<6).mapIt(clockStart(it)))
+    publishVendors(clockRegistry(dir / "clockmaps"))
+    defer: publishVendors(VendorRegistry())
+    let s = openSession(path)
+    defer: discard s.close()
+    for (format, name) in [(ofSegy, "continuous.sgy"), (ofSegd, "continuous.sgd")]:
+      let dest = dir / name
+      let got = runJob(s.filePtr[], path, dest, OutputOptions(format: format), FileEdits(), @[path])
+      doAssert got.st == jsDone, got.error
+      # The SEG-D copy carries the vendor block, which the next open decodes.
+      let written = openSession(dest)
+      defer: discard written.close()
+      doAssert written.len == 6
+      for i in 0..<written.len:
+        doAssert written.file.traceKeys(i).firstSampleUs.get(0) == gpsUsToUtcUs(clockStart(i)),
+          name & " lost the start of segment " & $(i + 1)
 
   block streamsWithoutAWholeFileList:
     ## Seen to fail: `groups` held every trace, and a second `sortRowsInto`

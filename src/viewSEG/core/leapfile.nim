@@ -10,7 +10,9 @@
 import std/[atomics, os]
 import parseSEG
 import parseSEG/model/traceindex
+from ./ownstarts import takeOwnStarts
 from ./unknownstart import useStarts
+from ./vendormaps import currentVendors
 import filesystem, inbox, jobs, log, persist, session
 
 const LeapFileName* = "leapseconds.nif"
@@ -160,7 +162,8 @@ func resetSentence*(date: LeapDate): string =
 proc leapRereadWork*(file: ptr SeismicFile; path: string; session: SessionId;
     holds: HoldRelease; to: Poster): JobWork {.jobMaker.} =
   ## Reads `file`'s stored keys again (`refreshKeys`) after the leap table
-  ## changed, and posts `mkLeap`. Submitted with the file in `exclusive`.
+  ## changed, reapplies vendor clocks to segmented records, and posts `mkLeap`.
+  ## Submitted with the file in `exclusive`.
   ## A reader still holding the file fails the job. A cancel before the
   ## read stops it; once committed, the read runs to its end.
   result = proc (ctx: JobContext) {.gcsafe.} =
@@ -185,6 +188,7 @@ proc leapRereadWork*(file: ptr SeismicFile; path: string; session: SessionId;
           changed = true
         at = last
         if n > 0: discard ctx.progress(at, n)
+      file[].takeOwnStarts(currentVendors())
       revision = file[].keysRevision
     to.post Msg(job: ctx.id, kind: mkLeap, leapSession: session, leapChanged: changed,
       leapRevision: revision)

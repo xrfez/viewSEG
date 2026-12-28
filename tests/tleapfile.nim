@@ -18,9 +18,13 @@
 ## With `VIEWSEG_JOB_DELAY_MS=100` and the idle wait left out of "openDuringLeap",
 ## the time moved by 0 seconds because the re-read had yet to finish.
 
+## Without reapplying the vendor starts after reading the headers, the two starts collapsed.
+
 import std/[math, monotimes, os, strutils, times]
 import parseSEG
 import viewSEG/core/[leapfile, state]
+from viewSEG/core/vendormaps import publishVendors
+from utils/kindfiles import clockRegistry, clockStart, writeClockRecording
 import utils/[faultyfs, fixtures, waiting]
 
 const
@@ -338,6 +342,27 @@ proc main*() =
       doAssert st.settle(st.sessions[0].keysRevision > rev), "an aux-only file was not read again"
       let after = st.sessions[0].file.traceKeys(0).time
       doAssert abs(before - after - 1.0) < 0.001, "aux time moved by " & $(before - after)
+      useLeapTable(shipped)
+
+    block continuousStartsSurviveReread:
+      useLeapTable(shipped)
+      let path = fx.dir / "continuous.sgd"
+      let first = utcUsToGpsUs(July2027 * 1_000_000)
+      let gap = clockStart(1) - clockStart(0)
+      writeClockRecording(path, [first, first + gap])
+      var st = initAppState()
+      defer: st.shutdown()
+      publishVendors(clockRegistry(fx.dir / "clockmaps"))
+      defer: publishVendors(VendorRegistry())
+      st.apply Command(kind: ckOpen, paths: @[path])
+      doAssert st.settle(st.sessions.len == 1)
+      let s = st.sessions[0]
+      let rev = s.keysRevision
+      st.apply Command(kind: ckAddLeap, leapYear: 2027, leapMonth: 1, leapStep: 1)
+      doAssert st.settle(s.keysRevision > rev), "the continuous keys were not re-read"
+      for i in 0..<s.len:
+        doAssert s.file.traceKeys(i).firstSampleUs.get(0) ==
+          (July2027 - 1) * 1_000_000 + int64(i) * gap, "re-read lost vendor start " & $(i + 1)
       useLeapTable(shipped)
 
     block cancelReread:

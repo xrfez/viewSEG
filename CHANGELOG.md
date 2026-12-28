@@ -42,6 +42,11 @@ Starting with `--reset-windows` discards the saved windows and gives the count i
 The **Compare two traces** toolbar button opens or closes the Compare window and lights up
 while it is open. It follows Node orientation and shares its icon with the menu and window.
 
+Continuous SEG-D records with vendor start times now show and export each trace's own clock.
+Dated rules and receiver station moves can start partway through a continuous record. Remove
+and recreate dated rules and moves previously set from a continuous record to use the intended
+trace's time.
+
 An agent's `wait` no longer says idle before the result of a job that has just ended is
 shown: after a shot log import it could answer before the shot table was listed.
 

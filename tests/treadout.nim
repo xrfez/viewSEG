@@ -23,11 +23,16 @@
 ## 2026-03-01 00:00:00.002"; with the milliseconds cut, `millisecondsAreRounded` read
 ## "2026-03-01 00:00:00.000 for 1 ms".
 
+## Without the per-trace session starts, trace 6 read the same midnight as trace 1.
+
 import std/[json, math, os, sequtils, strutils]
 import parseSEG
 import viewSEG/core/[pick, readout, state, zoom]
+from viewSEG/core/filejobs import openSession
 from viewSEG/core/shotlog import toPosixSeconds
+from viewSEG/core/vendormaps import publishVendors
 from viewSEG/remote/agenttables import geometryPart, Page, TableAsk
+from utils/kindfiles import clockRegistry, clockStart, writeClockRecording
 import utils/[fixtures, shotclocks, waiting, tilefixtures]
 
 proc knownPick(): Pick =
@@ -57,6 +62,23 @@ proc knownPick(): Pick =
   result.keys.status = tsLive
 
 proc main*() =
+
+  block segmentedReadout:
+    withFixtures fx:
+      let path = fx.dir / "continuous.sgd"
+      writeClockRecording(path, toSeq(0..<6).mapIt(clockStart(it)))
+      publishVendors(clockRegistry(fx.dir / "maps"))
+      defer: publishVendors(VendorRegistry())
+      let s = openSession(path)
+      defer: discard s.close()
+      for (i, expected) in [(0, "2026-03-01 00:00:00.000"), (5, "2026-03-01 00:00:00.400")]:
+        var p = knownPick()
+        p.keys = s.file.traceKeys(i)
+        p.at.tMs = 0
+        doAssert p.text(rfShotTime) == expected, "segment " & $(i + 1) & " shot time " &
+          p.text(rfShotTime)
+        doAssert p.text(rfCursorUtc) == expected, "segment " & $(i + 1) & " cursor UTC " &
+          p.text(rfCursorUtc)
 
   block numberCharsCountsTheText:
     # `numberChars` (the display header's column widths) is `numberText`'s

@@ -16,11 +16,15 @@
 ## its `openIndex` call, `progressReachesTheEnd` saw no calls, and so with the job's own
 ## progress left out of that hook ("indexing" at 0 of 0).
 ##
+## Without the session's vendor start extraction, a drop opened with the record clock.
+##
 ## Runs alone: it bounds the time stopping the jobs takes (1 s).
 
-import std/[atomics, os, strutils, times]
+import std/[atomics, options, os, strutils, times]
 import parseSEG
 import viewSEG/core/[filejobs, filesystem, state]
+from viewSEG/core/vendormaps import publishVendors
+from utils/kindfiles import clockRegistry, clockStart, writeClockRecording
 import utils/[fixtures, waiting]
 
 var
@@ -125,6 +129,34 @@ proc main*() =
           2 * SegdChannels), $st.sessions[0].len
         st.shutdown()
         doAssert snapshot(path) == before, "opening changed " & name
+
+  block droppedSegmentsReopenedFromCache:
+    withFixtures fx:
+      let path = fx.dir / "continuous.sgd"
+      let cacheDir = fx.dir / "index"
+      writeClockRecording(path, [clockStart(0), clockStart(1)])
+      var st = initAppState(indexCache = cacheDir)
+      defer: st.shutdown()
+      publishVendors(clockRegistry(fx.dir / "maps"))
+      defer: publishVendors(VendorRegistry())
+      st.apply Command(kind: ckBrowse, paths: @[path], showFirst: true, projectDrop: true)
+      doAssert st.settle(st.sessions.len == 1), "the drop did not open"
+      doAssert not st.sessions[0].file.fromCache
+      let stamp = some(gpsUsToUtcUs(clockStart(1)))
+      doAssert st.sessions[0].file.traceKeys(1).firstSampleUs == stamp,
+        "the dropped file read the record clock"
+      let cache = indexCacheFile(cacheDir, path)
+      var original = openSeismic(path, keys = true, opts = OpenOptions(cache: cache))
+      defer: original.close()
+      doAssert original.fromCache
+      doAssert original.traceKeys(1).time == original.traceKeys(0).time,
+        "the cache saved derived segment clocks"
+      st.closeAll()
+      st.apply openCmd(path)
+      doAssert st.settle(st.sessions.len == 1)
+      doAssert st.sessions[0].file.fromCache
+      doAssert st.sessions[0].file.traceKeys(1).firstSampleUs == stamp,
+        "the cached file read the record clock"
 
   block staleCacheIsNotUsed:
     # The file changed after its cache was saved: parseSEG walks it again and

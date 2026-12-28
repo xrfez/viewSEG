@@ -135,13 +135,14 @@ proc matched*(index: ref ShotIndex; q: ShotQuery): ShotMatch {.raises: [].} =
 
 proc microsecondClock(f: SeismicFile; local: int; k: TraceKeys): bool {.raises: [].} =
   ## Whether trace `local`'s clock is good to a microsecond, given its keys `k`. A SEG-Y is when
-  ## its stored keys say `toHeaderSubsec`. A SEG-D is when the record is
-  ## revision 3. A whole-second clock, or a file opened without keys, is not.
+  ## its stored keys say `toHeaderSubsec`. A SEG-D is when the trace has a
+  ## first-sample clock or the record is revision 3.
   ## Reads no file.
   if local < 0 or local >= f.len: return false
   case f.kind
   of skSegy: f.hasKeys and k.timeOrigin == toHeaderSubsec
   of skSegd:
+    if k.timeOrigin == toFirstSample: return true
     if local >= f.index.entries.len: return false
     let rec = int(f.index.entries[local].record)
     rec >= 0 and rec < f.index.segdRecords.len and f.index.segdRecords[rec].isRev3

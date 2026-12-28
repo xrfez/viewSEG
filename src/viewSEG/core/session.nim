@@ -32,7 +32,9 @@
 import std/[atomics, math, os, strutils, times]
 from std/algorithm import binarySearch
 import parseSEG
+from ./ownstarts import takeOwnStarts
 from ./unknownstart import takeStarts
+from ./vendormaps import currentVendors
 import correlateview, filesystem, headers, records, sigtypes, stationmoves
 from surveyunit import SurveyUnit, suNotGiven
 
@@ -288,10 +290,11 @@ proc newSession*(path: string; file: sink SeismicFile; size = -1'i64;
   ## in `facts.problems`. A signature file (`signature.kind` not `sgNone`) is decoded in
   ## memory: `path` is still the user's file, `size` and `modified` its own, and the
   ## memory file's bytes are not mapped from `path`.
-  ## Builds missing keys and uses zero for unknown start delays. Save any index
-  ## cache before passing the file here so it records the original delays.
+  ## Builds missing keys, uses zero for unknown delays, and applies vendor clocks to
+  ## segmented SEG-D records. Save the index cache before this call to retain header keys.
   result = Session(path: path, file: file, size: size, modified: modified, signature: signature)
   result.unknownStarts = result.file.takeStarts()
+  result.file.takeOwnStarts(currentVendors())
   result.gathers = result.file.gathers
   result.zeroKept = keepZeroRecords(result.file, result.gathers)
   result.records = recordRows(result.file, result.gathers)

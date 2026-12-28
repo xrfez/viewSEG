@@ -3,7 +3,7 @@
 ## A missing or mixed value is left for `render` to refuse. A signature file
 ## is named from its sweep, not from trace keys a join may have changed.
 
-import std/[atomics, math, options, os, sequtils, sets]
+import std/[atomics, math, options, os, sequtils]
 import parseSEG
 from ./unknownstart import readTraceKeys, readHeaderKeys
 import edits, outputnames, outputtext, recordtime, sigtypes, unitserial
@@ -94,7 +94,7 @@ proc considerInt(a: var IntAcc; x: int64; zeroMissing: bool) =
     return
   if missing or a.value != x: a.mixed = true
 
-proc considerTime(a: var TimeAcc; us: Option[int64]; origin: TimeOrigin) =
+proc considerTime(a: var TimeAcc; us: Option[int64]; origin: TimeOrigin; earliest = false) =
   ## `whole` stays true only when every trace considered so far is a
   ## whole-second clock (`toHeaderSeconds`). Any other origin clears it.
   let missing = not us.isSome
@@ -105,11 +105,16 @@ proc considerTime(a: var TimeAcc; us: Option[int64]; origin: TimeOrigin) =
     if not missing: a.value = us.get
     return
   if origin != toHeaderSeconds: a.whole = false
-  if a.mixed: return
-  if a.miss:
-    if not missing: a.mixed = true
-    return
-  if missing or a.value != us.get: a.mixed = true
+  if earliest:
+    if not missing:
+      if a.miss or us.get < a.value:
+        a.miss = false
+        a.value = us.get
+  elif not a.mixed:
+    if a.miss:
+      if not missing: a.mixed = true
+    elif missing or a.value != us.get:
+      a.mixed = true
 
 proc considerText(a: var TextAcc; s: Option[string]) =
   let missing = s.isNone
@@ -144,8 +149,7 @@ func asTime(a: TimeAcc): NameValue =
   elif a.mixed: NameValue(state: nvMixed)
   else: NameValue(state: nvTimeUs, timeUs: a.value, wholeSeconds: a.whole)
 
-proc considerParts(a: var PartAcc; keys: TraceKeys; us: Option[int64];
-    origin: TimeOrigin; segd: bool) =
+proc considerParts(a: var PartAcc; keys: TraceKeys; segd: bool) =
   considerFloat(a.rec, keys.record, true)
   considerFloat(a.srcLine, keys.srcLine, false)
   considerFloat(a.srcPoint, keys.srcPoint, false)
@@ -154,7 +158,6 @@ proc considerParts(a: var PartAcc; keys: TraceKeys; us: Option[int64];
   if segd:
     considerInt(a.srcIndex, int64(keys.srcIndex), false)
     considerInt(a.rcvIndex, int64(keys.rcvIndex), false)
-  considerTime(a.time, us, origin)
 
 proc writeParts(v: var NameValues; a: PartAcc; segd: bool) =
   v[npRecord] = asNumber(a.rec)
@@ -199,6 +202,7 @@ proc fillSeismic(v: var NameValues; file: SeismicFile; edits: FileEdits;
   ## traces only uses them all. The time is whole seconds only when every
   ## compared trace's origin is a whole-second clock (`toHeaderSeconds`: a
   ## SEG-Y header with no fraction, or a SEG-D Rev 0-2 general-header clock).
+  ## SEG-D compares the earliest time zero within each record.
   ## SEG-D system serial is one value when every record that still has a kept
   ## trace agrees, auxiliary traces included. Record 0 is missing; an index
   ## of 0 is a real value; SEG-Y has no index parts. The sensor serial is
@@ -211,8 +215,18 @@ proc fillSeismic(v: var NameValues; file: SeismicFile; edits: FileEdits;
     sensor, sensorAux: TextAcc
     wantSensor = npSensorSerial in wanted
     sawNonAux = false
-    seenRec = initHashSet[int]()
+    recordTimes: array[bool, TimeAcc] # seismic and auxiliary clocks for one SEG-D record
+    previousRecord = -1
     buf: array[KeyChunk, TraceKeys]
+  template finishRecord() =
+    for isAux in [false, true]:
+      let clock = recordTimes[isAux]
+      if clock.set:
+        let us = if clock.miss: none(int64) else: some(clock.value)
+        let origin = if clock.whole: toHeaderSeconds else: toNone
+        if isAux: considerTime(auxiliary.time, us, origin)
+        else: considerTime(seismic.time, us, origin)
+    recordTimes = default(typeof(recordTimes))
   var t = 0
   while t < file.len:
     let count = min(KeyChunk, file.len - t)
@@ -223,24 +237,30 @@ proc fillSeismic(v: var NameValues; file: SeismicFile; edits: FileEdits;
       if dropKilled and edits.has(teKilled, i): continue
       let keys = buf[k]
       let us = timeZeroOfRecord(keys, file.kind)
-      if keys.status == tsAuxiliary:
-        considerParts(auxiliary, keys, us, keys.timeOrigin, segd)
-        if wantSensor and not sensorAux.mixed:
-          considerText(sensorAux, unitSerialOf(file, i, vendors))
-      else:
-        sawNonAux = true
-        considerParts(seismic, keys, us, keys.timeOrigin, segd)
-        if wantSensor and not sensor.mixed:
-          considerText(sensor, unitSerialOf(file, i, vendors))
+      let isAux = keys.status == tsAuxiliary
       if segd:
         let ri = int(file.traceEntry(i).record)
-        if ri notin seenRec:
-          seenRec.incl ri
+        if ri != previousRecord:
+          finishRecord()
+          previousRecord = ri
           if ri >= 0 and ri < file.index.segdRecords.len:
             considerInt(serial, int64(file.index.segdRecords[ri].gh1.manufacturerSerial), false)
           else:
             considerInt(serial, 0, true)
+        considerTime(recordTimes[isAux], us, keys.timeOrigin, earliest = true)
+      if isAux:
+        considerParts(auxiliary, keys, segd)
+        if not segd: considerTime(auxiliary.time, us, keys.timeOrigin)
+        if wantSensor and not sensorAux.mixed:
+          considerText(sensorAux, unitSerialOf(file, i, vendors))
+      else:
+        sawNonAux = true
+        considerParts(seismic, keys, segd)
+        if not segd: considerTime(seismic.time, us, keys.timeOrigin)
+        if wantSensor and not sensor.mixed:
+          considerText(sensor, unitSerialOf(file, i, vendors))
     t += count
+  if segd: finishRecord()
   if sawNonAux: writeParts(v, seismic, segd)
   else: writeParts(v, auxiliary, segd)
   if segd: v[npSystemSerial] = asInt(serial)
@@ -258,7 +278,8 @@ proc nameValuesOf*(file: SeismicFile; source: string; facts: SignatureFacts;
   ## trace when `dropKilled`. An auxiliary trace does not take part when a
   ## kept trace is not auxiliary; a file of auxiliary traces only uses them
   ## all. With `ownPositions`, the held headers supply the position fields
-  ## (line, point, index). Record and time come from the session's keys.
+  ## (line, point, index). Record and time come from the session's keys. For
+  ## SEG-D, time is compared across records using the earliest time zero in each record.
   ## The name keeps the value from the keys, which may carry a value the
   ## output header cannot. The sensor serial (one value, or none, as a
   ## file's traces say; a signature file has none) is read only when `wanted`

@@ -15,10 +15,15 @@
 ## With the shot table's index not kept for follow when the table is read
 ## (`adoptShotTable`), pointer_matches_row got source none.
 
+## A Rev 2 index with an exact first-sample clock matched the shot 0.7 s later
+## when `microsecondClock` decided from the layout alone.
+
 import std/[math, options, os, strutils, times]
 import parseSEG
 import parseSEG/io/memsink
-import viewSEG/core/[recordtime, shotfollow, shotlog, state]
+from parseSEG/model/traceindex import mindex
+import viewSEG/core/[recordtime, shotfollow, shotfollowtarget, shotlog, state]
+from utils/shotclocks import MidnightUs
 import utils/[fixtures, sigfiles, waiting]
 
 const Land = currentSourcePath().parentDir.parentDir / "samples" / "land" / "shots.sgd"
@@ -244,6 +249,24 @@ proc main*() =
         " rule " & $a.match.rule
       doAssert a.match.rule == mrTime, $a.match.rule
       st.shutdown()
+
+    block rev2SegmentClockIsExact:
+      let path = fx.dir / "rev2-clock.sgd"
+      writeBytes(path, delaySegd())
+      var f = openSeismic(path, keys = true)
+      defer: f.close()
+      # Supply the Rev 2 index layout and the clock already decoded into the keys.
+      f.mindex.segdRecords[0] = SegdRecord(layout: slRev2, revision: SegdRevision(major: 2))
+      var k = f.traceKeys(0)
+      k.t0Ms = 0
+      k.time = toPosixSeconds(MidnightUs)
+      k.noteRecordedTime(toFirstSample, MidnightUs)
+      let log = writeLog(fx.dir, "offset.csv", [row(MidnightUs + 700_000, 1, 0, 0)])
+      var st = initAppState()
+      defer: st.shutdown()
+      st.importLog(log)
+      let index = buildShotIndex(st.shotTableView.view)
+      doAssert index.match(queryOfTrace(f, 0, k)).row == -1, "matched a shot 0.7 s later"
 
     block selected_file:
       var st = initAppState()

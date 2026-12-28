@@ -106,7 +106,7 @@ proc writeClockRecording*(path: string; raw: openArray[int64]) =
   let endUs = int32(ClockDtUs * (ClockLen - 1))
   r.gh2Rev3 = SegdGeneralHeader2Rev3(extFileNumber: 7, revisionMajor: 3,
     extRecordLength: uint32(endUs), blockType: 2)
-  r.gh3 = SegdGeneralHeader3(timeZero: ClockBaseUs, blockType: 3)
+  r.gh3 = SegdGeneralHeader3(timeZero: clockStart(0), blockType: 3)
   r.scanTypes = @[SegdScanType(layout: slRev3, descriptorsRev3: @[
     SegdChannelSetDescriptorRev3(scanTypeNumber: 1, channelSetNumber: 1, channelType: 0x10,
       endTime: endUs, numSamples: ClockLen, descaleMultiplier: 1.0, channelsInSet: uint32(raw.len),

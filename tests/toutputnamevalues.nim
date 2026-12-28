@@ -24,11 +24,15 @@
 ## With a folder's number taken as a lone `.vib`'s controller, `loneVibFromANumberedFolder`
 ## finds controller 2026.
 
+## With the earliest-time choice disabled, the name used the first trace's time.
+## Without the record boundary, two different record times made one file time.
+
 import std/[atomics, math, os, strutils]
 import parseSEG
 import parseSEG/model/traceindex
 import viewSEG/core/[edits, outputnames, outputnamevalues, properties, session, signatures,
   sigtypes, vendormaps]
+from utils/kindfiles import clockRegistry, clockStart, writeClockRecording
 import utils/[fixtures, sensorfiles, sigfiles, vendorfile]
 
 const root = currentSourcePath().parentDir.parentDir
@@ -44,6 +48,27 @@ proc main*() =
   let vib = root / "samples" / "vib" / "vib_uncorrelated.sgd"
   let segy = root / "samples" / "land" / "shots.sgy"
   doAssert fileExists(vib) and fileExists(segy), "the sample files are not here"
+
+  block timeOfContinuousRecord:
+    withFixtures fx:
+      let path = fx.dir / "continuous.sgd"
+      writeClockRecording(path, [clockStart(5), 0'i64, clockStart(1), clockStart(3)])
+      publishVendors(clockRegistry(fx.dir / "maps"))
+      defer: publishVendors(VendorRegistry())
+      let s = newSession(path, openSeismic(path, keys = true))
+      defer: discard s.close()
+      let time = nameValuesOf(s.file, path, SignatureFacts(), FileEdits(), false)[npTime]
+      doAssert time.state == nvTimeUs, "one continuous record has a mixed {time}"
+      doAssert time.timeUs == gpsUsToUtcUs(clockStart(1)), "{time} is not the earliest start"
+      let other = fx.dir / "another.sgd"
+      let pair = fx.dir / "two-records.sgd"
+      writeClockRecording(other, [clockStart(3), clockStart(2)])
+      writeFile(pair, readFile(path) & readFile(other))
+      let two = newSession(pair, openSeismic(pair, keys = true))
+      defer: discard two.close()
+      doAssert two.file.recordCount == 2
+      let times = nameValuesOf(two.file, pair, SignatureFacts(), FileEdits(), false)[npTime]
+      doAssert times.state == nvMixed, "different SEG-D records made one file time"
 
   block oneRecord:
     var f = openSeismic(vib, keys = true)

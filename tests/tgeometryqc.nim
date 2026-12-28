@@ -109,6 +109,9 @@
 ## With the closer held and each release wait removed in turn, the test reached the
 ## replacement of gone.sgy or half.sgy while that file was still closing.
 
+## With the segment clocks omitted at open, geometry judged both segments against the
+## receiver's old position.
+
 import std/[algorithm, assertions, importutils, math, options, os, random, sequtils, strutils]
 import parseSEG
 import parseSEG/model/traceindex
@@ -118,6 +121,8 @@ import viewSEG/core/[filejobs, filesystem, geometryqc, state, stationmoves, trac
 from viewSEG/core/appstate import AppState
 from viewSEG/core/app/surveystate import SurveyState
 from viewSEG/core/jobs import JobInfo, jsQueued, reorder, setJobHook
+from viewSEG/core/vendormaps import publishVendors
+from utils/kindfiles import clockRegistry, clockStart, writeClockRecording
 import utils/[farsurvey, faultyfs, fixtures, sigfiles, steps, waiting]
 
 func near(a, b: float64): bool =
@@ -549,6 +554,34 @@ proc main*() =
     let g = checkGeometryOf(0 .. 0, 0, ask, hits)
     doAssert g.positionsJudged == 1 and near(g.positionDistance[0], 0),
       "judged against the position before the move: " & $g.positionDistance
+
+  block datedMoveBetweenSegments:
+    withFixtures fx:
+      let path = fx.dir / "continuous.sgd"
+      let starts = [clockStart(0), clockStart(1)]
+      writeClockRecording(path, starts)
+      publishVendors(clockRegistry(fx.dir / "maps"))
+      defer: publishVendors(VendorRegistry())
+      let s = openSession(path)
+      defer: discard s.close()
+      var survey = initSurveyGeometry()
+      survey.addReceiver(100, 101, 1, Origin, Northing)
+      var layer = initTraceLayerBuilder(path, fkSegd, SessionId(1), 0, 2, 0)
+      var keys = s.file.traceKeys(0..1)
+      for k in keys.mitems:
+        k.rcvX = Origin + 40
+        k.rcvY = Northing
+      layer.add(keys)
+      let recorded = layer.finish().recorded
+      var moves = StationMoves()
+      moves.add StationMove(station: stationKey(100, 101, 1), x: Origin + 40, y: Northing,
+        fromTime: some(float64(gpsUsToUtcUs(starts[1])) / 1e6))
+      var hits: array[MapFilter, FilterHits]
+      let ask = GeometryAsk(survey: addr survey, tolerance: 6, moves: moves, file: s.filePtr,
+        recorded: addr recorded[])
+      let g = checkGeometryOf(0..1, 0, ask, hits)
+      doAssert g.positionsJudged == 2 and near(g.positionDistance[0], 40) and
+        near(g.positionDistance[1], 0), "geometry used the same move for both segments"
 
   block noSurvey:
     withFixtures fx:

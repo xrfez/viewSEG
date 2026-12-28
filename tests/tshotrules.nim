@@ -24,6 +24,8 @@
 ## With `shotTime` rounding every clock to the microsecond, "toHeaderSubsec: the shot time is
 ## not the keys' time".
 
+## Without the session starts, the rule and move made at segment 4 held for segment 1.
+
 import std/[assertions, importutils, json, math, options, os, sequtils, strutils]
 import parseSEG
 from processSEG/stack/binning import gridBinning
@@ -32,6 +34,8 @@ import viewSEG/core/[cmpgather, edits, jobs, processing, recordtime, session, st
 from viewSEG/core/flows/files import showReplacing
 from viewSEG/core/reads/files import killedInTraces
 from viewSEG/core/reads/traceedits import editsOn
+from viewSEG/core/vendormaps import publishVendors
+from utils/kindfiles import clockRegistry, clockStart, writeClockRecording
 from viewSEG/remote/agenttables import geometryPart, Page, TableAsk
 from viewSEG/core/shotlog import toPosixSeconds
 import utils/[fixtures, shotclocks, waiting]
@@ -202,6 +206,33 @@ proc cmpGather(dir: string; delays: array[2, float64]) =
 
 proc main*() =
   withFixtures fx:
+    block fromSegment:
+      let path = fx.dir / "continuous.sgd"
+      writeClockRecording(path, toSeq(0..<6).mapIt(clockStart(it)))
+      var st = initAppState()
+      defer: st.shutdown()
+      publishVendors(clockRegistry(fx.dir / "maps"))
+      defer: publishVendors(VendorRegistry())
+      st.agentLevel = alKeep
+      st.apply Command(kind: ckShowFile, panel: MainPanel, path: path, origin: coAgent)
+      doAssert st.settle(st.sessions.len == 1 and st.panel(MainPanel).laidOut)
+      let s = st.sessions[0]
+      let fourth = s.file.traceKeys(3)
+      st.apply rule(fourth)
+      st.apply move(fourth)
+      doAssert st.settle(st.jobs.active.len == 0) and st.traceRules.len == 1 and
+        st.stationMoves.len == 1
+      for i in 0..<s.len:
+        doAssert st.traceRules.ruleHolds(s.file, i, rkKilled) == (i >= 3),
+          "the rule's start at segment " & $(i + 1)
+        var k = s.file.traceKeys(i)
+        doAssert st.stationMoves.applyMoves(k) == (i >= 3), "the move's start at segment " &
+          $(i + 1)
+      let rows = st.geometryPart(TableAsk(panel: int(MainPanel), page: Page(limit: 10)))
+      let col = rows["columns"].elems.find(%"shotTime")
+      doAssert rows["rows"][5][col].getFloat == toPosixSeconds(gpsUsToUtcUs(clockStart(5))),
+        "the agent's table read the record clock"
+
     for i, delays in [[2.0, 6.0], [6.0, 2.0], [2.0, -6.0], [-6.0, 2.0]]:
       receiverGather(fx.dir / ("receiver" & $i), delays)
       cmpGather(fx.dir / ("cmp" & $i), delays)
