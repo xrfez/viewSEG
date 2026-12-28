@@ -3220,7 +3220,7 @@ in the Seismic window at the same record, with the Aux window following it. Each
 that showed the file keeps its own component filter. A panel opening it for the first
 time starts with all components on.
 The selection follows only if viewSEG can confirm the same traces. After a disk
-replacement, Messages reports that the selection was dropped. Kills and polarity
+replacement it does not, and Messages says so if traces were selected. Kills and polarity
 reversals stay. The FFT and plot windows and survey join carry over when the file has
 as many traces as before. Messages reports the result of matching the survey again and
 what was dropped if the trace count changed. A frozen plot window keeps the picture it
