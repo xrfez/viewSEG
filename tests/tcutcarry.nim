@@ -22,6 +22,7 @@
 ## 648"; asking also in a channel set that starts later than 0, "later: the facts give 0".
 ## With the drive not asked before those headers are read: "an output was begun" by a slice,
 ## and "the facts were read from a dead drive".
+## With the unread mark of the vendor blocks not asked, `checkUnreadCarry` saw no error.
 ## With the first timing word, or the sample skew, left as the source's: "first sample of
 ## trace 0 reads 1000 us late".
 
@@ -40,6 +41,9 @@ from viewSEG/core/threads import markWorkerThread
 from viewSEG/core/writeest import setDriveFree
 import viewSEG/view/cutwords
 import utils/waiting
+from parseSEG/private/readcache import dropUnpinned
+when not defined(windows):
+  from utils/blindreads import blindReads, seeAgain
 
 const
   Segments = 6
@@ -1010,6 +1014,28 @@ proc checkCutBeforeJob(dir: string; jobs: Jobs; reg: VendorRegistry) =
   doAssert cutWords(false) in got.res.reason, got.res.reason
   doAssert not fileExists(dest) and not fileExists(dest & ".part")
 
+proc checkUnreadCarry(dir: string; reg: VendorRegistry) =
+  ## A Rev 2 trace's vendor blocks are read once, for its start field. A drive that stopped
+  ## answering (the file is read unmapped) gives none: the trace is not one without the
+  ## field. Seen failing with the mark not asked: no error was raised.
+  when not defined(windows):
+    base = BaseUs
+    createDir(dir / "unread")
+    let path = dir / "unread" / "rec.sgd"
+    makeRecording(path, 1)
+    var src = openSeismic(path, keys = true, opts = OpenOptions(access: faUnmapped))
+    defer: src.close()
+    var counts = StartCount()
+    discard traceOverrides(src, 0, 1, sampleUs(10), reg, true, false, counts)
+    doAssert counts.rewritten == 1 and counts.missing == 0, $counts
+    src.unsafeCache.dropUnpinned()
+    copyFile(path, dir / "unread" / "blind.sgd")
+    let dead = blindReads(path, dir / "unread" / "blind.sgd")
+    doAssertRaises(OSError):
+      discard traceOverrides(src, 0, 1, sampleUs(10), reg, true, false, counts)
+    seeAgain(dead)
+    doAssert counts.missing == 0, "a trace that was not read was counted as without a start"
+
 proc checkNoSourcePlace(dir: string; jobs: Jobs) =
   ## A Rev 3 recording without Source Description or Position blocks: the shot's source place
   ## has none, the result says so in its own words, naming the output, and the library's
@@ -1337,6 +1363,7 @@ proc main*() =
     checkTimestampKeys(dir, jobs, 0, standard, sweepPath)
   when not defined(windows): # Windows refuses to cut a file that is mapped
     checkCutBeforeJob(dir, jobs, load.registry)
+  checkUnreadCarry(dir, load.registry)
   publishVendors(load.registry)
   checkGapsAndRefusals(dir, jobs)
   checkSourceFormat(dir, jobs)

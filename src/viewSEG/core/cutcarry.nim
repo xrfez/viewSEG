@@ -351,7 +351,8 @@ proc traceOverrides*(file: SeismicFile; trace, ordinal: int; firstUs: int64;
   ## count from that block, become 0), and, when `startField`, the start time of
   ## the vendor block in the unit and epoch the map gives it (`counts` says how many
   ## were set and how many traces had none), the trigger time of the vendor block as
-  ## `TriggerTimeField` says; `dead` marks the trace dead.
+  ## `TriggerTimeField` says; `dead` marks the trace dead. Raises `OSError` when the vendor
+  ## blocks cannot be read: such a trace is not counted as one without the field.
   result.add headerOverride("trace.traceNumber", ordinal)
   # A trace no segment reaches is zeros: the trace edit code 1 is how the keys path marks
   # a dead trace (`tsDead`). A trace partly covered stays as the source has it.
@@ -364,6 +365,9 @@ proc traceOverrides*(file: SeismicFile; trace, ordinal: int; firstUs: int64;
     result.add headerOverride("trace.sampleSkew", 0)
   if startField or reg.declares(TriggerTimeField):
     let shown = vendorTrace(file, trace, reg)
+    if shown.unread:
+      raise newException(OSError,
+        "the header blocks of trace " & $(trace + 1) & " could not be read")
     let start = shown.findField(FirstSampleTimeField)
     var startValue = 0'i64
     if startField:

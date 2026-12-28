@@ -91,7 +91,8 @@ literal brace. A token that takes a width pads a number with leading zeros: `{re
 (0 to 12 digits). A value that differs between the traces of a file is not one value: the
 record, line, point and index tokens then write the **lowest-highest** of them (`5-9`; with
 a minus sign at either end, `-5 to 3`, so the hyphen is not read as a sign); any other token
-with no single value is a problem.
+with no single value is a problem. The time of a SEG-D file is taken record by record, at
+the earliest time in each, so a continuous record gives its first start.
 
 | Token | What it writes |
 |---|---|

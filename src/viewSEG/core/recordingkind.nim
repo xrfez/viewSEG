@@ -76,7 +76,7 @@ import parseSEG
 import processSEG
 import processSEG/continuous/slice
 from ./unknownstart import prepareKeys
-import ./[components, cutcarry, filesystem, jobs, segmentclock, traceorder]
+import ./[components, cutcarry, cutfile, filesystem, jobs, segmentclock, traceorder]
 
 export traceorder
 
@@ -487,13 +487,18 @@ proc recordingFactsWork*(file: ptr SeismicFile; source: string; dtMs: float64;
     reg: VendorRegistry; sink: ptr RecordingSinkObj): JobWork {.jobMaker.} =
   ## Describes `file` on a job thread (`file` stays open until the job ends), into
   ## `sink` (not nil). The caller keeps `sink` alive until the work is back
-  ## (`holdRef`). `sink.facts` is set when it finishes; a cancel leaves it unset.
+  ## (`holdRef`). `sink.facts` is set when it finishes; a cancel leaves it unset, and so
+  ## does a trace header that could not be read: the job fails with `IOError`, in the words
+  ## for a file cut short while open, else for a drive that fails.
   let into = sink
   result = proc (ctx: JobContext) {.gcsafe.} =
     {.cast(gcsafe).}:
       let plan = planRecording(file, source, dtMs, reg, proc () {.gcsafe.} =
         ctx.checkCancelled())
       ctx.checkCancelled()
+      if plan.clock.unread > 0:
+        let cut = cutWhy(file[])
+        raise newException(IOError, if cut.len > 0: cut else: driveWords(""))
       into.facts = describeRecording(plan)
       into.facts.ownKeys = not keysJoined(file[])
       # only a Rev 3 trace's headers are read for it

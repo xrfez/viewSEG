@@ -2203,9 +2203,14 @@ checks for a repeated live receiver and component within a SEG-D record. For fil
 mapped start field and such a repeat, `core/ownstarts` uses the slice reader (`planRecording`)
 and the file list's classification (`describeRecording`). Only a continuous receiver gather
 with more than one segment of a receiver takes per-trace starts. Traces without a start keep
-the record's time. The read follows the open's progress and cancellation. A failed read
-leaves the keys alone and adds a problem to the file facts, or a warning to Messages on a
-leap-second re-read. A file
+the record's time. The read follows the open's progress and cancellation. A trace header
+that could not be read (a file cut short while open, a drive's failed read) is marked by the
+vendor reader and counted by the segment clock (`SegmentClock.unread`), apart from a trace
+without the field. With any, the keys are left alone and a problem is added to the file
+facts, or a warning to Messages on a leap-second re-read; the slice, its count of shots, the
+folder slice, the slice dialog's facts, the file list's kind and a report's side ask the same
+count of their own pass and judge nothing from it. The file's own flags are not asked for
+this: they stay up after any earlier failed read. A file
 whose index cannot be cached (a multiplexed SEG-D file's demultiplexed copy, a file that
 changed while it was opened) opens all the same. The folder is kept under a budget
 (4 GiB by default): after a save, the caches used longest ago are deleted; reading a

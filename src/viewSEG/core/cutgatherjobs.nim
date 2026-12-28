@@ -670,6 +670,8 @@ proc cutGather*(ctx: JobContext; file: ptr SeismicFile; source, dest: string;
       # The vendor blocks are read without raising: a recording cut short reads as traces
       # without a start time, so the cut is looked for here, before the plan is judged.
       if file[].cutShort: abort(sink, dest, part, false, cutWhy(file[]), false)
+      # (a drive's failed read of a file read unmapped is no cut: the clock counted it)
+      if recording.clock.unread > 0: abort(sink, dest, part, false, driveWords(""), false)
       let clock = recording.clock
       let auto = describeRecording(recording, AllStarts)
       var facts = auto
@@ -1217,6 +1219,7 @@ proc readSpan(ctx: JobContext; file: ptr SeismicFile; source: string;
   var recording = planRecording(file, source, dtMs, currentVendors(),
     proc () {.gcsafe.} = ctx.checkCancelled())
   if file[].cutShort: return (nil, cutWhy(file[]))
+  if recording.clock.unread > 0: return (nil, driveWords(""))
   let auto = describeRecording(recording, AllStarts)
   var facts = auto
   if opts.treatKind.isSome:

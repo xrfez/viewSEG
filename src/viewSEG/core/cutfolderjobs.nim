@@ -182,6 +182,8 @@ proc inspect(ctx: JobContext; path, cacheDir: string; forced: Option[RecordingKi
             proc () {.gcsafe.} = ctx.checkCancelled())
           let why = cutWhy(s.file)
           if why.len > 0: result.skip = why
+          # (a drive's failed read of a file read unmapped is no cut: the clock counted it)
+          elif plan.clock.unread > 0: result.skip = driveWords("")
           else:
             let auto = describeRecording(plan, AllStarts)
             var facts = auto

@@ -39,9 +39,14 @@ proc unitSerialOf*(file: SeismicFile; trace: int; vendors: VendorRegistry): Opti
   ## The serial of the unit that recorded trace `trace` of `file`, as text; none when no
   ## source has one (a blank value, an "absent" sentinel, or no such field). Raises
   ## `ValueError` on the SEG-D path for a trace out of range (or a closed file), as
-  ## `traceHeaders` does; an error from reading a truncated file can pass through.
+  ## `traceHeaders` does; an error from reading a truncated file can pass through, and
+  ## `IOError` when the vendor blocks cannot be read: that is not a trace without a serial.
   result = none(string)
   if file.kind == skSegd:
     result = sensorInfoSerial(file, trace)
   if result.isNone and vendors.maps.len > 0:
-    result = vendorSerial(vendorTrace(file, trace, vendors))
+    let shown = vendorTrace(file, trace, vendors)
+    if shown.unread:
+      raise newException(IOError,
+        "the header blocks of trace " & $(trace + 1) & " could not be read")
+    result = vendorSerial(shown)

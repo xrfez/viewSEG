@@ -124,6 +124,9 @@ type
       ## the project's rule when it is not automatic, in a sentence; "" otherwise
     mismatch*: bool
       ## the project names a map that is loaded but does not apply to this file
+    unread*: bool
+      ## the header bytes could not be read (the file was cut short while open, or its
+      ## drive failed): nothing is known of the blocks, which is not the same as none
 
 # ------------------------------------------------------------ the registry --
 
@@ -406,7 +409,7 @@ proc vendorTrace*(f: SeismicFile; trace: int; reg: VendorRegistry; gen = 0;
   ## trace's header extensions (#2 and later), a SEG-Y trace's proprietary
   ## headers. Reads that trace's header bytes from the file: call it where the
   ## trace's headers are read (the inspector's thread). Nothing is read when no
-  ## map is loaded; nothing raises.
+  ## map is loaded; nothing raises: a read that fails is `unread` and a problem.
   result = VendorShown(path: f.path, record: -1, gen: gen, rule: choice.ruleWords)
   if reg.maps.len == 0 or trace notin 0 ..< f.len: return
   var log: DiagLog
@@ -441,6 +444,12 @@ proc vendorTrace*(f: SeismicFile; trace: int; reg: VendorRegistry; gen = 0;
           t.proprietary = f.copyBytes(e.offset + 2 * TraceHeaderSize, extra)
         blocks = decodeVendorAreas(reg, f.index.segy, t, log, f.path)
       else: discard
+  except SegTruncatedError, IOError, OSError:
+    # parseSEG's words for a file cut short while open and for a drive's failed read; the
+    # decoders raise ValueError.
+    result.unread = true
+    result.problems.add "the vendor blocks of the trace cannot be read: " &
+      getCurrentExceptionMsg()
   except CatchableError as e:
     result.problems.add "the vendor blocks of the trace cannot be decoded: " & e.msg
   for b in blocks:

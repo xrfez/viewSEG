@@ -18,7 +18,8 @@
 ## (`the vendor field beat the Sensor Info block`, made by trying the vendor field first); a
 ## record-level `sensorSerial` was used (`a record-level vendor field was used`, made by
 ## restoring the record fall-back); a field named `unitSerial` was used (`unitSerial was
-## used`, made by looking for that name).
+## used`, made by looking for that name). With the unread mark of a trace's vendor blocks not
+## asked, a file whose drive stopped answering lacked the serial (no `IOError`).
 ##
 ## Runs on samples/vib/vib_uncorrelated.sgd and samples/land/shots.sgy.
 ## With a folder's number taken as a lone `.vib`'s controller, `loneVibFromANumberedFolder`
@@ -32,7 +33,10 @@ import parseSEG
 import parseSEG/model/traceindex
 import viewSEG/core/[edits, outputnames, outputnamevalues, properties, session, signatures,
   sigtypes, vendormaps]
-from utils/kindfiles import clockRegistry, clockStart, writeClockRecording
+from parseSEG/private/readcache import dropUnpinned
+from utils/kindfiles import clockRegistry, clockStart, spec, writeClockRecording, writeSegySpecs
+when not defined(windows):
+  from utils/blindreads import blindReads, seeAgain
 import utils/[fixtures, sensorfiles, sigfiles, vendorfile]
 
 const root = currentSourcePath().parentDir.parentDir
@@ -315,6 +319,32 @@ proc main*() =
         "a record-level vendor field was used"
       doAssert serialWith(mine, "vendor-u").state == nvMissing, "unitSerial was used"
       doAssert serialWith(mine, "no-such-map").state == nvMissing, "no map, a serial"
+
+  block anUnreadSerialIsNotAMissingOne:
+    # A SEG-Y trace's serial comes from the vendor map alone. Read unmapped from a drive that
+    # stopped answering, the file does not lack the serial: the read's failure is raised.
+    when not defined(windows):
+      let dir = getTempDir() / "viewseg_tnamevalues_unread"
+      createDir(dir)
+      writeFile(dir / "serial.nif", """(.nif27)
+(vendormap "segy-serial" (version 1) (match (format segy))
+  (target (kind traceHeaderBytes) (name standardBytes)
+    (field sensorSerial (at 115) (enc u16))))
+""")
+      let load = loadVendorFolders([VendorFolder(dir: dir, origin: voProgram)])
+      doAssert load.registry.maps.len == 1, $load.problems
+      let path = writeSegySpecs(dir, "serial", [spec(0, 0), spec(0, 40)])
+      var f = openSeismic(path, keys = true, opts = OpenOptions(access: faUnmapped))
+      defer: f.close()
+      proc serial(): NameValue =
+        nameValuesOf(f, path, SignatureFacts(), FileEdits(), false, wanted = {npSensorSerial},
+          vendors = load.registry)[npSensorSerial]
+      doAssert serial().state == nvText and serial().text == "1000", $serial()
+      f.unsafeCache.dropUnpinned()
+      copyFile(path, dir / "blind.sgy")
+      let dead = blindReads(path, dir / "blind.sgy")
+      doAssertRaises(IOError): discard serial()
+      seeAgain(dead)
 
   block sensorInfoBeatsVendor:
     # a trace with a Sensor Info serial N0042 and a vendor block holding 9: the standard

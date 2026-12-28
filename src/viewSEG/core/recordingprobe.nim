@@ -81,8 +81,12 @@ proc wholeKind(path: string; vendors: VendorRegistry; check: proc () {.gcsafe.})
     f.prepareKeys()
     let dtMs = seismicDtMs(addr f)
     if f.len > 0 and not dtMs.isNaN and dtMs > 0:
-      let facts = describeRecording(planRecording(addr f, path, dtMs, vendors, check))
-      if facts.ready: result = known(facts)
+      let plan = planRecording(addr f, path, dtMs, vendors, check)
+      # A header that could not be read is no trace without a start: the file is without a
+      # kind, as one that cannot be read.
+      if plan.clock.unread == 0:
+        let facts = describeRecording(plan)
+        if facts.ready: result = known(facts)
   finally:
     f.close()
 

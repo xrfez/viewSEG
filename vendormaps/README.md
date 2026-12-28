@@ -44,15 +44,21 @@ A recorder may keep the start time of every trace in a vendor block of the trace
 while the record's general header holds one time for all of them. When a map names such a
 field `firstSampleTime`, a count of microseconds with the unit `"us GPS"` (since 1980-01-06,
 converted with the leap seconds) or `"us UTC"` (since 1970), two things read it. Opening a
-SEG-D file in which one receiver has two or more different starts in a record gives each trace
-of that record its own time, for the readout, rules, station moves, checks and written files.
-A map loaded since does not change those times until the file is opened again (or its times are
-read again after a change of the leap-second table). The cut by shot log reads the field for
-every trace. At one station and component, traces that share a start time are different
-channels; traces with different start times are the segments of one channel, one after the
-other. A trace whose field is missing, in another unit, zero or not a time of 1970 to 2200 is
-left out, and the cut says how many were; in the open file it has no time. A recording that
-crosses a leap second shows a one-second overlap between the segments either side of it, because each segment's GPS time is
+SEG-D file that the file list calls a continuous receiver gather, with two or more segments of
+one receiver in a record, gives each trace that has the field its own time, for the readout,
+rules, station moves, checks and written files. A shot record and a time-sliced gather keep
+their header times, and so does a file with one segment in each record. A map loaded since
+does not change those times until the file is opened again (or its times are read again after
+a change of the leap-second table). The cut by shot log reads the field for every trace. At
+one station and component, traces that share a start time are different channels; traces with
+different start times are the segments of one channel, one after the other. A trace whose
+field is missing, in another unit, zero or not a time of 1970 to 2200 is left out, and the cut
+says how many were; in the open file it keeps the record's time. A trace whose header cannot
+be read (the file was cut short, its drive failed) is not one without the field: no time is
+changed and the program says so (in the file's problems at an open, in Messages after a
+change of the leap-second table), the cut and its count of shots stop in the drive's words,
+and the file list tells no kind for the file. A recording that crosses a leap second shows a
+one-second overlap between the segments either side of it, because each segment's GPS time is
 converted to UTC at its own instant. A file whose traces of one station and component all
 carry one start time is not taken for a recording: its own start times are in a header no
 loaded map describes.

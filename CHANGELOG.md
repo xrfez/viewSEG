@@ -49,10 +49,12 @@ trace's time. A SEG-D file written from such a record gives a trace without a st
 the record's time, and the result says how many there were. Opening can be cancelled while the
 starts are read.
 
-SEG-D files listed as **Continuous receiver gather** with multiple segments of a receiver
-now show and export each trace's mapped start when available. A missing start leaves the
-record's time in place. A failed read is reported. You can cancel opening while starts
-are read. Shot records and time-sliced gathers keep their header times.
+SEG-D files listed as **Continuous receiver gather** with multiple segments of a receiver in
+one record now show and export each trace's mapped start when available. A missing start
+leaves the record's time in place. When a trace's header cannot be read (the file was cut
+short, its drive failed), no time is changed and the file's problems say so; a slice stops in
+the drive's words, and the file list tells no kind for the file. You can cancel opening while
+starts are read. Shot records and time-sliced gathers keep their header times.
 
 Dated rules and receiver station moves can start partway through a continuous recording.
 Recreate earlier dated rules and moves from the intended trace to use its start.

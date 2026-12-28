@@ -155,7 +155,8 @@ proc forcedPath*(path: string): string =
 
 proc autoKindOf*(s: Session; path: string; stop: proc () {.gcsafe.}): Option[RecordingKind] =
   ## The kind of the open file told from itself, as the Files window tells it; none when
-  ## the file has no sample interval or no live trace, when the plan cannot be made, or
+  ## the file has no sample interval or no live trace, when the plan cannot be made, when a
+  ## trace header could not be read for it (such a trace is not one without a start), or
   ## when it reads as continuous only for want of a boundary between segments to judge
   ## by (one segment for each receiver: one live trace, or the components of one station
   ## at one start). Runs on a job's thread. `stop` is called between steps and raises
@@ -164,10 +165,11 @@ proc autoKindOf*(s: Session; path: string; stop: proc () {.gcsafe.}): Option[Rec
   if dtMs.isNaN or dtMs <= 0: return
   try:
     {.cast(gcsafe).}:
-      let facts = describeRecording(planRecording(s.filePtr, path, dtMs, currentVendors(),
-        stop))
-      if facts.ready and not (facts.kind == rkReceiverContinuous and facts.boundaries == 0):
-        result = some(facts.kind)
+      let plan = planRecording(s.filePtr, path, dtMs, currentVendors(), stop)
+      if plan.clock.unread == 0:
+        let facts = describeRecording(plan)
+        if facts.ready and not (facts.kind == rkReceiverContinuous and facts.boundaries == 0):
+          result = some(facts.kind)
   except JobCancelledError, SegCancelledError:
     raise
   except CatchableError:

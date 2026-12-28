@@ -12,8 +12,15 @@
 ## with the clock unused ("components 6"); "us GPS" read as UTC ("start of 0:
 ## 1456358418.0"). With unconditional vendor clocks, ordinary keys changed. With
 ## the per-record check, repeated auxiliaries and a repeated live station changed shot keys.
-## Ignoring a failed first read left the problems empty.
-## Treating an unplaced channel as a receiver, accepting invalid starts, or
+## Ignoring a failed first read left the problems empty. With the count of unread headers
+## not asked, a file cut short while open and one whose reads failed for a while changed some
+## keys and said nothing ("a cut file changed its clocks"); asking the file's own flag
+## instead refused the starts after an earlier failed read ("an earlier failed read").
+## Each reader of that plan was left without its own question of the count: the slice wrote
+## a shot ("268 traces have no start time in their headers and were left out."), its count
+## stood ("a count stood over headers it could not read"), the dialog's facts gave 332
+## segments, the list told "rkReceiverSliced" and the report took it for the file's kind.
+## Leaving out a receiver known by its channel alone, accepting invalid starts, or
 ## reading a SEG-Y map at open also failed the respective tests below.
 ## Reusing one GPS offset across a leap second changed a recorded instant.
 ## With the slice's own GPS conversion its start inside a leap second was not the keys'.
@@ -27,12 +34,14 @@
 import std/[algorithm, assertions, math, options, os, sets, strutils, tables]
 import parseSEG
 import parseSEG/io/diskio
-from parseSEG/model/traceindex import mindex
+from parseSEG/model/traceindex import mindex, unsafeCache
+from parseSEG/private/readcache import dropUnpinned
 import parseSEG/segd/blocks
 import processSEG
 import processSEG/continuous/slice
-import viewSEG/core/[correlateview, cutgather, cutgatherjobs, edits, filejobs, filesystem, jobs,
-  outputjobs, ownstarts, panels, recordingkind, segmentclock, session, shotlog, state, vendormaps]
+import viewSEG/core/[correlateview, cutfile, cutgather, cutgatherjobs, edits, filejobs,
+  filesystem, jobs, outputjobs, ownstarts, panels, recordingkind, recordingprobe, reportside,
+  segmentclock, session, shotlog, state, vendormaps]
 from viewSEG/core/unknownstart import takeStarts
 from utils/kindfiles import spec, writeSpecs, writeSegySpecs, writeMultiplexed
 from utils/reopenfiles import writeSeg2
@@ -163,6 +172,28 @@ proc shotsAt(offsetsUs: openArray[int64]): CutShots =
   m.dateTimePattern = EpochMicros
   shotsInTime(shots(parseShotLog(text, m), m).rows)
 
+type KeyBits = array[sizeof(TraceKeys), byte]
+
+proc keyBits(f: SeismicFile): seq[KeyBits] =
+  for i in 0..<f.len: result.add cast[KeyBits](f.traceKeys(i))
+
+when not defined(windows):
+  from std/posix import Off, truncate
+  from utils/blindreads import blindReads, seeAgain
+
+var
+  cutName: string
+  headerPasses: int
+
+when not defined(windows):
+  proc cutBeforeThePass(op: FsOp; path: string) {.nimcall, gcsafe, raises: [OSError].} =
+    ## Cuts `cutName` down to its first bytes when its headers are about to be read the
+    ## second time: the first is the open's, the second the pass over every trace.
+    {.cast(gcsafe).}:
+      if op == foHeaders and path.extractFilename == cutName:
+        inc headerPasses
+        if headerPasses == 2: discard truncate(path.cstring, Off(64))
+
 proc failFirstRead(op: FsOp; path: string) {.nimcall, gcsafe, raises: [OSError].} =
   if op == foHeaders:
     setFsHook(nil)
@@ -183,7 +214,6 @@ proc sameSessionKeys(path: string; failedRead = false) =
     doAssert s.facts.problems.len == 0, $s.facts.problems
   doAssert s.len == original.len and s.len > 0, path
   for i in 0..<s.len:
-    type KeyBits = array[sizeof(TraceKeys), byte]
     doAssert cast[KeyBits](s.file.traceKeys(i)) == cast[KeyBits](original.traceKeys(i)),
       path.extractFilename & ": key bits changed at trace " & $(i + 1)
 
@@ -225,6 +255,122 @@ proc main*() =
       defer: publishVendors(VendorRegistry())
       sameSessionKeys(good, failedRead = true)
 
+    block readsThatReallyFail:
+      ## No hook: the file's own reads fail, which `vendorTrace` turns into a trace without
+      ## blocks. POSIX only: a mapped file cannot be cut on Windows, and the descriptors are
+      ## swapped with `dup2`.
+      when not defined(windows):
+        var starts: seq[int64] = @[]
+        for i in 0..<600: starts.add gpsOf(segStart(i))
+        let cutPath = rec / "cut-while-open.sgd"
+        makeRecording(cutPath, starts)
+        var cut = openSeismic(cutPath, keys = true, opts = OpenOptions(access: faMapped))
+        defer: cut.close()
+        discard cut.takeStarts()
+        var before = keyBits(cut)
+        doAssert truncate(cutPath.cstring, Off(getFileSize(cutPath) - 20_000)) == 0
+        var got = cut.takeOwnStarts(gps)
+        doAssert keyBits(cut) == before and not got.changed, "a cut file changed its clocks"
+        doAssert "trace headers could not be read)" in got.problem, got.problem
+
+        let farPath = rec / "drive-fails.sgd"
+        makeRecording(farPath, starts)
+        var far = openSeismic(farPath, keys = true, opts = OpenOptions(access: faUnmapped))
+        defer: far.close()
+        doAssert far.access == faUnmapped
+        discard far.takeStarts()
+        before = keyBits(far)
+        far.unsafeCache.dropUnpinned()
+        copyFile(farPath, rec / "blind.sgd")
+        let swapped = blindReads(farPath, rec / "blind.sgd")
+        doAssert swapped.len > 0, "no descriptor of the file was found"
+        var calls = 0
+        got = far.takeOwnStarts(gps, proc (done, total: int64): bool =
+          inc calls
+          if calls == 3: seeAgain(swapped) # the first 256 headers were asked of a dead drive
+          true)
+        doAssert calls >= 3, "the reads were not failed and mended: " & $calls
+        doAssert keyBits(far) == before and not got.changed,
+          "a drive that failed for a while changed some clocks"
+        doAssert "(256 of 600 trace headers could not be read)" in got.problem, got.problem
+        # The file's flag stays up for this open, and the drive answers again: every start
+        # is read, so nothing is refused.
+        doAssert far.readFailed
+        got = far.takeOwnStarts(gps)
+        doAssert got.changed and got.problem.len == 0, "an earlier failed read: " & got.problem
+        for i in 0..<far.len:
+          doAssert far.traceKeys(i).firstSampleUs == some(segStart(i)), "start of " & $i
+
+        # The slice and its count plan from the same pass. The later half of the file is in
+        # the cache and the earlier headers are asked of the dead drive: left to itself the
+        # plan leaves those traces out, and a shot in the later half is counted and written.
+        far.unsafeCache.dropUnpinned()
+        for i in far.len div 2..<far.len: doAssert not vendorTrace(far, i, gps).unread
+        let dead = blindReads(farPath, rec / "blind.sgd")
+        # (what the Headers window shows of such a trace)
+        let shown = vendorTrace(far, 0, gps)
+        doAssert shown.unread and shown.problems.len == 1 and
+          shown.problems[0].startsWith("the vendor blocks of the trace cannot be read: "),
+          $shown.problems
+        publishVendors(gps)
+        defer: publishVendors(VendorRegistry())
+        let jobs = initJobs()
+        let late = shotsAt([int64(far.len - 100) * SegLen * DtUs + 10_000])
+        let opts = initCutOptions(40.0, -20.0)
+        createDir(fx.dir / "out")
+        let sliced = runCut(jobs, far, farPath, fx.dir / "out" / "far.sgd", late, opts)
+        doAssert sliced.st == jsFailed and driveWords("") in sliced.res.reason,
+          "a slice went on over headers it could not read: " & $sliced.st & " " &
+          sliced.res.reason & " " & $sliced.res.lines
+        doAssert not fileExists(fx.dir / "out" / "far.sgd")
+        var flight = jobs.startHeldCount(addr far, farPath, late, opts, nil, "")
+        doAssert waitUntil(flight.over(jobs)), "the count did not finish"
+        let counted = flight.take()
+        doAssert counted.reason == driveWords(""),
+          "a count stood over headers it could not read: " & counted.reason
+        # The dialog's facts are made from the same plan: their job fails in the same words.
+        let sink = RecordingSink()
+        let asked = jobs.submit(JobSpec(title: "facts", lane: jlBackground, reads: @[farPath]),
+          recordingFactsWork(addr far, farPath, 2.0, gps, addr sink[]))
+        doAssert waitUntil(jobs.info(asked).get.state in {jsDone, jsFailed, jsCancelled})
+        doAssert jobs.info(asked).get.state == jsFailed and not sink.facts.ready,
+          "facts were made over headers that could not be read: " & $sink.facts.segments
+        doAssert driveWords("") in jobs.info(asked).get.error, jobs.info(asked).get.error
+        seeAgain(dead)
+
+    block noKindOverUnreadHeaders:
+      ## The list's kind and the report's side are told from the same plan. Cut down to its
+      ## first bytes after the open, a file gives no header: by its keys alone every trace
+      ## starts with the record, which is no continuous gather. (600 traces: a cut is found
+      ## where a page of the mapped file is gone, and six traces lie in its first page.)
+      when not defined(windows):
+        var starts: seq[int64] = @[]
+        for i in 0..<600: starts.add gpsOf(segStart(i))
+        let listed = rec / "listed.sgd"
+        makeRecording(listed, starts)
+        let sound = kindOfFile(listed, gps)
+        doAssert sound.outcome == poKnown and sound.kind == rkReceiverContinuous, $sound
+        cutName = listed.extractFilename
+        headerPasses = 0
+        setFsHook(cutBeforeThePass)
+        let probed = kindOfFile(listed, gps)
+        setFsHook(nil)
+        doAssert headerPasses == 2, "the file was not cut before its pass: " & $headerPasses
+        doAssert probed.outcome == poNone,
+          "the list told a kind over headers it could not read: " & $probed.kind
+
+        # A session whose keys hold the record's time: opened before the map was loaded.
+        let sided = rec / "sided.sgd"
+        makeRecording(sided, starts)
+        let s = openSession(sided)
+        defer: discard s.close()
+        publishVendors(gps)
+        defer: publishVendors(VendorRegistry())
+        doAssert autoKindOf(s, sided, nil) == some(rkReceiverContinuous)
+        doAssert truncate(sided.cstring, Off(64)) == 0
+        let side = autoKindOf(s, sided, nil)
+        doAssert side.isNone, "the report took a kind over headers it could not read: " & $side
+
     block keysChangeOnlyForSegments:
       publishVendors(gps)
       defer: publishVendors(VendorRegistry())
@@ -248,16 +394,17 @@ proc main*() =
       writeSeg2(seg2, 4)
       sameSessionKeys(seg2)
 
-    block channelAloneDoesNotIdentifyAReceiver:
+    block channelAloneIsAReceiverWhereTheKindSaysSo:
+      # No station and no coordinates: the kind and the slice chain the segments of one
+      # channel, so the keys take their starts too.
       let path = rec / "sameUnplacedChannel.sgd"
       makeRecording(path, gpsStarts(), noStation = true)
       var unplaced = openSeismic(path, keys = true)
       defer: unplaced.close()
       for k in unplaced.mindex.keys.mitems: k.channel = 1
-      doAssert not unplaced.takeOwnStarts(gps, proc (done, total: int64): bool =
-        doAssert false, "an unplaced channel triggered a header pass").changed
-      doAssert unplaced.traceKeys(1).firstSampleUs == some(BaseUs),
-        "an unplaced channel took a vendor start"
+      doAssert unplaced.takeOwnStarts(gps).changed, "one unplaced channel kept the record's time"
+      for i in 0..<Segments:
+        doAssert unplaced.traceKeys(i).firstSampleUs == some(segStart(i)), "start of " & $i
 
     block noRepeatedReceiverOrInterval:
       let path = rec / "two-records.sgd"

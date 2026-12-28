@@ -64,7 +64,9 @@ time parts are missing from a signature file, except its source index and its ti
 sweep can give.
 
 A name needs every one of its parts. A file that lacks one, or whose traces do not all give
-the same value for it, is not written, and its row in the results says which part and why
+the same value for it (for the time of a SEG-D file: whose records do not, each taken at the
+earliest time in it, so a continuous record gives its first start), is not written, and its
+row in the results says which part and why
 ("Source line is not in this file." or "Source line is not one value in this file."); the
 other files of the run are written. A **Sensor serial** is read from the traces only when a
 pattern uses it, and a signature file has none. A vendor map marks the field that holds the

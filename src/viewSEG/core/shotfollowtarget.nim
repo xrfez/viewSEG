@@ -142,10 +142,11 @@ proc microsecondClock(f: SeismicFile; local: int; k: TraceKeys): bool {.raises: 
   case f.kind
   of skSegy: f.hasKeys and k.timeOrigin == toHeaderSubsec
   of skSegd:
-    if k.timeOrigin == toFirstSample: return true
-    if local >= f.index.entries.len: return false
-    let rec = int(f.index.entries[local].record)
-    rec >= 0 and rec < f.index.segdRecords.len and f.index.segdRecords[rec].isRev3
+    if k.timeOrigin == toFirstSample: true
+    elif local >= f.index.entries.len: false
+    else:
+      let rec = int(f.index.entries[local].record)
+      rec >= 0 and rec < f.index.segdRecords.len and f.index.segdRecords[rec].isRev3
   else:
     false
 

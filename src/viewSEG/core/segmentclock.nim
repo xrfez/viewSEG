@@ -2,7 +2,8 @@
 ## headers through the vendor maps.
 ##
 ## A recorder may keep every trace's own start time in a vendor block of the
-## trace header, while the general header (and so `TraceKeys.time`) holds one
+## trace header, while the general header (and so `TraceKeys.time`, until
+## `core/ownstarts` puts the traces' own starts there) holds one
 ## time for the whole record and the channel is the trace number. Planning a
 ## cut from the keys then sees one receiver per trace, all starting together,
 ## instead of one receiver with consecutive segments. A vendor map names the
@@ -45,6 +46,10 @@ type SegmentClock* = object
   receivers*: seq[int] ## per trace: the receiver, numbered in the order the file shows them
   fromHeaders*: bool ## at least one trace had the field
   leftOut*: int ## traces without a usable field: their time is NaN, the planner leaves them out
+  unread*: int
+    ## traces whose header could not be read (a file cut short while open, a drive's failed
+    ## read): they look like traces without the field, so a caller asks this before it
+    ## trusts the times. Counted also when nothing else is returned.
   unevenChannels*: int
     ## stations and components whose start times do not all have the same number of traces
 
@@ -257,6 +262,7 @@ proc segmentClock*(f: SeismicFile; reg: VendorRegistry;
   ## NaN as its time (the planner leaves it out) and is counted in `leftOut`.
   ## The receivers are as the module description says. Nothing is returned
   ## (`fromHeaders` false) when no map applies or no trace has the field.
+  ## A header that cannot be read does not raise: it is counted in `unread`.
   ## `check`, when given, is called now and then and may raise to stop (a
   ## cancel). Needs the keys of `f` (`ensureKeys`) and its mapped memory
   ## readable.
@@ -266,7 +272,9 @@ proc segmentClock*(f: SeismicFile; reg: VendorRegistry;
   var found = 0
   for i in 0 ..< f.len:
     if check != nil and i mod CheckEvery == 0: check()
-    us[i] = decoder.startUs(vendorTrace(f, i, reg))
+    let shown = vendorTrace(f, i, reg)
+    if shown.unread: inc result.unread
+    us[i] = decoder.startUs(shown)
     if us[i] >= 0: inc found
   if found == 0: return
   var times = newSeq[float64](f.len)
