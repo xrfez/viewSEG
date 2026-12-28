@@ -23,7 +23,7 @@
 ##   receiver gather, is a file of its own with its own ids (the answer's `file` says which).
 ##   A receiver gather's rows also name the file and trace each was read from (`sourceFile`,
 ##   `sourceTrace`) and the shot's time (`shotTime`: UTC seconds, the time zero of the
-##   trace's record, from the headers).
+##   trace's record, from the headers; in a continuous record the trace's own start).
 ## - `snrDb` is each trace's signal-to-noise ratio (`core/snrwindows`), null with the reason in
 ##   `why`; the summary has the record's median (`snrMedianDb`) and what the number is.
 ## - `revision` changes when any value of the table does, so pages read at different times can
@@ -101,7 +101,8 @@ const
   GatherNote = "this is a receiver gather: one receiver's traces, each from another shot. Its " &
     "trace ids are its own; `sourceFile` and `sourceTrace` say which shot file and trace a row " &
     "was read from, `srcLine` and `srcPoint` its source station and `shotTime` its time (UTC " &
-    "seconds, from the headers). The traces are picked as one record by offset: shot statics " &
+    "seconds, from the headers; in a continuous record the trace's own start). " &
+    "The traces are picked as one record by offset: shot statics " &
     "are not removed"
   GatherPositionWhy = "the position check does not run on a receiver gather: it compares a " &
     "file's header positions with the survey imported for that file, and a gather's traces " &

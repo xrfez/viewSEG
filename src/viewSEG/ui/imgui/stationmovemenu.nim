@@ -31,6 +31,7 @@ type
     time: float64             ## the trace's `shotTime` (UTC POSIX seconds), NaN for none
     was: tuple[x, y: float64] ## the position in force when the dialog opened
     fromHere: bool
+    ownStart: bool            ## `time` is the trace's own start
     x, y, elev: array[32, char]
     note: array[128, char]
 
@@ -107,6 +108,7 @@ proc drawStationMoveGroup*(ui: var StationMoveUi; st: AppState; under: int;
   template askDialog() =
     ui.key = key
     ui.time = keys.shotTime
+    ui.ownStart = traced >= 0 and st.sessions[traced].hasOwnStart(under - st.sessions[traced].base)
     ui.was = inForce
     ui.fromHere = false
     ui.x.fill num(inForce.x)
@@ -185,11 +187,13 @@ proc drawStationMoveDialog*(ui: var StationMoveUi; st: AppState; marks: var Mark
   marks.mark("stamove.elev")
   let timed = ui.time == ui.time
   igBeginDisabled(not timed)
-  let fromWords = "From this trace's time on" &
+  let item = if ui.ownStart: "From this trace on" else: "From this trace's time on"
+  let fromWords = item &
     (if timed: " (" & utcWords(ui.time) & ")" else: "")
   discard igCheckbox(fromWords.cstring, addr ui.fromHere)
   igEndDisabled()
   marks.mark("stamove.from")
+  marks.mark("stamove.from.item:" & item)
   tip(if timed: "Off: the position holds for every trace of the station. On: it holds from " &
         "this trace's time on; earlier traces keep the position they have."
       else: "This trace has no time.")

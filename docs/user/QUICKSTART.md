@@ -1568,6 +1568,9 @@ from a time on.
     elevation (filled in with the position in force, in the survey's units), a tick
     **From this trace's time on** (off: every trace of the station; on: from this trace's
     shot time, shown in UTC), and a note.
+  - In a continuous record whose traces have their own start times, a trace's time is that
+    start: the status bar says **start** instead of **shot**, the tick reads **From this
+    trace on**, and the trace edits' **From this record on** reads **From this trace on**.
 - **See them.** **View > Grids > Trace rules** lists every move in its own table, **Station
   moves**, under the trace rules: the receiver station, from when, the position and the
   note. A line above it counts them; with none it says so.

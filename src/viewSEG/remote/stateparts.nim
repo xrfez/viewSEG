@@ -156,10 +156,12 @@ const
       about: "The Vibrator QC window's run: listing, running, done, cancelled or failed, " &
         "and its table of files, paged.", table: true),
     StatePart(name: "picks",
-      about: "The first-break picks and stored marks of a panel's record, a row per trace.",
+      about: "The first-break picks and stored marks of a panel's record, a row per trace. " &
+        "`shotTime` is the trace's start in a continuous record.",
       args: @["panel", "only"], table: true),
     StatePart(name: "geometry",
-      about: "The stations, positions and offsets of a panel's record, a row per trace.",
+      about: "The stations, positions and offsets of a panel's record, a row per trace. " &
+        "`shotTime` is the trace's start in a continuous record.",
       args: @["panel", "only"], table: true),
     StatePart(name: "flaggedStations",
       about: "The stations the last Import survey report flags, a row per station line.",

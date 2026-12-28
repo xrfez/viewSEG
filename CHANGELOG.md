@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+In a continuous record whose traces have their own start times, the status bar now says
+"start" instead of "shot", and the menus say "From this trace on".
+
 If a Start time sort cannot read a trace header, the plot keeps its previous order and
 Messages gives the read error. The sort can be tried again. Output reports the error
 for that file and removes the partial file. Traces without a start time still sort last.

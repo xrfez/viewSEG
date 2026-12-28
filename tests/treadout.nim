@@ -24,10 +24,14 @@
 ## "2026-03-01 00:00:00.000 for 1 ms".
 
 ## Without the per-trace session starts, trace 6 read the same midnight as trace 1.
+## With `takeOwnStarts` naming no trace, or `newSession` not keeping them, "segment 1 has no
+## start of its own"; with `hasOwnStart` not asking a view's raw file, "a correlated view lost
+## the raw file's starts"; with the caption always "shot", `segmentedReadout` failed.
 
 import std/[json, math, os, sequtils, strutils]
 import parseSEG
-import viewSEG/core/[pick, readout, state, zoom]
+import viewSEG/core/[pick, readout, session, state, zoom]
+from viewSEG/core/correlateread import initCorrelateView
 from viewSEG/core/filejobs import openSession
 from viewSEG/core/shotlog import toPosixSeconds
 from viewSEG/core/vendormaps import publishVendors
@@ -79,6 +83,44 @@ proc main*() =
           p.text(rfShotTime)
         doAssert p.text(rfCursorUtc) == expected, "segment " & $(i + 1) & " cursor UTC " &
           p.text(rfCursorUtc)
+        doAssert s.hasOwnStart(i), "segment " & $(i + 1) & " has no start of its own"
+      doAssert not s.hasOwnStart(-1) and not s.hasOwnStart(6), "a trace outside the file"
+      let built = initCorrelateView(s.filePtr, [1'f32, -1], 2.0, [])
+      doAssert built.refusal.len == 0, built.refusal
+      let view = s.asCorrelatedView(built.view)
+      defer: discard view.close()
+      doAssert view.hasOwnStart(5), "a correlated view lost the raw file's starts"
+      doAssert caption(rfShotTime, ownStart = true) == "start" and caption(rfShotTime) == "shot"
+
+  block startUnread:
+    # A trace without the field keeps the record's time, and a file whose map was not there
+    # when it was opened keeps every header time: those are the shot's.
+    withFixtures fx:
+      let path = fx.dir / "continuous.sgd"
+      writeClockRecording(path, [clockStart(0), clockStart(1), 0'i64, clockStart(3)])
+      let plain = openSession(path)
+      doAssert not (plain.hasOwnStart(0) or plain.hasOwnStart(3)), "a start with no map"
+      discard plain.close()
+      publishVendors(clockRegistry(fx.dir / "maps"))
+      defer: publishVendors(VendorRegistry())
+      let s = openSession(path)
+      defer: discard s.close()
+      doAssert s.hasOwnStart(1) and not s.hasOwnStart(2) and s.hasOwnStart(3),
+        "the trace without the field"
+
+  block rev3Shot:
+    # A shot record whose traces time their first sample is not a continuous record.
+    withFixtures fx:
+      let path = fx.dir / "shot.sgd"
+      var w = openSeismicWriter(path, SegdOutputOptions(sampleIntervalUs: 2000, numSamples: 8))
+      var k = initTraceKeys()
+      (k.record, k.channel, k.status, k.t0Ms, k.intervalUs) = (1.0, 1.0, tsLive, -6.0, 2000.0)
+      w.writeStamped(k, MidnightUs, newSeq[float32](8))
+      doAssert w.close().len == 0
+      let s = openSession(path)
+      defer: discard s.close()
+      doAssert s.file.traceKeys(0).timeOrigin == toFirstSample, "not a timed first sample"
+      doAssert not s.hasOwnStart(0), "a shot's trace has a start of its own"
 
   block numberCharsCountsTheText:
     # `numberChars` (the display header's column widths) is `numberText`'s

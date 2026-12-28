@@ -571,14 +571,15 @@ func valueChars(f: ReadoutField): int =
   of rfChannelSet: 24
 
 proc readoutField(fonts: Fonts; f: ReadoutField; value: string; t: Theme;
-    marks: var Marks; joined = false; rawTip = "") =
+    marks: var Marks; joined, ownStart: bool; rawTip: string) =
   ## One field of the readout: its caption, dim, then its value in mono,
   ## given room for `valueChars`; a value a geometry join gave (`joined`) in
   ## the accent colour.
   igSameLine(0, -1)
   igBeginGroup()
   igPushStyleColor_Vec4(ImGui_Col_Text.cint, vec4(t.roles[rlTextDim]))
-  igTextUnformatted(caption(f).cstring, nil)
+  let name = caption(f, ownStart)
+  igTextUnformatted(name.cstring, nil)
   igPopStyleColor(1)
   igSameLine(0, 6)
   fonts.withFont(frMono, 0):
@@ -592,6 +593,7 @@ proc readoutField(fonts: Fonts; f: ReadoutField; value: string; t: Theme;
       igDummy(ImVec2_c(x: room - used, y: 1))
   igEndGroup()
   marks.mark("status." & $f)
+  marks.mark("status." & $f & ".caption:" & name)
   if igIsItemHovered(ImGui_HoveredFlags_ForTooltip.cint) and igBeginItemTooltip():
     igPushTextWrapPos(igGetCursorPosX() + igGetFontSize() * TipWidth)
     if f == rfRawAmplitude and rawTip.len > 0: igTextUnformatted(rawTip.cstring, nil)
@@ -943,7 +945,7 @@ proc drawStatusBar*(fonts: Fonts; t: Theme; info: ChromeInfo; job: JobStatus;
       igSameLine(0, 16)
     else:
       for f in fields:
-        readoutField(fonts, f, at.text(f), t, marks, at.joined(f), at.rawTip)
+        readoutField(fonts, f, at.text(f), t, marks, at.joined(f), at.ownStart, at.rawTip)
     var notes: seq[StatusNote] = @[]
     template add(markName, sentence: string; role: untyped) =
       if sentence.len > 0:

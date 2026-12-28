@@ -120,6 +120,8 @@
 ## appeared in the Rev 1 trace's numeric cell.
 ## With a row given the gather's start and its first sample's clock kept, `stampedDelays`
 ## said "[2.0, 6.0]: 1 shot time is 2026-03-01 00:00:00.004".
+## Without the gather carrying its rows' own starts, `bothKindsOfStart` said "gather trace 1
+## of continuous.sgd".
 ## Judging a Replace gather used the survey as its own evidence. Without the gather reason
 ## the filter gave a generic view message.
 
@@ -133,6 +135,8 @@ from viewSEG/core/reads/panels import surveyLengthUnit, surveyPositionUnit
 import viewSEG/core/records/schema
 import viewSEG/core/store/db
 from viewSEG/core/coords import HaveCoords
+from viewSEG/core/vendormaps import publishVendors
+from utils/kindfiles import clockRegistry, clockStart, writeClockRecording
 import viewSEG/view/[displayheader, headerviews]
 import utils/[fixtures, gatherpositions, shotclocks, steps, waiting, tilefixtures]
 
@@ -324,15 +328,16 @@ proc ask(st: var AppState; line = Station.line; point = Station.point; component
     gatherComponent: component, gatherKind: sensor.kind, gatherFamily: sensor.family)
 
 proc gatherOf(st: var AppState; dir, shown: string; component: int;
-    sensor: TraceSensor): string =
+    sensor: TraceSensor; station = Station): string =
   ## Lists `dir`, shows `shown` and asks for station `Station`; the sentence the job says.
   st.apply Command(kind: ckBrowse, paths: @[dir])
   doAssert st.settle(not st.fileList.scanning and st.fileList.folder == dir)
   st.apply Command(kind: ckShowFile, panel: MainPanel, path: shown)
   doAssert st.settle(st.sessions.len == 1 and not st.sessions[0].gathered)
-  let said = st.sayings("receiver station 100/105")
-  st.ask(component = component, sensor = sensor)
-  doAssert st.settle(st.jobs.active.len == 0 and st.sayings("receiver station 100/105") > said),
+  let name = "receiver station " & $int(station.line) & "/" & $int(station.point)
+  let said = st.sayings(name)
+  st.ask(station.line, station.point, component, sensor)
+  doAssert st.settle(st.jobs.active.len == 0 and st.sayings(name) > said),
     "no sentence came"
   result = st.lastSaid
 
@@ -514,6 +519,34 @@ proc main*() =
           clocks.checkGatherClocks(delays[0], $delays, [MidnightUs, MidnightUs + 1_000_000])
         else:
           clocks.checkGatherClocks(delays[0], $delays)
+    block bothKindsOfStart:
+      # One gather of a continuous record's traces and a shot's: each keeps its own word.
+      let dir = fx.dir / "both-kinds"
+      createDir(dir)
+      writeClockRecording(dir / "continuous.sgd", [clockStart(0), clockStart(1)])
+      var w = openSeismicWriter(dir / "shot.sgd",
+        SegdOutputOptions(sampleIntervalUs: 2000, numSamples: Samples))
+      var k = initTraceKeys()
+      (k.record, k.channel, k.status, k.t0Ms, k.intervalUs) = (1.0, 1.0, tsLive, 0.0, 2000.0)
+      (k.srcLine, k.srcPoint, k.rcvLine, k.rcvPoint) = (1.0, 1.0, 100.0, 101.0)
+      w.writeStamped(k, MidnightUs, newSeq[float32](Samples))
+      doAssert w.close().len == 0
+      publishVendors(clockRegistry(fx.dir / "both-kinds-maps"))
+      defer: publishVendors(VendorRegistry())
+      var st = initAppState()
+      defer: st.shutdown()
+      st.rememberFilesIn(dir / "config")
+      discard st.gatherOf(dir, dir / "continuous.sgd", AnyComponent, TraceSensor(),
+        (line: 100.0, point: 101.0))
+      doAssert st.gatherAt() >= 0, st.lastSaid
+      let g = st.sessions[st.gatherAt()]
+      var own, shots = 0
+      for i in 0 ..< g.file.len:
+        let continuous = g.gatherSource(i).extractFilename == "continuous.sgd"
+        doAssert g.hasOwnStart(i) == continuous, "gather trace " & $i & " of " & g.gatherSource(i)
+        if continuous: inc own
+        else: inc shots
+      doAssert own > 0 and shots > 0, "one kind only: " & $own & " and " & $shots
     block angularSurvey:
       let header = TraceKeys(srcX: 1, srcY: 1, rcvX: 4, rcvY: 5, offset: 5)
       doAssert not header.angularOffset({}, suDegrees), "rejected an unjoined header"

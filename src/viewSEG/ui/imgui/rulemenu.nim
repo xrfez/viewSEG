@@ -4,7 +4,8 @@
 ## records", which keeps the edit as a rule for this receiver's component in every file of the
 ## project (ticked when it does; a click makes it, or ends it), "From this record on", which
 ## keeps it for every file recorded from this record on, and "Remove this rule" when a rule
-## starts at this record. A click sends `ckTraceRule`; the per-file edit is the caller's.
+## starts at this record. On a trace whose time is its own start (a continuous record) the
+## words say "trace" for "record". A click sends `ckTraceRule`; the per-file edit is the caller's.
 
 import std/options
 import imguin/cimgui
@@ -40,7 +41,8 @@ func ruleRefusal*(keys: Option[TraceKeys]; busy: bool): string =
   else: ""
 
 func startRefusal*(keys: Option[TraceKeys]): string =
-  ## Why no rule can start at the trace whose keys were copied ("From this record on"); ""
+  ## Why no rule can start at the trace whose keys were copied ("From this record on" or
+  ## "From this trace on"); ""
   ## when one can. A rule for all records needs no time.
   if keys.isSome and keys.get.shotTime != keys.get.shotTime:
     "This trace has no time, so no rule can start from it; \"All records\" needs none."
@@ -66,7 +68,7 @@ func ruleCommand(keys: TraceKeys; kind: RuleKind; on: bool; at: float64;
     result.rulePlace = own.get.place
 
 proc drawChoices(st: AppState; keys: Option[TraceKeys]; busy: bool; kind: RuleKind;
-    own: Option[OwnFilter]; held, everywhere: bool; name: string; marks: var Marks;
+    own: Option[OwnFilter]; held, everywhere, ownStart: bool; name: string; marks: var Marks;
     cmds: var seq[Command]) =
   let why = ruleRefusal(keys, busy)
   let ok = why.len == 0
@@ -100,26 +102,29 @@ proc drawChoices(st: AppState; keys: Option[TraceKeys]; busy: bool; kind: RuleKi
       else: "Keep a project rule: " & ruleWhat(kind) & comp & ", in all records: it holds " &
         "for this receiver's component in every file of the project, kept in the project; " &
         "no seismic file is changed. A click on the ticked row takes it away.")
+  let unit = if ownStart: "trace" else: "record"
+  let item = "From this " & unit & " on"
   let dated = held and not everywhere
   let late = startRefusal(keys)
   let needOwn = kind == rkFilter and not held and own.isNone
-  let what = if ok and late.len == 0: comp & ", in every file recorded from this record on (" &
-      utcWords(keys.get.shotTime) & ")"
+  let what = if ok and late.len == 0: comp & ", in every file recorded from this " & unit &
+      " on (" & utcWords(keys.get.shotTime) & ")"
     else: ""
-  if igMenuItem_Bool("From this record on", nil, dated,
+  if igMenuItem_Bool(item.cstring, nil, dated,
       ok and late.len == 0 and not needOwn):
     cmds.add ruleCommand(keys.get, kind, not held, keys.get.shotTime, own)
   marks.mark(name & ".rule")
+  marks.mark(name & ".rule.item:" & item)
   if dated: marks.mark(name & ".rule.tick")
   tip(if not ok: why
       elif late.len > 0: late
       elif needOwn: "This trace has no filter of its own to keep as a rule: give it one " &
         "first (Filter this trace...)."
       elif everywhere: "A project rule holds this edit in all records. A click ends it from " &
-        "this record on: the traces from here on go back to their own file edits. Kept in " &
+        "this " & unit & " on: the traces from here on go back to their own file edits. Kept in " &
         "the project."
-      elif held: "A project rule holds this edit here. A click ends it from this record on: " &
-        "the traces from here on go back to their own file edits. Kept in the project."
+      elif held: "A project rule holds this edit here. A click ends it from this " & unit &
+        " on: the traces from here on go back to their own file edits. Kept in the project."
       else: "Keep a project rule: " & ruleWhat(kind) & what & ". Kept in the project; no " &
         "seismic file is changed. A click on the ticked row ends it here.")
   if starts.isSome:
@@ -129,7 +134,7 @@ proc drawChoices(st: AppState; keys: Option[TraceKeys]; busy: bool; kind: RuleKi
         ruleComponent: int(keys.get.component), ruleKind: kind, ruleFrom: starts.get.fromTime,
         ruleForget: true)
     marks.mark(name & ".rule.remove")
-    tip("Take away the rule that starts at this record. The traces from here on follow the " &
+    tip("Take away the rule that starts at this " & unit & ". The traces from here on follow the " &
       "rule before it, or none.")
 
 proc ruleRow*(st: AppState; under: int; keys: Option[TraceKeys]; busy: bool; kind: RuleKind;
@@ -143,6 +148,8 @@ proc ruleRow*(st: AppState; under: int; keys: Option[TraceKeys]; busy: bool; kin
       st.traceRules.markOf(keys.get)
     else: RuleMark()
   let held = kind in ruled.kinds
+  let at = if under >= 0: st.findTrace(under) else: -1
+  let ownStart = at >= 0 and st.sessions[at].hasOwnStart(under - st.sessions[at].base)
   let row = splitMenu(label, shortcut, ticked or held, enabled)
   marks.markRow(name, row)
   var words = tipText
@@ -154,6 +161,7 @@ proc ruleRow*(st: AppState; under: int; keys: Option[TraceKeys]; busy: bool; kin
         "which does not clear it; use the arrow's choices."
   row.splitTip(words)
   if row.open:
-    drawChoices(st, keys, busy, kind, own, held, kind in ruled.everywhere, name, marks, cmds)
+    drawChoices(st, keys, busy, kind, own, held, kind in ruled.everywhere, ownStart, name,
+      marks, cmds)
   row.endSplitMenu()
   row.clicked

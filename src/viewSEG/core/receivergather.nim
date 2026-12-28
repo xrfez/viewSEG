@@ -151,6 +151,7 @@ type
     groups: set[JoinGroup] ## what the join changed in the keys (`TraceIndex.joinedGroups`)
     trace*: int32          ## its trace number in its file
     startUnknown: bool     ## its start delay is unknown there (`Session.startUnknown`)
+    ownStart: bool         ## its time is its own start there (`Session.hasOwnStart`)
     unit: SurveyUnit       ## the unit its file's header gives its offsets (`suNotGiven`: none)
     survey: bool           ## its offset is the distance between the survey's positions
     angular: bool          ## its offset is a distance of coordinates that are angles
@@ -216,7 +217,7 @@ type
     # First through last sample in the source file, in ms.
     span: Slice[float64]
     trace: int32
-    startUnknown: bool
+    startUnknown, ownStart: bool
     unit: SurveyUnit
     survey: bool
     angular: bool
@@ -368,7 +369,8 @@ func gatherTrace*(s: Session; key: TraceKeys; trace: int;
   ## marks, whether its start delay is unknown, and the receiver fields a station move
   ## replaced, if any, from `OwnJoin.bases`.
   result = GatherTrace(keys: key, groups: s.file.index.joinedGroups(trace),
-    trace: int32(trace), startUnknown: s.startUnknown(trace))
+    trace: int32(trace), startUnknown: s.startUnknown(trace),
+    ownStart: s.hasOwnStart(trace))
   let b = bases.binarySearch(trace, proc (x: ReceiverBase; i: int): int = cmp(x.index, i))
   if b >= 0: result.moved = some(bases[b])
 
@@ -557,7 +559,7 @@ proc place*(axis: var GatherAxis; t: sink GatherTrace; file: int32; order: int;
   else: t.samples.setLen axis.length
   t.keys.moveStart(axis.t0Ms)
   result = GatherRow(keys: t.keys, groups: t.groups, trace: t.trace,
-    startUnknown: t.startUnknown,
+    startUnknown: t.startUnknown, ownStart: t.ownStart,
     span: start .. start + float64(count - 1) * (axis.intervalUs / 1000), unit: t.unit,
     survey: t.survey, angular: t.angular, moved: t.moved, movedUnit: t.movedUnit,
     movedSurvey: t.movedSurvey,
@@ -824,7 +826,7 @@ proc gatherSession*(ctx: JobContext; title: string; rows: var seq[GatherRow];
   var fileOf, traceOf = newSeq[int32](rows.len)
   var spans = newSeq[Slice[float64]](rows.len)
   var scale = newSeq[float64](rows.len)
-  var left, unknown: seq[int] = @[]
+  var left, unknown, own: seq[int] = @[]
   var moved: seq[ReceiverBase] = @[]
   for i, r in rows:
     # What the SEG-Y headers cannot hold (stations, the receiver's index) is the source
@@ -835,11 +837,13 @@ proc gatherSession*(ctx: JobContext; title: string; rows: var seq[GatherRow];
     scale[i] = intoUnit(r.coordUnit, unit)
     if r.left: left.add i
     if r.startUnknown: unknown.add i
+    if r.ownStart: own.add i
     if r.moved.isSome:
       moved.add r.moved.get
       moved[^1].index = i
   result = newSession(key, opened, size, getTime())
   result.carryUnknownStarts(unknown)
+  result.carryOwnStarts(own)
   result.asGathered(title, paths, fileOf, traceOf, left, moved, scale, spans, positionUnit)
 
 proc buildSession(ctx: JobContext; c: var Collected; ask: GatherAsk): Session =

@@ -96,6 +96,7 @@ type
       ## the path of the file this session was derived from; empty for a file on disk
     file: SeismicFile
     unknownStarts: seq[int]
+    ownStarts: seq[int] ## the traces `hasOwnStart` names, ascending
     gathers: seq[Gather]
     records: seq[RecordRow]
     columns: set[RecordColumn]
@@ -298,8 +299,9 @@ proc newSession*(path: string; file: sink SeismicFile; size = -1'i64;
   ## `SegCancelledError` is raised.
   result = Session(path: path, file: file, size: size, modified: modified, signature: signature)
   result.unknownStarts = result.file.takeStarts()
-  let starts = result.file.takeOwnStarts(currentVendors(), progress)
+  var starts = result.file.takeOwnStarts(currentVendors(), progress)
   if starts.problem.len > 0: result.facts.problems.add starts.problem
+  result.ownStarts = move starts.traces
   result.gathers = result.file.gathers
   result.zeroKept = keepZeroRecords(result.file, result.gathers)
   result.records = recordRows(result.file, result.gathers)
@@ -580,6 +582,17 @@ proc carryUnknownStarts*(s: Session; traces: sink seq[int]) =
   ## had an unknown start delay: zero-based indices in `s`, ascending. They replace what
   ## `newSession` found, since the keys it was given already hold the time used instead.
   s.unknownStarts = traces
+
+func hasOwnStart*(s: Session; trace: int): bool =
+  ## Whether the time of zero-based file trace `trace` is that trace's own start (a continuous
+  ## record), not its shot's. False outside the file, and where the start was not read. A
+  ## correlated view uses the raw file's indices.
+  let raw = if s.originSession.isNil: s else: s.originSession
+  raw.ownStarts.binarySearch(trace) >= 0
+
+proc carryOwnStarts*(s: Session; traces: sink seq[int]) =
+  ## `carryUnknownStarts` for `hasOwnStart`: zero-based indices in `s`, ascending.
+  s.ownStarts = traces
 
 func unknownStartCount*(s: Session): int {.inline.} =
   ## Number of traces whose unknown start delay was taken as zero.

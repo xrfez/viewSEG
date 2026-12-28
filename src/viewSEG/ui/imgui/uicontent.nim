@@ -66,6 +66,20 @@ proc showAsked(ui: var Ui; asked: PanelOutput) =
   if asked.showTraceEdits: ui.windows.bringForward(awHeaders)
   if asked.showSensors: ui.project.openSensors()
 
+proc notePick(ui: var Ui) =
+  ## Adds to the pick what its tiles do not hold of the trace: its own filter, time shift,
+  ## project rules and whether its time is its own start.
+  if ui.pick.found and ui.pick.trace >= 0:
+    let shown = ui.core.shownFile(ui.core.findPanel(MainPanel))
+    if shown >= 0:
+      let (has, f) = ui.core.shownOwnAt(ui.core.sessions[shown].path, ui.pick.trace)
+      if has: ui.pick.filterNote = filterWords(f)
+      let ms = ui.core.shownShift(ui.core.sessions[shown].base + ui.pick.trace)
+      if ms != 0.0: ui.pick.shiftNote = shiftWords(ms)
+      ui.pick.ownStart = ui.core.sessions[shown].hasOwnStart(ui.pick.trace)
+      ui.pick.ruleNote = ui.core.traceRuleWords(ui.core.sessions[shown].base +
+        ui.pick.trace).join("; ")
+
 proc drawAux(ui: var Ui) =
   ## The Aux window: its open state is kept in step with the core's (`ckAuxWindow`: what the
   ## View > Windows tick, or an agent, changed), then its plot is drawn, with its marks named
@@ -87,15 +101,7 @@ proc drawAux(ui: var Ui) =
     if ui.marks[i][0].startsWith("plot."): ui.marks[i][0] = "aux." & ui.marks[i][0].substr(5)
   if aux.pick.found or aux.pick.inside:
     ui.pick = aux.pick
-    if ui.pick.found and ui.pick.trace >= 0:
-      let shown = ui.core.shownFile(ui.core.findPanel(MainPanel))
-      if shown >= 0:
-        let (has, f) = ui.core.shownOwnAt(ui.core.sessions[shown].path, ui.pick.trace)
-        if has: ui.pick.filterNote = filterWords(f)
-        let ms = ui.core.shownShift(ui.core.sessions[shown].base + ui.pick.trace)
-        if ms != 0.0: ui.pick.shiftNote = shiftWords(ms)
-        ui.pick.ruleNote = ui.core.traceRuleWords(ui.core.sessions[shown].base +
-          ui.pick.trace).join("; ")
+    ui.notePick()
   for n in aux.notes:
     ui.say(n, mlWarning)
   for c in aux.commands.mitems:
@@ -305,15 +311,7 @@ proc drawUi*(ui: var Ui): set[MenuAction] =
     ui.marks, ui.windows.dockspace)
   result.incl plot.actions
   ui.pick = plot.pick
-  if ui.pick.found and ui.pick.trace >= 0:
-    let shown = ui.core.shownFile(ui.core.findPanel(MainPanel))
-    if shown >= 0:
-      let (has, f) = ui.core.shownOwnAt(ui.core.sessions[shown].path, ui.pick.trace)
-      if has: ui.pick.filterNote = filterWords(f)
-      let ms = ui.core.shownShift(ui.core.sessions[shown].base + ui.pick.trace)
-      if ms != 0.0: ui.pick.shiftNote = shiftWords(ms)
-      ui.pick.ruleNote = ui.core.traceRuleWords(ui.core.sessions[shown].base +
-        ui.pick.trace).join("; ")
+  ui.notePick()
   for n in plot.notes:
     ui.say(n, mlWarning)
   for c in plot.commands.mitems:

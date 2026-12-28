@@ -33,14 +33,15 @@ func unreadWords(why: string): string =
     "): every trace shows its record's time"
 
 proc takeOwnStarts*(file: var SeismicFile; registry: VendorRegistry;
-    progress: Progress = nil): tuple[changed: bool; problem: string] =
+    progress: Progress = nil): tuple[changed: bool; problem: string; traces: seq[int]] =
   ## Applies the slice reader's first-sample times to stored keys only for a continuous
   ## SEG-D receiver gather with multiple segments in one record. Missing starts keep the
   ## record's time. Reports a changed clock for the caller to raise the keys revision, or a
   ## read problem: when one trace header cannot be read (the file was cut short while open,
   ## its drive failed), no key changes.
+  ## `traces` are the zero-based indices given a start of their own, ascending.
   ## Progress counts traces. A false reply raises SegCancelledError before any clock changes.
-  result = (false, "")
+  result = (false, "", @[])
   if file.kind == skSegd and not file.inMemory and startFieldDeclared(file, registry) and
       receiverRepeats(file):
     let dtMs = seismicIntervalMs(file)
@@ -71,6 +72,7 @@ proc takeOwnStarts*(file: var SeismicFile; registry: VendorRegistry;
                 let origin = file.index.keys[i].timeOrigin
                 file.mindex.keys[i].time = t
                 file.mindex.keys[i].noteRecordedTime(toFirstSample, int64(round(t * 1e6)))
+                result.traces.add i
                 result.changed = result.changed or origin != toFirstSample or
                   first != file.index.keys[i].firstSampleUs
       except SegTruncatedError, IOError, OSError:

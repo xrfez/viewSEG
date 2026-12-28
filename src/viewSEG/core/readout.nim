@@ -5,7 +5,8 @@
 ## The defaults (`DefaultReadout`): the time at the cursor, trace and
 ## channel, receiver line and point, source line and point, field record
 ## (FFID), offset, amplitude, and the shot time (the UTC time of the record's
-## time zero, `core/recordtime.shotTime`; the cursor's time within the record is
+## time zero, `core/recordtime.shotTime`, captioned "start" where that is the
+## trace's own start in a continuous record; the cursor's time within the record is
 ## the first field). Every trace key can
 ## be added, and the raw amplitude: the sample as the file has it, before
 ## polarity, edits, processing and gain (off by default; while it is on, the
@@ -52,8 +53,9 @@ const
     rfAmplitude, rfShotTime]
     ## The status bar's fields until the user chooses others.
 
-func caption*(f: ReadoutField): string =
-  ## A field's short name, as it stands before its value in the status bar.
+func caption*(f: ReadoutField; ownStart = false): string =
+  ## A field's short name, as it stands before its value in the status bar. `ownStart`: the
+  ## trace's time is its own start (`Pick.ownStart`), so no shot is named.
   case f
   of rfTime: "t"
   of rfTrace: "trace"
@@ -64,7 +66,7 @@ func caption*(f: ReadoutField): string =
   of rfOffset: "offset"
   of rfAmplitude: "amp"
   of rfRawAmplitude: "raw"
-  of rfShotTime: "shot"
+  of rfShotTime: (if ownStart: "start" else: "shot")
   of rfCursorUtc: "UTC"
   of rfSample: "sample"
   of rfEnsemble: "CDP"

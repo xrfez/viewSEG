@@ -12,7 +12,13 @@
 ## this record on" is not, and no "Remove this rule" is offered (no rule starts here); a second
 ## click takes it away. allrecords.png shows it.
 ##
-## Seen to fail: with the submenu's click sending nothing, "the rule was not kept"; with
+## Last, a continuous record, whose traces' times are their own starts: the status bar, the
+## submenu and the dialog say "start" and "trace".
+##
+## Seen to fail: with `ruleRow` taking no trace for one with its own start, "the trace's own
+## start is not offered from this trace on"; with the pick's `ownStart` not set, "the trace's
+## start is captioned shot"; with the dialog's `ownStart` not set, "the dialog does not say
+## from this trace on"; with the submenu's click sending nothing, "the rule was not kept"; with
 ## `ruleRow` not ticking a held rule, "the row is not ticked by the rule"; with the "All
 ## records" click sending a dated rule, "the all-records rule was not kept"; with the choice
 ## not ticked, "All records is not ticked"; with its second click sending nothing, "the
@@ -26,7 +32,9 @@
 
 import std/[math, monotimes, options, os]
 import parseSEG
-import viewSEG/core/[geometry, recordtime, state, stationmoves, tracerules]
+from viewSEG/core/vendormaps import publishVendors
+from utils/kindfiles import clockRegistry, clockStart, writeClockRecording
+import viewSEG/core/[geometry, recordtime, session, state, stationmoves, tracerules]
 import viewSEG/ui/imgui/app
 import utils/[fixtures, shotclocks, waiting]
 
@@ -114,6 +122,9 @@ proc main*() =
       if not openSub(f, "plot.menu.reverse", "plot.menu.reverse.rule") or wait < 14:
         return false
       doAssert not f.hasMark("plot.menu.reverse.rule.remove"), "a rule to remove with none"
+      doAssert f.hasMark("plot.menu.reverse.rule.item:From this record on"),
+        "a shot's trace is not offered from its record on"
+      doAssert f.hasMark("status.shot time.caption:shot"), "a shot's trace is not captioned shot"
       f.shot "ruleui-2.png"
       true)
     step("the filter's choice is there while the trace has no filter", noop,
@@ -204,6 +215,9 @@ proc main*() =
           wait mod 6 == 3:
         f.click(f.markOf("plot.menu.stamove.dialog").centre)
       false)
+    step("the dialog of a shot's trace says its time", noop, proc (f: FrameInfo): bool =
+      doAssert f.hasMark("stamove.from.item:From this trace's time on"), "not the trace's time"
+      true)
     step("the move holds from this trace's time on",
       proc (f: FrameInfo) = f.click(f.markOf("stamove.from").centre), proc (f: FrameInfo): bool =
       if f.core.project.doc.stationMoves.len == 1: return true
@@ -214,6 +228,36 @@ proc main*() =
       let m = f.core.project.doc.stationMoves[0]
       let k = f.keysAt(hovered - f.core.sessions[0].base)
       doAssert m.fromTime == some(k.shotTime), "the move is not from the shot: " & $m.fromTime
+      true)
+
+    # A continuous record, read with its map: each trace's time is its own start.
+    let continuous = fx.dir / "continuous.sgd"
+    writeClockRecording(continuous, [clockStart(0), clockStart(1), clockStart(2)])
+    proc openContinuous(f: FrameInfo) =
+      publishVendors(clockRegistry(fx.dir / "maps"))
+      f.apply Command(kind: ckShowFile, panel: MainPanel, path: continuous)
+    step("a continuous record is shown", openContinuous, proc (f: FrameInfo): bool =
+      let at = f.core.shownFile(f.core.findPanel(MainPanel))
+      at >= 0 and f.core.sessions[at].path == continuous and f.hasMark("plot.data") and
+        wait > 20)
+    step("its menu opens", noop, proc (f: FrameInfo): bool = openMenu(f))
+    step("its words name the trace", noop, proc (f: FrameInfo): bool =
+      if not openSub(f, "plot.menu.reverse", "plot.menu.reverse.rule") or wait < 14:
+        return false
+      doAssert f.hasMark("plot.menu.reverse.rule.item:From this trace on"),
+        "the trace's own start is not offered from this trace on"
+      doAssert f.hasMark("status.shot time.caption:start"), "the trace's start is captioned shot"
+      f.shot "ownstart-menu.png"
+      true)
+    step("its typed position's dialog opens", noop, proc (f: FrameInfo): bool =
+      if f.hasMark("stamove.from"): return true
+      if openMenu(f) and openSub(f, "plot.menu.stamove", "plot.menu.stamove.dialog") and
+          wait mod 6 == 3:
+        f.click(f.markOf("plot.menu.stamove.dialog").centre)
+      false)
+    step("the dialog names the trace", noop, proc (f: FrameInfo): bool =
+      doAssert f.hasMark("stamove.from.item:From this trace on"),
+        "the dialog does not say from this trace on"
       true)
 
     var at = 0
