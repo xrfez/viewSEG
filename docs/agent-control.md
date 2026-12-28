@@ -254,8 +254,8 @@ refused when no table part is named, and a non-zero `offset` when more than one 
 | `quality` | yes | The Trace quality window's controls and its folder run: running, done, cancelled or failed, and its table of stations, paged. | `rows`, `offset` |
 | `missing` | yes | The Missing traces window's controls and its folder run: running, done, cancelled or failed, and its table of stations, paged. | `rows`, `offset` |
 | `vibratorQc` | yes | The Vibrator QC window's run: listing, running, done, cancelled or failed, and its table of files, paged. | `rows`, `offset` |
-| `picks` | yes | The first-break picks and stored marks of a panel's record, a row per trace. | `panel`, `only`, `rows`, `offset` |
-| `geometry` | yes | The stations, positions and offsets of a panel's record, a row per trace. | `panel`, `only`, `rows`, `offset` |
+| `picks` | yes | The first-break picks and stored marks of a panel's record, a row per trace. `shotTime` is the trace's start in a continuous record. | `panel`, `only`, `rows`, `offset` |
+| `geometry` | yes | The stations, positions and offsets of a panel's record, a row per trace. `shotTime` is the trace's start in a continuous record. | `panel`, `only`, `rows`, `offset` |
 | `flaggedStations` | yes | The stations the last Import survey report flags, a row per station line. | `rows`, `offset` |
 | `traceRules` | yes | The project's trace rules, a row per rule, and whether the list is kept. | `rows`, `offset` |
 | `stationMoves` | yes | The project's station moves, a row per move, and whether the list is kept. | `rows`, `offset` |
