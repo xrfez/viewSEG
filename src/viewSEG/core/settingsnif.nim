@@ -143,6 +143,8 @@ const
   HeaderColumnNames: array[HeaderColumn, string] = ["description", "name", "bytes", "offset"]
   SpectrumScaleNames: array[SpectrumScale, string] = ["db", "linear"]
   SpectrumTimeNames: array[SpectrumTime, string] = ["whole", "visible"]
+  PhasePictureNames: array[PhasePicture, string] = ["unwrapped", "magnitude", "signed",
+    "delayRemoved"]
   PhaseAgainstNames: array[PhaseAgainst, string] = ["reference", "trace"]
   PhaseShowNames: array[PhaseShow, string] = ["absolute", "signed"]
   ReadoutNames: array[ReadoutField, string] = ["time", "trace", "channel", "receiver",
@@ -165,7 +167,7 @@ func persistedNames*(): seq[seq[string]] =
     @TimeGainNames, @ScopeNames,
     @StatNames, @LengthNames, @FieldNames, @ReadoutNames, @SeverityNames, @HeadersTabNames,
     @TraceTabNames, @HeaderColumnNames, @SpectrumScaleNames, @SpectrumTimeNames,
-    @PhaseAgainstNames, @PhaseShowNames, @TableScopeNames, @UnitNames,
+    @PhasePictureNames, @PhaseAgainstNames, @PhaseShowNames, @TableScopeNames, @UnitNames,
     @OutputRevisionNames, @UntoldKindNames, @PdfPaperNames, @AgentLevelNames]
 
 # ----------------------------------------------------------------- writing --

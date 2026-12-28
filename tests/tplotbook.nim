@@ -146,7 +146,7 @@ proc main*() =
     let spectra = @[SpectrumWindow(id: LiveSpectrum)]
     var state: PlotBookState
     var log = initMessageLog()
-    doAssert state.update(spectra, plots, log)
+    doAssert state.update(spectra, plots, none(CompareOptions), log)
     var problems: seq[string] = @[]
     let layout = readLayout(layoutDocument(Layout(plots: state.book)), "layout.nif", problems)
     let back = state.restore(layout.plots, startup = true).plots[0].params
