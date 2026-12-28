@@ -8,6 +8,7 @@ import sdl3_nim
 import viewSEG/core/[edits, geometry, state]
 from viewSEG/core/app/dbfind import asking
 from viewSEG/core/app/jobcountcommit import ClearPhase
+from viewSEG/core/analysis import avEnvelope
 from viewSEG/core/project import documentOf
 from viewSEG/core/projectnif import projectDocument
 from viewSEG/core/references import indexPath, referencesFolder
@@ -22,7 +23,7 @@ type
     Desktop, TitleBar, Escape, Button
 
   Seed = enum
-    Empty, Record, Project, Survey, ShotLog, ShotMap
+    Empty, Record, Project, Survey, ShotLog, ShotMap, Compare, Spectrum, Analysis
     MovedDatabase, FolderDatabase, OtherDatabase, ReplaceShots, Reference
     BusyProject, FileMemory, DamagedReferences, Trace, SurveyCrs
 
@@ -80,6 +81,40 @@ const dialogs = [
     steps: @["menu.View", "~menu-submenu.Grids", "menu.window.missing", "missing.addjob"]),
   Dialog(id: "quality.addjob.ask", cancel: "quality.addjob.cancel", seed: Survey,
     steps: @["menu.View", "~menu-submenu.Grids", "menu.window.quality", "quality.addjob"])
+]
+
+const windowsWithX = [
+  Dialog(id: "files"), Dialog(id: "records"), Dialog(id: "map"),
+  Dialog(id: "headers"), Dialog(id: "Messages"),
+  Dialog(id: "jobs", steps: @["menu.View", "~menu-submenu.Windows", "menu.window.jobs"]),
+  Dialog(id: "spectrum", steps: @["menu.View", "~menu-submenu.Windows", "menu.window.spectrum"]),
+  Dialog(id: "aux", seed: Record,
+    steps: @["menu.View", "~menu-submenu.Windows", "menu.window.aux"]),
+  Dialog(id: "shotlog", steps: @["menu.View", "~menu-submenu.Grids", "menu.window.shotlog"]),
+  Dialog(id: "rules", steps: @["menu.View", "~menu-submenu.Grids", "menu.window.rules"]),
+  Dialog(id: "quality", steps: @["menu.View", "~menu-submenu.Grids", "menu.window.quality"]),
+  Dialog(id: "missing", steps: @["menu.View", "~menu-submenu.Grids", "menu.window.missing"]),
+  Dialog(id: "vibfolder", steps: @["menu.View", "~menu-submenu.Grids", "menu.window.vibfolder"]),
+  Dialog(id: "output", seed: Record, steps: @["menu.File", "menu.Output..."]),
+  Dialog(id: "output.text", seed: Record,
+    steps: @["menu.File", "menu.Output...", "output.text.edit"]),
+  Dialog(id: "output.binary", seed: Record,
+    steps: @["menu.File", "menu.Output...", "output.binary.edit"]),
+  Dialog(id: "shortcuts", steps: @["menu.Help", "menu.Keyboard shortcuts"]),
+  Dialog(id: "leap", steps: @["menu.Tools", "menu.Leap seconds..."]),
+  Dialog(id: "settings", steps: @["menu.Project", "menu.Program settings..."]),
+  Dialog(id: "project", steps: @["menu.Project", "menu.Project settings..."]),
+  Dialog(id: "newproject", steps: @["menu.Project", "menu.New project..."]),
+  Dialog(id: "projectdbs", steps: @["menu.Project", "~menu.Database", "menu.Project databases..."]),
+  Dialog(id: "memory", steps: @["menu.Edit", "menu.File memory..."]),
+  Dialog(id: "join", steps: @["menu.View", "~menu-submenu.Grids", "menu.window.join"]),
+  Dialog(id: "refs", steps: @["menu.View", "~menu-submenu.Grids", "menu.Reference archive..."]),
+  Dialog(id: "compare", seed: Compare),
+  Dialog(id: "fft-1", seed: Spectrum),
+  Dialog(id: "newplot-1", seed: Analysis),
+  Dialog(id: "cutgather", seed: ShotLog,
+    steps: @["menu.File", "menu.Slice by shot log..."]),
+  Dialog(id: "refview-1", seed: Reference)
 ]
 
 const
@@ -143,6 +178,10 @@ proc desktopClose(w: ptr ImGuiWindow) =
 
 proc titleCloseAt(f: FrameInfo; w: ptr ImGuiWindow): Vec2 =
   doAssert w.HasCloseButton, $w.Name & " has no title-bar X"
+  if w.DockIsActive:
+    let at = f.tabCloseAt(($w.Name).split("###")[^1])
+    doAssert at.x > 0, $w.Name & " has no dock tab X"
+    return at
   let origin = igGetMainViewport().Pos
   let scale = igGetIO_Nil().DisplayFramebufferScale
   let pad = igGetStyle().FramePadding
@@ -192,7 +231,7 @@ proc checkDialog(dialog: Dialog; how: CloseWith) =
       writeFile(degrees, "H00 SPS format version num.     SPS 2.1;\n" &
         "H20 Description of grid units   degrees;\n" &
         alignLeft("R   1001.00    101.00  1G1", 46) & "    -99.0     28.0 820.0\n")
-    if dialog.seed in {Record, Trace}:
+    if dialog.seed in {Record, Spectrum, Analysis, Trace}:
       opts.openPaths.add fx.spectrumSegy()
     if dialog.seed == Survey:
       let sps = fx.surveySps()
@@ -217,7 +256,7 @@ proc checkDialog(dialog: Dialog; how: CloseWith) =
     var jobGeneration = 0'i64
     proc ready(f: FrameInfo): bool =
       case dialog.seed
-      of Record: f.core.sessions.len > 0
+      of Record, Spectrum, Analysis: f.core.sessions.len > 0
       of Project, OtherDatabase, DamagedReferences: f.core.inProject
       of MovedDatabase: f.core.dbFind.asking
       of FolderDatabase: f.core.inProject and f.core.recordsReady
@@ -229,7 +268,7 @@ proc checkDialog(dialog: Dialog; how: CloseWith) =
       of FileMemory: f.core.recordsReady
       of BusyProject: inStep(ClearPhase).len == 1
       of Trace: f.markOf("plot.data").size.x > 0
-      of Empty: true
+      of Empty, Compare: true
 
     opts.onFrame = proc (f: FrameInfo) =
       let age = f.index - at
@@ -266,8 +305,15 @@ proc checkDialog(dialog: Dialog; how: CloseWith) =
           if dialog.seed == FileMemory and step < 2 and f.markOf("memory").size.x > 0:
             step = 2
           if step == dialog.steps.len:
-            if dialog.seed == ReplaceShots:
-              f.apply(Command(kind: ckImportShotLog, logPath: replacement))
+            case dialog.seed
+            of Compare: f.apply(Command(kind: ckCompareWindow, compareOpen: true))
+            of Spectrum: f.apply(Command(kind: ckSpectrum, spectrumOf: MainPanel))
+            of Analysis: f.apply(Command(kind: ckOpenPlot, plotView: avEnvelope))
+            of ReplaceShots: f.apply(Command(kind: ckImportShotLog, logPath: replacement))
+            of Reference:
+              if dialog.id == "refview-1":
+                f.apply(Command(kind: ckViewReference, refId: f.core.references.entries[0].id))
+            else: discard
             (phase, at) = (2, f.index)
           else:
             let mark = dialog.steps[step]
@@ -481,6 +527,9 @@ proc main*() =
     for how in CloseWith:
       if how != Desktop or dialog.insideOnly.len == 0:
         check: checkDialog(dialog, how)
+  for window in windowsWithX:
+    for how in [TitleBar, Desktop]:
+      check: checkDialog(window, how)
   doAssert failed.len == 0, failed.join("\n")
 
 when isMainModule: main()
