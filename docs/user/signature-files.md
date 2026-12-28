@@ -212,8 +212,10 @@ In a project the weights typed for a converter's file (with the choice and the m
 them and a new window of a converter's file opens with them. They are not kept per vibrator (use
 another project, or change them, for another set). The two weights are one pair: a window that
 changes one keeps the other as the project holds it (another window may have changed it) and
-then shows the pair kept; a window already open is not refreshed until it changes one. The
-folder QC judges each file on the Ground force choice remembered for its layout, as a window on
+then shows the pair kept. Other open windows keep their weights until they edit one.
+Setting, typing or clearing the made signal's 100 % force updates every open converter
+window immediately, including frozen windows. Each keeps its own target.
+The folder QC judges each file on the Ground force choice remembered for its layout, as a window on
 it does (a converter's file chosen made and a `.dat` left in the record are each judged so); a
 file of a layout with no choice of its own is judged on the recorded ground force, as a window on
 it is (`.dat` and `.vib` files included). The made signal's weights and its own 100 % force go

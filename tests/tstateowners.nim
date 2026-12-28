@@ -97,12 +97,14 @@
 ## Without the records flow's endMemoryWork entry, its 67 lines failed FlowLong.
 ## Without the records flow's takeImported entry, its 61 lines failed FlowLong.
 ## Without the records flow's treatAs entry, its 67 lines failed FlowLong.
-## Without the mapqc-to-plots pair, the import rule refused the calls that refresh and
+## Without the mapqc-to-plots pair, the import rule refused the vibrator profile refresh.
+## Without the mapqc-to-panelviews pair, the import rule refused the calls that refresh and
 ## resample panels when the first-break model changes.
 ## With either QC storage pair removed on its own, importsPointDown named mapqc's import
 ## of base for command refusals or survey for marking the project document changed.
 ## With any one of the four pairs of `core/flows/records` removed on its own, `importsPointDown`
 ## failed: "core/flows/records imports core/flows/<base, geometry, plots or survey>".
+## The old plot lengths failed after sharing the force and extracting the converter update.
 ## The old Map QC procedure lengths failed the flow check after adding low SNR.
 ## Without the module-exception check, `export shottable except listed` passed
 ## (`exportCheckerCatchesViolations`: "shottable.listed is reachable through core/state").
@@ -211,6 +213,8 @@ const
     ("core/flows/files", "core/flows/panelviews"),
     # first-break model changes can also refresh the windows around them
     ("core/flows/mapqc", "core/flows/panelviews"),
+    # a folder QC profile updates the forces in open Vibrator windows
+    ("core/flows/mapqc", "core/flows/plots"),
     # the FFT windows call the shared writers below them
     ("core/flows/fftwindows", "core/flows/base"),
     # the analysis windows take a window's kills, reversals and own filters and the FFT
@@ -307,9 +311,9 @@ const
     ("core/flows/panelviews.nim", "refreshAround", 61),
     ("core/flows/plots.nim", "chosenReferenceFor", 64),
     ("core/flows/plots.nim", "askPlot", 121),
-    ("core/flows/plots.nim", "openPlot", 133),
-    ("core/flows/plots.nim", "showPlot", 173),
-    ("core/flows/plots.nim", "repick", 78),
+    ("core/flows/plots.nim", "openPlot", 128),
+    ("core/flows/plots.nim", "showPlot", 145),
+    ("core/flows/plots.nim", "repick", 80),
     ("core/flows/panelviews.nim", "stepTrace", 63),
     ("core/flows/files.nim", "startCorrelate", 66),
     ("core/flows/files.nim", "takeCorrelate", 60),

@@ -21,13 +21,14 @@ from ../reads/linking import noLayerWords, readingPositions
 from ../reads/panels import amplitudeInEffect, gatherKind, geometryUnitsOf, joinedOf,
   madeView, noiseInEffect, positionToleranceSetting, sameView, shownBreaks,
   stationsOf, surveyPositionUnit, viewOfPanel, wantsTemplate
-from ../reads/settings import stores
+from ../reads/settings import stores, vibProfileInEffect
 from ../reads/spectra import ownKeyOf, shiftsOfTraces
 from ../reads/survey import derivedFailed, originIndex, qcRelations, recordPanel, shownDomain,
   shownPlace, stationMoves, stillHangs, surveyXSource, templateAvailable, wantedSpreads
 from base import holdRef, ignore, refuseBelowKeep
 from geometry as flowGeometry import followUnits, unitSources
 from panelviews import refreshAround, resample
+from plots import reseedHundreds
 from fftwindows import ownOfTraces, reversedOf
 from survey as flowSurvey import derivedFor, placeOfSurvey, projectChanged
 
@@ -408,7 +409,8 @@ proc storeVibProfile*(state: var AppState; origin: CommandOrigin; p: VibQcProfil
   ## Keeps `p` in the project's document when the origin may store a keep and
   ## the project can be written. An agent at change holds it for this run only.
   ## An agent below change does not take it. `profileNoted` is set when the
-  ## profile in effect accepts it, including when it is already `p`.
+  ## profile in effect accepts it, including when it is already `p`. Open Vibrator
+  ## windows take any changed 100 % forces from the accepted profile.
   if not state.inProject:
     state.log.add(sevWarning, "vibrator QC",
       "No project is open: the vibrator QC profile was not stored.")
@@ -417,6 +419,8 @@ proc storeVibProfile*(state: var AppState; origin: CommandOrigin; p: VibQcProfil
     state.log.add(sevWarning, "vibrator QC",
       "This change is for this run only: the vibrator QC profile was not stored.")
     return
+  let before = state.vibProfileInEffect
+  defer: state.reseedHundreds(before)
   if origin != coWindow and not stores(origin, knKeep, state.agentLevel):
     if not state.vibProfileOverlay.on:
       state.vibProfileOverlay = Overlay[VibQcProfile](on: true,

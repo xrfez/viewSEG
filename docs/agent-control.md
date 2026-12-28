@@ -509,6 +509,8 @@ refused when no table part is named, and a non-zero `offset` when more than one 
   the target force first". With either force value, `forceHundredHow` records where that value
   came from. A new `targetPct` moves no 100 % force: give the value again for the new target. Its
   ground-force polarity is as recorded or reversed.
+  On a converter's SEG-Y, a temporary `forceHundredWeighted` gives way to the project's
+  value, when set, the next time the user changes another option in that window.
   Judge set, Advanced, the force scale and the Job weights are for a signature file; Judge set
   is for a `.vib` alone. Roles... is shown only when a signature file's ground force is
   opposite the reference, or reversed. The ground force's rows, the judge row, the 100 %

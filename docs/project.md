@@ -697,8 +697,10 @@ before that copy is in place leaves the earlier one. Nothing else writes that co
    (`forceHundredPct`, used for every vibrator, with `forceHundredUnit`, the accelerometer set
    (`forceHundredSet`) that a pound-counts force was given on, and how and where it was given:
    `hundredHow`, `hundredAtPct`, `hundredFile`, `hundredVibrator`).
-   The made ground force has its own value and source (`forceHundredWeighted` and
-   `madeHundredOrigin`). A document of a version that kept one per vibrator
+   The project keeps a separate value and source for the made ground force
+   (`forceHundredWeighted` and `madeHundredOrigin`). Changes apply immediately to all
+   Vibrator windows on converter SEG-Y files, including frozen windows, and to the next
+   folder QC run. A document of a version that kept one per vibrator
    (`vibratorHundred`; `hundredFor` of a version that kept one unit for every vibrator is read
    with no known unit, to be set again) reads as the one value when only one was kept or all
    agree; values that differ give no 100 % force, are said once in Messages and stay in the

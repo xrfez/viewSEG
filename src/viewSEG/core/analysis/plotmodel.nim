@@ -380,7 +380,11 @@ func setRecordedOrigin*(p: var AnalysisParams; source: HundredOrigin) =
     (source.how, source.file, source.atPct, source.vibrator)
 
 func whole(x: float64): string =
-  if x == round(x): $int64(x) else: formatFloat(x, ffDecimal, 1)
+  ## Show up to two decimal places so a change of a hundredth is visible.
+  if x == round(x): result = $int64(x)
+  else:
+    result = formatFloat(x, ffDecimal, 2)
+    result.trimZeros()
 
 func hundredSource*(p: AnalysisParams; weighted = false): string =
   ## Where the 100 % force box's value came from, for the note beside it: "typed", "set on
@@ -416,13 +420,12 @@ func hundredRetarget*(p: AnalysisParams; target: float64; weighted = false): str
   else: ""
 
 func hundredGuard*(controllerPct, targetPct: float64): string =
-  ## What to say when "Set from this sweep" is pressed on a sweep whose own controller reports
-  ## an average force more than 10 percentage points from the target typed: the value is
-  ## set all the same. "" when they agree or either is not known.
+  ## Warn when the controller's average differs from the target used to set the force
+  ## by more than 10 percentage points. Return "" within that margin or if either is unknown.
   if controllerPct.isNaN or targetPct.isNaN or abs(controllerPct - targetPct) <= 10: return ""
   func whole(x: float64): string = $int64(round(x))
   "The controller reports about " & whole(controllerPct) & " % average force for this " &
-    "sweep; the target typed is " & whole(targetPct) & " %. A 100 % force set here makes a " &
+    "sweep. The 100 % force is set at target " & whole(targetPct) & " %. That makes a " &
     whole(targetPct) & " % sweep read about " & whole(targetPct * targetPct / controllerPct) &
     " %."
 

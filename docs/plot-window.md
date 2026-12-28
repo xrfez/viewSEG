@@ -1462,6 +1462,9 @@ right of that line's first row. A change works it out again.
     project closes.
     The masses, harmonics, limits, QC window and **Details** are remembered plot options.
     The **100 % force =** and target are remembered in user settings for SEG-Y windows.
+    On a converter's SEG-Y, setting, typing or clearing the 100 % force of GF from M and B
+    updates the project and all its converter windows, including frozen ones. Folder QC
+    uses that same force. Each window keeps its own target.
     Top frequency also travels with its reference in the project. Older point limits
     (`limitsOn`, `limits`) are read and ignored.
   - **GF from M and B.** With the reaction mass and the baseplate's mass entered (kg, or
@@ -1585,7 +1588,8 @@ right of that line's first row. A change works it out again.
     target. The **Target force (%)** box stands first, and the button is not active until a
     target is typed: the line beside it says "type the target force first". In a SEG-Y window
     the 100 the box opens with is built in, not typed: type it when the sweep was at full
-    scale. A target changed afterwards moves no 100 % force: the value stays as it was set
+    scale. The button also stays off if the result would be outside the allowed force range.
+    A target changed afterwards moves no 100 % force: the value stays as it was set
     ("set on a.dat (vibrator 12) at target 60 %"), and a line under the box says at which
     target that was and to press **Set from this sweep** again for the one typed now. It is a
     hand change, kept like a typed value (per signal judged), also after a restart.

@@ -374,8 +374,8 @@ func hundredFromSweep*(w: AnalysisWindow; target: float64): float64 =
   w.result.qc.stats.avgForce / (target / 100)
 
 func setHundredWhyNot*(w: AnalysisWindow; target: float64): string =
-  ## Why Set from this sweep is not active with `target` typed (NaN: none); "" when it is. A
-  ## sweep without a usable average says that first: a target would not help it.
+  ## Explain why Set from this sweep is disabled. Check the average, then whether a
+  ## target was given, then the resulting force. Return "" when the button is active.
   let average = w.result.qc.stats.avgForce
   if not ForceHundredRange.allows(average):
     result = "this sweep's average force is " & (if average.isNaN: "not a number"
@@ -384,6 +384,10 @@ func setHundredWhyNot*(w: AnalysisWindow; target: float64): string =
     result = TargetFirst & ": the sweep's average force is that share of the 100 % force" &
       (if w.forces == foUser: ". The 100 in its box is only the built-in value: type it too " &
         "when the sweep was at full scale" else: "")
+  elif not ForceHundredRange.allows(w.hundredFromSweep(target)):
+    result = "this sweep's average force over a target of " & sensible(target) &
+      " % gives " & sensible(w.hundredFromSweep(target)) & ", which is no 100 % force (" &
+      ForceHundredRange.words & ")"
 
 func judgedForceAxis*(w: AnalysisWindow): string =
   ## The axis label of the force judged: the unit of its 100 % box.
@@ -460,7 +464,8 @@ func vibratorResetWords(w: AnalysisWindow; signature: bool): string =
   "harmonics " & $b.harmonics & ", phaseShow \"" & $b.phaseShow & "\", details " & $b.details &
     ", projectReference " & $b.projectReference & ", reactionMassKg " & num(b.reactionMassKg) &
     ", baseplateMassKg " & num(b.baseplateMassKg) & ", qcWindowMs " & num(b.qcWindowMs) &
-    ", targetPct " & num(b.targetPct) & ", forceHundredPct " & num(b.forceHundredPct) &
+    ", targetPct " & num(b.targetPct) & ", targetTyped " & $b.targetTyped &
+    ", forceHundredPct " & num(b.forceHundredPct) &
     ", forceHundredUnit \"" & b.forceHundredUnit & "\", forceHundredWeighted " &
     num(b.forceHundredWeighted) & ", qc {avgPhaseDeg " & num(b.qc.avgPhaseDeg) &
     ", peakPhaseDeg " & num(b.qc.peakPhaseDeg) & ", avgDistortionPct " &

@@ -44,6 +44,8 @@ type
     qc*: QcLimits
     targetPct*: float64 = 100.0
     targetTyped*: bool = false
+      ## The target was typed. This distinguishes an explicit 100 % on SEG-Y from the
+      ## built-in value, which Set from this sweep ignores.
     forceHundredPct*: float64 = NaN
     forceHundredWeighted*: float64 = NaN
     forceHundredRecordedOrigin*: HundredOrigin

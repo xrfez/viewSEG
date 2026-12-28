@@ -113,6 +113,9 @@ before, the number came back and only Whole, which unsets both, removed it.
 In a vibrator signature window the target force now stands before the 100 % force, and **Set
 from this sweep** waits until a target is typed: with an empty box it took 100 % and failed
 good sweeps. The recorded and made ground forces keep their own calibration sources.
+On a converter's SEG-Y, Vibrator windows and folder QC now share the project's 100 % force
+for ground force made from M and B. Previously, folder QC could fail a sweep that passed in
+every window because each window kept its own copy.
 A target changed afterwards moves no 100 % force: a line under the box says to press **Set
 from this sweep** again for it. When a full-scale force
 is set and the target is empty, folder QC says it uses a 100 % target. The target typed on a

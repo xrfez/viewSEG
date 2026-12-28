@@ -4,7 +4,7 @@
 ## - `hundredSource` says "typed", "set on a.dat at target 60 %", "from the project's QC
 ##   profile, set on a.dat (vibrator 12) at target 60 %": the vibrator of the sweep it was set
 ##   on is information only;
-## - `hundredGuard`: the controller reports about 30 % and the target typed is 60 %: a line with
+## - `hundredGuard`: the controller reports 30 % and the force is set at target 60 %. A line with
 ##   both numbers and what a 60 % sweep would read (about 120 %), also in Messages when the
 ##   value is set; 60 against 60, or a file with no controller record: nothing; the value is
 ##   set all the same;
@@ -55,11 +55,27 @@
 ## - with the target not seeded in `repick`, "the next sweep's target is 75.0";
 ## - with the command's own options remembered, "the settings kept the value of the old target".
 ##
+## The made ground force of a converter's SEG-Y is the project's one (`twoWindows`), seen to fail
+## with each window keeping a copy written only when that copy moved: "the other window kept
+## nan", "the first window kept its own", "after a click in the first window: the window reads
+## 100.0 % pass, the folder QC 80.0 % fail", "set again at 50, and the project keeps 8989.3",
+## "the frozen window kept", "the button after an agent's same value wrote nothing", "cleared,
+## and the other window keeps"; with `madeHundredOrigin` of a profile without one left as it
+## is built, "a made force kept without a source reads as typed".
+##
+## Removing the settings fallback called an old force typed. Without the result range check
+## the button offered an unusable force. Skipping source settlement on empty opens lost the
+## file. One decimal hid a target change and omitting targetTyped left Reset incomplete.
+## Comparing a repeat press with the sweep window lost the user's value after a temporary
+## command. Skipping the profile refresh left open windows judging by the old forces.
+## Without seeding on selection an empty window kept its command's force. Copying the
+## first profile wholesale saved the user's old force when only the masses changed.
+##
 ## Seen to fail under -d:addressSanitizer: with `freeze` passing the window's params straight to
 ## the command, "heap-use-after-free" in `showPlot`.
 
 import std/[assertions, json, math, options, os, strutils]
-import viewSEG/core/units
+from viewSEG/core/plotdocs import builtinWords
 import viewSEG/core/[agentlevel, analysis, jobs, log, nif, project, projectnif, settings,
   settingsnif, signatures, sigtypes, state, sweepinfo, threads, units, vibdocs, vibfolderjobs,
   vibfolderqc, vibjudge, vibprofile]
@@ -138,6 +154,9 @@ proc main*() =
     doAssert hundredRetarget(p, 50) == "The 100 % force was set at target 60 % and stays " &
       "as it is. For the 50 % typed now, press Set from this sweep again.", hundredRetarget(p, 50)
     doAssert hundredRetarget(p, 50, weighted = true) == "", "no made force, and words for it"
+    p.forceHundredAtPct = 60.01
+    let advice = hundredRetarget(p, 60.02)
+    doAssert "60.01 %" in advice and "60.02 %" in advice, advice
     p.forceHundredHow = hhTyped
     doAssert hundredRetarget(p, 50) == "", "a typed value has no target to set it again for"
     (p.forceHundredHow, p.forceHundredAtPct) = (hhSweep, NaN)
@@ -145,7 +164,7 @@ proc main*() =
     (p.forceHundredAtPct, p.forceHundredPct) = (60.0, NaN)
     doAssert hundredRetarget(p, 50) == "", "no 100 % force, and words for it"
     let g = hundredGuard(30, 60)
-    doAssert "about 30 % average force" in g and "target typed is 60 %" in g and
+    doAssert "about 30 % average force" in g and "set at target 60 %" in g and
       "read about 120 %" in g, g
     doAssert hundredGuard(60, 60).len == 0 and hundredGuard(NaN, 60).len == 0 and
       hundredGuard(65, 60).len == 0 and hundredGuard(30, NaN).len == 0
@@ -165,6 +184,13 @@ proc main*() =
     let bad = parseNif("(madeHundredOrigin bad (how sweep))", "project.nif")
     let source = readHundredOrigin(bad[0], "project.nif", problems)
     doAssert source.how == hhSweep and problems.len == 1, "a malformed source was not reported"
+    problems.setLen(0)
+    let settings = readSettings("(settings (version 1) (plotOptions (vibrator " &
+      "(forceHundredWeighted 1500.0))))", "settings.nif", Settings(), problems)
+    doAssert problems.len == 0, $problems
+    let v = settings.plotOptions.vibrator
+    doAssert v.forceHundredWeighted == 1500 and v.forceHundredWeightedOrigin.how == hhUnknown,
+      "settings without a source read as " & $v.forceHundredWeightedOrigin.how
 
   block guard:
     withFixtures fx:
@@ -256,6 +282,20 @@ proc main*() =
       let back = readProject(text, "project.nif", problems)
       doAssert problems.len == 0, $problems
       doAssert back.vibProfile == next
+      # A button press sends a bare source even if the window already shows that value.
+      var p = st.plots[w12].params
+      p.forceHundredPct = st.plots[w12].hundredFromSweep(p.targetPct)
+      p.forceHundredFile = ""
+      st.apply Command(kind: ckPlotDisplay, plot: st.plots[w12].id, plotParams: p, origin: coAgent)
+      doAssert st.settle(not st.plots[w12].waiting)
+      doAssert st.project.doc.vibProfile == next
+      st.apply Command(kind: ckPlotDisplay, plot: st.plots[w12].id, plotParams: p, origin: coWindow)
+      doAssert st.project.doc.vibProfile.forceHundredPct == p.forceHundredPct,
+        "the sweep button left the old project force"
+      var profile = next
+      profile.forceHundredPct = 3456
+      st.apply Command(kind: ckVibProfile, vibProfile: profile, origin: coWindow)
+      doAssert st.plots[w11].params.forceHundredPct == 3456, "sweep missed the folder profile"
       st.shutdown()
 
   block targetChanged:
@@ -394,6 +434,14 @@ proc main*() =
         st.plots[w].params.givenTarget(st.plots[w].forces).isNaN, "the built-in 100 was typed"
       doAssert TargetFirst in st.plots[w].setHundredWhyNot(NaN) and
         st.plots[w].setHundredWhyNot(100) == ""
+      var huge = AnalysisWindow()
+      huge.result.qc.stats.avgForce = 6e8
+      doAssert "no 100 % force" in huge.setHundredWhyNot(50), "out-of-range button enabled"
+      var reset = ""
+      for row in st.vibratorDocs:
+        if row.id.endsWith(".reset"): reset = row.refused
+      doAssert "targetTyped false" in reset and "targetTyped false" in builtinWords(avVibrator),
+        "Reset omits targetTyped"
       var p = st.plots[w].params
       (p.forceHundredPct, p.forceHundredHow) = (1000.0, hhSweep)
       st.apply Command(kind: ckPlotDisplay, plot: st.plots[w].id, plotParams: p, origin: coAgent)
@@ -474,7 +522,8 @@ proc main*() =
         let run = st.folderRun(frVibrator)
         doAssert run.stage == rsDone, run.why
         let rows = FolderQcSink(run.sink).result.rows
-        doAssert rows.len == 1 and rows[0].path == path
+        doAssert rows.len == 1
+        doAssert rows[0].path == path
         result = rows[0].measures
       proc assertFolderAtTarget(st: var AppState) =
         st.folderMeasures.assertAtTarget()
@@ -578,8 +627,8 @@ proc main*() =
       st.keepLayoutsIn(config, [])
       st.keepSettingsIn(config, loadSettings(config / "settings.nif"))
       st.openStartupProject(some(project), coWindow, @[path])
-      doAssert st.settle(st.inProject and st.plots.len == 2 and st.plots[0].result.gen > 0 and
-        not st.plots[0].waiting)
+      doAssert st.settle(st.inProject and st.plots.len == 2)
+      doAssert st.settle(st.plots[0].result.gen > 0 and not st.plots[0].waiting)
       st.plots[0].result.qc.rows.assertAtTarget()
       func sourcesKept(p: AnalysisParams): bool =
         p.forceHundredHow == hhSweep and p.forceHundredAtPct == 75 and
@@ -608,6 +657,172 @@ proc main*() =
       let other = st.window(fx.vibFourAgainSegy())
       doAssert st.plots[other].params.forceHundredFile == path.extractFilename,
         "a new window named its own file for another sweep's force"
+
+  block twoWindows:
+    # the made ground force of a converter's SEG-Y is the project's one: two windows, a frozen
+    # one, the folder QC and a new window judge by the same value, whichever window set it
+    withFixtures fx:
+      let config = fx.dir / "config"
+      createDir(config)
+      let path = fx.vibFourSegy()
+      func quiet(st: AppState): bool =
+        result = true
+        for w in st.plots:
+          if w.waiting: result = false
+      proc click(st: var AppState; w: int; p: AnalysisParams; frozen = false) =
+        st.apply Command(kind: ckPlotDisplay, plot: st.plots[w].id, plotParams: p,
+          origin: coWindow, plotFrozen: frozen)
+        doAssert st.settle(st.quiet)
+      proc press(st: var AppState; w: int; target: float64): float64 =
+        # as the button: the target typed, then the made force of the sweep on show
+        var p = st.plots[w].params
+        if p.targetPct != target:
+          (p.targetPct, p.targetTyped) = (target, true)
+          st.click(w, p)
+        result = st.plots[w].hundredFromSweep(target)
+        p = st.plots[w].params
+        (p.forceHundredWeighted, p.forceHundredWeightedOrigin) =
+          (result, HundredOrigin(how: hhSweep))
+        st.click(w, p)
+      proc folderForce(st: var AppState; file: string): FolderMeasure =
+        st.apply Command(kind: ckRunVibratorQc, vibFolder: fx.dir)
+        doAssert st.settle(st.folderRun(frVibrator).stage in {rsDone, rsFailed}),
+          "folder QC did not finish"
+        let run = st.folderRun(frVibrator)
+        doAssert run.stage == rsDone, run.why
+        for row in FolderQcSink(run.sink).result.rows:
+          if row.path.extractFilename == file: return row.measures.avgForce
+        doAssert false, "the folder QC has no row for " & file
+      proc agrees(st: var AppState; w: int; what: string) =
+        let shown = st.plots[w].result.qc.rows.avgForce
+        let folder = st.folderForce(st.plots[w].file)
+        doAssert folder.status == shown.status and (abs(folder.measured - shown.measured) < 1e-8 or
+          (folder.measured.isNaN and shown.measured.isNaN)), what & ": the window reads " &
+          $shown.measured & " % " & $shown.status & ", the folder QC " & $folder.measured &
+          " % " & $folder.status
+      var st = initAppState()
+      defer: st.shutdown()
+      st.keepLayoutsIn(config, [])
+      st.keepSettingsIn(config, loadSettings(config / "settings.nif"))
+      st.apply Command(kind: ckNewProject, projectPath: fx.dir / "job", projectName: "Job")
+      doAssert st.settle(st.inProject)
+      var settings = st.settings
+      settings.plotOptions.vibrator.forceHundredWeighted = 5555
+      st.apply Command(kind: ckSettings, settings: settings, origin: coWindow)
+      let a = st.window(path)
+      var p = st.plots[a].params
+      doAssert p.forceHundredWeighted == 5555
+      (p.reactionMassKg, p.baseplateMassKg, p.roles.judge) = (1800.0, 900.0, joWeighted)
+      st.click(a, p)
+      doAssert st.project.doc.vibProfile.forceHundredWeighted.isNaN,
+        "weights alone stored the user's force"
+      let b = st.window(path)
+      p = st.plots[b].params
+      doAssert p.forceHundredWeighted == 5555, "empty profile lost the user's force"
+      p.roles.judge = joWeighted
+      st.click(b, p)
+      doAssert st.plots[a].judgedWeighted and st.plots[b].judgedWeighted
+      template made(w: int): float64 = st.plots[w].params.forceHundredWeighted
+      template kept: float64 = st.project.doc.vibProfile.forceHundredWeighted
+
+      let at50 = st.press(a, 50)
+      doAssert kept == at50 and made(b) == at50, "the other window kept " & $made(b)
+      st.agrees(a, "first press")
+      let at40 = st.press(b, 40)
+      doAssert kept == at40 and made(a) == at40, "the first window kept its own " & $made(a)
+      st.agrees(b, "second window")
+      doAssert st.plots[a].params.targetPct == 50, "the other target moved"
+      doAssert "set at target 40 %" in hundredRetarget(st.plots[a].params, 50, weighted = true)
+      # a click that gives no force, in the window whose target is another
+      p = st.plots[a].params
+      p.details = not p.details
+      st.click(a, p)
+      doAssert kept == at40, "a click that gave no force changed the project's"
+      doAssert st.plots[a].result.qc.rows.avgForce.status == qsFail
+      st.agrees(a, "after a click in the first window")
+      let fresh = st.window(path)
+      doAssert st.plots[fresh].result.qc.rows.avgForce.status == qsFail,
+        "a new window judged another pair than the window clicked last"
+      # set again in the first window, at its own target
+      doAssert st.press(a, 50) == at50
+      doAssert kept == at50, "set again at 50, and the project keeps " & $kept
+      doAssert made(b) == at50
+      st.plots[a].result.qc.rows.assertAtTarget()
+      st.agrees(a, "set again in the first window")
+      let second = st.window(path)
+      st.plots[second].result.qc.rows.assertAtTarget()
+      # a frozen window takes it too
+      p = st.plots[b].params
+      st.click(b, p, frozen = true)
+      let at60 = st.press(a, 60)
+      doAssert made(b) == at60, "the frozen window kept " & $made(b)
+      st.agrees(a, "with a frozen window")
+      p = st.plots[b].params
+      st.click(b, p)
+      # Details takes the project's force back. A direct press keeps the temporary value.
+      st.agentLevel = alKeep
+      let at70 = st.plots[a].hundredFromSweep(70)
+      var applied = false
+      let command = $(%*{"kind": "plot display", "plot": st.plots[a].id, "plotParams":
+        {"targetPct": 70, "forceHundredWeighted": at70, "forceHundredHow": $hhSweep}})
+      let response = st.runCommand(Frontend(), command, applied)
+      doAssert applied, response
+      doAssert st.settle(st.quiet)
+      doAssert made(a) == at70 and kept == at60, "an agent's value reached the project"
+      p = st.plots[a].params
+      p.details = not p.details
+      st.click(a, p)
+      doAssert made(a) == at60 and kept == at60, "Details kept the temporary force"
+      st.agrees(a, "Details after a temporary force")
+      discard st.runCommand(Frontend(), command, applied)
+      doAssert applied
+      doAssert st.settle(st.quiet)
+      doAssert made(a) == at70 and kept == at60
+      doAssert st.press(a, 70) == at70
+      doAssert kept == at70, "the button after an agent's same value wrote nothing: " & $kept
+      st.agrees(a, "the button after an agent")
+      p = st.plots[a].params
+      (p.forceHundredWeighted, p.forceHundredWeightedOrigin) = (12345.0, HundredOrigin())
+      st.click(a, p)
+      doAssert kept == 12345 and made(b) == 12345, "typed force was not shared"
+      st.agrees(a, "typed")
+      # cleared in one window: no window keeps one of its own
+      p = st.plots[a].params
+      (p.forceHundredWeighted, p.forceHundredWeightedOrigin) = (NaN, HundredOrigin())
+      st.click(a, p)
+      doAssert kept.isNaN and made(b).isNaN, "cleared, and the other window keeps " & $made(b)
+      st.agrees(a, "cleared")
+      # set on another file: the first window judges by it and names that file
+      p = st.plots[a].params
+      st.click(a, p, frozen = true)
+      let other = st.window(fx.vibFourAgainSegy())
+      p = st.plots[other].params
+      p.roles.judge = joWeighted
+      st.click(other, p)
+      let again = st.press(other, 50)
+      doAssert made(a) == again and
+        st.plots[a].params.forceHundredWeightedOrigin.file == "vib-four-again.sgy",
+        "the first window has " & $made(a) & " of " &
+        st.plots[a].params.forceHundredWeightedOrigin.file
+
+      st.agrees(other, "another file")
+      var profile = st.project.doc.vibProfile
+      profile.forceHundredWeighted = 9876
+      profile.madeHundredOrigin = HundredOrigin()
+      st.apply Command(kind: ckVibProfile, vibProfile: profile, origin: coWindow)
+      doAssert st.settle(st.quiet)
+      doAssert made(a) == 9876 and made(other) == 9876, "converter missed the folder profile"
+      st.agrees(other, "profile from folder QC")
+      st.apply Command(kind: ckOpenPlot, plotView: avVibrator, origin: coAgent,
+        plotParams: AnalysisParams(targetPct: 60, forceHundredWeighted: 800,
+          forceHundredWeightedOrigin: HundredOrigin(how: hhSweep)))
+      let empty = st.plots.high
+      doAssert st.plots[empty].result.awaiting
+      doAssert st.plots[empty].params.forceHundredWeightedOrigin.file == st.plots[empty].file,
+        "empty window lost the source"
+      st.apply Command(kind: ckSelect, traces: @[st.sessions[^1].base], mode: smReplace)
+      doAssert st.settle(st.plots[empty].traces.len > 0 and st.quiet)
+      doAssert made(empty) == 9876, "selection missed the project force"
 
   block unitRule:
     # the one value keeps the unit it was given in: set in counts before the force scale was
@@ -673,6 +888,10 @@ proc main*() =
         ") (name \"Old\") (vibProfile (harmonics 5) (accelSet B) " & body &
         "))", "project.nif", problems).vibProfile
     var problems: seq[string]
+    let made = read("(forceHundredWeighted 1500.0)", problems)
+    doAssert problems.len == 0, $problems
+    doAssert made.forceHundredWeighted == 1500 and made.madeHundredOrigin.how == hhUnknown,
+      "a made force kept without a source reads as " & $made.madeHundredOrigin.how
     let same = read("(vibratorHundred (vibrator 11) (pct 1000.0) (unit \"counts\") (set B) " &
       "(how sweep) (atPct 60.0) (file \"v11.dat\")) " &
       "(vibratorHundred (vibrator 12) (pct 1000.0) (unit \"counts\") (set B))", problems)

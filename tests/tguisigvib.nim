@@ -249,7 +249,9 @@ proc main*() =
       let next = datFile(dir, "0052_20010203T040606.789000000Z.dat", low)
       func params(f: FrameInfo): AnalysisParams = f.core.plots[0].params
       func settled(f: FrameInfo): bool =
-        f.core.plots.len == 1 and f.core.plots[0].result.gen > 0 and not f.core.plots[0].waiting
+        result = false
+        if f.core.plots.len == 1:
+          result = f.core.plots[0].result.gen > 0 and not f.core.plots[0].waiting
       proc average(f: FrameInfo): float64 = f.core.plots[0].result.qc.stats.avgForce
       proc open(f: FrameInfo) =
         f.apply Command(kind: ckOpenPlot, plotView: avVibrator,

@@ -496,6 +496,27 @@ proc vibratorOf*(state: AppState; w: AnalysisWindow): int =
   let i = if w.traces.len > 0: state.findTrace(w.traces[0]) else: -1
   if i >= 0: sigVibrator(state.sessions[i]) else: 0
 
+type MadeHundred = tuple[value: float64; origin: HundredOrigin]
+
+func madeHundred(p: AnalysisParams): MadeHundred {.inline.} =
+  (p.forceHundredWeighted, p.forceHundredWeightedOrigin)
+
+func takeMade(p: var AnalysisParams; made: MadeHundred) {.inline.} =
+  (p.forceHundredWeighted, p.forceHundredWeightedOrigin) = made
+
+func madeHundred(p: VibQcProfile): MadeHundred {.inline.} =
+  (p.forceHundredWeighted, p.madeHundredOrigin)
+
+func seedMade(params: var AnalysisParams; source: VibQcProfile) =
+  # With no project value a new window keeps the user's settings.
+  if not source.forceHundredWeighted.isNaN: params.takeMade(source.madeHundred)
+
+func sameValue(a, b: float64): bool {.inline.} =
+  a == b or (a.isNaN and b.isNaN)
+
+func sameMade(a, b: MadeHundred): bool {.inline.} =
+  sameValue(a.value, b.value) and a.origin == b.origin
+
 func seedHundred(params: var AnalysisParams; p: VibQcProfile; fromProject = true) =
   ## The project's one 100 % force (`fromProject`, else the run's own), in the unit and set it
   ## was given in, as a window opens with it, whatever vibrator's sweep it shows (NaN when
@@ -1167,14 +1188,21 @@ func plotsCanOpen*(state: AppState; panel: PanelId): bool =
   let k = state.findPanel(panel)
   k >= 0 and state.shownFile(k) >= 0
 
+func settleOpeningForce(s: Session; params: var AnalysisParams) =
+  # An explicit value has the same source whether or not a trace is selected yet.
+  let sweep = AnalysisWindow(file: s.name, forces: (if s.isSignature: foSignature else: foUser))
+  discard sweep.settleHundred(sigVibrator(s), params)
+
 proc openEmptyPlot(state: var AppState; cmd: Command; k, i: int) =
   ## A new analysis window with no trace to show (none is selected or under the
   ## pointer): it opens and says what to click, and follows the plot, so a
   ## selection fills it without reopening it.
   template p: untyped = state.panels[k]
-  let params = if cmd.plotParams == AnalysisParams():
-                 state.settings.plotOptions.applied(cmd.plotView, cmd.plotParams)
-               else: cmd.plotParams
+  var params = cmd.plotParams
+  if params == AnalysisParams():
+    params = state.settings.plotOptions.applied(cmd.plotView, params)
+  elif cmd.plotView == avVibrator:
+    state.sessions[i].settleOpeningForce(params)
   state.plots.add AnalysisWindow(id: freePlotId(state.plots), view: cmd.plotView,
     params: params, panel: p.id, file: state.sessions[i].name, processing: spectrumFilters(p),
     since: state.plotGen + 1)
@@ -1273,10 +1301,7 @@ proc openPlot*(state: var AppState; cmd: Command) =
       # empty), unless the command gives one other than the built-in 100
       w.params.targetPct = NaN
     w.params.forceHundredSet = w.params.accelSet
-    if not useDefaults:
-      let sweep = AnalysisWindow(file: w.file, params: AnalysisParams(),
-        forces: (if s.isSignature: foSignature else: foUser))
-      discard sweep.settleHundred(sigVibrator(s), w.params)
+    if not useDefaults: s.settleOpeningForce(w.params)
     if useProfile:
       # a window opened on a file starts from the vibrator QC profile in effect, so two
       # windows agree and one cannot wipe what the other set
@@ -1299,9 +1324,7 @@ proc openPlot*(state: var AppState; cmd: Command) =
       if not (p.madeReactionKg.isNaN or p.madeBaseplateKg.isNaN):
         (w.params.reactionMassKg, w.params.baseplateMassKg) = (p.madeReactionKg,
           p.madeBaseplateKg)
-      if not p.forceHundredWeighted.isNaN:
-        (w.params.forceHundredWeighted, w.params.forceHundredWeightedOrigin) =
-          (p.forceHundredWeighted, p.madeHundredOrigin)
+      w.params.seedMade(p)
     if state.inProject:
       # the top frequencies typed in this project come with the window
       for t in topsOf(state.project.doc.vibTops):
@@ -1342,36 +1365,67 @@ proc keepVibProfile(state: var AppState; had, now: VibQcProfile) =
   state.project.doc.hasVibProfile = true
   state.projectChanged()
 
-func oneHundred(state: AppState): VibHundred =
-  ## The one 100 % force windows on signature files take: the project's profile's, else (no
-  ## project) the run's; none in a project without a profile.
-  if state.hasVibProfileInEffect: state.vibProfileInEffect.hundredOf
-  elif state.inProject: VibHundred()
-  else: state.sessionHundreds.hundredOf
+func forceProfile(state: AppState): VibQcProfile =
+  # Without a project only signature windows share a force, for this run.
+  if state.inProject: state.vibProfileInEffect else: state.sessionHundreds
 
-proc reseedHundreds(state: var AppState; but: int) =
-  ## Every open Vibrator window on a signature file but `plots[but]` takes the one 100 % force
-  ## again, frozen ones too (freezing keeps the sweep shown, not the project's settings), and
-  ## the ones it changes are measured again.
-  if state.inProject and not state.hasVibProfileInEffect: return
-  let fromProject = state.inProject
-  let source = if state.hasVibProfileInEffect: state.vibProfileInEffect else: state.sessionHundreds
-  for w in 0 ..< state.plots.len:
-    if w != but and state.plots[w].view == avVibrator:
-      let i = state.vibWindowFile(w)
-      if i >= 0 and state.sessions[i].isSignature:
-        var params = state.plots[w].params
-        params.seedHundred(source, fromProject)
-        if params != state.plots[w].params or params.forceHundredFromProfile !=
-            state.plots[w].params.forceHundredFromProfile:
-          state.plots[w].params = params
-          inc state.plots[w].revision
-          if not state.askPlot(w):
-            state.log.add(sevWarning, "New plot", "The file of " & state.plots[w].title &
-              " is not open any more, or busy: it shows what it had.")
+proc reseedHundreds*(state: var AppState; before: VibQcProfile; but = -1) =
+  ## Apply changed full scales to open Vibrator windows, including frozen ones, and
+  ## request new measurements. Skip the window at index `but` that supplied the change.
+  let source = state.forceProfile
+  let recorded = not sameHundred(before.hundredOf, source.hundredOf)
+  let made = state.inProject and not sameMade(before.madeHundred, source.madeHundred)
+  for w in 0..<state.plots.len:
+    template pw: untyped = state.plots[w]
+    if w != but and pw.view == avVibrator and
+        (if pw.forces == foSignature: recorded and pw.traces.len > 0
+          else: made and state.vibConverter(pw)):
+      var params = pw.params
+      if pw.forces == foSignature:
+        params.seedHundred(source, state.inProject)
+      else:
+        params.takeMade(source.madeHundred)
+      if params != pw.params:
+        pw.params = params
+        inc pw.revision
+        inc pw.optionsRevision
+        if not state.askPlot(w):
+          state.log.add(sevWarning, "New plot", "The file of " & pw.title &
+            " is not open any more, or busy: it shows what it had.")
+
+proc keepConverterProfile(state: var AppState; w: int; had: AnalysisParams; madeGiven: bool) =
+  ## Keep the judge, masses and made force edited in this converter window.
+  template pw: untyped = state.plots[w]
+  let reactionMoved = not sameValue(had.reactionMassKg, pw.params.reactionMassKg)
+  let plateMoved = not sameValue(had.baseplateMassKg, pw.params.baseplateMassKg)
+  let judgeMoved = had.roles.judge != pw.params.roles.judge
+  if reactionMoved or plateMoved or madeGiven or judgeMoved:
+    let stored = state.project.doc.vibProfile
+    var next = stored
+    if not state.project.doc.hasVibProfile:
+      # Start folder QC with the window's limits, but leave its SEG-Y calibration and
+      # drive in user settings. Only a force explicitly given here belongs to the project.
+      next = state.vibProfileOf(pw)
+      next.setHundred(VibHundred())
+      next.targetPct = NaN
+      (next.forceHundredWeighted, next.madeHundredOrigin) = stored.madeHundred
+    else:
+      if reactionMoved or plateMoved:
+        # If another window edited the other mass, keep the project's pair together.
+        if reactionMoved or stored.madeReactionKg.isNaN:
+          next.madeReactionKg = pw.params.reactionMassKg
+        if plateMoved or stored.madeBaseplateKg.isNaN:
+          next.madeBaseplateKg = pw.params.baseplateMassKg
+        (pw.params.reactionMassKg, pw.params.baseplateMassKg) =
+          (next.madeReactionKg, next.madeBaseplateKg)
+      if judgeMoved: next.judge = pw.params.roles.judge
+    if madeGiven: (next.forceHundredWeighted, next.madeHundredOrigin) = pw.params.madeHundred
+    state.keepVibProfile(stored, next)
 
 proc showPlot*(state: var AppState; cmd: Command) =
   ## `ckPlotDisplay`: sets an analysis window's options and frozen state.
+  ## A user edit to the 100 % force of a converter's made ground force updates the
+  ## project and its other converter windows. Each window keeps its own target.
   ## Changed options request new numbers. If a reopened window is waiting to
   ## read the replacement file, its deferred request takes the new options.
   let w = state.findPlot(cmd.plot)
@@ -1457,9 +1511,12 @@ proc showPlot*(state: var AppState; cmd: Command) =
         params.roles.massPolarity != had.massPolarity or params.roles.judge != had.judge:
       # a polarity chosen on the window is remembered with the roles, for the layout
       state.rememberRoles(w, params.roles, cmd.origin)
-  let profileHad = if signature: state.vibProfileOf(pw) else: VibQcProfile()
-  let madeHad = (pw.params.reactionMassKg, pw.params.baseplateMassKg,
-    pw.params.forceHundredWeighted, pw.params.forceHundredWeightedOrigin, pw.params.roles.judge)
+  let had = pw.params
+  var profileHad = if signature: state.vibProfileOf(pw) else: VibQcProfile()
+  if signature and state.inProject and keeps(cmd.origin) and
+      params.hundredOrigin(false) != had.hundredOrigin(false):
+    # A repeat press can give the same value and source as a temporary window edit.
+    profileHad.setHundred(state.project.doc.vibProfile.hundredOf)
   if pw.view == avVibrator and params.tops != pw.params.tops and state.inProject and
       keeps(cmd.origin):
     # a top frequency typed on the window is kept with its reference in the project
@@ -1469,16 +1526,22 @@ proc showPlot*(state: var AppState; cmd: Command) =
       if params.tops.topOf(t.reference).isNaN: kept = kept.withTop(t.reference, NaN)
     state.project.doc.vibTops = kept.topTexts
     state.projectChanged()
+  let before = state.forceProfile
+  let ofProject = pw.view == avVibrator and not signature and state.inProject and
+    keeps(cmd.origin) and state.vibConverter(pw)
+  # Check before filling in the source. The button sends a bare source on a repeat press.
+  let madeGiven = not sameMade(params.madeHundred, had.madeHundred)
   if pw.view == avVibrator:
     let warning = pw.settleHundred(state.vibratorOf(pw), params)
     if warning.len > 0: state.log.add(sevWarning, pw.file, warning)
+  if ofProject and not madeGiven:
+    params.seedMade(before)
   # (unfolding the roles or the set-up is no reason to measure again)
   var measured = params
   measured.rolesOpen = pw.params.rolesOpen
   (measured.setupOpen, measured.setupSet) = (pw.params.setupOpen, pw.params.setupSet)
   let changed = pw.restore == srNone and not (pw.result.awaiting and pw.traces.len == 0) and
     measured != pw.params
-  let hundredWas = state.oneHundred
   pw.params = params
   if signature and state.inProject and keeps(cmd.origin):
     # what the user sets on a signature window is the project's vibrator QC profile: one
@@ -1492,45 +1555,8 @@ proc showPlot*(state: var AppState; cmd: Command) =
     let now = state.vibProfileOf(pw)
     if now != profileHad:
       state.sessionHundreds = merged(state.sessionHundreds, profileHad, now)
-  elif pw.view == avVibrator and state.inProject and keeps(cmd.origin) and
-      state.vibConverter(pw):
-    # a converter's window: the switch, the weights its made ground force is formed with and that
-    # signal's own 100 % force are the project's one set (the folder QC's); nothing else of the
-    # window is written once the project has a profile
-    func same(x, y: float64): bool = x == y or (x.isNaN and y.isNaN)
-    let (hadReaction, hadPlate, hadHundred, hadOrigin, hadJudge) = madeHad
-    let reactionMoved = not same(hadReaction, pw.params.reactionMassKg)
-    let plateMoved = not same(hadPlate, pw.params.baseplateMassKg)
-    let hundredMoved = not same(hadHundred, pw.params.forceHundredWeighted) or
-      hadOrigin != pw.params.forceHundredWeightedOrigin
-    let judgeMoved = hadJudge != pw.params.roles.judge
-    if reactionMoved or plateMoved or hundredMoved or judgeMoved:
-      let stored = state.project.doc.vibProfile
-      var next = stored
-      if not state.project.doc.hasVibProfile:
-        # the first profile: the window's settings as it shows them (its limits, statistics
-        # window, harmonics...), so the folder QC uses what the user was looking at. A SEG-Y
-        # window's 100 % force of the recorded ground force and its drive level are in that
-        # file's terms, not a signature file's: left unset
-        next = state.vibProfileOf(pw)
-        (next.forceHundredPct, next.forceHundredUnit, next.targetPct) = (NaN, "", NaN)
-        (next.hundredHow, next.hundredAtPct) = (hhTyped, NaN)
-      else:
-        if reactionMoved or plateMoved:
-          # the two weights are one pair: the one changed here, the other as the profile holds
-          # it (another window may have changed it since this one opened), and this window then
-          # shows the pair kept. Open windows are not refreshed when the profile changes
-          if reactionMoved or stored.madeReactionKg.isNaN:
-            next.madeReactionKg = pw.params.reactionMassKg
-          if plateMoved or stored.madeBaseplateKg.isNaN:
-            next.madeBaseplateKg = pw.params.baseplateMassKg
-          (pw.params.reactionMassKg, pw.params.baseplateMassKg) = (next.madeReactionKg,
-            next.madeBaseplateKg)
-        if hundredMoved:
-          (next.forceHundredWeighted, next.madeHundredOrigin) =
-            (pw.params.forceHundredWeighted, pw.params.forceHundredWeightedOrigin)
-        if judgeMoved: next.judge = pw.params.roles.judge
-      state.keepVibProfile(stored, next)
+  elif ofProject:
+    state.keepConverterProfile(w, had, madeGiven)
   var remembered = state.settings.plotOptions
   remembered.remember(pw.view, params, pw.forces)
   if remembered != state.settings.plotOptions:
@@ -1540,9 +1566,7 @@ proc showPlot*(state: var AppState; cmd: Command) =
   if changed and not pw.waitsToAsk and not state.askPlot(w):
     state.log.add(sevWarning, "New plot", "The file of " & pw.title & " is not open any " &
       "more, or busy: it shows what it had.")
-  if not sameHundred(hundredWas, state.oneHundred):
-    # the one 100 % force changed: every other window on a signature file uses it at once
-    state.reseedHundreds(w)
+  state.reseedHundreds(before, w)
 
 
 proc blockPlot(state: var AppState; w, i: int; problem: string; awaiting = false) =
@@ -1793,6 +1817,8 @@ proc repick(state: var AppState; w, k, i: int): bool =
       let source = if fromProject: state.vibProfileInEffect else: state.sessionHundreds
       pw.params.seedHundred(source, fromProject)
       pw.params.targetPct = source.targetPct
+    elif not s.isSignature and state.hasVibProfileInEffect and state.vibConverter(pw):
+      pw.params.seedMade(state.vibProfileInEffect)
   pw.first = seed[0]
   pw.processing = pr
   if state.askPlot(w):

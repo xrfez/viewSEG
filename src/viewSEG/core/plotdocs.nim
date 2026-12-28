@@ -64,7 +64,8 @@ func builtinWords*(view: AnalysisView): string =
     "harmonics " & $b.harmonics & ", phaseShow \"" & $b.phaseShow & "\", details " &
       $b.details & ", reactionMassKg " & num(b.reactionMassKg) & ", baseplateMassKg " &
       num(b.baseplateMassKg) & ", qcWindowMs " & num(b.qcWindowMs) & ", targetPct " &
-      num(b.targetPct) & ", forceHundredPct " & num(b.forceHundredPct) &
+      num(b.targetPct) & ", targetTyped " & $b.targetTyped & ", forceHundredPct " &
+      num(b.forceHundredPct) &
       ", forceHundredWeighted " & num(b.forceHundredWeighted) & ", qc {avgPhaseDeg " &
       num(b.qc.avgPhaseDeg) & ", peakPhaseDeg " & num(b.qc.peakPhaseDeg) &
       ", avgDistortionPct " & num(b.qc.avgDistortionPct) & ", peakDistortionPct " &
