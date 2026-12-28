@@ -1451,13 +1451,13 @@ proc drawWaiting(w: Waiting; panel: PanelId; t: Theme; marks: var Marks;
     words()
 
 proc drawTracePanel*(tp: var TracePanelUi; id: string; st: AppState; panel: PanelId;
-    t: Theme; fonts: Fonts; marks: var Marks): PanelOutput =
+    t: Theme; fonts: Fonts; marks: var Marks; dockspace: ImGuiID = 0): PanelOutput =
   ## The plot window of `panel`, titled for what it shows ("Seismic", "Aux":
   ## `windowTitle`) with the ImGui ID `id` (`"###" & id`), so that a new
   ## title keeps the window's place in the layout; marked as its title in
   ## lower case ("seismic"). Its controls, then the start screen, a note, or
   ## the plot. Returns the commands and actions it asks for, and what lies
-  ## under the mouse.
+  ## under the mouse. A desktop close returns the Seismic window to `dockspace`.
   tp.stripUi.resetGoToShown()
   result.pick = noPick()
   let name = st.windowTitle(panel)
@@ -1494,6 +1494,13 @@ proc drawTracePanel*(tp: var TracePanelUi; id: string; st: AppState; panel: Pane
     let words = text
     tp.instead = words
     centredText(words, colour)
+  if dockspace != 0:
+    let win = igFindWindowByName(title.cstring)
+    if win != nil and win.Viewport != nil:
+      let vp = addr win.Viewport.internal_ImGuiViewport
+      if vp != igGetMainViewport() and vp.PlatformRequestClose:
+        igSetNextWindowDockID(dockspace, ImGui_Cond_Always.cint)
+        igSetNextWindowFocus()
   let begun =
     if aux: beginClosable(awAux, title.cstring, windowFlags)
     else: igBegin(title.cstring, nil, windowFlags)

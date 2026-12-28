@@ -23,6 +23,7 @@ apart at small sizes: positive and negative fill no longer look alike.
 
 Dialog title-bar X buttons, Escape and desktop close requests now dismiss dialogs like Cancel
 or Close, including in their own desktop windows.
+Closing a detached Seismic plot from the desktop returns it to the main dock.
 
 Agent control no longer slows drawing down while no agent is calling. With a 65 MB record a
 frame took 10 to 12 ms longer for it.

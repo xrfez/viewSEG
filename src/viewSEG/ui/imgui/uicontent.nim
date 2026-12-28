@@ -259,7 +259,7 @@ proc drawUi*(ui: var Ui): set[MenuAction] =
   # brought forward or placed as asked (`beforeDrawing`).
   ui.windows.beforeDrawing(awSeismic) # always shown
   var plot = ui.trace.drawTracePanel(plotId, ui.core, MainPanel, ui.look.theme, ui.look.fonts,
-    ui.marks)
+    ui.marks, ui.windows.dockspace)
   result.incl plot.actions
   ui.pick = plot.pick
   if ui.pick.found and ui.pick.trace >= 0:

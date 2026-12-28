@@ -1,5 +1,6 @@
 ## GUI dismissal through the title bar, Escape and an SDL viewport close request.
 ## With About's nil open flag restored, its desktop close request leaves it open.
+## Without Seismic's redock on desktop close, it stays outside the main dock.
 
 import std/[assertions, options, os, sequtils, strutils]
 import imguin/[cimgui, impl_sdl3]
@@ -365,6 +366,33 @@ proc checkDialog(dialog: Dialog; how: CloseWith) =
         doAssert false, label & " did not reach dismissal, step " & $phase & "/" & $step
     doAssert run(opts) == 0 and checked, label & " was not checked"
 
+proc checkSeismic() =
+  withFixtures fx:
+    var checked = false
+    var dock: ImGuiID
+    proc onFrame(f: FrameInfo) =
+      let win = igFindWindowByName("###plot")
+      case f.index
+      of 1: f.moveMainWindow(60, 60)
+      of 8:
+        doAssert f.windowPlace("plot").docked, "Seismic did not start in the dock"
+        doAssert not win.HasCloseButton, "Seismic shows a title-bar X"
+        dock = win.DockId
+        f.detach(win)
+      of 16: desktopClose(win)
+      of 23:
+        let place = f.windowPlace("plot")
+        doAssert place.shown and place.docked and not place.apart,
+          "desktop close did not return Seismic to the dock"
+        doAssert win.DockId == dock, "desktop close returned Seismic to the wrong dock"
+        checked = true
+        f.stop()
+      else: discard
+    let opts = RunOptions(windowSize: (1000, 800), configDir: some(fx.dir / "config"),
+      logDir: some(fx.dir / "logs"), indexCacheDir: some(fx.dir / "cache"),
+      userThemeDir: some(fx.dir / "no-user-themes"), onFrame: onFrame, maxFrames: 25)
+    doAssert run(opts) == 0 and checked, "Seismic's desktop close was not checked"
+
 proc checkNested() =
   doAssert SDL_Init(SDL_INIT_VIDEO), $SDL_GetError()
   defer: SDL_Quit_proc()
@@ -447,6 +475,7 @@ proc main*() =
   template check(body: untyped) =
     try: body
     except AssertionDefect as e: failed.add e.msg
+  check: checkSeismic()
   check: checkNested()
   for dialog in dialogs:
     for how in CloseWith:
