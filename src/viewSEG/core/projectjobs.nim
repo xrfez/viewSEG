@@ -352,6 +352,7 @@ proc readOrMakeProject(ctx: JobContext; dir: string; make, orMake: bool;
         if l.found:
           result.layout = l.layout.imgui
           result.windows = l.layout.windows
+          result.plots = l.layout.plots
           result.layoutFound = true
         for n in l.notes: result.problems.add n.text
       ctx.setPhase "looking at its folders"

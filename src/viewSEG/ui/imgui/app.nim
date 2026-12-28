@@ -888,7 +888,7 @@ func initStartShow(opts: RunOptions): StartShow =
 proc askProject(show: var StartShow; core: var AppState; opts: RunOptions; paths: seq[string]) =
   # Asks for the start project when no file drop is in progress.
   if show.awaiting and not show.dropping:
-    core.openStartupProject(opts.project, opts.projectBy, paths)
+    core.openStartupProject(opts.project, opts.projectBy, paths, opts.resetWindows)
     show.awaiting = false
 
 proc opened(show: var StartShow; ui: var Ui): bool =

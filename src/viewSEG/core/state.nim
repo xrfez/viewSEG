@@ -360,7 +360,7 @@ export flowSurvey.keepJoin, flowSurvey.qualityJoin, flowSurvey.holdSurvey
 # Re-export only the names that window, remote and view code could already name here.
 import flows/project as flowProject
 from flows/project import adoptLoadedMap, askFolderCopy, clearMapLayerChoices,
-  closeProject, dropHeld, endProjectWork, forgetSaves, loadReferences,
+  closeProject, dropHeld, endProjectWork, followPlotWindows, forgetSaves, loadReferences,
   projectFolder, reloadVendorMaps, saveArrangement, saveProject, saveSettings,
   takeFolderCopy, takeOpened, takeProject, takeSaved
 export flowProject.askBeforeLeaving, flowProject.keepDefaultProjectIn,
@@ -2331,8 +2331,7 @@ proc apply*(state: var AppState; cmd: Command) =
     state.followInspect()
     let followed = state.filesHeldByFollow()
     state.followSpectrum()
-    state.followPlots()
-    state.releaseFollowed(followed)
+    state.followPlotWindows(followed)
     state.followMapWork()
     state.followProject()
     state.followMoves()
@@ -3931,7 +3930,7 @@ proc takeLayout(state: var AppState; m: Msg) =
   try:
     # The disk thread read the NIF tree: only taking it in is left here.
     if m.docError.len > 0: raise newException(NifError, m.docError)
-    l = readLayout(m.doc, file, problems)
+    l = readLayout(m.doc, file, problems, projectPlots = false)
   except NifError as e:
     state.log.add(sevError, "layouts", "Cannot load the layout: " & e.msg & ".")
     return
@@ -4216,6 +4215,7 @@ proc drainInbox*(state: var AppState): bool =
     discard state.browseDrop.take(job.id)
     state.onFinished(job)
     state.survey.releaseSurvey(job)
+  if result: flowPlots.retryRestoredFfts(state)
   if not state.surveyWorkRuns:
     let closing = state.survey.surveyLeave.takeClose()
     if closing.isSome: state.apply(closing.get)
@@ -4240,8 +4240,7 @@ proc drainInbox*(state: var AppState): bool =
   state.followInspect()
   let followed = state.filesHeldByFollow()
   state.followSpectrum()
-  state.followPlots()
-  state.releaseFollowed(followed)
+  state.followPlotWindows(followed)
   state.followMapWork()
   state.followMemoryLook()
   state.followLookups()

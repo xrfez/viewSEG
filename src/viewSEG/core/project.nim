@@ -8,7 +8,7 @@
 ## ```
 ## <project>/
 ##   project.nif          the project document (`core/projectnif`)
-##   layout.nif           the windows' arrangement and the Files window's sort, filter,
+##   layout.nif           the arrangement, FFT windows and the Files window's sort, filter,
 ##                        controller and vibrator, and the Records and Trace rules
 ##                        windows' sorts
 ##   references/          the project's reference traces and their archive index
@@ -27,6 +27,7 @@ import parseSEG
 import breakmodel, crsdef, displaypresets, edits, filesystem, join, nif, outputbinary, outputnames,
     outputtext, processing, shotlayout, shotlog,
   qclimits, sensors, stationmoves, survey, tracerules, underlays, vendormaps, vibprofile, windowbook
+from app/plotbook import PlotBook
 from records/jobqueries import SurveyPreplot
 from session import SessionId
 from records/travelnames import FolderCopyName
@@ -303,6 +304,7 @@ type
       owner*: Owner                      ## who holds the lock, when it was not taken
       layout*: string                    ## the project's window arrangement; "" for none
       windows*: WindowBook               ## its window book; the default when the file has none
+      plots*: PlotBook                   ## FFT windows kept in the project layout
       layoutFound*: bool                 ## a layout file was read
       created*: bool                     ## made by New project
       found*: FoundDb                    ## no records database here: one to offer (`findGoneDb`)

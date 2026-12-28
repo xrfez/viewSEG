@@ -178,6 +178,10 @@ type
       ## empty when they have no pass band or notch, or did not run
     problem*: string ## why there is no spectrum; "" when there is one
 
+  SpectrumRestore* = enum
+    ## The source status of an empty frozen FFT restored from a project.
+    srNone, srWaiting, srBusy, srChanged
+
   SpectrumWindow* = object
     ## A spectrum window: an FFT window opened from the plot's menu, or the
     ## live panel (`id` 0). Not frozen, it follows the Seismic plot it was
@@ -196,6 +200,8 @@ type
     front*: int ## bumped when it is to be brought forward (an agent showed it)
     chosen*: SpectrumOf
     file*: string ## the file's name; "" for none
+    path*: string ## the on-disk source path, or empty for a window without one
+    restore*: SpectrumRestore ## the status of a restored frozen source before attachment
     record*: string ## the record's FFID, or its place in the file
     traces*: seq[int] ## survey-wide ids of the traces it is of, ascending
     first*: int ## the first one's index in its file
@@ -262,12 +268,13 @@ const
 func label*(w: SpectrumWindow): string =
   ## What a window shows, in words: "trace 12 · FFID 151 · shot.sgd",
   ## "24 traces · FFID 151 · shot.sgd"; "nothing" when it shows nothing.
-  if w.traces.len == 0:
+  let count = if w.restore == srNone: w.traces.len else: w.chosenCount
+  if count == 0:
     if w.file.len > 0: return "nothing · " & w.file
     return "nothing"
-  result = if w.chosen == soVisible: $w.traces.len & " visible traces"
-           elif w.traces.len == 1: "trace " & $(w.first + 1)
-           else: $w.traces.len & " traces"
+  result = if w.chosen == soVisible: $count & " visible traces"
+           elif count == 1: "trace " & $(w.first + 1)
+           else: $count & " traces"
   if w.record.len > 0: result.add " · " & w.record
   if w.file.len > 0: result.add " · " & w.file
 

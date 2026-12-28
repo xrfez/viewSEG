@@ -48,10 +48,11 @@ import ../[agentlevels, analysis, analysisreader, appstate, breaknorm, command, 
   mapstate, panels,
   pathlist, project, reader, references, selection, session, settings, signatures, spectra,
   spectrumreader, stationmoves, tiles, traceids, tracerules, vibjudge, vibprofile, watch, zoom]
-import ../app/[messagefile, surveystate, vibchoices]
+import ../app/[messagefile, plotbook, surveystate, vibchoices]
 from ../plotoptions import applied
-from ../reads/files import chosenReference, editsAt, effectiveKey, gatherOf, hiddenOf, keyOf,
-  pilotOfRecord, recordText, reversedOwnOrRule, shownTraces, traceKilled, traceRules
+from ../reads/files import chosenReference, editsAt, editsChecking, effectiveKey, gatherOf,
+  hiddenOf, keyOf,
+  pilotOfRecord, recordText, reversedOwnOrRule, samePath, shownTraces, traceKilled, traceRules
 from ../reads/helpers import usable
 from ../reads/panels import findSpectrum, gatherKind, joinedOf, shownBreaks, slowDrive, viewOfPanel
 from ../reads/settings import hasVibProfileInEffect, keeps, sensors, vibProfileInEffect
@@ -646,6 +647,63 @@ proc openSpectrum*(state: var AppState; cmd: Command) =
       ": left out of the spectrum.")
 
 
+proc clearProjectFfts*(state: var AppState) =
+  ## Drops the old project's FFT windows and their outstanding requests.
+  for i in 1..<state.spectra.len:
+    if not state.spectrumReader.isNil: state.spectrumReader.cancel(state.spectra[i].id)
+  state.spectra.setLen 1
+  if not state.spectra[0].shown: state.spectrumReader.forget()
+
+proc restoreFfts*(state: var AppState; book: sink PlotBook; startup: bool) =
+  ## Makes the new project's FFT windows before the frontend applies its arrangement.
+  state.clearProjectFfts()
+  var restored = state.plotBook.restore(book, startup)
+  for w in restored.mitems: w.since = state.spectrumGen + 1
+  state.spectra.add restored
+
+proc attachRestoredFft(state: var AppState; w, i: int) =
+  template sw: untyped = state.spectra[w]
+  let s = state.sessions[i]
+  if state.editsChecking(s.path):
+    sw.restore = srBusy
+    return
+  let traces = state.plotBook.book.resolveTraces(sw.id, s.len)
+  var matches = false
+  if traces.len > 0: matches = s.recordText(traces[0]) == sw.record
+  if matches:
+    let window = if sw.display.time == stVisible and sw.visibleMs.hi > sw.visibleMs.lo:
+                   (sw.visibleMs.lo, sw.visibleMs.hi)
+                 else: (NaN, NaN)
+    if state.askSpectrum(w, i, traces, window, sw.processing):
+      sw.restore = srNone
+      sw.traces = traces.mapIt(it + s.base)
+      sw.chosen = if traces.len == 1: soTrace else: soSelection
+    else:
+      sw.restore = srBusy
+  else:
+    sw.restore = srChanged
+    let trace = "trace " & $(sw.first + 1)
+    let what = if sw.record.len > 0: sw.record & " was at " & trace else: trace
+    sw.spectrum.problem = sw.file & " has changed (" & what & "): not shown"
+    inc sw.revision
+
+proc attachRestoredFfts*(state: var AppState; i: int) =
+  ## Asks each frozen FFT waiting for the registered file, with today's edits.
+  for w in 1..<state.spectra.len:
+    template sw: untyped = state.spectra[w]
+    if sw.restore in {srWaiting, srBusy} and samePath(sw.path, state.sessions[i].path):
+      state.attachRestoredFft(w, i)
+
+proc retryRestoredFfts*(state: var AppState) =
+  ## Tries a restore waiting for the file's edits or an exclusive job.
+  for w in 1..<state.spectra.len:
+    template sw: untyped = state.spectra[w]
+    if sw.restore == srBusy:
+      for i, s in state.sessions:
+        if samePath(sw.path, s.path):
+          state.attachRestoredFft(w, i)
+          break
+
 proc followSpectrum*(state: var AppState) =
   ## After every change: the live panel follows what it is of
   ## (`followLive`). FFT windows follow with the New plot windows
@@ -681,11 +739,18 @@ proc showSpectrum*(state: var AppState; cmd: Command) =
   let wasFrozen = sw.frozen
   sw.frozen = cmd.frozen # unfrozen, `followSpectra` follows the plot at once
   if sw.frozen != wasFrozen: inc sw.freezeApplies
-  if wasFrozen and not sw.frozen: sw.heldOpen = false
+  if wasFrozen and not sw.frozen:
+    sw.heldOpen = false
+    if sw.restore != srNone:
+      sw.restore = srNone
+      sw.file = ""
+      sw.path = ""
+      sw.record = ""
+      sw.spectrum = Spectrum(problem: "the plot shows no file")
   inc sw.revision
   state.change(cmd.origin, x):
     x.spectrum.window = cmd.spectrumShow
-  if was.time != sw.display.time:
+  if was.time != sw.display.time and sw.restore == srNone:
     if state.findTrace(if sw.traces.len > 0: sw.traces[0] else: -1) < 0:
       state.log.add(sevWarning, "spectrum", "The file of " & sw.title & " is not " &
         "open any more: its spectrum stays over the time it had.")
@@ -791,7 +856,9 @@ proc stampSpectrum(state: var AppState; w, k, i: int) =
   ## change of the selection, the record, the file or the sort asks again.
   template sw: untyped = state.spectra[w]
   template p: untyped = state.panels[k]
-  sw.pickSession = int(state.sessions[i].id)
+  let s = state.sessions[i]
+  sw.path = if s.derived or s.gathered: "" else: s.path
+  sw.pickSession = int(s.id)
   sw.pickGather = if p.layers.len > 0: p.layers[0].source.gather else: -1
   sw.pickSelected = state.selection.selectedRevision
   sw.pickOrder = p.orderGen
@@ -2485,6 +2552,7 @@ proc blockSpectrum(state: var AppState; w, i: int; problem: string) =
   sw.waiting = false
   sw.traces.setLen 0
   sw.file = name
+  sw.path = ""
   sw.record = ""
   sw.chosen = soNothing
   sw.spectrum = Spectrum(problem: problem)

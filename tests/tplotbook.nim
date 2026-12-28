@@ -1,0 +1,109 @@
+## Without reading the project's plots node, the FFT descriptions do not round-trip.
+## Without the id, repeat, entry-count, byte and run checks, invalid descriptions are admitted.
+
+import std/[assertions, options, os, sequtils, strutils]
+import viewSEG/core/app/plotbook
+import viewSEG/core/[layouts, log, processing, spectra]
+
+proc document(plots: string): string =
+  "(layout (version 1) (imgui \"arrangement\") (plots " & plots & "))"
+
+proc notices(problems: seq[string]; message: string): int =
+  for problem in problems:
+    if message in problem: inc result
+
+proc main*() =
+  let path = absolutePath("shot.sgy")
+  let file = "(file " & nifString(path) & ")"
+  block roundTrip:
+    let doc = document("(fft 2 (display (scale linear))) " &
+      "(fft 7 (frozen " & file & " (record \"FFID 12\") " &
+      "(traces 11 39 45 46) (ms 5.0 2000.0 -10.0) (filters (aux true) (dc mean))))")
+    var problems: seq[string] = @[]
+    let layout = readLayout(doc, "layout.nif", problems)
+    let saved = layoutDocument(layout)
+    doAssert "(fft 2" in saved and "(fft 7" in saved, "FFT descriptions did not round-trip"
+    doAssert layout.imgui == "arrangement" and problems.len == 0, $problems
+    let copy = readLayout(saved, "layout.nif", problems)
+    doAssert copy.plots == layout.plots and problems.len == 0, $problems
+    var state: PlotBookState
+    let windows = state.restore(copy.plots, startup = true)
+    doAssert windows.len == 2 and windows[0].display.scale == ssLinear
+    let frozen = windows[1]
+    doAssert frozen.path == path and frozen.first == 11 and frozen.chosenCount == 31
+    doAssert frozen.processing.aux and frozen.processing.dc == dcMean
+    doAssert frozen.visibleMs.lo == 5 and frozen.visibleMs.hi == 2000 and frozen.axisT0Ms == -10
+    doAssert copy.plots.resolveTraces(7, 50) == toSeq(11..39) & @[45, 46]
+    doAssert "(plots" notin layoutDocument(layout, includeWindows = false)
+    let arrangement = readLayout(parseNif(saved, "named.nif"), "named.nif", problems,
+      projectPlots = false)
+    doAssert arrangement.plots.len == 0 and arrangement.imgui == layout.imgui,
+      "a named layout read project FFT descriptions"
+
+  block readerBounds:
+    var problems: seq[string] = @[]
+    let manyRuns = " 1 1".repeat(5000)
+    let doc = document("(fft 0) (fft -9223372036854775808) (fft 9223372036854775807) " &
+      "(fft) (fft ffid) (fft 2) (fft 2) (unknown) " &
+      "(fft 7 (frozen " & file & " (traces" & manyRuns & "))) " &
+      "(fft 8 (frozen " & file & " (traces 0 9223372036854775807))) " &
+      "(fft 9 (frozen (file \"relative.sgy\") (traces 1 1))) " &
+      "(fft 10 (frozen " & file & " (traces 0 4096))) " &
+      "(fft 11 (frozen " & file & " (traces 4 -1))) " &
+      "(fft 12 (frozen " & file & " (traces 0 1 2))) " &
+      "(fft 13 (frozen " & file & " (traces 0 last))) " &
+      "(fft 14 (frozen " & file & " (traces" & " 1 1".repeat(257) & "))) " &
+      "(fft 15 (frozen " & file & " (traces " & $high(int) & " " & $high(int) & "))) " &
+      "(fft 16 (frozen (file " & nifString(path & '\0') & ") (traces 1 1)))")
+    let layout = readLayout(doc, "layout.nif", problems)
+    var state: PlotBookState
+    let windows = state.restore(layout.plots, startup = false)
+    doAssert windows.mapIt(it.id) == @[2, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16],
+      "invalid or repeated FFT id was kept"
+    doAssert windows.allIt(not it.frozen), "invalid frozen traces were kept"
+    doAssert problems.notices("out of range") == 3 and problems.notices("repeated") == 1
+    doAssert problems.notices("Unknown kind") == 1 and
+      problems.notices("Invalid frozen FFT") == 10, $problems
+
+  block countAndBytes:
+    var notes: seq[string] = @[]
+    var entries = "(fft 33) "
+    for id in 1..MaxSpectrumWindows: entries.add "(fft " & $id & ") "
+    let full = readLayout(document(entries), "layout.nif", notes)
+    var state: PlotBookState
+    let windows = state.restore(full.plots, startup = false)
+    doAssert windows.len == MaxSpectrumWindows and freeSpectrumId(windows) == 32,
+      "layout exceeded the FFT window limit"
+    doAssert notes.notices("More than 32") == 1
+    notes.setLen 0
+    let big = readLayout(document("(fft 1) " & "(unrecognizedKindOfPlotWindow) ".repeat(10_000)),
+      "layout.nif", notes)
+    doAssert big.imgui == "arrangement" and big.plots.len == 0, "oversized plots node was kept"
+    doAssert notes.len == 1 and "over 256 KiB" in notes[0], $notes
+
+  block followingFallback:
+    var state: PlotBookState
+    var log = initMessageLog()
+    var window = SpectrumWindow(id: 1, file: "shot.sgy", path: path, frozen: true)
+    for t in countup(0, 512, 2): window.traces.add t
+    var windows = @[SpectrumWindow(id: LiveSpectrum), window]
+    doAssert state.update(windows, log)
+    doAssert not state.update(windows, log)
+    windows[1].display.scale = ssLinear
+    doAssert state.update(windows, log)
+    doAssert log.len == 1, "repeated the fallback message"
+    let saved = layoutDocument(Layout(plots: state.book))
+    doAssert "(frozen" notin saved, "more than 256 runs were written"
+    doAssert "(fft 1" in saved and "(scale linear)" in saved
+
+  block writerBytes:
+    var state: PlotBookState
+    var log = initMessageLog()
+    let large = path & "x".repeat(256 * 1024)
+    doAssert state.update(@[SpectrumWindow(id: LiveSpectrum),
+      SpectrumWindow(id: 1, path: large, frozen: true, traces: @[0])], log)
+    let saved = layoutDocument(Layout(plots: state.book))
+    doAssert "(fft 1" in saved and "(frozen" notin saved, "the writer exceeded the plots budget"
+    doAssert log.len == 1
+
+when isMainModule: main()

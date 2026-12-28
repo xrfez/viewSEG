@@ -9,7 +9,7 @@ import std/[importutils, monotimes, options, os, sequtils, strutils, tables, tim
 import ../[agentlevels, appstate, command, inbox, jobs, log, project, projectjobs, session,
   survey, threads, vibprofile]
 import ../app/[browsedrop, cmpgathers, crsstate, dbfind, jobcountsstate, lifecycle, listsync,
-  namedfiles, newprojectattempt,
+  namedfiles, newprojectattempt, plotbook,
   shotimport, shottable,
   surveycount, surveydoor, surveydraft, surveystate, vibchoices]
 from ../panels import NoPanel
@@ -40,7 +40,7 @@ from ../windowbook import MapBookKind, MapBookRole, WindowBook, mapAt, scaleOf
 import base
 from files import askCorrelateAgain, marksKeyOf, startListing, surveyWorkRuns
 from geometry import dropUnderlays, loadProjectUnderlays, queueOpenMoves
-from plots import resample
+from plots import clearProjectFfts, followPlots, releaseFollowed, resample, restoreFfts
 from records import DropOldJoins, adoptRecords, dropShotTableView, followMoves, forgetFileMemory,
   writeLists
 from survey as flowSurvey import adoptMapFile, askHeldSurvey, drainProjectMoves, lookAgain,
@@ -192,9 +192,11 @@ proc keepDefaultProjectIn*(state: var AppState; dir: string) =
   state.projectGap.keepIn(if dir.len == 0: "" else: canonical(dir))
 
 proc openStartupProject*(state: var AppState; project: Option[string]; by: CommandOrigin;
-    paths: seq[string]) =
-  ## Opens the startup project and browses the supplied data in it after its job returns.
+    paths: seq[string]; resetWindows = false) =
+  ## Opens the startup project and then browses the supplied data.
+  ## With `resetWindows`, skips restoring the startup project's FFT windows.
   assertUiThread()
+  state.plotBook.skipStartupPlots(resetWindows)
   var request = StartRequest(project: project, by: by, reopenLast: state.settings.reopenProject,
     lastProject: state.settings.lastProject, defaultProject: state.projectGap.dir)
   if project.isSome and project.get.len > 0:
@@ -289,18 +291,32 @@ proc saveSettings*(state: var AppState; first = false) =
       serial = state.handing(sdSettings, "the settings"))
   state.savedRev = state.keptRev
 
+proc keepPlots(state: var AppState) =
+  ## Marks the project layout for saving when its plot descriptions changed.
+  if state.inProject:
+    if state.plotBook.update(state.spectra, state.log):
+      inc state.layoutRev
+      state.layoutAt = getMonoTime()
+
+proc followPlotWindows*(state: var AppState; followed: seq[SessionId]) =
+  ## Updates the plot windows and keeps their project descriptions after they follow.
+  state.followPlots()
+  state.releaseFollowed(followed)
+  state.keepPlots()
+
 proc saveArrangement*(state: var AppState; first = false) =
   ## Hands the window layout to the disk thread; `first`: before what waits
   ## there. It is the open project's (in its folder); with no project open,
-  ## nothing is saved. A book that is not the default is written even when the arrangement is
-  ## still empty, so a window setting is not lost. A file already known to exist
+  ## nothing is saved. A window setting or an open FFT window is kept even when
+  ## the toolkit has yet to hand over the arrangement. A file already known to exist
   ## is rewritten even when the book is back at the defaults, so a layer returned
   ## to untouched does not stay in the file. That is remembered from the load and
   ## from a write handed here, never looked up on this thread.
   let book = state.keptWindows
-  if state.project.dir.len > 0 and
-      (state.arrangement.len > 0 or book != WindowBook() or state.layoutOnDisk):
-    let doc = layoutDocument(Layout(imgui: state.arrangement, windows: book))
+  let plots = state.plotBook.book
+  if state.project.dir.len > 0 and (state.arrangement.len > 0 or book != WindowBook() or
+      plots.len > 0 or state.layoutOnDisk):
+    let doc = layoutDocument(Layout(imgui: state.arrangement, windows: book, plots: plots))
     state.diskIo.replace(state.project.dir / ProjectLayoutName, doc,
       "the project's window layout", first = first, report = sdLayout,
       revision = state.layoutRev,
@@ -545,6 +561,8 @@ proc useArchive(state: var AppState; folder: string) =
   state.loadReferences(state.refsHome)
 
 proc resetProjectWindows(state: var AppState) =
+  state.clearProjectFfts()
+  state.plotBook = PlotBookState()
   if state.windows != WindowBook() or state.keptWindows != WindowBook():
     state.windows = WindowBook()
     state.keptWindows = WindowBook()
@@ -568,6 +586,7 @@ proc leaveProject(state: var AppState; dropOldJoins: DropOldJoins) =
   template p: untyped = state.project
   state.cancelShotStores()
   state.saveProject()
+  state.keepPlots()
   if state.layoutSaved != state.layoutRev: state.saveArrangement()
   state.crs.voidCrsAsks()
   state.jobCounts.leavePreview(state.jobs)
@@ -771,7 +790,7 @@ proc applyCarry(state: var AppState; carry: SessionCarry) =
     state.projectChanged()
   inc p.revision
 
-proc takeProjectLayout(state: var AppState; news: ProjectNews) =
+proc takeProjectLayout(state: var AppState; news: var ProjectNews) =
   if news.layoutFound:
     if news.layout.len > 0:
       state.loaded = Layout(imgui: news.layout, windows: news.windows)
@@ -786,6 +805,7 @@ proc takeProjectLayout(state: var AppState; news: ProjectNews) =
   else:
     state.takeWindows(WindowBook())
   state.layoutOnDisk = news.layoutFound
+  state.restoreFfts(move news.plots, news.startup.isSome)
 
 proc reportProject(state: var AppState; news: ProjectNews; carry: SessionCarry) =
   template p: untyped = state.project

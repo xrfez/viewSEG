@@ -275,10 +275,10 @@ proc display(w: var NifWriter; d: DisplaySettings; turned = true) =
   w.value("untilMs", d.untilMs)
   w.value("clipPercentile", d.clipPercentile)
 
-proc writeProcessing*(w: var NifWriter; p: Processing) =
-  ## Writes the project's plot filters or a file's own filters as a `(processing ...)` tree.
+proc writeProcessing*(w: var NifWriter; p: Processing; tag = "processing") =
+  ## Writes the project's plot filters or a file's own filters as a tree with the given tag.
   ## Raw is local to the panel. `readProcessing` reads the tree back.
-  w.open("processing")
+  w.open(tag)
   w.choice("dc", DcNames[p.dc])
   w.choice("band", BandNames[p.band])
   for (tag, x) in [("f1", p.f1), ("f2", p.f2), ("f3", p.f3), ("f4", p.f4)]: w.value(tag, x)
@@ -298,7 +298,8 @@ proc writeProcessing*(w: var NifWriter; p: Processing) =
     w.close()
   w.close()
 
-proc spectrumDisplay(w: var NifWriter; tag: string; d: SpectrumDisplay) =
+proc spectrumDisplay*(w: var NifWriter; tag: string; d: SpectrumDisplay) =
+  ## Writes the spectrum display choices in a tree named `tag`.
   w.open(tag)
   w.choice("scale", SpectrumScaleNames[d.scale])
   w.value("logFrequency", d.logFrequency)
@@ -1051,6 +1052,14 @@ proc spectrumDisplay(r: var Reading; n: NifNode; d: var SpectrumDisplay) =
     elif k.isTree("phase"): r.flag(k, d.phase)
     elif k.isTree("phasePicture"): r.choice(k, PhasePictureNames, d.phasePicture)
     else: r.unknown(k, n.tag)
+
+proc readSpectrumDisplay*(n: NifNode; name: string;
+    problems: var seq[string]): SpectrumDisplay {.raises: [].} =
+  ## Reads the display choices, using defaults for missing or unusable fields.
+  var r = Reading(name: name)
+  result = SpectrumDisplay()
+  r.spectrumDisplay(n, result)
+  problems.add r.problems
 
 proc ranged(r: var Reading; n: NifNode; range: SettingRange; x: var float64) =
   ## `(tag v)`: `x` = v when `range` allows it.

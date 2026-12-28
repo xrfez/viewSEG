@@ -22,7 +22,7 @@ from app/reopenchoices import ReopenChoice
 import app/[browsedrop, cmpgathers, comparestate, crsstate, dbfind, defaultproject,
   gatheredits,
   gathersources, jobcountpoll, jobcountsstate, layoutreads, leaveask, listsync, mapcounts, mapfold,
-  messagefile, namedfiles, newprojectattempt, pickstate, plotchoices,
+  messagefile, namedfiles, newprojectattempt, pickstate, plotbook, plotchoices,
   projectdbs, recordspage, refindexask, relaunch, reportruns, shotimport, shottable, surveygrids,
   rulechanges, surveydoor, surveydraft, surveypreview, surveystate, vibchoices]
 
@@ -879,6 +879,7 @@ type
     leftInspectors: seq[Inspector]
       ## readers of the Headers window left stuck in a drive that does not
       ## answer, until they end (their holds with them)
+    plotBook: PlotBookState ## The project's derived plot descriptions.
     spectra: seq[SpectrumWindow]
       ## the live spectrum panel first, then the FFT windows in the order opened
     spectrumGen: uint64 ## the newest spectrum request's

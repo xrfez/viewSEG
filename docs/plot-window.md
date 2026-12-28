@@ -2378,9 +2378,16 @@ these traces while the plot moves on") keeps the traces and the file it shows, a
 filters they went through; the title names them ("Frozen · trace 12 · FFID 1 ·
 shots.sgy"). Unticked, it follows the plot at once. A record that cannot feed it leaves
 the window open and says why. Closing one (its ×) drops its work if it is still being computed. A
-window's number is the lowest free one, so a window opened again takes the place the
-layout kept for that number; a layout that names FFT windows not open loads without a
-word.
+new FFT window takes the lowest free number and uses the place the layout kept for it.
+
+When you reopen a project, its open FFT windows come back in their saved places, at their
+saved sizes, with their display choices. A following window fills when you show a record.
+A frozen window keeps its title and says its file is not open until you open that
+file. It then uses the saved traces, time range and plot filters with today's trace edits.
+If the file no longer contains those trace indices or the first trace has a different
+record name, the window stays empty and says the file changed. Frozen windows on
+correlated views or gathers, and frozen picks too large to keep, come back following
+the plot. Messages names each window that will come back following.
 
 The top strip shows the recorded waveform of the first trace used in the spectrum, and the
 amplitude curve is below it. When the FFT uses part of the trace, a line marks each end of

@@ -18,7 +18,7 @@
 ## window's sort order, filter, controller and vibrator (`core/windowbook`).
 ## Three places hold layouts:
 ##
-## - `<project>/layout.nif`: the arrangement and the book of the open project, its only
+## - `<project>/layout.nif`: the arrangement, window settings and FFT windows, their only
 ##   holder; read at an open by `loadLayoutFile`, which moves a damaged file aside as
 ##   `loadSettings` does (with no project open, nothing is saved; a `<config>/layout.nif`
 ##   from an older version is neither read nor written);
@@ -26,6 +26,7 @@
 ## - `<assets>/layouts/*.nif`: presets that ship with the program.
 
 import std/[algorithm, os, strutils]
+import app/plotbook
 import filesystem, log, nif, persist, windowbook
 
 export nif
@@ -45,6 +46,8 @@ type
       ## the Files window's sort order, filter, controller and vibrator, and the Records
       ## and Trace rules windows' sort orders; the default when
       ## the file has none
+    plots*: PlotBook
+      ## The project's kept plot windows.
 
   SavedLayout* = object
     ## A layout that can be loaded.
@@ -72,15 +75,18 @@ func layoutDocument*(l: Layout; includeWindows = true): string =
   w.open("imgui")
   w.add l.imgui
   w.close()
-  if includeWindows: writeWindows(w, l.windows)
+  if includeWindows:
+    writeWindows(w, l.windows)
+    writePlots(w, l.plots)
   w.close()
   w.finish
 
-proc readLayout*(doc: openArray[NifNode]; name: string; problems: var seq[string]): Layout =
+proc readLayout*(doc: openArray[NifNode]; name: string; problems: var seq[string];
+    projectPlots = true): Layout =
   ## The layout in the document `doc` (`parseNif`; error messages call it
   ## `name`); what it holds that is not used goes to `problems` (past the
   ## first `WordedProblems`, an empty line each). Raises `NifError` when it
-  ## holds no layout.
+  ## holds no layout. Set `projectPlots` to false when loading an arrangement.
   template problem(text: string) =
     if problems.len < WordedProblems: problems.add text else: problems.add ""
   var root = -1
@@ -103,6 +109,8 @@ proc readLayout*(doc: openArray[NifNode]; name: string; problems: var seq[string
         imgui = true
       elif c.isTree("windows"):
         result.windows = readWindows(c, name, problems)
+      elif c.isTree("plots"):
+        if projectPlots: result.plots = readPlots(c, name, problems)
       else:
         problem(name & " line " & $c.line & ": " & describe(c) & " in (layout) is " &
           "not known or not usable; skipped.")

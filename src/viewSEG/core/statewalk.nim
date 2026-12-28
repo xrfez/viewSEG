@@ -14,8 +14,8 @@ import app/[browsedrop, cmpgathers, comparestate, crsstate, dbfind, defaultproje
   gathersources,
   jobcountpoll, jobcountsstate, layoutreads, leaveask, listsync, mapcounts, mapfold, messagefile,
   namedfiles, newprojectattempt,
-  pickstate, projectdbs, recordspage, refindexask, relaunch, reportruns, shotimport, shottable,
-  surveydoor, surveydraft, surveypreview, surveystate]
+  pickstate, plotbook, projectdbs, recordspage, refindexask, relaunch, reportruns,
+  shotimport, shottable, surveydoor, surveydraft, surveypreview, surveystate]
 
 const WalkRefused = "the state's private parts are read through named reads, " &
   "not walked with fields or fieldPairs"
@@ -53,6 +53,7 @@ refuseWalk(BrowseDrop)
 refuseWalk(NamedFiles)
 refuseWalk(NewProjectAttempt)
 refuseWalk(CompareState)
+refuseWalk(PlotBookState)
 refuseWalk(CmpGathers)
 refuseWalk(CrsState)
 refuseWalk(DbFind)

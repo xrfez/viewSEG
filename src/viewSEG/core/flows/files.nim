@@ -33,7 +33,7 @@ from ../reads/survey import chosenSignature, derivedShown, ended, importing, inc
   listedSurvey, madeWith,
   marksKey, originIndex, projectAuxMarks, stationMoves
 import base
-from plots import askAgain, askReopenedPlot, findPlot, plotsUse, resample
+from plots import askAgain, askReopenedPlot, attachRestoredFfts, findPlot, plotsUse, resample
 from survey as flowSurvey import checkRecords, loaded, loadSurvey, readPositions, startJoin
 
 privateAccess(AppState)
@@ -856,6 +856,10 @@ proc noteRead(state: var AppState; s: Session; job: JobId) =
   if state.opening.anyIt(it.job == job and it.outdated(s)): state.onDiskSaid[path] = {dmUnread}
   if state.sessions.anyIt(it.derived and it.diskPath == path): state.correlateRef = ""
 
+proc registerOpened(state: var AppState; s: sink Session) =
+  state.sessions.add s
+  state.attachRestoredFfts(state.sessions.high)
+
 proc adoptOpened*(state: var AppState; s: sink Session; job: JobId) =
   ## Take an opened or prepared file into the session. Show the requested gather,
   ## or keep the original open for correlation. Discard an unwanted result, a failed
@@ -961,7 +965,7 @@ proc adoptOpened*(state: var AppState; s: sink Session; job: JobId) =
   let path = s.diskPath
   let short = filejobs.endsEarly(s.file)
   state.noteRead(s, job)
-  state.sessions.add s
+  state.registerOpened(s)
   if not state.sessions[^1].isSignature and
       state.sessions[^1].leapRead != state.leapGen:
     let id = state.sessions[^1].id
