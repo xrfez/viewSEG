@@ -1650,7 +1650,7 @@ is never created or removed there.
 new folder. It uses parseSEG for blocks, marks and section contents. The worker checks for a
 stop before every block and uses `fs.moveNoReplace` to publish closed part files.
 `core/tapenames` derives their names from the first shot number or the section number.
-See [the tape image guide](user/tape.md).
+No window reaches it yet.
 
 processSEG's `survey/measuregrid` provides the local transverse Mercator for geographic survey
 positions. It precomputes sixth-order Krüger coefficients from a geographic origin and an

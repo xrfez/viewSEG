@@ -384,7 +384,7 @@ proc tapeSpec*(image, folder: string): JobSpec =
 
 proc tapeWork*(image, folder: string; opts: TapeReadOptions; into: ptr TapeResult;
     opener: TapeOpener = nil): JobWork {.jobMaker.} =
-  ## Runs `tapeSpec`'s work. An empty folder lists sections. Keep `into` alive from
+  ## Runs `tapeSpec`'s work. An empty path (`""`) lists the sections. Keep `into` alive from
   ## submission until the job has ended and `workingOn` is false, then read the result.
   result = proc (ctx: JobContext) {.gcsafe.} =
     var section = 0
