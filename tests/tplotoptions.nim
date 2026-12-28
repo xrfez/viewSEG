@@ -25,12 +25,17 @@
 ## over site defaults and "an old import with absolute opened as Signed".
 ## Without taking legacy signed, "an old signed choice was not taken over".
 ## Without checking for a single identifier, "a malformed legacy phase choice changed Signed".
+## Holding the import's disk read left the log empty on the first drain. Indexing it at -1
+## raised a RangeDefect before the import could answer.
 
 import std/[math, os, strutils]
 import viewSEG/core/[analysis, colourmaps, log, persist, plotoptions, settingsnif, state]
 import utils/[fixtures, waiting]
 
-proc lastText(log: MessageLog): string = log[log.len - 1].text
+proc lastText(log: MessageLog): string =
+  result = ""
+  if log.len > 0:
+    result = log[log.len - 1].text
 
 proc appIn(dir: string): AppState =
   result = initAppState()
