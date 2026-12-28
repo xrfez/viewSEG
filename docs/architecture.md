@@ -1001,6 +1001,27 @@ SEG kind (`core/filekinds`: `fkDat`, `fkVib`), never by their extension. Both go
   `AppState.sigChoices` (this run, this listing). Page Down after a one-record sweep asks the Files
   window for its next file (`PanelOutput.stepFile`): the table's order lives in `ui`.
 
+## Display scale under Xwayland
+
+On Linux under Xwayland, `platform/waylandscreens` asks the compositor for its output
+names and logical sizes over a private, nonblocking Wayland socket. Before the first
+window, the initial exchange has a 100 ms budget. The event loop reads a bounded
+batch each pass, including with the main window minimized.
+
+`ui/imgui/dpi` matches SDL displays by connector name, ignoring an SDL size suffix
+after a space. A single display and output can also be paired without a name match.
+Where SDL reports 1 or echoes `GDK_SCALE`, the UI uses the ratio of the longer X11
+pixel side to the longer Wayland logical side, rounded to 1/120. A live change must
+stand for 250 ms because the two sizes can reach the program in different frames.
+When a match disappears, the display keeps its last accepted ratio or uses SDL's
+scale. `SDL_VIDEO_X11_SCALING_FACTOR` takes priority. Other video drivers use their
+SDL scales.
+
+After the SDL backend updates its monitor list, the frontend supplies these scales
+to ImGui before it creates viewports. The same scale feeds each viewport and the
+physical display scales. The main display's changes also update the style, icons
+and status bar.
+
 ## Windows: what makes the window look native
 
 There are two parts, and both are needed. SDL and GLFW cannot supply the first.

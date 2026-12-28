@@ -1,22 +1,179 @@
 ## Per-monitor DPI with Dear ImGui 1.92's own mechanisms:
 ##
 ## - `Platform_GetWindowDpiScale` (installed here) gives ImGui each viewport's
-##   UI scale, from `SDL_GetWindowDisplayScale` and `SDL_GetWindowPixelDensity`.
+##   UI scale, from the display scale and SDL's pixel density.
 ## - `io.ConfigDpiScaleFonts`: ImGui sets `style.FontScaleDpi` to the scale of
 ##   the viewport being drawn, and the 1.92 dynamic font atlas bakes glyphs at
 ##   that size, so text is sharp on every monitor.
 ## - `io.ConfigDpiScaleViewports`: ImGui resizes the windows inside a viewport
 ##   when its scale changes, e.g. when it is dragged to another monitor.
 ## - Style metrics (padding, spacing, scrollbar sizes) are global in ImGui: they
-##   follow the main window's scale (`style.applyStyle`), redone on
-##   `SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED`.
+##   follow the main window's scale (`style.applyStyle`).
 
 import std/math
 import sdl3_nim
 import imguin/cimgui
+when defined(linux):
+  import std/[monotimes, os, strutils, times]
+  from ../../core/numbertext import parseFloatGuarded
+  import ../../platform/waylandscreens
+
+  type
+    ScaleSample = object
+      accepted, pending: float32
+      since: MonoTime
+
+    ScreenScale = object
+      id: SDL_DisplayID
+      name: string
+      sample: ScaleSample
+
+    DesktopScale = object
+      enabled: bool
+      gdk: float32
+      source: WaylandScreens
+      screens: seq[ScreenScale]
+      displays: seq[int] # the order used by the ImGui SDL backend
+
+  var desktop: DesktopScale
+
+  func followsDesktop(driver, waylandDisplay: string; override: bool): bool =
+    driver == "x11" and waylandDisplay.len > 0 and not override
+
+  func acceptsRatio(sdl, gdk: float32): bool {.inline.} =
+    sdl == 1 or (gdk > 0 and sdl == gdk)
+
+  func connector(name: string): string =
+    let space = name.find(' ')
+    if space >= 0: name.substr(0, space - 1) else: name
+
+  func logicalSide(name: string; displayCount: int;
+      outputs: openArray[LogicalOutput]): int =
+    result = 0
+    for output in outputs:
+      if name.len > 0 and name == output.name:
+        return max(output.size[0], output.size[1])
+    if displayCount == 1 and outputs.len == 1:
+      result = max(outputs[0].size[0], outputs[0].size[1])
+
+  func scaleSample(previous: ScaleSample; pixels, points: int; now: MonoTime;
+      initial = false): ScaleSample =
+    result = previous
+    let ratio = if pixels > 0 and points > 0:
+        (round(120 * pixels.float64 / points.float64) / 120).float32
+      else: 0'f32
+    if ratio == 0 or ratio == previous.accepted:
+      result.pending = 0
+    elif initial:
+      # The startup snapshot precedes the first frame and sets its baseline.
+      result = ScaleSample(accepted: ratio)
+    elif ratio != previous.pending:
+      result.pending = ratio
+      result.since = now
+    elif (now - previous.since).inMilliseconds >= 250:
+      # SDL and Wayland can report the two halves of a mode change at different times.
+      result = ScaleSample(accepted: ratio)
+
+  func effectiveScale(sample: ScaleSample; sdl, gdk: float32): float32 {.inline.} =
+    if sample.accepted > 0 and acceptsRatio(sdl, gdk): sample.accepted else: sdl
+
+  proc refreshDisplays() =
+    var count: cint
+    let ids = cast[ptr UncheckedArray[SDL_DisplayID]](SDL_GetDisplays(addr count))
+    desktop.displays.setLen(0)
+    if not ids.isNil:
+      defer: SDL_free(ids)
+      for i in 0..<count:
+        let id = ids[i]
+        let name = connector($SDL_GetDisplayName(id))
+        var index = -1
+        for j, screen in desktop.screens:
+          if screen.name == name and j notin desktop.displays:
+            if screen.id == id:
+              index = j
+              break
+            elif name.len > 0:
+              index = j
+        if index < 0:
+          index = desktop.screens.len
+          desktop.screens.add ScreenScale(id: id, name: name)
+        else:
+          desktop.screens[index].id = id
+        desktop.displays.add index
+    for i, screen in desktop.screens.mpairs:
+      if i notin desktop.displays:
+        screen.sample.pending = 0
+
+  proc sampleDisplays(initial = false) =
+    let now = getMonoTime()
+    for index in desktop.displays:
+      let screen = addr desktop.screens[index]
+      let sdl = SDL_GetDisplayContentScale(screen.id)
+      var pixels, points: int
+      if acceptsRatio(sdl, desktop.gdk):
+        let mode = SDL_GetCurrentDisplayMode(screen.id)
+        if not mode.isNil:
+          pixels = max(mode.w, mode.h).int
+          points = logicalSide(screen.name, desktop.displays.len, desktop.source.outputs)
+      screen.sample = scaleSample(screen.sample, pixels, points, now, initial)
+
+  proc desktopScale(display: SDL_DisplayID; sdl: float32): float32 =
+    result = sdl
+    for index in desktop.displays:
+      let screen = desktop.screens[index]
+      if screen.id == display:
+        return effectiveScale(screen.sample, sdl, desktop.gdk)
+
+proc startDesktopScale*() =
+  ## Takes the initial Xwayland scale snapshot before window creation.
+  when defined(linux):
+    let name = getEnv("WAYLAND_DISPLAY")
+    desktop.enabled = followsDesktop($SDL_GetCurrentVideoDriver(), name,
+      existsEnv("SDL_VIDEO_X11_SCALING_FACTOR"))
+    if desktop.enabled:
+      let gdk = getEnv("GDK_SCALE")
+      var parsed: float
+      if gdk.len > 0 and parseFloatGuarded(gdk, parsed) == gdk.len and parsed > 0:
+        desktop.gdk = parsed.float32
+      desktop.source.open(name, getEnv("XDG_RUNTIME_DIR"))
+      refreshDisplays()
+      sampleDisplays(initial = true)
+
+proc stopDesktopScale*() =
+  ## Releases the private compositor connection and its display scales.
+  when defined(linux):
+    desktop = DesktopScale()
+
+proc pollDesktopScale*(displaysChanged: bool): string =
+  ## Samples desktop scales once per pass and consumes any connection diagnostic.
+  when defined(linux):
+    if desktop.enabled:
+      desktop.source.poll()
+      if displaysChanged:
+        refreshDisplays()
+      sampleDisplays()
+      result = desktop.source.takeProblem()
+
+proc desktopScaleEnabled*(): bool {.inline.} =
+  ## Whether display scale can change independently of SDL's window events.
+  when defined(linux):
+    result = desktop.enabled
+
+proc displayContentScale*(display: SDL_DisplayID): float32 =
+  ## The effective content scale for a display, falling back to SDL.
+  result = SDL_GetDisplayContentScale(display)
+  when defined(linux):
+    if desktop.enabled:
+      result = desktopScale(display, result)
+
+proc windowDisplayScale(window: ptr SDL_Window): float32 =
+  result = SDL_GetWindowDisplayScale(window)
+  when defined(linux):
+    if desktop.enabled:
+      result = desktopScale(SDL_GetDisplayForWindow(window), result)
 
 func uiScale*(displayScale, pixelDensity: float32): float32 =
-  ## The scale of ImGui's units in a window: SDL's display scale (what the user
+  ## The scale of ImGui's units in a window: the display scale (what the user
   ## set, 2 = 200 %) divided by the pixel density (framebuffer pixels per window
   ## unit, which ImGui already applies through the framebuffer scale). So 1 on a
   ## Retina Mac or under Wayland fractional scaling, where the window is sized
@@ -45,8 +202,8 @@ func startsMaximized*(base: (int, int); scale: float32; usable: (int, int)): boo
      int(base[1].float32 * scale) > usable[1] * 9 div 10)
 
 proc windowScale*(window: ptr SDL_Window): float32 =
-  ## The UI scale of `window` (`uiScale` of its SDL scales).
-  uiScale(SDL_GetWindowDisplayScale(window), SDL_GetWindowPixelDensity(window))
+  ## The UI scale of `window`, accounting for the display and pixel density.
+  uiScale(windowDisplayScale(window), SDL_GetWindowPixelDensity(window))
 
 func firstWindowScale*(contentScale: float32; videoDriver: string): float32 =
   ## The UI scale of a window not made yet on a display of `contentScale`:
@@ -59,7 +216,7 @@ func firstWindowScale*(contentScale: float32; videoDriver: string): float32 =
 proc primaryDisplayScale*(): float32 =
   ## The UI scale of the primary display, before any window exists
   ## (`firstWindowScale`).
-  firstWindowScale(SDL_GetDisplayContentScale(SDL_GetPrimaryDisplay()),
+  firstWindowScale(displayContentScale(SDL_GetPrimaryDisplay()),
     $SDL_GetCurrentVideoDriver())
 
 var mainWindowId: SDL_WindowID
@@ -90,7 +247,7 @@ proc monitorOf*(vp: ptr ImGuiViewport): MonitorInfo =
   result = MonitorInfo(name: "display", displayScale: 1)
   let window = windowOf(vp)
   if window.isNil: return
-  let scale = SDL_GetWindowDisplayScale(window)
+  let scale = windowDisplayScale(window)
   if scale > 0: result.displayScale = scale
   let display = SDL_GetDisplayForWindow(window)
   if display == 0: return
@@ -111,3 +268,19 @@ proc installDpiScaling*(mainWindow: ptr SDL_Window) =
   io.ConfigDpiScaleFonts = true
   io.ConfigDpiScaleViewports = true
   igGetPlatformIO_Nil().Platform_GetWindowDpiScale = viewportScale
+
+proc updateMonitorScales*() =
+  ## Supplies DPI for viewports that do not have SDL windows yet. Call after
+  ## the SDL backend refreshes its monitor list and before `igNewFrame`.
+  when defined(linux):
+    if desktop.enabled:
+      let monitors = igGetPlatformIO_Nil().Monitors
+      let data = cast[ptr UncheckedArray[ImGuiPlatformMonitor]](monitors.Data)
+      for i in 0..<monitors.Size:
+        # SDL stores the display's index in PlatformHandle, even when it skips a monitor.
+        let index = cast[int](data[i].PlatformHandle)
+        if index in 0..<desktop.displays.len:
+          let screen = desktop.screens[desktop.displays[index]]
+          let sdl = SDL_GetDisplayContentScale(screen.id)
+          let scale = effectiveScale(screen.sample, sdl, desktop.gdk)
+          data[i].DpiScale = if scale == sdl: sdl else: uiScale(scale, 1)

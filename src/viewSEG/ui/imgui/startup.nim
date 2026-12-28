@@ -7,6 +7,7 @@
 
 import std/[options, sequtils, strutils, syncio, times, os, wordwrap]
 import sdl3_nim
+from dpi import displayContentScale
 import ../../core/[crashlogs, filesystem]
 from ../../core/log import LogEntry, fileLine, sevError
 from ../../core/app/relaunch import notStartedWords
@@ -170,7 +171,7 @@ proc wrapStartupDialog*(text: string; window: ptr SDL_Window): string =
   var bounds: SDL_Rect
   let columns = if SDL_GetDisplayUsableBounds(display, addr bounds):
       # Leave room for the native dialog's margins and wide glyphs.
-      let scale = max(1'f32, SDL_GetDisplayContentScale(display))
+      let scale = max(1'f32, displayContentScale(display))
       clamp(int(bounds.w.float32 / scale / 24), 8, 64)
     else: 60
   result = text.splitLines().mapIt(it.wrapWords(columns)).join("\n")

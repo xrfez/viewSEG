@@ -39,6 +39,14 @@ what it remembers (`viewSEG --paths` names it as config). A copy with another da
 such as one unpacked on a USB stick that can be written to, still starts. `--version`,
 `--paths`, `--help` and a call to a running copy still work while one is open.
 
+### Display scale
+
+The status bar shows the scale of the main window. Under Xwayland, viewSEG follows
+the desktop scale for each screen, including fractional settings. A scale change
+settles briefly before text and detached panels resize. An explicit
+`SDL_VIDEO_X11_SCALING_FACTOR` takes priority. If the compositor's scale is
+unavailable, viewSEG uses SDL's scale or keeps the last scale it saw for that screen.
+
 ### No graphics card, or an old driver (Windows)
 
 A message that viewSEG needs OpenGL 3.3 means that Windows offered viewSEG no OpenGL, or one

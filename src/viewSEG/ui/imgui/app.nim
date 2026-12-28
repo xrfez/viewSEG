@@ -779,6 +779,7 @@ proc savingFrame(ui: var Ui; window: ptr SDL_Window; opts: RunOptions; frame: in
     discard ImGui_ImplSDL3_ProcessEvent(addr event)
   ImGui_Impl_OpenGL3_NewFrame()
   ImGui_ImplSDL3_NewFrame()
+  updateMonitorScales()
   igNewFrame()
   let vp = igGetMainViewport()
   igSetNextWindowPos(ImVec2_c(x: vp.Pos.x + vp.Size.x / 2, y: vp.Pos.y + vp.Size.y / 2),
@@ -922,6 +923,27 @@ proc startDrawing(maxTexture: int): Drawing =
     discard result.auxTrace.startGpu(glProc, maxTexture)
     result.error = result.map.startGpu(maxTexture)
 
+type DisplayEvents = object
+  displaysChanged, scaleChanged: bool
+
+proc noteDisplayEvent(events: var DisplayEvents; kind: uint32; mainWindow: bool) =
+  if kind in SDL_EVENT_DISPLAY_FIRST.uint32..SDL_EVENT_DISPLAY_LAST.uint32:
+    events.displaysChanged = true
+  elif mainWindow and kind == SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED.uint32:
+    events.scaleChanged = true
+
+proc followDisplayScale(ui: var Ui; window: ptr SDL_Window; events: DisplayEvents) =
+  let scaleProblem = pollDesktopScale(events.displaysChanged)
+  if scaleProblem.len > 0:
+    ui.say("Desktop scale: " & scaleProblem & ". Using the last known scale or SDL's scale.",
+      mlWarning)
+  if events.scaleChanged or desktopScaleEnabled():
+    let scale = windowScale(window)
+    if events.scaleChanged or scale != ui.look.scale:
+      refreshIcons() # the title bar's and taskbar's icons at the new size
+      if ui.look.rescale(scale):
+        ui.say("Display scale: " & $int(round(scale * 100)) & " %")
+
 proc runWindow(opts: RunOptions; start: SessionStart): int =
   setDriveFree(proc (folder: string): int64 {.nimcall, gcsafe, raises: [].} =
     freeSpace(folder))
@@ -956,6 +978,8 @@ proc runWindow(opts: RunOptions; start: SessionStart): int =
   var leapNotes: seq[Note] = @[]
   if opts.persist and configDir.len > 0:
     leapNotes = installLeap(configDir)
+  startDesktopScale()
+  defer: stopDesktopScale()
   let place = if ssWindow in opts.simulate: MainPlace()
               else: createMainWindow(opts.windowSize, loaded.settings.window, opts.resetWindows,
                 hidden = opts.persist)
@@ -1051,11 +1075,13 @@ proc runWindow(opts: RunOptions; start: SessionStart): int =
     ui.mark("refresh wait", idle = true)
     refresh.holdRefresh(driven or show.opening)
     ui.mark "events"
+    var displayEvents: DisplayEvents
     while SDL_PollEvent(addr event):
       discard ImGui_ImplSDL3_ProcessEvent(addr event)
       pace.delivered()
       noteSdlEvent(event.type_field)
       let mainWindowEvent = event.window.windowID == SDL_GetWindowID(window)
+      displayEvents.noteDisplayEvent(event.type_field, mainWindowEvent)
       if event.type_field == SDL_EVENT_DISPLAY_REMOVED.uint32: ui.layout.noteDisplayGone()
       elif event.type_field == SDL_EVENT_QUIT.uint32:
         ui.endRun(qwSystem)
@@ -1087,12 +1113,7 @@ proc runWindow(opts: RunOptions; start: SessionStart): int =
         else:
           ui.drops.openOnMap(ui.map, ui.core)
           ui.drops.open(ui.core)
-      elif event.type_field == SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED.uint32 and
-          mainWindowEvent:
-        let scale = windowScale(window)
-        refreshIcons() # the title bar's and taskbar's icons at the new size
-        if ui.look.rescale(scale):
-          ui.say("Display scale: " & $int(round(scale * 100)) & " %")
+    ui.followDisplayScale(window, displayEvents)
     show.askProject(ui.core, opts, startPaths)
     for ev in pollShellEvents():
       pace.delivered()
@@ -1122,6 +1143,7 @@ proc runWindow(opts: RunOptions; start: SessionStart): int =
       ui.mark "draw"
       ImGui_Impl_OpenGL3_NewFrame()
       ImGui_ImplSDL3_NewFrame()
+      updateMonitorScales()
       keepDetachedViewports()
       igNewFrame()
       # Restore live number edits for every box (off by default since Dear ImGui 1.92.9).
