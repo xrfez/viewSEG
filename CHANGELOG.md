@@ -64,9 +64,6 @@ A start that fails for want of OpenGL 3.3, at any step, now begins with what to 
 the graphics driver, or start viewSEG on the computer itself and not in a remote session. A
 crash file is no longer left empty when the program is ended while that message is open.
 
-The buttons above the Seismic plot have new symbols, one family of traces and bands that stay
-apart at small sizes: positive and negative fill no longer look alike.
-
 Dialog title-bar X buttons, Escape and desktop close requests now dismiss dialogs like Cancel
 or Close, including in their own desktop windows.
 The quit question now appears over a shot-log import. Stay restores the draft map or

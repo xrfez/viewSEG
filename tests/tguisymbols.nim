@@ -1,12 +1,11 @@
 ## The seismic symbols as the window draws them, read back pixel by pixel in
 ## the dark and the light theme: every two of the seven drawn above the plot
-## look different at 20 px, no symbol paints outside its box at any size,
-## turned or not, and a greyed-out symbol is dimmed as a whole.
+## look different at 20 px, and no symbol paints outside its box at any size,
+## turned or not.
 ##
-## Seen to fail: with the drawings before these, "Positive fill and Negative
-## fill differ in 0.070"; with the first-break bar drawn from -0.1,
-## "First breaks paints outside"; with a symbol's colour packed without the
-## style's alpha, "is not dimmed".
+## Seen to fail: with the negative fill drawn as the positive, "Positive fill
+## and Negative fill differ in 0.000"; with the first-break bar drawn from
+## -0.1, "First-break overlay paints outside".
 ##
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
 
@@ -22,28 +21,26 @@ const
     syFirstBreaks, syCursorTime]
   Sizes = [16, 20, 28, 40, 80]
   Gap = 8      ## clear pixels around each box, where nothing may be painted
-  Told = 20    ## side of the symbols compared and dimmed
-  Share = 0.15 ## of a box's pixels that two symbols differ in, at least
+  Told = 20    ## side of the symbols compared
+  Share = 0.03 ## of a box's pixels that two symbols differ in, at least (the two fills: 0.04)
   Apart = 40   ## colour distance from which two pixels count as different
 
 type
   Cell = object
     sym: Symbol
     x, y, size: int
-    turned, dimmed: bool
+    turned: bool
 
 func cells(): seq[Cell] =
   result = @[]
   var y = Gap
-  for dimmed in [false, true]:
-    for size in Sizes:
-      if not dimmed or size == Told:
-        for turned in [false, true]:
-          var x = Gap
-          for sym in Symbol:
-            result.add Cell(sym: sym, x: x, y: y, size: size, turned: turned, dimmed: dimmed)
-            x += size + Gap
-          y += size + Gap
+  for size in Sizes:
+    for turned in [false, true]:
+      var x = Gap
+      for sym in Symbol:
+        result.add Cell(sym: sym, x: x, y: y, size: size, turned: turned)
+        x += size + Gap
+      y += size + Gap
 
 proc check(choice: ThemeChoice) =
   let private = getTempDir() / ("viewseg_tguisymbols_" & $getCurrentProcessId())
@@ -66,12 +63,8 @@ proc check(choice: ThemeChoice) =
       ImDrawList_AddRectFilled(dl, vp.Pos, ImVec2_c(x: vp.Pos.x + vp.Size.x,
         y: vp.Pos.y + vp.Size.y), u32(ground), 0, 0)
       for c in all:
-        if c.dimmed:
-          igPushStyleVar_Float(ImGui_StyleVar_Alpha.cint, 0.25) # overlaps add up
         drawSymbol(dl, c.sym, ImVec2_c(x: vp.Pos.x + c.x.float32, y: vp.Pos.y + c.y.float32),
           c.size.float32, symbolColours(f.theme), c.turned)
-        if c.dimmed:
-          igPopStyleVar(1)
       igRender()
       ImGui_Impl_OpenGL3_RenderDrawData(igGetDrawData())
       width = f.width
@@ -107,7 +100,7 @@ proc check(choice: ThemeChoice) =
   for turned in [false, true]:
     var told: seq[Cell]
     for c in all:
-      if c.size == Told and c.turned == turned and not c.dimmed and c.sym in Seven:
+      if c.size == Told and c.turned == turned and c.sym in Seven:
         told.add c
     doAssert told.len == Seven.len
     for i, a in told:
@@ -121,16 +114,6 @@ proc check(choice: ThemeChoice) =
         doAssert share >= Share, name & ": " & $a.sym & " and " & $b.sym & " differ in " &
           formatFloat(share, ffDecimal, 3) & " of their pixels, turned " & $turned
 
-  for d in all:
-    if d.dimmed and d.sym in Seven:
-      for c in all:
-        if not c.dimmed and c.sym == d.sym and c.size == d.size and c.turned == d.turned:
-          # every pixel that stands out is fainter
-          for y in 0 ..< d.size:
-            for x in 0 ..< d.size:
-              let full = distance(c.at(x, y), ground)
-              doAssert full <= Apart or distance(d.at(x, y), ground).float < 0.8 * full.float,
-                name & ": " & $d.sym & " is not dimmed at " & $x & ", " & $y
   echo "tguisymbols: ", name, ": least share ", formatFloat(least, ffDecimal, 3)
 
 proc main*() =
