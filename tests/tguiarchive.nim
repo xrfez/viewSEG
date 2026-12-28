@@ -326,6 +326,14 @@ proc main*() =
     step("close the archive inside the main window", noop, proc (f: FrameInfo): bool =
       f.tap("tool.Reference archive")
       wait > 6 and not f.windowPlace("refs").shown)
+    step("reopen the archive where it was left", noop, proc (f: FrameInfo): bool =
+      f.tap("tool.Reference archive")
+      result = wait > 8
+      if result: doAssert f.windowPlace("refs").rect == Rect(pos: vec2(480, 380),
+        size: vec2(600, 400)), "the archive reopened at " & $f.windowPlace("refs").rect)
+    step("close the archive where it was left", noop, proc (f: FrameInfo): bool =
+      f.tap("tool.Reference archive")
+      wait > 6 and not f.windowPlace("refs").shown)
     step("change font while the archive is closed", proc (f: FrameInfo) =
       f.resizeWindow(1100, 900)
       f.apply(Command(kind: ckTheme, theme: "large-text")), proc (f: FrameInfo): bool =
