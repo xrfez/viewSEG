@@ -16,7 +16,7 @@
 ##   sources of receiver gathers. Reads share one cache per content. Each shown gather
 ##   also keeps its rows in gather trace order. New source bindings and completed reads
 ##   renew the affected snapshots. The last completed snapshot stays visible during a
-##   refresh. A failed read is asked again once before its reason is kept.
+##   refresh; after a verdict's own write it is `pmReading` until then. A failed read is asked again once before its reason is kept.
 ##   Replacement answers need a fresh snapshot. `waitsOn` matches outstanding writes by
 ##   content and file trace.
 
@@ -185,7 +185,8 @@ func marksFor*(p: PickState; store: StoreId; content: ContentId; fresh = false):
 func markReadNote*(p: PickState; store: StoreId; content: ContentId; gather: Session;
     trace: int): string =
   ## Explains a gap in cached marks for a record or one trace of a followed gather.
-  ## Returns empty once the source has a completed snapshot, including during a refresh.
+  ## Returns empty once the source has a completed snapshot, including during a refresh
+  ## after another program's change.
   result = "stored marks are being read"
   if p.readStore == store:
     var id = content
@@ -690,14 +691,17 @@ proc restart*(p: var PickState; log: var MessageLog) =
 
 proc written*(p: var PickState; ans: Answer; log: var MessageLog): bool =
   ## Takes the answer of a verdict's write: true when `ans` is one still out. A failed write
-  ## is said in Messages. A kept mark refreshes the read of its content when shown.
+  ## is said in Messages. A kept mark refreshes the read of its content when shown, which
+  ## is `pmReading` until that read answers; its rows stay.
   var i = 0
   while i < p.handed.len and p.handed[i].id != ans.request: inc i
   if i == p.handed.len: return false
   if ans.kind != akOk:
     log.notKept(p.handed[i].label, ans.why)
   elif ans.store == p.readStore and int64(p.handed[i].content) in p.reads:
-    p.refresh(int64(p.handed[i].content))
+    let content = int64(p.handed[i].content)
+    p.refresh(content)
+    p.reads[content].snapshot.standing = pmReading # the last read lacks this mark
   p.handed.delete(i)
   true
 

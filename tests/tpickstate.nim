@@ -44,6 +44,8 @@
 ## allowlist removed it refused a valid trace. Decoding after the check listed an
 ## unknown field twice. Both records restart paths originally lost the unconfirmed
 ## write without a warning.
+## Leaving the marks ready when a write was answered, before they were read again, failed
+## `writtenNotReadYet` ("marks from before the write said").
 ## Without stored reads, the first confirmed content never had ready marks. Removing the
 ## write refresh lost a kept verdict. Allowing reads before confirmation or during verification
 ## offered marks without a confirmed content. Removing eviction or the request check let a
@@ -866,6 +868,29 @@ proc throughTheTool(malformed = false) =
       let replaced = parseJson(next["content"][0]["text"].getStr)["replaced"]
       doAssert replaced{"pickMs"} == %120.0, "the replaced override did not give its pick time"
       doAssert st.settle(st.pickWritesOut.len == 0)
+
+    block writtenNotReadYet:
+      privateAccess(AppState)
+      let store = st.recordsStore
+      doAssert st.settle(st.picks(){"marks", "state"}.getStr == "ready")
+      let before = st.picks("marked")
+      let sent = command($(%*{"kind": "pick verdict", "panel": 1, "trace": base + 4,
+        "verdict": "cannot judge", "reason": "third look"}))
+      doAssert not sent["isError"].getBool and st.pickWritesOut.len == 1, $sent
+      # The write is answered, and the drain that takes its answer only asks for the marks.
+      doAssert st.records.ask(fenceRequest(store), WaitMs).kind == akOk
+      discard st.drainInbox()
+      doAssert st.pickWritesOut.len == 0, "the write was not answered"
+      let during = st.picks("marked")
+      doAssert during["marks"]["state"].getStr == "reading",
+        "marks from before the write said " & $during["marks"]
+      doAssert during["rows"] == before["rows"], "the last read's rows were not kept"
+      doAssert st.records.ask(fenceRequest(store), WaitMs).kind == akOk
+      discard st.drainInbox()
+      let after = st.picks("marked")
+      doAssert after["marks"]["state"].getStr == "ready" and after["rows"] != before["rows"],
+        "the marks read after the write were not shown: " & $after
+      doAssert st.replacedPick(MainPanel, base + 4).known
 
     block verdictAcrossPanels:
       let copy = fx.dir / "copy.sgy"
