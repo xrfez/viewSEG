@@ -434,8 +434,6 @@ in the background, so the window stays responsive however slow the drive is.
   folder's watch opens the file again once it stops changing.
 - **Quitting** never waits for a drive: the window closes within about a second, whatever
   is stuck. A read the drive still holds is left to end on its own.
-  Queued FFT and analysis requests are discarded as their readers stop, so those
-  requests do not keep the files open.
 - **A slow drive.** viewSEG times its reads; when they are slow it reads further ahead
   (three views on each side instead of one and a half) in larger reads, so panning finds
   its data on hand more often. **File > Prepare the next file** (on by default) opens the
