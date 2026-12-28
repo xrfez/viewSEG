@@ -550,7 +550,7 @@ const
         "Sets the reference from each trace, a first-break window or the whole record.",
         "command \"display\": display.gain", "", ""),
       soGainExp: row("gain.type.exponential", "Exponential",
-        "Seismic gain follows a curve that holds steady after Until.",
+        "gain follows a curve that holds steady after Until.",
         "command \"display\": display.gain", "", ""),
       soGainFloat: row("gain.type.float", "Float",
         "The scale follows the data in view.",
@@ -817,7 +817,7 @@ func gainChoiceTip*(g: DisplayGain; d: DisplaySettings): string =
   case g
   of dgNone: "one display scale for the record with no gain"
   of dgFixed: "same reference amplitude across records and files"
-  of dgNormalized: "reference from each trace, a first-break window or the record"
+  of dgNormalized: "from each trace, a first-break window or the record"
   of dgExponential: seismicWords(soGainExp).explain
   of dgFloat: "the scale follows the data in view"
   of dgAgc: "automatic gain control, " & $int(round(d.agcWindowMs)) & " ms window"

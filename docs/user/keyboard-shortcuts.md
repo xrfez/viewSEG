@@ -33,7 +33,7 @@ Mouse gestures are listed after the keys of each group.
 | Page Down / Page Up | Next or previous record |
 | Home / End | First or last record |
 | Ctrl+G | Go to a record number |
-| P | Raw: bypass the plot's filters and a restored low end, or put them back |
+| P | Raw: bypass the plot's filters and a restored low end, or put them back ([Filters](../plot-window.md#filters)) |
 | C | Correlate with the selected reference, or show the raw record |
 | Move the pointer | The trace under it is highlighted, and read out on the status bar |
 | Left click | Select that trace |

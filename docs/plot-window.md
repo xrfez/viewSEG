@@ -1235,8 +1235,7 @@ Hz", or "N traces have their own filter"). A reversed trace is multiplied by -1 
 before its own filter and the plot's filters, and named the same way ("Trace 12:
 reversed", or "N traces are reversed"). Reverse-all is that same sign flip, said once ("All traces are reversed");
 a trace reversed on its own as well is as recorded, and is not called reversed. No box
-turns it off. An f-k's **Raw** leaves the plot's filters
-out and still applies each trace's own filter and a reversal. Killed traces and those marked dead are left out (said under the title). A trace sampled at another interval than the first
+turns it off. An f-k's **Raw** leaves out the plot's filters; a trace's own filter and its edits stay. Killed traces and those marked dead are left out (said under the title). A trace sampled at another interval than the first
 one's is left out too, and counted "at another interval", as a spectrum window does; a
 trace with no sample interval of its own takes its file's, and is left out when it has
 none. A soft fill and a thin outline around the **Freeze** pin and label show when it is on. Unless
@@ -1368,8 +1367,7 @@ right of that line's first row. A change works it out again.
   the circular mean in Signed.
 - **f-k:** the box's times (**From**, **to**, ms; empty: the traces' ends), the floor and
   the colour map as a spectrogram's, and **Raw** (off at first: through the Seismic
-  window's filters, so the effect of a filter shows; on: the plot's filters left out.
-  A trace's own filter is applied either way). The box is
+  window's filters, so the effect of a filter shows; on: Raw leaves out the plot's filters; a trace's own filter and its edits stay). The box is
   tapered (a cosine over 10 % at each end) along time and across the traces, which are
   zero-padded to twice their number; each trace's mean over the box is removed first. A
   killed, dead or unreadable trace is left out and counted in the window's first line: the

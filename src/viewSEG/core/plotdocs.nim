@@ -288,8 +288,9 @@ const FkWords: array[FkOption, OptionDoc] = [
     explain: "The box's last time, ms (empty: the traces' end)"),
   fkoFloor: DensityFloorWords,
   fkoMap: DensityMapWords,
-  fkoRaw: OptionDoc(id: "raw", label: "Raw", explain: "On: the traces as recorded. Off: " &
-    "through the Seismic window's filters, so the effect of a filter shows"),
+  fkoRaw: OptionDoc(id: "raw", label: "Raw", explain: "On: Raw leaves out the plot's filters; " &
+    "a trace's own filter and its edits stay. Off: through the Seismic window's filters, " &
+    "so the effect of a filter shows"),
   fkoReset: OptionDoc(id: "reset", label: ResetLabel, explain: ResetTip),
   fkoFreeze: OptionDoc(id: "freeze", label: FreezeLabel, explain: FreezeTip)]
 

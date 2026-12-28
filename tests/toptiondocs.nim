@@ -15,6 +15,7 @@
 ## With the Automatic radio row of Settings giving the choice's name as its value instead of
 ## on or off, the settings-window assertion on soNoiseAuto fails.
 ## With the Headers combo label left as "Find field", the Find label assertion fails.
+## With the f-k Raw tip left as "the traces as recorded", the f-k sentence pin fails.
 ##
 ## The map's options described for the window and for the agent: every filter
 ## and every layer listed has a doc with an id, a label and an explanation; ids
@@ -1208,6 +1209,13 @@ proc main*() =
       let words = fkWords(option)
       doAssert words.label == labels[ord(option)] and words.unit == units[ord(option)], $words
       doAssert words.explain.len > 0, $words
+    doAssert "Raw leaves out the plot's filters; a trace's own filter and its edits stay." in
+      fkWords(fkoRaw).explain, fkWords(fkoRaw).explain
+    let docsRoot = currentSourcePath().parentDir.parentDir / "docs"
+    doAssert readFile(docsRoot / "plot-window.md").count(
+      "a trace's own filter and its edits stay") >= 2, "the f-k Raw pages omit the edits"
+    doAssert "plot-window.md#filters" in readFile(docsRoot / "agent-control.md")
+    doAssert "../plot-window.md#filters" in readFile(docsRoot / "user" / "keyboard-shortcuts.md")
     doAssert fkWords(fkoReset).explain == ResetTip and fkWords(fkoFreeze).explain == FreezeTip
     doAssert fkWords(fkoFloor) == spectrogramWords(sgoFloor)
     doAssert fkWords(fkoMap) == spectrogramWords(sgoMap)

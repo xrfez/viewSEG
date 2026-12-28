@@ -452,5 +452,8 @@ func keyboardPage*(): string =
     result.add "## " & $g & "\n\n"
     result.add "| Keys | What it does |\n|---|---|\n"
     for r in mine:
-      result.add "| " & r.keys & " | " & r.what & " |\n"
+      let what = if r.id == "plot.raw":
+          r.what & " ([Filters](../plot-window.md#filters))"
+        else: r.what
+      result.add "| " & r.keys & " | " & what & " |\n"
     result.add "\n"
