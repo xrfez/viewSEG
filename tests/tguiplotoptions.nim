@@ -3,9 +3,10 @@
 ##
 ## - a first run opens an FFT window (clicks Linear) and a spectrogram (its
 ##   frame set), then quits;
-## - a second run, started again on the same folder, opens another FFT
-##   window and another spectrogram: each opens with what the first run left
-##   (linear; the frame length); Reset options on each (real clicks) puts the
+## - a second run, started again on the same folder, brings the first run's FFT
+##   window back (linear), opens another FFT window and another
+##   spectrogram: each opens with what the first run left (linear; the frame
+##   length); Reset options on the new ones (real clicks) puts the
 ##   built-in options back in that window, and a third window then opens with
 ##   them.
 ##
@@ -95,11 +96,16 @@ proc main*() =
         f.apply(Command(kind: ckSpectrum, spectrumOf: MainPanel, spectrumTraces: @[0],
           spectrumShow: f.core.settings.spectrum.window)),
         proc (f: FrameInfo): bool =
-          result = f.core.spectra.len == 2 and not f.core.spectra[1].waiting and
-            f.markOf("fft 1.data").size.x > 0
+          # a second start also brings back the first start's FFT window; the newest is last
+          result = f.core.spectra.len == (if first: 2 else: 3) and
+            not f.core.spectra[^1].waiting and
+            f.markOf("fft " & $f.core.spectra[^1].id & ".data").size.x > 0
           if result:
-            doAssert (f.core.spectra[1].display.scale == ssLinear) == not first,
-              "the FFT window opened in " & $f.core.spectra[1].display.scale)
+            doAssert (f.core.spectra[^1].display.scale == ssLinear) == not first,
+              "the FFT window opened in " & $f.core.spectra[^1].display.scale
+            if not first:
+              doAssert f.core.spectra[1].display.scale == ssLinear,
+                "the first start's FFT window did not come back linear")
     proc openSpectrogram(first: bool) =
       step("a spectrogram", proc (f: FrameInfo) =
         f.apply(Command(kind: ckOpenPlot, plotView: avSpectrogram, plotTraces: @[0, 1],
@@ -125,11 +131,12 @@ proc main*() =
     runSteps(steps, path, config)
     steps.setLen 0
 
-    # the second run: they open as left; Reset by a click on each
+    # the second run: they open as left; Reset by a click on the new ones
     openFft(false)
-    click("fft 1.reset")
+    # Reset on the window this start opened (2), not on the first start's (1)
+    click("fft 2.reset")
     step("reset the FFT window", noop, proc (f: FrameInfo): bool =
-      f.core.spectra[1].display.scale == ssDb and
+      f.core.spectra[^1].display.scale == ssDb and
         f.core.settings.spectrum.window.scale == ssDb)
     openSpectrogram(false)
     click("new plot 1.reset")

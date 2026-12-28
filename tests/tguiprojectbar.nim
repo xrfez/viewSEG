@@ -310,7 +310,7 @@ proc main*() =
       result = wait > 5
       if result: doAssert f.markOf("vibfolder").size.x == 0, "Vibrator QC stayed open")
     step("a narrow window keeps the icon and drops the name", proc (f: FrameInfo) =
-      let last = f.markOf("tool.Node orientation")
+      let last = f.markOf("tool.Compare two traces")
       f.resizeWindow(int(last.pos.x + 3 * last.size.x + 50), f.height),
         proc (f: FrameInfo): bool =
         let btn = f.markOf("tool.project")

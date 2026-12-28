@@ -333,7 +333,8 @@ proc checkDialog(dialog: Dialog; how: CloseWith; closeSeismic = false; quitOver 
         if age >= 4 and f.ready():
           if dialog.seed == FileMemory and step < 2 and f.markOf("memory").size.x > 0:
             step = 2
-          if step == dialog.steps.len:
+            at = f.index
+          elif step == dialog.steps.len:
             case dialog.seed
             of Compare: f.apply(Command(kind: ckCompareWindow, compareOpen: true))
             of Spectrum: f.apply(Command(kind: ckSpectrum, spectrumOf: MainPanel))
