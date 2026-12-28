@@ -11,16 +11,20 @@ when defined(linux):
   import std/posix
   const RlimitCore = 4.cint # RLIMIT_CORE on Linux
 
-proc limitCoreFile*() =
+proc limitCoreFile*(): bool =
   ## Sets this process's core file limit to 1 byte, soft and hard. Call it in a
-  ## child just before the crash.
+  ## child just before the crash. Returns false when the kernel limits differ.
   when defined(linux):
     var limit = RLimit(rlim_cur: 1, rlim_max: 1)
-    discard setrlimit(RlimitCore, limit) # lowering both limits always succeeds
+    discard setrlimit(RlimitCore, limit)
+    discard getrlimit(RlimitCore, limit)
+    result = limit.rlim_cur == 1 and limit.rlim_max == 1
+  else:
+    result = true
 
-proc coreFileLimit*(): (int, int) =
-  ## The soft and hard core file limits of this process, as the kernel reads them.
-  when defined(linux):
+when defined(linux):
+  proc coreFileLimit*(): (int, int) =
+    ## The soft and hard core file limits of this process, as the kernel reads them.
     var limit: RLimit
     discard getrlimit(RlimitCore, limit) # reading a known resource always succeeds
     result = (limit.rlim_cur, limit.rlim_max)

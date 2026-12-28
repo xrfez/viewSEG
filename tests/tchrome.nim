@@ -18,6 +18,11 @@
 ##   ends the program: a child process raises SIGSEGV;
 ## - so does a Defect no thread handles, raised on a worker thread, which
 ##   ends the program before the main thread's cleanup could run.
+## - when the tester inherits a 1-byte core limit, removing the child's limit
+##   call still passes; the child check is covered by running it under 0/0.
+##
+## Seen to fail with `limitCoreFile()` always returning true: "the child did not
+## refuse a core limit it could not set".
 ##
 ## Seen to fail: with the dark mode attribute 20 given from build 17763,
 ## "1809 takes attribute 19"; with red and blue swapped in `colorRef`,
@@ -31,8 +36,8 @@
 ## `guardUnhandled` not
 ## installing its hook, "the cleanup did not run for a worker's Defect"; with the
 ## limit in `noteOpened` removed, "1000 windows noted: 1000"; with the crash child's
-## `limitCoreFile()` removed, or its `setrlimit` in utils/corelimit.nim, "core file
-## is not limited to 1 byte: core limit -1 -1".
+## `limitCoreFile()`'s kernel check removed, "the child did not refuse a core limit
+## it could not set".
 ##
 ## Without the outline draw, the selected outline has deltaE 0.0.
 ## With the outline drawn unconditionally, an off button has outline ink.
@@ -76,10 +81,12 @@ proc main*() =
 
   if paramCount() == 1 and paramStr(1) == "crash":
     guardFatalSignals(onDeath)
-    limitCoreFile() # the crash is meant: its core would be a notice on the desktop
     when defined(linux):
-      let (soft, hard) = coreFileLimit()
-      echo "core limit ", soft, " ", hard
+      if not limitCoreFile():
+        echo "the child's core file limit could not be set to 1 byte"
+        quit 86
+    else:
+      discard limitCoreFile() # the crash is meant: its core would be a notice on the desktop
     discard c_raise(SIGSEGV)
     echo "still alive"
     quit 0
@@ -266,10 +273,16 @@ proc main*() =
     # handler the guard finds is ASan's own three-argument one, which it would call with
     # the signal number alone.
     when not defined(windows) and not defined(addressSanitizer):
+      when defined(linux):
+        let (limitedOutput, limitedCode) = execCmdEx("prlimit --core=0 -- " &
+          quoteShell(getAppFilename()) & " crash")
+        doAssert limitedCode == 86 and
+          limitedOutput.contains("the child's core file limit could not be set to 1 byte"),
+          "the child did not refuse a core limit it could not set: " & limitedOutput
       let (output, code) = execCmdEx(quoteShell(getAppFilename()) & " crash")
       when defined(linux):
-        doAssert "core limit 1 1" in output,
-          "the crashing child's core file is not limited to 1 byte:\n" & output
+        let limitFailure = "the child's core file limit could not be set to 1 byte"
+        doAssert limitFailure notin output, limitFailure
       doAssert code != 0, "the program lived on: " & output
       doAssert "still alive" notin output, output
       let cleaned = output.find("cleaned")
