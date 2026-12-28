@@ -103,7 +103,6 @@ type
     pick*: Pick                       ## under the mouse in the plot last frame: the readout
     logView*: LogView                 ## the Messages window's view of the log
     unseen*: Unseen                   ## the errors not yet in sight, kept by `unseen`
-    fieldsWidth*: float32             ## the status bar's fields uncut, last frame
     askSeen*: string                  ## the newest ask the Messages window was shown for
     echoed*: int                      ## the core log's entries echoed to stdout so far
     echoing*: bool                    ## stdout is a terminal

@@ -282,8 +282,8 @@ proc drawUi*(ui: var Ui): set[MenuAction] =
     else: withAuxHint(ui.core.correlateNote),
     if ui.core.profileNoted: ProfileStored else: "", ui.core.settings.amplitudeIn,
     if ui.core.openRefusals != ui.refusalClosed: ui.core.openRefusal else: "",
-    ErrorLine(text: ui.unseen.text, more: max(0, ui.unseen.count - 1)), ui.fieldsWidth)
-  ui.fieldsWidth = status.fieldsWidth
+    ErrorLine(text: ui.unseen.text, more: max(0, ui.unseen.count - 1)), ui.unseen.fieldsWidth)
+  ui.unseen.fieldsWidth = status.fieldsWidth
   if status.showErrors: ui.showErrors()
   if status.closeRefusal: ui.refusalClosed = ui.core.openRefusals
   if status.choseAmplitude:

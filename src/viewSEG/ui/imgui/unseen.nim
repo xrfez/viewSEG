@@ -2,16 +2,19 @@
 ## many there are and the newest one's words. An error is seen once Messages
 ## has drawn the newest one's line, or the user clicked the bar's line; time
 ## alone never makes it so. The log is read, not copied, and each entry once.
+## It also keeps how far the bar's other fields reached when last drawn, so
+## the error's line takes the room after them.
 
 import ../../core/log
 import messages
 
 type
   Unseen* = object
-    read: int    ## the log's serial up to which entries were counted
-    count: int   ## the errors not seen
-    newest: int  ## the serial of the newest of them
-    text: string ## its line, as Messages writes it
+    read: int            ## the log's serial up to which entries were counted
+    count: int           ## the errors not seen
+    newest: int          ## the serial of the newest of them
+    text: string         ## its line, as Messages writes it
+    fieldsWidth: float32 ## how far the bar's other fields reached when last drawn
 
 func count*(u: Unseen): int {.inline.} =
   ## How many errors are not seen.
@@ -20,6 +23,15 @@ func count*(u: Unseen): int {.inline.} =
 func text*(u: Unseen): string {.inline.} =
   ## The newest error not seen, as Messages writes it; "" when all are seen.
   if u.count > 0: u.text else: ""
+
+func fieldsWidth*(u: Unseen): float32 {.inline.} =
+  ## How far the bar's other fields reached when last drawn. The error's
+  ## line takes the room after it.
+  u.fieldsWidth
+
+proc `fieldsWidth=`*(u: var Unseen; width: float32) {.inline.} =
+  ## Stores that reach for the next draw of the error's line.
+  u.fieldsWidth = width
 
 proc seeAll*(u: var Unseen) =
   ## The errors counted so far are seen.
