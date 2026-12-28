@@ -522,15 +522,15 @@ func vibSettingTip*(st: AppState; w: AnalysisWindow; setting: VibSetting): strin
       "in the unit of the signal judged" & (if unit.len > 0: " (" & unit & ")" else: "") &
       ". The file cannot tell it (no sensor sensitivities): take it from the vibrator's " &
       "own QC of one sweep. The peak force limit is in % of it; the average force limit is " &
-      "in % of the target below. Empty: the force is not judged, and the limits table " &
+      "in % of the target. Empty: the force is not judged, and the limits table " &
       "says which box to fill"
   of vsSetHundred:
     let target = p.givenTarget(w.forces)
     let whyNot = w.setHundredWhyNot(target)
     "Use on a sweep where the vibrator held its target force: 100 % force becomes this " &
       "sweep's average force divided by the target" &
-      (if target.isNaN: "" else: " (" & sensible(target) & " %)") & ". Kept like a typed " &
-      "value, and worked out again when the target is changed on this sweep" &
+      (if target.isNaN: "" else: " (" & sensible(target) & " %)") &
+      ". Changing the target on this sweep rescales each 100 % force set from it" &
       (if whyNot.len > 0: ". Not available yet: " & whyNot else: "")
   of vsTargetForce:
     "The drive level the sweep was set to, % of 100 % force (the vibrator's force setting, " &
@@ -629,6 +629,7 @@ func vibSettingRow(st: AppState; w: AnalysisWindow; setting: VibSetting): Option
         "`forceHundredPct` the sweep's average force divided by the target's share and " &
         "`forceHundredUnit` the recorded signal's unit" &
         (if unit.len > 0: " (\"" & unit & "\")" else: "")
+    result.refused.add ". Give `forceHundredHow` \"set from a sweep\" to record its source."
   of vsTargetForce:
     result.value = number(p.targetPct)
     result.change = w.plotChange("plotParams (targetPct: " & TargetPctRange.words &

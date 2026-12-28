@@ -206,7 +206,7 @@ func decided(path: string): bool =
 proc flatten[T](x: T; at: string; into: var OrderedTable[string, string]) =
   ## Every setting in `x` by its path ("plot.display.mode"), with its value
   ## as text.
-  when T is object and T isnot Rgba:
+  when T is object and T isnot Rgba and T isnot HundredOrigin:
     for name, f in fieldPairs(x): flatten(f, (if at.len > 0: at & "." else: "") & name, into)
   else:
     into[at] = $x
@@ -622,6 +622,10 @@ proc main*() =
           "plotParams": toJson(PlotShown)})
         doAssert st.settings.plotOptions.applied(v, AnalysisParams()) == PlotShown.optionsOf(v)
           .applied(v, AnalysisParams()), "the agent's options of " & $v & " were not taken"
+        if v == avVibrator:
+          st.agent(%*{"kind": "plot display", "plot": st.plots[^1].id, "plotParams": {
+            "forceHundredPct": PlotShown.forceHundredPct,
+            "forceHundredWeighted": PlotShown.forceHundredWeighted, "forceHundredHow": $hhSweep}})
       doAssert st.plots.len == PlotViews.len, $st.plots.len
       # a vibrator signature's roles chosen by an agent: remembered for the session only
       st.agent(%*{"kind": "open plot", "plotView": "vibrator signature",
@@ -1081,7 +1085,11 @@ proc main*() =
       for v in PlotViews:
         st.apply Command(kind: ckOpenPlot, plotView: v, plotTraces: @[st.firstTrace,
           st.firstTrace + 1, st.firstTrace + 2, st.firstTrace + 3])
-        st.apply Command(kind: ckPlotDisplay, plot: st.plots[^1].id, plotParams: PlotShown)
+        var params = PlotShown
+        if v == avVibrator:
+          params.forceHundredHow = hhSweep
+          params.forceHundredWeightedOrigin = HundredOrigin(how: hhSweep)
+        st.apply Command(kind: ckPlotDisplay, plot: st.plots[^1].id, plotParams: params)
       st.apply Command(kind: ckOpenPlot, plotView: avVibrator, plotTraces: @[st.firstTrace,
         st.firstTrace + 1, st.firstTrace + 2, st.firstTrace + 3])
       var swapped = st.plots[^1].params

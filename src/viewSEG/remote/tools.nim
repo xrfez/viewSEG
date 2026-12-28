@@ -28,6 +28,7 @@
 
 import std/[algorithm, base64, json, math, monotimes, options, os, sets, strutils, tables, times]
 import parseSEG
+from ../core/analysis import HundredOrigin, hhTyped
 from ../core/headercodes import HeaderRules, headerCodeName, rulesOf
 from ../core/headers import UnknownStartText
 import ../core/[agentask, agentlevel, geometry, join, log, reportdocs, shotlogsps, state,
@@ -454,6 +455,8 @@ proc applyCommand(state: var AppState; fe: Frontend; arguments: string;
   if problems.len > 0: return refused(problems)
   var c = newCommand(kind)
   state.prefill(first, c)
+  let recordedHow = if kind in {ckOpenPlot, ckPlotDisplay}: c.plotParams.forceHundredHow
+    else: hhTyped
   decodeFields(n, c, problems)
   if problems.len > 0: return refused(problems)
   if kind in {ckEdit, ckOwnFilter, ckTimeShift} and not n.hasKey("edited"):
@@ -461,6 +464,20 @@ proc applyCommand(state: var AppState; fe: Frontend; arguments: string;
   if kind == ckOwnFilter and not n.hasKey("processing"):
     c.processing = Processing()
   case kind
+  of ckOpenPlot, ckPlotDisplay:
+    let p = n{"plotParams"}
+    if p != nil:
+      let how = first.plotParams.forceHundredHow
+      if p.hasKey("forceHundredWeighted"):
+        let madeHow = if p.hasKey("forceHundredWeightedOrigin"):
+            first.plotParams.forceHundredWeightedOrigin.how
+          else: how
+        c.plotParams.forceHundredWeightedOrigin = HundredOrigin(how: madeHow)
+      if p.hasKey("forceHundredPct"):
+        c.plotParams.forceHundredHow = how
+        c.plotParams.forceHundredFile = ""
+      else:
+        c.plotParams.forceHundredHow = recordedHow
   of ckOpen, ckBrowse, ckLoadSurvey:
     for p in c.paths.mitems: p = fromProgram(p)
   of ckShowFile, ckShowTrace: c.path = fromProgram(c.path)

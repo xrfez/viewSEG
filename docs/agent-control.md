@@ -506,8 +506,9 @@ refused when no table part is named, and a non-zero `offset` when more than one 
   force is reversed in the GF row): plot display sets it back to as recorded. Set from this
   sweep is not available until a target force is given, and a command that gives a 100 % force
   with `forceHundredHow` "set from a sweep" and no target is refused with the same words, "type
-  the target force first". A new `targetPct` alone works out again a value set from the sweep on
-  show. Its ground-force polarity is as recorded or reversed.
+  the target force first". With either force value, `forceHundredHow` records where that value
+  came from. A new `targetPct` rescales each 100 % force set from the sweep on show. Its
+  ground-force polarity is as recorded or reversed.
   Judge set, Advanced, the force scale and the Job weights are for a signature file; Judge set
   is for a `.vib` alone. Roles... is shown only when a signature file's ground force is
   opposite the reference, or reversed. The ground force's rows, the judge row, the 100 %

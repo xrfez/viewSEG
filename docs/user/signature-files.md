@@ -277,8 +277,11 @@ at distortion or decoupling. The fundamental's peak decides nothing.
 from a sweep ("set from this sweep, target 60 %", or on which file, which vibrator's sweep and
 at which target force: "set on a.dat (vibrator 12) at target 60 %"; "not the 50 % typed now"
 follows when the target in the window is another), or taken from the project's QC profile. "Set
-from this sweep" waits until a target is typed, and a target changed on the sweep it was set
-from works the value out again. Set it once on a
+from this sweep" waits until a target is typed. Each ground force has its own source. Changing
+the target scales each value set from the current sweep by its previous target divided by the
+new target. Typed values and values from other sweeps keep their scale. Clearing the target
+keeps both values and their sources. Folder QC uses a 100 % target when a 100 % force is
+available and the target is empty. Set the full-scale force once on a
 high-force sweep and every later sweep is read against it, so a low-force sweep simply reads low.
 There is **one 100 % force for the project**, kept in its QC profile and used for every vibrator,
 in every window and in the folder QC: "Set from this sweep" sets it for all of them, whichever

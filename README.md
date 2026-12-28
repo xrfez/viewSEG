@@ -16,8 +16,8 @@ where they were recorded.
   and see when an earlier onset makes a pick doubtful.
   [First-break overlay](docs/plot-window.md#first-break-overlay)
 - **See why a sweep failed.** Compare phase, force, frequency and distortion
-  against the planned sweep. The verdict names findings such as a late start,
-  a wrong frequency band or reversed polarity.
+  against the planned sweep. Ground-force QC tracks how each signal's full scale
+  was set and reports findings such as a late start, wrong frequency band or reversed polarity.
   [Vibrator signature QC](docs/user/signature-files.md) · [Window settings](docs/plot-window.md#new-plot)
 - **Keep looking while jobs run.** Step through records while folder reports,
   survey imports or output run in the background. Check their progress and

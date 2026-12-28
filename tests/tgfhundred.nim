@@ -39,17 +39,31 @@
 ## - with nothing worked out again in `settleHundred`, "the target went from 60 to 50 and the
 ##   100 % force is 1000.0"; worked out without `hundredSetHere`, "another sweep's changed it";
 ##   without the check on a target cleared, the cleared target made the value NaN;
-## - with the wrong signal worked out, "not the signal judged was worked out";
+## - with only the judged signal worked out, "the recorded 100 % force kept the old target";
+## - with another source treated as the current sweep, a typed value or an earlier sweep's
+##   full scale was changed, including a source with no path or another record of the file;
+## - without checking whether the target changed, switching the judged signal changed the scale;
+## - without recording the source on an explicit open, the given 100 % target was lost; stamping
+##   it on a default open made that window take credit for another sweep's force;
+## - without the made force's target check, an open giving it with no target was accepted;
+## - without checking for a value first, a source note appeared with no force;
+## - reading an atom as a source tree failed on its tag; applying an older shared source to
+##   one of two saved values displayed a source that could have belonged to the other;
+## - without saving the made force's project source, a new window after restart lost it;
+## - without the folder drive wording, a typed full scale with no target omitted the drive;
 ## - with the target not seeded in `repick`, "the next sweep's target is 75.0";
 ## - with the command's own options remembered, "the settings kept the value of the old target".
 ##
 ## Seen to fail under -d:addressSanitizer: with `freeze` passing the window's params straight to
 ## the command, "heap-use-after-free" in `showPlot`.
 
-import std/[math, os, strutils]
+import std/[assertions, json, math, options, os, strutils]
 import viewSEG/core/units
-import viewSEG/core/[analysis, jobs, log, project, projectnif, settings, signatures, sigtypes,
-  state, sweepinfo, threads, units, vibdocs, vibfolderjobs, vibfolderqc, vibjudge, vibprofile]
+import viewSEG/core/[agentlevel, analysis, jobs, log, nif, project, projectnif, settings,
+  settingsnif, signatures, sigtypes, state, sweepinfo, threads, units, vibdocs, vibfolderjobs,
+  vibfolderqc, vibjudge, vibprofile]
+import viewSEG/core/app/reportruns
+import viewSEG/remote/[protocol, tools]
 import viewSEG/view/vibfolderwords
 import utils/[fixtures, gfsynth, sigfiles, vibfiles, vibsynth, waiting]
 
@@ -90,6 +104,14 @@ proc listed(path: string): FolderListed =
   let size = readHead(path, head)
   FolderListed(path: path, info: readSweepInfo(path, signatureKindOf(head), size))
 
+proc assertAtTarget[T: QcRow | FolderMeasure](rows: openArray[T]) =
+  for row in rows:
+    if row.limit == qlAvgForce:
+      doAssert abs(row.measured - 100.0) < 1e-8 and row.status == qsPass,
+        "average force at target should pass, got " & $row.measured & " % " & $row.status
+      return
+  doAssert false, "average force row missing"
+
 proc main*() =
   block words:
     var p = AnalysisParams(forceHundredPct: 1000)
@@ -114,6 +136,22 @@ proc main*() =
       "read about 120 %" in g, g
     doAssert hundredGuard(60, 60).len == 0 and hundredGuard(NaN, 60).len == 0 and
       hundredGuard(65, 60).len == 0 and hundredGuard(30, NaN).len == 0
+    doAssert "Drive taken as 100%" in profileLines(VibQcProfile(forceHundredPct: 1000))[0],
+      "the folder omitted the drive used with a full scale and no target"
+
+  block savedSources:
+    var problems: seq[string]
+    let old = parseNif("(force (forceHundredPct 1200) (forceHundredWeighted 1500) " &
+      "(forceHundredHow sweep) (forceHundredFile \"sweep.sgy\") (forceHundredAtPct 60))",
+      "layout.nif")
+    let p = readVibratorForce(old[0], "layout.nif", problems)
+    doAssert problems.len == 0, $problems
+    doAssert p.forceHundredPct == 1200 and p.forceHundredWeighted == 1500
+    doAssert hundredSource(p) == "" and hundredSource(p, weighted = true) == "",
+      "an older shared source was shown for one of two independent values"
+    let bad = parseNif("(madeHundredOrigin bad (how sweep))", "project.nif")
+    let source = readHundredOrigin(bad[0], "project.nif", problems)
+    doAssert source.how == hhSweep and problems.len == 1, "a malformed source was not reported"
 
   block guard:
     withFixtures fx:
@@ -247,6 +285,13 @@ proc main*() =
       st.apply Command(kind: ckOpenPlot, plotView: avVibrator, plotParams: p,
         plotTraces: @[st.sessions[st.sessionOf(a)].base], origin: coAgent)
       doAssert st.plots.len == open, "an agent opened a window set with no target"
+      p.targetPct = 100
+      p.targetTyped = true
+      st.apply Command(kind: ckOpenPlot, plotView: avVibrator, plotParams: p,
+        plotTraces: @[st.sessions[st.sessionOf(a)].base], origin: coAgent)
+      doAssert st.plots[^1].params.forceHundredAtPct == 100,
+        "opening a signature plot discarded its explicit 100 % calibration target"
+      st.apply Command(kind: ckClosePlot, plot: st.plots[^1].id)
 
       st.setFromSweep(w, 1000, 60)
       doAssert st.plots[w].source == "set from this sweep, target 60 %", st.plots[w].source
@@ -306,8 +351,7 @@ proc main*() =
       st.shutdown()
 
   block segyTarget:
-    # a SEG-Y window: its built-in 100 is no target until it is typed; the signal judged is the
-    # one worked out again, and the user's settings follow
+    # A SEG-Y window's built-in 100 is no target until typed. Both forces follow the target.
     withFixtures fx:
       let dir = fx.dir / "config"
       createDir(dir)
@@ -337,14 +381,178 @@ proc main*() =
       st.change(w, p)
       doAssert st.plots[w].judgedWeighted
       p = st.plots[w].params
-      (p.forceHundredWeighted, p.forceHundredHow) = (3.0e6, hhSweep)
+      p.forceHundredWeighted = 3.0e6
+      p.forceHundredWeightedOrigin = HundredOrigin(how: hhSweep)
       st.change(w, p)
       p = st.plots[w].params
       p.targetPct = 75
       st.change(w, p)
-      doAssert st.plots[w].params.forceHundredWeighted == 2.0e6 and
-        st.plots[w].params.forceHundredPct == 2000, "not the signal judged was worked out"
+      doAssert st.plots[w].params.forceHundredWeighted == 2.0e6
+      doAssert abs(st.plots[w].params.forceHundredPct - 2000.0 * 50.0 / 75.0) < 1e-8,
+        "the recorded 100 % force kept the old target"
       st.shutdown()
+
+  block independentSources:
+    let old = AnalysisParams(targetPct: 50, forceHundredPct: 1200, forceHundredWeighted: 1500,
+      forceHundredHow: hhSweep, forceHundredFile: "sweep.sgy",
+      forceHundredPath: "first/sweep.sgy", forceHundredRecord: "2", forceHundredAtPct: 50,
+      forceHundredWeightedOrigin: HundredOrigin(file: "sweep.sgy", path: "first/sweep.sgy",
+        record: "2"))
+    var w = AnalysisWindow(file: "sweep.sgy", path: "first/sweep.sgy", record: "2", params: old)
+    var p = old
+    p.targetPct = 75
+    discard w.settleHundred(0, p)
+    doAssert p.forceHundredWeighted == 1500 and p.forceHundredPct == 800,
+      "a typed made force changed with the target"
+    doAssert hundredSource(p, weighted = true) == "typed"
+    doAssert hundredSource(p, here = true) == "set from this sweep, target 75 %"
+    w.params.forceHundredWeightedOrigin = HundredOrigin(how: hhSweep, file: "sweep.sgy",
+      path: "second/sweep.sgy", record: "2", atPct: 50)
+    p = w.params
+    p.targetPct = 75
+    discard w.settleHundred(0, p)
+    doAssert p.forceHundredWeighted == 1500 and p.forceHundredWeightedOrigin.atPct == 50,
+      "a different file with the same name changed with the target"
+    w.params.forceHundredWeightedOrigin.path = w.path
+    w.params.forceHundredWeightedOrigin.record = "1"
+    p = w.params
+    p.targetPct = 75
+    discard w.settleHundred(0, p)
+    doAssert p.forceHundredWeighted == 1500 and p.forceHundredWeightedOrigin.atPct == 50,
+      "another record in the same file changed with the target"
+    w.params.forceHundredWeightedOrigin.record = w.record
+    w.params.forceHundredWeightedOrigin.path = ""
+    w.path = ""
+    p = w.params
+    p.targetPct = 75
+    discard w.settleHundred(0, p)
+    doAssert p.forceHundredWeighted == 1500, "a force with no known source path changed"
+    w.path = old.forceHundredPath
+    w.params.forceHundredHow = hhTyped
+    w.params.forceHundredWeightedOrigin.path = w.path
+    p = w.params
+    p.targetPct = 75
+    discard w.settleHundred(0, p)
+    doAssert p.forceHundredPct == 1200 and p.forceHundredWeighted == 1000,
+      "the typed recorded force or the made force kept the wrong scale"
+    w.params.targetPct = 75
+    p = w.params
+    p.roles.judge = joWeighted
+    discard w.settleHundred(0, p)
+    doAssert p.forceHundredWeighted == 1500, "switching the judge alone changed the scale"
+
+  block segyVerdict:
+    withFixtures fx:
+      let config = fx.dir / "config"
+      let project = fx.dir / "job"
+      createDir(config)
+      let path = fx.vibFourSegy()
+      var recorded, made: float64
+      proc assertFolderAtTarget(st: var AppState) =
+        st.apply Command(kind: ckRunVibratorQc, vibFolder: fx.dir)
+        doAssert st.settle(st.folderRun(frVibrator).stage in {rsDone, rsFailed}),
+          "folder QC did not finish"
+        let run = st.folderRun(frVibrator)
+        doAssert run.stage == rsDone, run.why
+        let rows = FolderQcSink(run.sink).result.rows
+        doAssert rows.len == 1 and rows[0].path == path
+        rows[0].measures.assertAtTarget()
+      block keep:
+        var st = initAppState()
+        defer: st.shutdown()
+        st.keepLayoutsIn(config, [])
+        st.keepSettingsIn(config, loadSettings(config / "settings.nif"))
+        st.apply Command(kind: ckNewProject, projectPath: project, projectName: "Job")
+        doAssert st.settle(st.inProject)
+        let w = st.window(path)
+        let id = st.plots[w].id
+        doAssert hundredSource(st.plots[w].params) == ""
+        var p = st.plots[w].params
+        recorded = st.plots[w].hundredFromSweep(50)
+        (p.forceHundredPct, p.forceHundredHow, p.targetPct) = (recorded, hhSweep, 50.0)
+        st.change(w, p)
+        st.plots[w].result.qc.rows.assertAtTarget()
+        p = st.plots[w].params
+        (p.reactionMassKg, p.baseplateMassKg, p.roles.judge) = (1800.0, 900.0, joWeighted)
+        st.change(w, p)
+        doAssert st.plots[w].judgedWeighted
+        doAssert hundredSource(st.plots[w].params, weighted = true) == ""
+        made = st.plots[w].hundredFromSweep(50)
+        st.agentLevel = alKeep
+        let before = st.plots[w].result.gen
+        var applied = false
+        let response = st.runCommand(Frontend(), $(%*{"kind": "plot display", "plot": id,
+          "plotParams": {"forceHundredWeighted": made, "forceHundredHow": $hhSweep}}), applied)
+        doAssert applied, response
+        doAssert st.settle(st.plots[w].result.gen > before and not st.plots[w].waiting)
+        doAssert st.plots[w].params.forceHundredAtPct == 50
+        doAssert st.plots[w].params.forceHundredWeightedOrigin.atPct == 50
+        st.plots[w].result.qc.rows.assertAtTarget()
+
+        for target in [75.0, 80.0]:
+          p = st.plots[w].params
+          p.targetPct = target
+          st.change(w, p)
+          doAssert abs(st.plots[w].params.forceHundredPct - recorded * 50 / target) < 1e-8,
+            "the recorded 100 % force kept the old target"
+          doAssert abs(st.plots[w].params.forceHundredWeighted - made * 50 / target) < 1e-8
+          st.plots[w].result.qc.rows.assertAtTarget()
+        p = st.plots[w].params
+        p.targetPct = 100 # clearing a SEG-Y target leaves the built-in 100
+        st.change(w, p)
+        let cleared = st.plots[w].params
+        doAssert cleared.forceHundredAtPct == 80 and cleared.forceHundredWeightedOrigin.atPct == 80,
+          "clearing the target changed the force sources"
+        p = cleared
+        p.targetPct = 75
+        st.change(w, p)
+        st.assertFolderAtTarget()
+        p = st.plots[w].params
+        p.roles.judge = joRecorded
+        st.change(w, p)
+        st.plots[w].result.qc.rows.assertAtTarget()
+        doAssert hundredSource(st.plots[w].params, st.plots[w].hundredSetHere, 75) ==
+          "set from this sweep, target 75 %"
+        let fresh = st.window(path)
+        st.plots[fresh].result.qc.rows.assertAtTarget()
+        doAssert st.plots[fresh].hundredSetHere and st.plots[fresh].hundredSetHere(true),
+          "a new window lost the calibration sources"
+        st.apply Command(kind: ckPlotDisplay, plot: id, plotParams: p, plotFrozen: true)
+
+        st.assertFolderAtTarget()
+
+      var st = initAppState()
+      defer: st.shutdown()
+      st.keepLayoutsIn(config, [])
+      st.keepSettingsIn(config, loadSettings(config / "settings.nif"))
+      st.openStartupProject(some(project), coWindow, @[path])
+      doAssert st.settle(st.inProject and st.plots.len == 2 and st.plots[0].result.gen > 0 and
+        not st.plots[0].waiting)
+      st.plots[0].result.qc.rows.assertAtTarget()
+      let reopened = st.plots[0]
+      doAssert reopened.hundredSetHere and reopened.hundredSetHere(true),
+        "restart lost a calibration source"
+      doAssert abs(reopened.params.forceHundredWeighted - made * 50 / 75) < 1e-8
+      let fresh = st.window(path)
+      doAssert st.plots[fresh].hundredSetHere and st.plots[fresh].hundredSetHere(true),
+        "settings or the project lost a calibration source on restart"
+      st.plots[fresh].result.qc.rows.assertAtTarget()
+      st.agentLevel = alKeep
+      var applied = false
+      var command = %*{"kind": "open plot", "plotView": $avVibrator,
+        "plotTraces": [st.sessions[st.sessionOf(path)].base],
+        "plotParams": {"forceHundredWeighted": made, "forceHundredHow": $hhSweep}}
+      let refused = st.runCommand(Frontend(), $command, applied)
+      doAssert parseJson(refused)["isError"].getBool and TargetFirst in refused, refused
+      command["plotParams"]["targetPct"] = %50
+      let opened = st.runCommand(Frontend(), $command, applied)
+      doAssert applied, opened
+      doAssert st.plots[^1].hundredSetHere(true) and
+        st.plots[^1].params.forceHundredWeightedOrigin.atPct == 50,
+        "the command opened a made force without its sweep source"
+      let other = st.window(fx.vibFourAgainSegy())
+      doAssert st.plots[other].params.forceHundredFile == path.extractFilename and
+        not st.plots[other].hundredSetHere, "a new window took credit for another sweep's force"
 
   block unitRule:
     # the one value keeps the unit it was given in: set in counts before the force scale was

@@ -330,6 +330,37 @@ const
   PlotOptionTags: array[AnalysisView, string] = ["spectrogram", "envelope",
     "correlation", "vibrator", "fk", ""]
 
+const
+  HundredHowNames: array[HundredHow, string] = ["typed", "sweep", "unknown"]
+  AccelSetNames: array[AccelSet, string] = [$asB, $asA]
+
+proc writeHundredOrigin*(w: var NifWriter; name: string; source: HundredOrigin) =
+  ## Writes one force's provenance under `name`.
+  w.open(name)
+  w.choice("how", HundredHowNames[source.how])
+  if source.file.len > 0: w.value("file", source.file)
+  if source.path.len > 0: w.value("path", source.path)
+  if source.record.len > 0: w.value("record", source.record)
+  if not source.atPct.isNaN: w.value("atPct", source.atPct)
+  if source.vibrator > 0: w.value("vibrator", source.vibrator)
+  w.close()
+
+proc writeForceFields[T: AnalysisParams | VibratorOptions](w: var NifWriter; p: T) =
+  for name, x in fieldPairs(p):
+    when isVibratorForceField(name):
+      when x is float64:
+        if not x.isNaN: w.value(name, x)
+      elif x is HundredOrigin:
+        when name == "forceHundredRecordedOrigin":
+          if not p.forceHundredPct.isNaN: w.writeHundredOrigin(name, x)
+        else:
+          if not p.forceHundredWeighted.isNaN: w.writeHundredOrigin(name, x)
+      elif x is AccelSet: w.choice(name, $x)
+      elif x is HundredHow: w.choice(name, HundredHowNames[x])
+      elif x is string:
+        if x.len > 0: w.value(name, x)
+      else: w.value(name, x)
+
 proc writeOptions(w: var NifWriter; o: PlotOptions; view: AnalysisView) =
   case view
   of avSpectrogram:
@@ -357,12 +388,7 @@ proc writeOptions(w: var NifWriter; o: PlotOptions; view: AnalysisView) =
     for name, x in fieldPairs(o.vibrator.qc):
       if not x.isNaN: w.value(name, x)
     w.close()
-    if not o.vibrator.targetPct.isNaN: w.value("targetPct", o.vibrator.targetPct)
-    w.value("targetTyped", o.vibrator.targetTyped)
-    if not o.vibrator.forceHundredPct.isNaN: w.value("forceHundredPct",
-        o.vibrator.forceHundredPct)
-    if not o.vibrator.forceHundredWeighted.isNaN:
-      w.value("forceHundredWeighted", o.vibrator.forceHundredWeighted)
+    w.writeForceFields(o.vibrator)
     w.value("forceHundredScoped", true)
     w.open("tops")
     for t in o.vibrator.tops:
@@ -383,20 +409,10 @@ proc writePlotOptions*(w: var NifWriter; o: PlotOptions; view: AnalysisView) =
   w.writeOptions(o, view)
   w.close()
 
-const
-  HundredHowNames: array[HundredHow, string] = ["typed", "sweep"]
-  AccelSetNames: array[AccelSet, string] = [$asB, $asA]
-
 proc writeVibratorForce*(w: var NifWriter; p: AnalysisParams) =
   ## Writes the window's force, drive and provenance in a project layout's (force) tree.
   w.open("force")
-  for name, x in fieldPairs(p):
-    when isVibratorForceField(name):
-      when x is float64:
-        if not x.isNaN: w.value(name, x)
-      elif x is AccelSet: w.choice(name, $x)
-      elif x is HundredHow: w.choice(name, HundredHowNames[x])
-      else: w.value(name, x)
+  w.writeForceFields(p)
   w.close()
 
 proc writePlotOptions(w: var NifWriter; o: PlotOptions) =
@@ -1130,6 +1146,46 @@ proc readCompareDisplay*(n: NifNode; name: string;
     else: r.unknown(k, n.tag)
   problems.add r.problems
 
+proc hundredOrigin(r: var Reading; n: NifNode): HundredOrigin =
+  result = HundredOrigin(how: hhUnknown)
+  for c in n.kids:
+    case (if c.kind == nkTree: c.tag else: "")
+    of "how": r.choice(c, HundredHowNames, result.how)
+    of "file": r.text(c, result.file)
+    of "path": r.text(c, result.path)
+    of "record": r.text(c, result.record)
+    of "atPct": r.ranged(c, TargetPctRange, result.atPct)
+    of "vibrator": r.integer(c, 1, high(int), result.vibrator)
+    else: r.unknown(c, n.tag)
+
+proc readHundredOrigin*(n: NifNode; name: string;
+    problems: var seq[string]): HundredOrigin {.raises: [].} =
+  ## Reads a force's source tree and reports unusable fields.
+  var r = Reading(name: name)
+  result = r.hundredOrigin(n)
+  problems.add r.problems
+
+proc readForceField[T: AnalysisParams | VibratorOptions](r: var Reading; c: NifNode;
+    p: var T): bool =
+  result = false
+  for field, x in fieldPairs(p):
+    when isVibratorForceField(field):
+      if c.isTree(field):
+        result = true
+        when field in ["targetPct", "forceHundredAtPct"]: r.ranged(c, TargetPctRange, x)
+        elif x is float64: r.ranged(c, ForceHundredRange, x)
+        elif x is bool: r.flag(c, x)
+        elif x is int: r.integer(c, 0, high(int), x)
+        elif x is AccelSet: r.choice(c, AccelSetNames, x)
+        elif x is HundredHow: r.choice(c, HundredHowNames, x)
+        elif x is HundredOrigin: x = r.hundredOrigin(c)
+        elif field == "forceHundredUnit":
+          var unit = x
+          r.text(c, unit, allowEmpty = true)
+          if unit in HundredUnits: x = unit
+          else: r.unusable(c, field, "a force unit")
+        else: r.text(c, x, allowEmpty = true)
+
 proc readOptions(r: var Reading; k: NifNode; view: AnalysisView; o: var PlotOptions) =
   case view
   of avSpectrogram:
@@ -1151,7 +1207,10 @@ proc readOptions(r: var Reading; k: NifNode; view: AnalysisView; o: var PlotOpti
       else: r.unknown(c, k.tag)
   of avVibrator:
     var scoped = false # the 100 % force is kept per judged signal (older files: one value)
+    var recordedSource, madeSource = false
     for c in k.kids:
+      if c.isTree("forceHundredRecordedOrigin"): recordedSource = true
+      if c.isTree("forceHundredWeightedOrigin"): madeSource = true
       if c.isTree("reactionMassKg"): r.ranged(c, MassKgRange, o.vibrator.reactionMassKg)
       elif c.isTree("baseplateMassKg"): r.ranged(c, MassKgRange, o.vibrator.baseplateMassKg)
       elif c.isTree("harmonics"):
@@ -1169,12 +1228,7 @@ proc readOptions(r: var Reading; k: NifNode; view: AnalysisView; o: var PlotOpti
         o.vibrator.setupSet = true
       elif c.isTree("qcWindowMs"): r.ranged(c, WindowMsRange,
           o.vibrator.qcWindowMs)
-      elif c.isTree("targetPct"): r.ranged(c, TargetPctRange, o.vibrator.targetPct)
-      elif c.isTree("targetTyped"): r.flag(c, o.vibrator.targetTyped)
-      elif c.isTree("forceHundredPct"): r.ranged(c, ForceHundredRange,
-          o.vibrator.forceHundredPct)
-      elif c.isTree("forceHundredWeighted"): r.ranged(c, ForceHundredRange,
-          o.vibrator.forceHundredWeighted)
+      elif r.readForceField(c, o.vibrator): discard
       elif c.isTree("forceHundredScoped"): scoped = true
       elif c.isTree("qc"):
         # a limit written is on; one left out is off
@@ -1210,6 +1264,10 @@ proc readOptions(r: var Reading; k: NifNode; view: AnalysisView; o: var PlotOpti
       # typed that was GF (M, B) (the recorded GF is judged alone only without them)
       (o.vibrator.forceHundredWeighted, o.vibrator.forceHundredPct) = (
         o.vibrator.forceHundredPct, NaN)
+    if not recordedSource and not o.vibrator.forceHundredPct.isNaN:
+      o.vibrator.forceHundredRecordedOrigin = HundredOrigin(how: hhUnknown)
+    if not madeSource and not o.vibrator.forceHundredWeighted.isNaN:
+      o.vibrator.forceHundredWeightedOrigin = HundredOrigin(how: hhUnknown)
   of avFk:
     for c in k.kids:
       if c.isTree("floorDb"): r.ranged(c, FloorDbRange, o.fk.floorDb)
@@ -1242,25 +1300,17 @@ proc readVibratorForce*(n: NifNode; name: string;
   ## Reads a project layout's (force) tree with blank force and drive as its defaults.
   var r = Reading(name: name)
   result = EmptySweepForce
+  var madeSource = false
   for c in n.kids:
-    var known = false
-    for field, x in fieldPairs(result):
-      when isVibratorForceField(field):
-        if c.isTree(field):
-          known = true
-          when field in ["targetPct", "forceHundredAtPct"]: r.ranged(c, TargetPctRange, x)
-          elif x is float64: r.ranged(c, ForceHundredRange, x)
-          elif x is bool: r.flag(c, x)
-          elif x is int: r.integer(c, 0, high(int), x)
-          elif x is AccelSet: r.choice(c, AccelSetNames, x)
-          elif x is HundredHow: r.choice(c, HundredHowNames, x)
-          elif field == "forceHundredUnit":
-            var unit = x
-            r.text(c, unit, allowEmpty = true)
-            if unit in HundredUnits: x = unit
-            else: r.unusable(c, field, "a force unit")
-          else: r.text(c, x, allowEmpty = true)
-    if not known: r.unknown(c, n.tag)
+    if c.isTree("forceHundredWeightedOrigin"): madeSource = true
+    if not r.readForceField(c, result): r.unknown(c, n.tag)
+  if not madeSource and not result.forceHundredWeighted.isNaN:
+    # The old shared source identifies the force only if there was just one.
+    if result.forceHundredPct.isNaN:
+      result.forceHundredWeightedOrigin = result.hundredOrigin(false)
+    else:
+      result.forceHundredWeightedOrigin = HundredOrigin(how: hhUnknown)
+      result.forceHundredHow = hhUnknown
   problems.add r.problems
 
 proc readJoinOptions*(n: NifNode; name: string; base: JoinOptions;

@@ -20,53 +20,67 @@ func givenTarget*(p: AnalysisParams; owner: ForceOwner): float64 =
     p.targetPct
   else: NaN
 
-func hundredSetHere*(w: AnalysisWindow): bool =
-  ## Whether the 100 % force was set from the very sweep window `w` shows. A signature file
-  ## is one sweep; another file may hold several, told apart by their record.
-  w.params.forceHundredHow == hhSweep and w.params.forceHundredFile == w.file and
-    (w.forces == foSignature or w.params.forceHundredRecord == w.record)
+func hundredSetHere*(w: AnalysisWindow; weighted = false): bool =
+  ## Whether the chosen signal's 100 % force was set from the sweep `w` shows.
+  ## A signature file holds one sweep. SEG-Y sweeps are distinguished by record.
+  let source = w.params.hundredOrigin(weighted)
+  source.how == hhSweep and source.path.len > 0 and source.path == w.path and
+    (w.forces == foSignature or source.record == w.record)
 
 func sameValue(x, y: float64): bool = x == y or (x.isNaN and y.isNaN)
 
-func sameHundreds(a, b: AnalysisParams): bool =
-  sameValue(a.forceHundredPct, b.forceHundredPct) and
-    sameValue(a.forceHundredWeighted, b.forceHundredWeighted)
+func edited(was, now: float64; oldSource, source: HundredOrigin): bool =
+  not sameValue(was, now) or oldSource != source
 
 func targetFirstProblem*(had, now: AnalysisParams; owner: ForceOwner): string =
   ## Why a command may not change a window's options from `had` to `now`: it gives a 100 %
   ## force set from a sweep, and no target force was given. "" when it may.
-  func gives(was, becomes: float64): bool = not becomes.isNaN and becomes != was
-  if now.forceHundredHow == hhSweep and now.givenTarget(owner).isNaN and
-      (gives(had.forceHundredPct, now.forceHundredPct) or
-        gives(had.forceHundredWeighted, now.forceHundredWeighted)):
+  func gives(was, value: float64; oldSource, source: HundredOrigin): bool =
+    source.how == hhSweep and not value.isNaN and edited(was, value, oldSource, source)
+  if now.givenTarget(owner).isNaN and
+      (gives(had.forceHundredPct, now.forceHundredPct, had.hundredOrigin(false),
+        now.hundredOrigin(false)) or
+      gives(had.forceHundredWeighted, now.forceHundredWeighted, had.forceHundredWeightedOrigin,
+        now.forceHundredWeightedOrigin)):
     result = TargetFirst & ": a 100 % force set from a sweep is the sweep's average force " &
       "divided by targetPct (with targetTyped true for a target of 100); one that is not from " &
       "a sweep has forceHundredHow \"" & $hhTyped & "\""
   else: result = ""
 
 func settleHundred*(w: AnalysisWindow; vibrator: int; params: var AnalysisParams): string =
-  ## Before Vibrator window `w`, on a sweep of `vibrator` (0: not known), takes `params`: a
-  ## 100 % force set from this sweep is worked out again when only the target was changed (the
-  ## value of the signal judged; a target cleared leaves it), and a value given now is noted
-  ## with where and at which target. Returns the warning when a value from the sweep does not
-  ## fit the force its controller reports, else "".
-  result = ""
+  ## Records the source of each new full-scale force. When the target changes, rescales
+  ## each retained value set from this sweep at its previous target. Clearing the target
+  ## retains those values and their sources. Returns a warning if the controller's reported
+  ## force differs from the target used to set a value, or "".
   let target = params.givenTarget(w.forces)
-  if sameHundreds(params, w.params) and w.hundredSetHere and not target.isNaN and
-      not sameValue(target, w.params.givenTarget(w.forces)):
-    # the value times the target it was set at is the sweep's average, in the value's own unit
-    # and accelerometer set whatever is judged now; one kept with no target was set at 100
-    let was = w.params.forceHundredAtPct
-    let ratio = (if was.isNaN: 100.0 else: was) / target
-    if w.judgedWeighted: params.forceHundredWeighted *= ratio
-    else: params.forceHundredPct *= ratio
-  if not sameHundreds(params, w.params):
+  let requested = params.targetPct
+  let targetChanged = not target.isNaN and not sameValue(target, w.params.givenTarget(w.forces))
+  func settle(value: var float64; source: var HundredOrigin; was: float64;
+      weighted: bool): bool =
+    let oldSource = w.params.hundredOrigin(weighted)
+    result = false
+    if edited(was, value, oldSource, source):
+      if value.isNaN:
+        source = HundredOrigin()
+      elif source.how == hhSweep or (w.forces == foSignature and not weighted):
+        source = HundredOrigin(how: source.how, file: w.file, path: w.path, record: w.record,
+          atPct: requested, vibrator: vibrator)
+      else:
+        source = HundredOrigin(how: source.how)
+      result = source.how == hhSweep
+    elif targetChanged and w.hundredSetHere(weighted):
+      # The old value times its target is the same sweep average in the same unit.
+      let at = if source.atPct.isNaN: 100.0 else: source.atPct
+      value *= at / target
+      source.atPct = target
+      result = true
+
+  var recorded = params.hundredOrigin(false)
+  let recordedSet = settle(params.forceHundredPct, recorded, w.params.forceHundredPct, false)
+  let madeSet = settle(params.forceHundredWeighted, params.forceHundredWeightedOrigin,
+    w.params.forceHundredWeighted, true)
+  if recorded != w.params.hundredOrigin(false) or
+      not sameValue(params.forceHundredPct, w.params.forceHundredPct):
     params.forceHundredFromProfile = false
-    if params.forceHundredPct.isNaN and params.forceHundredWeighted.isNaN:
-      (params.forceHundredFile, params.forceHundredRecord) = ("", "")
-      (params.forceHundredAtPct, params.forceHundredVibrator) = (NaN, 0)
-    else:
-      (params.forceHundredFile, params.forceHundredRecord) = (w.file, w.record)
-      (params.forceHundredAtPct, params.forceHundredVibrator) = (params.targetPct, vibrator)
-      if params.forceHundredHow == hhSweep:
-        result = hundredGuard(w.result.controllerAvgForcePct, params.targetPct)
+  params.setRecordedOrigin(recorded)
+  result = if recordedSet or madeSet: hundredGuard(w.result.controllerAvgForcePct, target) else: ""

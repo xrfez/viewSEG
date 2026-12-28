@@ -411,9 +411,12 @@ proc drawForceGroup(w: AnalysisWindow; name: string; planeAt: int; box: float32;
         if not p.forceHundredPct.isNaN:
           (p.forceHundredPct, p.forceHundredUnit, changed) = (NaN, "", true)
       elif not (stored.isNaN and shownHundred.isNaN) and stored != shownHundred:
-        if weighted: p.forceHundredWeighted = stored
-        else: (p.forceHundredPct, p.forceHundredUnit) = (stored, judgedUnit)
-        p.forceHundredHow = hhTyped
+        if weighted:
+          p.forceHundredWeighted = stored
+          p.forceHundredWeightedOrigin = HundredOrigin()
+        else:
+          (p.forceHundredPct, p.forceHundredUnit) = (stored, judgedUnit)
+          p.forceHundredHow = hhTyped
         changed = true
     else:
       res.notes.add "100 % force must be above 0, not " & sensible(typed) & "."
@@ -426,7 +429,8 @@ proc drawForceGroup(w: AnalysisWindow; name: string; planeAt: int; box: float32;
     marks.mark(name & ".force unit")
   # where the value came from: typed, or set on a sweep (which file, which vibrator, which
   # target); it is the project's one, used for every vibrator
-  let source = hundredSource(p, w.hundredSetHere, p.givenTarget(w.forces))
+  let here = w.hundredSetHere(weighted)
+  let source = hundredSource(w.params, here, w.params.givenTarget(w.forces), weighted)
   # (the sentence of a project that kept different values: made once a frame, and only when shown)
   let said = if source.len > 0: source
              elif planeAt >= 0 and p.forceHundredPct.isNaN: st.hundredConflictNote(w)
@@ -450,10 +454,11 @@ proc drawForceGroup(w: AnalysisWindow; name: string; planeAt: int; box: float32;
   if hint.len > 0:
     wrapped(hint, t, colour = rlWarning)
     marks.mark(name & ".hundred hint")
-  if w.hundredSetHere:
+  if here:
     # set on this very sweep: when the controller reports another force for it than the target
     # typed, say so (the value is set all the same)
-    let guard = hundredGuard(w.result.controllerAvgForcePct, p.forceHundredAtPct)
+    let guard = hundredGuard(w.result.controllerAvgForcePct,
+      w.params.hundredOrigin(weighted).atPct)
     if guard.len > 0:
       wrapped(guard, t, colour = rlWarning)
       marks.mark(name & ".hundred guard")
@@ -464,9 +469,13 @@ proc drawForceGroup(w: AnalysisWindow; name: string; planeAt: int; box: float32;
   igBeginDisabled(whyNot.len > 0)
   if igSmallButton((vibSettingWords(vsSetHundred).label & "##hundred").cstring):
     let fromSweep = w.hundredFromSweep(target)
-    if weighted: p.forceHundredWeighted = fromSweep
-    else: (p.forceHundredPct, p.forceHundredUnit) = (fromSweep, judgedUnit)
-    p.forceHundredHow = hhSweep
+    if weighted:
+      p.forceHundredWeighted = fromSweep
+      p.forceHundredWeightedOrigin = HundredOrigin(how: hhSweep)
+    else:
+      (p.forceHundredPct, p.forceHundredUnit) = (fromSweep, judgedUnit)
+      p.forceHundredHow = hhSweep
+      p.forceHundredFile = ""
     changed = true
   igEndDisabled()
   marks.mark(name & ".set hundred")

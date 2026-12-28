@@ -312,10 +312,12 @@ proc row(door: Door; f: Files; config, project: string) =
     params.forceHundredUnit = if door == traceVib: "pound-counts" else: "counts"
     params.forceHundredHow = hhSweep
     st.change(params, frozen, origin)
+    let w = st.plots[0]
+    expected.forceHundredRecordedOrigin = HundredOrigin(how: hhSweep, file: w.file,
+      path: w.path, record: w.record, atPct: params.targetPct, vibrator: st.vibratorOf(w))
     if not sweeps:
       wanted = expected
       if origin == coWindow: kept = expected
-    let w = st.plots[0]
     doAssert w.params.optionsOf(avVibrator).vibrator.same(expected), name & ": typed options"
     (params.forceHundredFile, params.forceHundredAtPct, params.forceHundredVibrator) =
       (w.file, params.targetPct, st.vibratorOf(w))

@@ -315,6 +315,8 @@ func profileLines*(p: VibQcProfile): seq[string] =
     line.add " " & p.hundredConflict
   if not p.targetPct.isNaN:
     line.add " Drive " & sensible(p.targetPct) & "%."
+  elif not p.forceHundredPct.isNaN:
+    line.add " Drive taken as 100% because no target was given."
   if not p.topHz.isNaN:
     line.add " Top " & sensible(p.topHz) & " Hz."
   if p.referenceId.len > 0:

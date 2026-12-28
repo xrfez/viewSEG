@@ -46,6 +46,10 @@ type
     targetTyped*: bool = false
     forceHundredPct*: float64 = NaN
     forceHundredWeighted*: float64 = NaN
+    forceHundredRecordedOrigin*: HundredOrigin
+      ## Source of the recorded force.
+    forceHundredWeightedOrigin*: HundredOrigin
+      ## Source of the made force.
 
   EnvelopeOptions* = object
     phaseAgainst*: PhaseAgainst = paReference
@@ -75,11 +79,17 @@ func isVibratorForceField*(name: static[string]): bool =
   name in ["targetPct", "targetTyped"] or name.startsWith("forceHundred")
 
 func copyVibratorForce*[T, U: AnalysisParams | VibratorOptions](dest: var T; source: U) =
-  ## Copies the force and drive fields common to the destination and source type.
+  ## Copies forces, their sources and the drive between options and window settings.
   for name, value in fieldPairs(dest):
     when isVibratorForceField(name):
       for field, before in fieldPairs(source):
         when name == field: value = before
+  when T is AnalysisParams and U is VibratorOptions:
+    dest.setRecordedOrigin(source.forceHundredRecordedOrigin)
+  elif T is VibratorOptions and U is AnalysisParams:
+    let origin = source.hundredOrigin(false)
+    dest.forceHundredRecordedOrigin = if origin.how == hhSweep: origin
+      else: HundredOrigin(how: origin.how)
 
 func `==`*(a, b: PlotOptions): bool =
   ## Whether two are the same, a NaN (a mass or a limit not set) equal to a NaN.

@@ -429,6 +429,7 @@ proc writeVibProfile(w: var NifWriter; p: VibQcProfile) =
   if finite(one.atPct): w.value("hundredAtPct", one.atPct)
   if finite(one.pct): # (typed or set from a sweep: where it was given)
     if one.file.len > 0: w.value("hundredFile", one.file)
+    if one.path.len > 0: w.value("hundredPath", one.path)
     if one.vibrator > 0: w.value("hundredVibrator", int64(one.vibrator))
   for e in p.olderHundreds:
     # (a tag of its own: a reader that took one unit for every vibrator's value keeps these
@@ -445,7 +446,9 @@ proc writeVibProfile(w: var NifWriter; p: VibQcProfile) =
   if p.judge == joWeighted: w.choice("judge", "made")
   if finite(p.madeReactionKg): w.value("madeReactionKg", p.madeReactionKg)
   if finite(p.madeBaseplateKg): w.value("madeBaseplateKg", p.madeBaseplateKg)
-  if finite(p.forceHundredWeighted): w.value("forceHundredWeighted", p.forceHundredWeighted)
+  if finite(p.forceHundredWeighted):
+    w.value("forceHundredWeighted", p.forceHundredWeighted)
+    w.writeHundredOrigin("madeHundredOrigin", p.madeHundredOrigin)
   if finite(p.targetPct): w.value("targetPct", p.targetPct)
   if p.referenceId.len > 0: w.value("referenceId", p.referenceId)
   if finite(p.topHz): w.value("topHz", p.topHz)
@@ -1309,6 +1312,7 @@ proc vibProfile(r: var Reading; n: NifNode; d: var ProjectDoc) =
   ## One profile. A field this version does not know is kept and written back.
   d.hasVibProfile = true
   var unitless: seq[VibHundred] = @[]
+  var madeSource = false
   for c in n.kids:
     if c.kind != nkTree: r.problem(c, "(vibProfile) holds trees")
     else:
@@ -1331,6 +1335,7 @@ proc vibProfile(r: var Reading; n: NifNode; d: var ProjectDoc) =
         else: r.problem(c, "(hundredHow) needs sweep")
       of "hundredAtPct": r.number(c, TargetPctRange, d.vibProfile.hundredAtPct)
       of "hundredFile": r.text(c, d.vibProfile.hundredFile)
+      of "hundredPath": r.text(c, d.vibProfile.hundredPath)
       of "hundredVibrator": r.whole(c, 1, 1_000_000, d.vibProfile.hundredVibrator)
       of "vibratorHundred", "hundredFor":
         # `hundredFor` was written with one unit for every vibrator's value: its unit is not
@@ -1362,10 +1367,15 @@ proc vibProfile(r: var Reading; n: NifNode; d: var ProjectDoc) =
       of "madeBaseplateKg": r.number(c, MassKgRange, d.vibProfile.madeBaseplateKg)
       of "forceHundredWeighted":
         r.number(c, ForceHundredRange, d.vibProfile.forceHundredWeighted)
+      of "madeHundredOrigin":
+        d.vibProfile.madeHundredOrigin = readHundredOrigin(c, r.name, r.problems)
+        madeSource = true
       of "referenceId": r.text(c, d.vibProfile.referenceId)
       of "topHz": r.number(c, TopHzRange, d.vibProfile.topHz)
       of "fromFile": r.text(c, d.vibProfile.fromFile)
       else: d.vibProfile.later.add c
+  if not madeSource and finite(d.vibProfile.forceHundredWeighted):
+    d.vibProfile.madeHundredOrigin = HundredOrigin(how: hhUnknown)
   for e in unitless:
     d.vibProfile.olderHundreds.keepItIf(it.vibrator != e.vibrator)
     d.vibProfile.olderHundreds.add e
