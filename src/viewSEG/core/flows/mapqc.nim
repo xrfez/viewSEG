@@ -27,7 +27,8 @@ from ../reads/survey import derivedFailed, originIndex, qcRelations, recordPanel
   shownPlace, stationMoves, stillHangs, surveyXSource, templateAvailable, wantedSpreads
 from base import holdRef, ignore, refuseBelowKeep
 from geometry as flowGeometry import followUnits, unitSources
-from plots import ownOfTraces, refreshAround, resample, reversedOf
+from panelviews import refreshAround, resample
+from plots import ownOfTraces, reversedOf
 from survey as flowSurvey import derivedFor, placeOfSurvey, projectChanged
 
 privateAccess(AppState)

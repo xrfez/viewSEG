@@ -41,8 +41,8 @@ from ../windowbook import MapBookKind, MapBookRole, WindowBook, mapAt, scaleOf
 import base
 from files import askCorrelateAgain, marksKeyOf, startListing, surveyWorkRuns
 from geometry import dropUnderlays, loadProjectUnderlays, queueOpenMoves
-from plots import clearProjectPlots, followPlots, plots, releaseFollowed, resample,
-  restoreProjectPlots
+from panelviews import resample
+from plots import clearProjectPlots, followPlots, plots, releaseFollowed, restoreProjectPlots
 from records import DropOldJoins, adoptRecords, dropShotTableView, followMoves, forgetFileMemory,
   writeLists
 from survey as flowSurvey import adoptMapFile, askHeldSurvey, drainProjectMoves, lookAgain,

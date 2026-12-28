@@ -367,16 +367,19 @@ export flowProject.askBeforeLeaving, flowProject.keepDefaultProjectIn,
   flowProject.openStartupProject, flowProject.takeWindows, flowProject.SaveRetry,
   flowProject.refreshFolderCopy, flowProject.relaunchOnProjectChange, flowProject.replyBeforeOpen,
   flowProject.finishOpenReply, flowProject.cancelOpenCheck
-# The FFT windows, the analysis windows and a panel's view asked again, by an alias: `plots`
-# is also one of the names it passes on. Passed on are the names this module exported before,
-# except `MaxPlotTraces` and `MaxVibratorTraces`: the panel and file lookups, the analysis
-# windows' reads, their file reference and vibrator words, a vibrator plot's roles and
-# weights, whether a panel can open them, the files a following window holds open and
-# the Float gain sample limit.
+# The seismic panels' views. Passed on: the geophone words, the panel and file lookups and the
+# Float gain sample limit.
+import flows/panelviews
+export panelviews.geophoneCounts, panelviews.geophoneRun, panelviews.geophoneShown,
+  panelviews.geophoneTally, panelviews.restoredInPlot, panelviews.panel, panelviews.session,
+  panelviews.FloatValues
+# The FFT windows and the analysis windows, by an alias: `plots` is also one of the names it
+# passes on. Passed on are the names this module exported before, except `MaxPlotTraces` and
+# `MaxVibratorTraces`: the analysis windows' reads, their file reference and vibrator words,
+# a vibrator plot's roles and weights, whether a panel can open them and the files a
+# following window holds open.
 import flows/plots as flowPlots
-export flowPlots.geophoneCounts, flowPlots.geophoneRun, flowPlots.geophoneShown,
-  flowPlots.geophoneTally, flowPlots.restoredInPlot,
-  flowPlots.panel, flowPlots.session, flowPlots.plots, flowPlots.findPlot,
+export flowPlots.plots, flowPlots.findPlot,
   flowPlots.selectedIn, flowPlots.traceNames, flowPlots.analysisQueued, flowPlots.plotsWaiting,
   flowPlots.noFileReference, flowPlots.vibRefWords, flowPlots.vibRefNoun, flowPlots.vibTopKey,
   flowPlots.fileReferenceName, flowPlots.hasFileReference, flowPlots.vibReferencePlace,
@@ -384,8 +387,7 @@ export flowPlots.geophoneCounts, flowPlots.geophoneRun, flowPlots.geophoneShown,
   flowPlots.vibProfileOf, flowPlots.vibConverter, flowPlots.vibRoleChoices, flowPlots.codeRoles,
   flowPlots.vibTraceNames, flowPlots.vibForceNote, flowPlots.vibSignature, flowPlots.vibWeights,
   flowPlots.vibWeightFindings, flowPlots.vibChoiceNotes, flowPlots.vibRolesLine,
-  flowPlots.plotsCanOpen, flowPlots.filesHeldByFollow, flowPlots.releaseFollowed,
-  flowPlots.FloatValues
+  flowPlots.plotsCanOpen, flowPlots.filesHeldByFollow, flowPlots.releaseFollowed
 
 # The file flow shares a module name with the file reads. Pass on only the public choices,
 # lookups and actions.

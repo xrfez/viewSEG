@@ -33,7 +33,8 @@ from ../reads/survey import chosenSignature, derivedShown, ended, importing, inc
   listedSurvey, madeWith,
   marksKey, originIndex, projectAuxMarks, stationMoves
 import base
-from plots import askAgain, askReopenedPlot, attachRestoredPlots, findPlot, plotsUse, resample
+from panelviews import resample
+from plots import askAgain, askReopenedPlot, attachRestoredPlots, findPlot, plotsUse
 from survey as flowSurvey import checkRecords, loaded, loadSurvey, readPositions, startJoin
 
 privateAccess(AppState)

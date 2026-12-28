@@ -323,15 +323,19 @@ A window command waits and runs once that
 open is answered; an agent is answered "the project is opening" and is not queued. A
 cancel or a remove still runs, so the open can be stopped.
 
-`core/flows/plots.nim` holds the FFT windows, the analysis windows (New plot) and a panel's
-view asked again, above `base`, which it imports, and `survey`, whose `projectChanged` it
-calls when a vibrator plot's roles or weights kept in the project change. A panel's tiles are
-asked of its reader when its view, samples or order change (`requestView`, `refetch`,
-`resample`, `reorder`), and the pages around its record when what they show changed
-(`refreshAround`). The same flow updates hidden traces (`followHidden`), records tile read
-times (`timeRead`), sets Fixed and Float gain levels (`settleGain`) and reports physical
-unit conversions (`noteScales`). It holds or releases the FFT cursor (`holdCursor`) and
-steps the selection in display order, scrolling the plot as needed (`stepTrace`).
+`core/flows/panelviews.nim` holds the seismic panels' views, above `base`, which it imports.
+A panel's tiles are asked of its reader when its view, samples or order change
+(`requestView`, `refetch`, `resample`, `reorder`), and the pages around its record when what
+they show changed (`refreshAround`). The same flow updates hidden traces (`followHidden`),
+records tile read times (`timeRead`), sets Fixed and Float gain levels (`settleGain`) and
+reports physical unit conversions (`noteScales`). It holds or releases the FFT cursor
+(`holdCursor`), steps the selection in display order, scrolling the plot as needed
+(`stepTrace`), and finds a panel and an open file by id (`panel`, `session`). `core/state`
+imports it and passes on those two, the geophone words and the Float gain sample limit.
+
+`core/flows/plots.nim` holds the FFT windows and the analysis windows (New plot), above `base`,
+which it imports, and `survey`, whose `projectChanged` it calls when a vibrator plot's roles or
+weights kept in the project change.
 The FFT windows are asked of the spectrum reader, opened, shown, followed,
 closed and answered (`openSpectrum` to `takeSpectrum`); the live one follows the main panel
 (`followLive`). The analysis windows are read (`plots`, `findPlot`, `plotsWaiting`), with
@@ -342,8 +346,8 @@ reader, shown, answered and closed (`plotsCanOpen`, `openPlot`, `askPlot`, `show
 (`codeRoles`, `vibWeights`, `vibRolesLine`), and each window follows the plot it came from
 (`followPlots`, `followSpectra`), with the files that keeps open said and let go
 (`filesHeldByFollow`, `releaseFollowed`). `core/state` imports it as `flowPlots` and passes on
-the names it exported before, except `MaxPlotTraces` and `MaxVibratorTraces`: `panel`,
-`session` and those reads, words, roles and weights.
+the names it exported before, except `MaxPlotTraces` and `MaxVibratorTraces`: those reads,
+words, roles and weights.
 
 `core/flows/files.nim` chooses how to open a file and which signature files form a pair.
 It calls `base` to show a record and close unused files, and asks `plots` whether an analysis

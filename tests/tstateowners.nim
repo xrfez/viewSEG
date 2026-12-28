@@ -202,9 +202,17 @@ const
     ("core/flows/project", "core/flows/geometry"),
     ("core/flows/project", "core/flows/plots"),
     ("core/flows/project", "core/flows/records"),
-    # the FFT and analysis windows and a panel's view call the shared writers below them (a
-    # panel shown, its reader, the log line of a refused command, an edit and the settings
-    # kept, the close of a file a following window let go)
+    # a panel's view calls the shared writers below it
+    ("core/flows/panelviews", "core/flows/base"),
+    # dropping session rules and moves, leaving, a file shown and a picked model resample
+    # the panels
+    ("core/flows/project", "core/flows/panelviews"),
+    ("core/flows/records", "core/flows/panelviews"),
+    ("core/flows/files", "core/flows/panelviews"),
+    ("core/flows/mapqc", "core/flows/panelviews"),
+    # the FFT and analysis windows call the shared writers below them (the log line of a
+    # refused command, an edit and the settings kept, the close of a file a following window
+    # let go)
     ("core/flows/plots", "core/flows/base"),
     # a vibrator plot's roles and weights kept in the project's document are written later
     ("core/flows/plots", "core/flows/survey"),
@@ -286,15 +294,15 @@ const
     ("core/flows/survey.nim", "startJoin", 100),
     ("core/flows/survey.nim", "endJoin", 98),
     ("core/flows/survey.nim", "takeJoinPlan", 60),
-    ("core/flows/plots.nim", "requestView", 105),
+    ("core/flows/panelviews.nim", "requestView", 105),
     ("core/flows/plots.nim", "openSpectrum", 70),
-    ("core/flows/plots.nim", "refreshAround", 61),
+    ("core/flows/panelviews.nim", "refreshAround", 61),
     ("core/flows/plots.nim", "chosenReferenceFor", 64),
     ("core/flows/plots.nim", "askPlot", 121),
     ("core/flows/plots.nim", "openPlot", 126),
     ("core/flows/plots.nim", "showPlot", 185),
     ("core/flows/plots.nim", "repick", 85),
-    ("core/flows/plots.nim", "stepTrace", 61),
+    ("core/flows/panelviews.nim", "stepTrace", 61),
     ("core/flows/files.nim", "startCorrelate", 66),
     ("core/flows/files.nim", "takeCorrelate", 60),
     ("core/flows/files.nim", "carryOver", 70),

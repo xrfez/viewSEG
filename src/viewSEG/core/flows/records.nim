@@ -72,7 +72,8 @@ from base import diskIo, EditKept, KeptFit, NoContent, editOverlay, holdRef, ign
 from files as flowFiles import askLookup, detach, editsChanged, hashFile, identify,
   lostRecords, mirrorGather
 from geometry as flowGeometry import queueOpenMoves
-from plots import resample, traceDtMs
+from panelviews import resample
+from plots import traceDtMs
 from survey as flowSurvey import askHeldSurvey, projectChanged, takeHeldAsk
 
 privateAccess(AppState)
