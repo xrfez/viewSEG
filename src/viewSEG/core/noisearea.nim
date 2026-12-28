@@ -113,6 +113,27 @@ func whyNot(reasons: set[AreaReason]): seq[string] =
   if rnNoHeaderOffsets in reasons: result.add "no offsets in the headers for the model"
   if rnNoOffsets in reasons and rnNoPosition notin reasons: result.add "no offsets"
 
+func zText*(z: float64): string =
+  ## `z` as a sentence shows it: "6", "3.5".
+  if z == round(z) and abs(z) < 1e15: $int64(z) else: $z
+
+func noisyWords*(outlierZ: float64): string =
+  ## What makes a trace noisy at the limit `outlierZ`, to follow "traces" or "a trace".
+  "whose RMS is far above the others' (robust z over " & zText(outlierZ) & ")"
+
+func areaSettingWords*(s: NoiseSettings; unit: string; domain: GatherDomain): string =
+  ## The exclusion area the user's choice `s` asks for, near the source or, for
+  ## `gdCommonReceiver`, the receiver. `unit` names the radius's length unit; "" when not
+  ## known. What each record got is `areaWords`.
+  let near = domain.pointWord
+  case s.choice
+  of ncAuto: "set automatically for each record"
+  of ncTime: "a time of " & number(s.edgeMs) & " ms on the first-break model"
+  of ncRadius:
+    "a radius of " & number(s.radius) &
+      (if unit.len > 0: " " & unit else: " in the offsets' length unit")
+  of ncSteps: plural(s.steps, "station", "stations") & " either side of the " & near
+
 func areaWords*(n: NoiseSummary): string =
   ## Which rule set the exclusion area, and why not the others, in plain
   ## words: "Area set by the first-break model", "Area set by 8 stations either

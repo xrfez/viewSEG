@@ -13,11 +13,13 @@
 ## Omitting the SNR columns left both CSV headers short. Removing the unmeasured case
 ## gave a tested count where the report should say SNR not measured.
 ## Leaving any one finding out of stationHasProblem missed it in problem_rows.
+## With `noisyNote`'s dead traces not taken from the unjudged, or its near side fixed to
+## the source, `the_noisy_note_accounts_for_every_trace` failed on its words.
 
 import std/[assertions, math, options, strutils]
 import processSEG/qc/amplitude
 import viewSEG/core/missingreport except StationRow, StationSortColumn, SortSpec
-import viewSEG/core/qualityreport
+import viewSEG/core/[noisearea, qualityreport, surveyunit]
 import viewSEG/view/qualitywords
 
 proc add(b: var QualityBuild; file: string; line, point: float64; component: uint8;
@@ -344,6 +346,32 @@ proc main*() =
     doAssert totalsCsv(qualityReport(empty).totals).splitLines[1].endsWith(",0,,0,,0,0,0,0,0,0,,,")
     for line in statisticLines(qualityReport(empty).totals, ssReceivers, false):
       doAssert "Noisy" notin line and "Weak" notin line, line
+
+  block the_noisy_note_accounts_for_every_trace:
+    var t = Totals(traces: 20, outside: 3, noStation: 1, killed: 2, noisyTested: 10, noisy: 4,
+      weakTested: 13, outlierZ: 6, area: NoiseSettings(choice: ncRadius, radius: 250),
+      unit: suMetres)
+    t.counts[qfHeaderDead] = 1
+    t.counts[qfAllZero] = 2
+    const Rest = "; 3 outside the template; 1 at no station; 2 killed; 3 dead or all zero; " &
+      "2 not judged (unusable samples, sensor or station unknown, incomplete node, or a " &
+      "record the test could not judge)."
+    doAssert t.noisyNote(ssReceivers) == "Noisy traces are those whose RMS is far above " &
+      "the others' (robust z over 6), compared with the tested traces of the same record " &
+      "and sensor type. Of 24 traces, tested: 10, noisy: 4. Not tested: 3 near the source " &
+      "(area: a radius of 250 metres)" & Rest, t.noisyNote(ssReceivers)
+    t.unit = suNotGiven
+    doAssert "3 near the receiver (area: a radius of 250 in the offsets' length unit)" in
+      t.noisyNote(ssSources), t.noisyNote(ssSources)
+    let none = Totals(traces: 2, killed: 2, outlierZ: 3.5).noisyNote(ssReceivers)
+    doAssert none.endsWith("Of 2 traces, tested: 0, noisy: 0. Not tested: 0 near the " &
+      "source (area: set automatically for each record); 2 killed."), none
+    t.area = NoiseSettings(choice: ncSteps, steps: 8)
+    doAssert "(area: 8 stations either side of the receiver)" in t.noisyNote(ssSources),
+      t.noisyNote(ssSources)
+    let all = Totals(traces: 1, noisyTested: 1, weakTested: 1).noisyNote(ssReceivers)
+    doAssert all.endsWith("(area: set automatically for each record)."), all
+    doAssert Totals().noisyNote(ssReceivers) == "", "no traces, no note"
 
   block the_statistics_lines_in_words:
     var b = initQualityBuild()

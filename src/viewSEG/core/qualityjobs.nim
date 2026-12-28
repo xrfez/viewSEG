@@ -970,6 +970,10 @@ proc scanInto(ctx: JobContext; paths: seq[string]; edits: Table[string, FileEdit
       else:
         into.result.receivers = qualityReport(st.builds[ssReceivers])
         into.result.sources = qualityReport(st.builds[ssSources])
+        for report in [addr into.result.receivers, addr into.result.sources]:
+          report.totals.outlierZ = amplitude.outlierZ
+          report.totals.area = noise
+          report.totals.unit = join.positionUnit
       if st.job != nil:
         into.result.jobCounted = true
         if st.counts.isMixed: into.result.jobCountsWhy = into.result.mixed

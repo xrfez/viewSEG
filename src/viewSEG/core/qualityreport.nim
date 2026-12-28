@@ -31,6 +31,7 @@
 
 import std/[algorithm, hashes, math, options, sets, strutils, tables]
 import processSEG/qc/amplitude
+import noisearea, surveyunit
 from missingreport import StationSide, ssReceivers, ssSources
 from records import stationNumber
 
@@ -96,6 +97,9 @@ type
     counts*: array[Finding, int]
     noisyTested*, noisy*, weakTested*, weak*: int ## As in `StationRow`.
     snrTested*, lowSnr*: int ## Sums over all rows, including traces with no station.
+    outlierZ*: float64 ## the noisy limit the scan applied
+    area*: NoiseSettings ## the exclusion area the scan was asked for
+    unit*: SurveyUnit ## the positions' unit of the scan
 
   QualityReport* = object
     ## Station rows and totals for one side of a scan.
@@ -537,6 +541,34 @@ func snrNote*(t: Totals; minSnrDb: Option[float64]): string =
   else:
     result = "Low SNR " & $t.lowSnr & " of " & $t.snrTested & " tested (below " &
       minimumText(minSnrDb) & " dB)"
+
+func noisyNote*(t: Totals; side: StationSide): string =
+  ## What makes a trace noisy at the scan's limit, how many were tested and are noisy, and
+  ## why the others were not tested. The tested and the reasons add up to every seismic
+  ## trace of the records read, those left out of the template included. "" for no traces.
+  let all = t.traces + t.outside + t.noStation
+  if all > 0:
+    # `ssSources` is the report of receiver gathers: their near traces are near the receiver
+    let domain = if side == ssSources: gdCommonReceiver else: gdCommonSource
+    let near = if side == ssSources: "receiver" else: "source"
+    let unit = if t.unit == suNotGiven: "" else: $t.unit
+    # weak is tested wherever noisy is, and inside the exclusion area too
+    let inArea = t.weakTested - t.noisyTested
+    let dead = t.counts[qfHeaderDead] + t.counts[qfAllZero]
+    let other = t.traces - t.killed - dead - t.weakTested
+    result = "Noisy traces are those " & noisyWords(t.outlierZ) &
+      ", compared with the tested traces of the same record and sensor type. Of " & $all &
+      " traces, tested: " & $t.noisyTested & ", noisy: " & $t.noisy & "."
+    var reasons = @[$inArea & " near the " & near & " (area: " &
+      areaSettingWords(t.area, unit, domain) & ")"]
+    if t.outside > 0: reasons.add $t.outside & " outside the template"
+    if t.noStation > 0: reasons.add $t.noStation & " at no station"
+    if t.killed > 0: reasons.add $t.killed & " killed"
+    if dead > 0: reasons.add $dead & " dead or all zero"
+    if other > 0:
+      reasons.add $other & " not judged (unusable samples, sensor or station unknown, " &
+        "incomplete node, or a record the test could not judge)"
+    result.add " Not tested: " & reasons.join("; ") & "."
 
 proc stationsCsv*(rows: openArray[StationRow]): string =
   ## A header and one line per station. Fields are quoted per RFC 4180.

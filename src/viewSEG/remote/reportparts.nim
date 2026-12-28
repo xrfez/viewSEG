@@ -120,6 +120,7 @@ proc qualityRun*(st: AppState; page: Page): JsonNode =
   result["summary"] = %*{"files": t.files, "traces": t.traces, "killed": t.killed, "bad": t.bad,
     "stations": t.stations, "badStations": t.badStations, "lacking": t.lacking,
     "minSnrDb": answered.minSnrDb, "snrNote": t.snrNote(answered.minSnrDb),
+    "noisyNote": t.noisyNote(if receivers: ssReceivers else: ssSources),
     "snrTested": snrCount(t.snrTested, t.snrTested), "lowSnr": snrCount(t.snrTested, t.lowSnr)}
   var columns = @["line", "point"]
   let lacking = t.components > 1 # the window shows these two only then

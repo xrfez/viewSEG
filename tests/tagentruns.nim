@@ -420,6 +420,9 @@ proc main*() =
         doAssert summary[key].kind == JNull and first["rows"][0][columns.find(key)].kind == JNull,
           "null SNR"
       doAssert summary["minSnrDb"].kind == JNull
+      let noisy = summary{"noisyNote"}.getStr
+      doAssert noisy.startsWith("Noisy traces are those whose RMS is far above") and
+        " near the source (area: " in noisy, noisy
       let report = QualitySink(st.folderRun(frQuality).sink).result.receivers
       doAssert first["total"].getInt == report.stations.len and report.stations.len > 1
       doAssert first["rows"].len == 1 and first["next"].getInt == 1, $first

@@ -1289,6 +1289,7 @@ In `quality.run`, the station columns `snrTested` and `lowSnr` count traces with
 SNR tested against the project's minimum and those strictly below it. Both are null when
 none were tested. The `summary` gives the same counts for the whole side, `minSnrDb` as
 applied at submission (null when unset) and `snrNote` with the result or why it is absent.
+`summary.noisyNote` says what noisy is at the scan's limit and why traces were not tested.
 When the folder and other scan inputs match but the minimum differs, `note` says
 "Minimum SNR changed. Run again." and the run has an empty `rows` array and no `summary`.
 Setting the minimum back to the scan's serves the same results again. When the other scan

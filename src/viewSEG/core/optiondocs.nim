@@ -135,18 +135,13 @@ func filterLabel*(f: MapFilter; h: FilterHits): string =
     of fsDone: "  (" & $h.count & ")"
     of fsNotChecked: "  (not checked)")
 
-func zText(z: float64): string =
-  ## `z` as a tip shows it: "6", "3.5".
-  if z == round(z) and abs(z) < 1e15: $int64(z) else: $z
-
 func filterTip*(f: MapFilter; h: FilterHits; outlierZ: float64): string =
   ## A filter's tooltip: what it marks, what it found or why it was not
   ## checked, and how the map marks it. The noisy and weak tips name `outlierZ`,
   ## the robust-z limit in effect, not the library's number.
   let what = case f
     of mfNoisy:
-      "Traces outside the exclusion area (near the source) whose RMS is far above the " &
-        "others' (robust z over " & zText(outlierZ) & ")"
+      "Traces outside the exclusion area (near the source) " & noisyWords(outlierZ)
     of mfWeak:
       "Traces whose RMS is far below the others' (robust z under -" & zText(outlierZ) &
         "), judged against the traces outside the exclusion area"

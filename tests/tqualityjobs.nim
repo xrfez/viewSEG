@@ -627,6 +627,13 @@ proc main*() =
         report.totals.weakTested == 2 * a.weakTested and report.totals.weak == 1,
         $report.totals
       doAssert report.totals.bad == 0, "noisy and weak are not findings: " & $report.totals.bad
+      let tested = report.totals.noisyTested
+      let inArea = report.totals.weakTested - tested
+      let note = report.totals.noisyNote(ssReceivers)
+      doAssert "(robust z over 3.5)" in note and "Of " & $report.totals.traces &
+        " traces, tested: " & $tested & ", noisy: 4. Not tested: " & $inArea &
+        " near the source (area: set automatically for each record)" in note and
+        tested + inArea == report.totals.traces, note
       doAssert stationsCsv(report.stations).splitLines[0].endsWith(
         ",noisy,tested (weak),weak,tested (SNR),low SNR")
       doAssert totalsCsv(report.totals).splitLines[1].endsWith(",4," &
