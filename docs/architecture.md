@@ -347,7 +347,7 @@ their file reference and vibrator words (`hasFileReference`, `vibReferencePlace`
 reader, shown, answered and closed (`plotsCanOpen`, `openPlot`, `askPlot`, `showPlot`,
 `takeAnalysis`, `closePlot`), a vibrator plot's roles and weights are kept and said
 (`codeRoles`, `vibWeights`, `vibRolesLine`), and each window follows the plot it came from
-(`followPlots`, `followSpectra`), with the files that keeps open said and let go
+(`followPlots`, which calls `fftwindows.followSpectra`), with the files that keeps open said and let go
 (`filesHeldByFollow`, `releaseFollowed`). `core/state` imports it as `flowPlots` and passes on
 the names it exported before, except `MaxPlotTraces` and `MaxVibratorTraces`: those reads,
 words, roles and weights.
@@ -409,7 +409,7 @@ to the flow.
 
 `core/flows/mapqc.nim` coordinates the first-break picks used by the plot overlay, the
 record's noise check and the map filters. It starts and cancels pick jobs, takes their
-results, and keeps track of the results and guides each panel uses. It calls `plots` to
+results, and keeps track of the results and guides each panel uses. It calls `panelviews` to
 refresh and resample panels that scale traces around the expected first break.
 It also combines the record and survey reads for `templateView` and `filterHits`.
 It handles commands to store the vibrator QC profile and weights and to set or clear
@@ -465,7 +465,7 @@ in the history, what refuses an edit while the lists are opening or the database
 imported (`listsEditProblem`), the two calls that replace a list (`setStationMoves`,
 `setTraceRules`) and the commands that edit one (`stationMove`, `traceRuleCommand`,
 `keptListCommand`, `traceRulesAction`). It uses `base` for the overlay edit and the
-history, `geometry` to queue the open files' moves, `plots` to resample and `survey` to
+history, `geometry` to queue the open files' moves, `panelviews` to resample and `survey` to
 mark the project changed. `core/state` imports it as `flowRecords`, dispatches the list
 commands and the treat-as command to it, and passes on `setStationMoves`, `setTraceRules`,
 `traceRuleWords`, `keysHeld`, `undoKeptEdit`, `redoKeptEdit`, `undoTraceRules` and
