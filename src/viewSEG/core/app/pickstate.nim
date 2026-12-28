@@ -16,9 +16,9 @@
 ##   sources of receiver gathers. Reads share one cache per content. Each shown gather
 ##   also keeps its rows in gather trace order. New source bindings and completed reads
 ##   renew the affected snapshots. The last completed snapshot stays visible during a
-##   refresh; after a verdict's own write it is `pmReading` until then. A failed read is asked again once before its reason is kept.
-##   Replacement answers need a fresh snapshot. `waitsOn` matches outstanding writes by
-##   content and file trace.
+##   refresh; after a verdict's own write it is `pmReading` until then. A failed read is
+##   asked again once before its reason is kept. Replacement answers need a fresh snapshot.
+##   `waitsOn` matches outstanding writes by content and file trace.
 
 import std/[algorithm, math, options, os, sets, strutils, tables]
 from std/unicode import runeSubStr
@@ -185,8 +185,8 @@ func marksFor*(p: PickState; store: StoreId; content: ContentId; fresh = false):
 func markReadNote*(p: PickState; store: StoreId; content: ContentId; gather: Session;
     trace: int): string =
   ## Explains a gap in cached marks for a record or one trace of a followed gather.
-  ## Returns empty once the source has a completed snapshot, including during a refresh
-  ## after another program's change.
+  ## Returns empty once the source's marks are `pmReady`, also during a refresh after
+  ## another program's change. After a verdict's own write they are being read again.
   result = "stored marks are being read"
   if p.readStore == store:
     var id = content

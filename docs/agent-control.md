@@ -1063,10 +1063,11 @@ At table level, `marks.state` is `ready` when a completed read is shown, `readin
 first read is due or in flight, or `whyNot` with the reason in `marks.whyNot`. A refresh of
 the same content keeps the last completed read visible until the refresh answers. After a
 kept verdict's write, `marks.state` is `reading` until that answer, so call `picks` again
-for a table that holds the verdict. If the marks are unchanged, the rows and revision stay the same. An empty cell in a ready table
-means the read found no marks for that trace. Only confirmed content is read, so a changed
-file has no marks from the previous content. Receiver and CMP gathers read stored marks from their
-source files.
+for a table that holds the verdict. Meanwhile a record keeps its rows; a gather's rows from
+that source have `marks: null`. If the marks are unchanged, the rows and revision stay the
+same. An empty cell in a ready table means the read found no marks for that trace. Only
+confirmed content is read, so a changed file has no marks from the previous content. Receiver
+and CMP gathers read stored marks from their source files.
 
 #### Verdicts on a gather
 
