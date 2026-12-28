@@ -54,9 +54,11 @@
 ## a sweep's window held up by a busy SEG-Y file loses the clock in its title and the sweep an
 ## agent reads, and a SEG-Y window held up by a busy sweep gains them. Not taken where a
 ## correlation says why it draws nothing, that window never names its sweep.
+## With the busy-file test hold left in place, the row's shutdown cannot close the file.
 
 import std/[assertions, json, math, options, os, sequtils, strutils]
 import viewSEG/core/app/plotbook
+from viewSEG/core/jobs import holdsLeft
 import viewSEG/core/[layouts, log, persist, plotoptions, project, settings, state, vibprofile]
 from viewSEG/core/vibdocs import shownHundredValue
 from viewSEG/remote/tools import Frontend, stateReport
@@ -169,6 +171,7 @@ proc holdUp(st: var AppState; path: string) =
   ## Unfreezes the window while a job needs `path`, the file on show, to itself. The window
   ## stays of the file it shows: its name, its title and the sweep an agent reads.
   doAssert st.jobs.hold(path)
+  defer: discard st.jobs.release(path)
   discard st.jobs.submit(JobSpec(title: "Needs the file", exclusive: @[path],
     cancellable: true), proc (ctx: JobContext) {.gcsafe.} = discard)
   let (file, title, sweep) = (st.plots[0].file, st.plots[0].title, st.agentSweep)
@@ -330,8 +333,9 @@ proc row(door: Door; f: Files; config, project: string) =
     name & ": Reset window options"
   doAssert st.user.same(wanted), name & ": Reset options"
   if project.len > 0: st.checkLayout(name)
-  st.shutdown()
+  st.shutdown(wait = Patience)
   down = true
+  doAssert st.jobs.holdsLeft == 0, name & ": shutdown left file holds"
   let disk = loadSettings(settingsFile).settings.plotOptions.vibrator
   doAssert disk.same(wanted), name & ": settings.nif"
 

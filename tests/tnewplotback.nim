@@ -17,11 +17,17 @@
 ## Filling missing forces gives two frozen SEG-Y windows the same force.
 ## Merging a partial change leaves the user's mass in place after Reset.
 ## Asking for an awaiting spectrogram logs a busy file on a floor change.
+## With queued plot reads released only by the reader destructors, shutdown leaves file holds.
 
-import std/[assertions, math, options, os, sequtils, strutils]
+import std/[assertions, importutils, math, options, os, sequtils, strutils]
+from parseSEG import faMapped
+from viewSEG/core/analysisreader import askStop
+from viewSEG/core/filesystem import foMapped, setFsHook, setIoHook
+from viewSEG/core/jobs import held
+from viewSEG/core/spectrumreader import askStop
 import viewSEG/core/[layouts, persist, plotoptions, project, settings, state]
 from viewSEG/core/vibdocs import vibratorDocs
-import utils/[fixtures, sigfiles, steps, vibfiles, waiting]
+import utils/[faultyfs, fixtures, sigfiles, steps, vibfiles, waiting]
 
 const
   Spectrogram = AnalysisParams(windowMs: 256)
@@ -78,6 +84,37 @@ proc details(st: var AppState; on: bool) =
 
 proc main*() =
   installSteps()
+  block shutdownWithQueuedPlots:
+    privateAccess(AppState)
+    install()
+    defer:
+      setFsHook(nil)
+      setIoHook(nil)
+    withFixtures fx:
+      let path = fx.manyTracesSegy(48, 512)
+      var st = initAppState()
+      st.apply Command(kind: ckReopen, reopenPath: path, openChoice: OpenChoice(access: acMapped))
+      doAssert st.settle(st.sessions.len == 1 and st.panel(MainPanel).laidOut and
+        st.jobs.active.len == 0)
+      doAssert st.sessions[0].facts.opened.access == faMapped
+      let base = st.sessions[0].base
+      let panelHolds = st.jobs.held(path)
+      fault(path, fkHang, {foMapped})
+      try:
+        st.apply Command(kind: ckOpenPlot, plotView: avEnvelope, plotTraces: @[base])
+        st.apply Command(kind: ckSpectrum, spectrumTraces: @[base])
+        doAssert waitUntil(hung() == 2), "the analysis and FFT readers did not block"
+        st.apply Command(kind: ckOpenPlot, plotView: avEnvelope, plotTraces: @[base + 1])
+        st.apply Command(kind: ckSpectrum, spectrumTraces: @[base + 1])
+        doAssert st.jobs.held(path) == panelHolds + 4, "both readers need a queued hold"
+        st.analysisReader.askStop()
+        st.spectrumReader.askStop()
+      finally:
+        release(path)
+      let stopped = st.shutdown()
+      doAssert st.jobs.held(path) == 0, "shutdown left file holds for queued plot reads"
+      doAssert stopped, "shutdown did not release the file"
+      writeFile(path, "")
   withFixtures fx:
     let config = fx.dir / "config"
     let project = fx.dir / "Project"

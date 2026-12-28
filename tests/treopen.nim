@@ -1,4 +1,4 @@
-## The old Reading labels fail the exact label assertion.
+## The old Reading labels fail the assertions for the file's actual access.
 ## With no rows for a standard the file was not read as, "the kept choice was dropped on the
 ## way back" and "the options need a second reopen". With any kept choice stopping the
 ## prepare, "a hidden choice stops the prepare"; with it stopping only `showPath` from taking
@@ -387,7 +387,16 @@ proc main*() =
       let first = summaryLines(st.shownSession, 1)
       doAssert first.valueOf("Read as") == "SEG-Y, detected", first.valueOf("Read as")
       doAssert first.valueOf("Options").startsWith("the defaults"), first.valueOf("Options")
-      doAssert first.valueOf("Reading").startsWith("through memory:"), first.valueOf("Reading")
+      let reading = first.valueOf("Reading")
+      case st.shownSession.file.access
+      of faMapped:
+        doAssert reading.startsWith("through memory:") and reading.endsWith("(a local disk)"),
+          reading
+      of faUnmapped:
+        doAssert reading.startsWith("by reads:") and
+          reading.endsWith("(not on a disk known to stay)"), reading
+      of faAuto:
+        doAssert false, "automatic access was not resolved"
       doAssert fileExists(cache), "the first open wrote no cache"
       let cachedAt = getLastModificationTime(cache)
       sleep 20

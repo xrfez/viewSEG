@@ -40,7 +40,8 @@ It is free and open source (MIT), with no licence server and no database
 server, and it works without a network. Run `viewSEG` on Linux or
 `viewSEG.exe` on Windows. You need a 64-bit PC with AVX2 and OpenGL 3.3.
 [Releases](https://github.com/xrfez/viewSEG/releases) ·
-[Help with OpenGL on Windows](docs/user/QUICKSTART.md#no-graphics-card-or-an-old-driver-windows)
+[Help with OpenGL on Windows](docs/user/QUICKSTART.md#no-graphics-card-or-an-old-driver-windows) ·
+[Closing and replacing seismic files](docs/user/QUICKSTART.md#files-on-a-network-drive)
 
 ## Open your first shot record
 

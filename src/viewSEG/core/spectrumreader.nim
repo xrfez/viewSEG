@@ -36,6 +36,7 @@
 ##   before it asks; the reader ends it (`HoldRelease`) once it has served
 ##   the request or given it up, and `ask` and `cancel` end those of the
 ##   requests they drop untaken.
+##   On stop, the reader also ends the holds of requests still queued.
 ## - **A file another program cut short** (shorter than when it was opened)
 ##   or that cannot be looked at is not read: the answer says why.
 ## - **A drive that does not answer.** Each read is marked through the seam
@@ -551,6 +552,7 @@ proc run(p: ptr ReaderObj) {.thread.} =
   var viewWs: CorrelateWorkspace
   while true:
     var a: SpectrumAsk
+    var dropped: seq[SpectrumAsk] = @[]
     var got, quit, forget = false
     withLock p.lock:
       while not (p.quit or p.queue.len > 0 or p.forget):
@@ -565,6 +567,8 @@ proc run(p: ptr ReaderObj) {.thread.} =
         p.serving = a.id
         p.servedSince = fs.now()
         p.dropServed = false
+      else:
+        swap(dropped, p.queue)
       p.busy = got
       p.beat = fs.now()
     if got:
@@ -584,6 +588,7 @@ proc run(p: ptr ReaderObj) {.thread.} =
       p.serving = -1
       p.reading = ""
       p.held = cache.values
+    for a in dropped: discard p.holds.release(a.path)
     if quit: break
   cache = Cache()
   clearCycleRoots()
@@ -599,7 +604,6 @@ proc stop*(x: SpectrumReader; deadline = getMonoTime() + SpectrumStopWait): bool
   discardable, raises: [].}
 
 proc dispose(x: SpectrumReader) =
-  for a in x.p.queue: discard x.p.holds.release(a.path)
   deinitCond(x.p.changed)
   deinitLock(x.p.lock)
   `=destroy`(x.p[])
@@ -678,7 +682,8 @@ proc askStop*(x: SpectrumReader) =
 proc stop*(x: SpectrumReader; deadline = getMonoTime() + SpectrumStopWait): bool {.
     discardable, raises: [].} =
   ## Stops the thread and waits for it until `deadline`: true when it has
-  ## ended; false when it is stuck, and it is then left to end on its own.
+  ## ended and released its file holds, including those of queued requests.
+  ## Returns false for a stuck thread, which is left to end on its own.
   if x.p == nil or not x.p.started: return true
   x.askStop()
   var ended = false

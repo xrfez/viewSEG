@@ -24,6 +24,7 @@
 ## - **Holds.** The caller holds the files (`Jobs.hold`) before it asks; the
 ##   reader ends the holds (`HoldRelease`) once it has served the request or
 ##   given it up, and `ask` and `cancel` end those of the requests they drop.
+##   On stop, the reader also ends the holds of requests still queued.
 ## - **A file cut short, or that cannot be looked at,** is not read: the
 ##   answer says why. Each read is marked through the seam (`fs.mappedRead`).
 ##   A correlated view is read through `readListenTraces`; its virtual path
@@ -795,6 +796,7 @@ proc run(p: ptr ReaderObj) {.thread.} =
   var viewWs: CorrelateWorkspace
   while true:
     var a: AnalysisAsk
+    var dropped: seq[AnalysisAsk] = @[]
     var got, quit = false
     withLock p.lock:
       while not (p.quit or p.queue.len > 0):
@@ -806,6 +808,8 @@ proc run(p: ptr ReaderObj) {.thread.} =
         p.queue.delete 0
         p.serving = a.id
         p.dropServed = false
+      else:
+        swap(dropped, p.queue)
       p.busy = got
       p.beat = fs.now()
     if got:
@@ -821,6 +825,7 @@ proc run(p: ptr ReaderObj) {.thread.} =
       p.busy = false
       p.serving = -1
       p.reading = ""
+    for a in dropped: p.release(a)
     if quit: break
   clearCycleRoots()
   withLock p.lock:
@@ -841,8 +846,6 @@ proc `=destroy`*(x: AnalysisReader) =
       abandoned = x.p.abandoned
     if not abandoned: discard x.stop()
     if not x.p.started:
-      for a in x.p.queue:
-        discard x.p.holds.release(a.path)
       deinitCond(x.p.changed)
       deinitLock(x.p.lock)
       `=destroy`(x.p[])
@@ -901,7 +904,8 @@ proc askStop*(x: AnalysisReader) =
 proc stop*(x: AnalysisReader; deadline = getMonoTime() + AnalysisStopWait): bool {.
     discardable, raises: [].} =
   ## Stops the thread and waits for it until `deadline`: true when it has
-  ## ended; false when it is stuck, and it is then left to end on its own.
+  ## ended and released its file holds, including those of queued requests.
+  ## Returns false for a stuck thread, which is left to end on its own.
   if x.p == nil or not x.p.started: return true
   x.askStop()
   var ended = false
