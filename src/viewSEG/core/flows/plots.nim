@@ -34,7 +34,7 @@ import ../app/[comparestate, messagefile, plotbook, surveystate, vibchoices]
 from ../analysis/plotnames import MaxPlotTraces
 from ../plotoptions import applied
 from ../reads/files import checkingWords, chosenReference, editsAt, editsChecking, gatherOf,
-  pilotOfRecord, recordText, reversedOwnOrRule, samePath, traceKilled, traceRules
+  pilotOfRecord, recordText, reversedOwnOrRule, samePath, traceRules
 from ../reads/panels import joinedOf
 from ../reads/settings import hasVibProfileInEffect, keeps, vibProfileInEffect
 from ../reads/spectra import editsStamp, filtersText, ownKeyOf, pilotKeyOf, sameFollow,
@@ -758,13 +758,15 @@ proc setFrozen(state: var AppState; w: int; frozen: bool) =
 
 proc askReopenedPlot*(state: var AppState; w: int) =
   ## Marks an unfrozen window to be asked in `followPlots`. Its old answer stays
-  ## visible while an exclusive close prevents a read of the replacement file.
+  ## visible while an exclusive close prevents a read of the replacement file, or
+  ## while its panel's traces are not known yet.
   state.plots[w].since = state.plotGen + 1
   state.plots[w].waiting = true
 
-proc stampPick(state: var AppState; w, k, i: int) =
+proc stampPick(state: var AppState; w, k, i: int; byPlot = false) =
   ## Remembers what chose window `plots[w]`'s traces, so a later change of
-  ## the selection, the record, the file or the sort asks again.
+  ## the selection, the record, the file or the sort asks again. `byPlot`: the
+  ## plot's own choice was taken, so a change of the edits or the rules does too.
   template pw: untyped = state.plots[w]
   template p: untyped = state.panels[k]
   let s = state.sessions[i]
@@ -775,6 +777,7 @@ proc stampPick(state: var AppState; w, k, i: int) =
   pw.pickOrder = p.orderGen
   pw.pickSource = p.sourceGen
   pw.pickShown = p.shown.len
+  pw.pickEdits = if byPlot: state.editsStamp(state.editsAt(s.path)) else: -1
 
 func pickChanged(state: AppState; w, k, i: int): bool =
   ## Whether the plot's choice of traces moved on since window `plots[w]`
@@ -784,7 +787,13 @@ func pickChanged(state: AppState; w, k, i: int): bool =
   let gather = if p.layers.len > 0: p.layers[0].source.gather else: -1
   pw.pickSession != int(state.sessions[i].id) or pw.pickGather != gather or
     pw.pickSelected != state.selection.selectedRevision or pw.pickOrder != p.orderGen or
-    pw.pickSource != p.sourceGen or pw.pickShown != p.shown.len
+    pw.pickSource != p.sourceGen or pw.pickShown != p.shown.len or
+    (pw.pickEdits >= 0 and
+      pw.pickEdits != state.editsStamp(state.editsAt(state.sessions[i].path)))
+
+func orderKnown(p: Panel): bool =
+  ## Whether the reader has said which traces `p` shows, and in which order.
+  p.laidOut and p.shown.len == p.layout.traces
 
 proc gatherOrder(state: AppState; k, i: int): seq[int] =
   ## File indices of the gather `panels[k]` shows, in the order shown once
@@ -805,10 +814,15 @@ proc defaultTrace(state: AppState; k, i: int): (seq[int], string) =
   if order.len == 0:
     result = (@[], "the plot shows no trace")
   else:
-    let keys {.cursor.} = state.sessions[i].file.index.keys
+    let s = state.sessions[i]
+    let keys {.cursor.} = s.file.index.keys
+    # looked up once: each lookup resolves the path or copies the rules
+    let edits {.cursor.} = state.editsAt(s.path)
+    let rules = state.traceRules
     var first = order[0]
     for t in order:
-      if keys[t].status != tsDead and not state.traceKilled(i, t):
+      if keys[t].status != tsDead and not edits.has(teKilled, t) and
+          not rules.ruleHolds(s.file, t, rkKilled):
         first = t
         break
     result = (@[first], "")
@@ -1349,7 +1363,7 @@ proc openPlot*(state: var AppState; cmd: Command) =
     state.plots.delete state.plots.high
     state.ignore(cmd, s.name & " is busy (a job needs it to itself)")
     return
-  state.stampPick(state.plots.high, k, i)
+  state.stampPick(state.plots.high, k, i, byPlot = ids.len == 0)
   if outside > 0:
     state.log.add(sevWarning, s.name, $outside & " of the traces given are not in " & s.name &
       ": left out of the plot.")
@@ -1776,12 +1790,17 @@ proc repick(state: var AppState; w, k, i: int): bool =
   ## Chooses window `plots[w]`'s traces again from the plot (the selection,
   ## else what the view shows with none) and asks; true when that replaced
   ## the filter follow. A record that cannot feed the view is said, and the
-  ## window stays open.
+  ## window stays open. A window that takes the plot's first trace keeps its
+  ## picture and waits until the panel says which traces it shows.
   let view = state.plots[w].view
   let order = state.gatherOrder(k, i)
   var seed = if view == avOrientation: newSeq[int]() else: state.selectedHere(i, order)
+  let byPlot = seed.len == 0
+  if byPlot and view in {avEnvelope, avSpectrogram} and not state.panels[k].orderKnown:
+    state.askReopenedPlot(w)
+    return true
   var problem = ""
-  if seed.len == 0:
+  if byPlot:
     (seed, problem) = state.defaultOf(view, k, i, order)
   else:
     state.shapeOpened(view, i, seed)
@@ -1792,7 +1811,7 @@ proc repick(state: var AppState; w, k, i: int): bool =
         $seed.len
   if problem.len > 0 or seed.len == 0:
     if problem.len == 0: problem = "the plot shows no trace"
-    state.stampPick(w, k, i)
+    state.stampPick(w, k, i, byPlot)
     state.blockPlot(w, i, problem)
     return true
   let s = state.sessions[i]
@@ -1805,7 +1824,7 @@ proc repick(state: var AppState; w, k, i: int): bool =
   template pw: untyped = state.plots[w]
   let pr = spectrumFilters(state.panels[k])
   if ids == pw.traces and pr == pw.processing:
-    state.stampPick(w, k, i)
+    state.stampPick(w, k, i, byPlot)
     return false
   let kept = pw.processing
   let oldTraces = pw.traces
@@ -1837,7 +1856,7 @@ proc repick(state: var AppState; w, k, i: int): bool =
   pw.processing = pr
   if state.askPlot(w):
     pw.filters = filtersText(pr)
-    state.stampPick(w, k, i)
+    state.stampPick(w, k, i, byPlot)
     if pw.params != oldParams: inc pw.optionsRevision
     if oldParams.roles.source == rsHand and oldParams.roles.handFile != s.name and
         pw.params.roles.source == rsCodes:
@@ -1891,8 +1910,7 @@ proc followPlots*(state: var AppState) =
   for w in 0 ..< state.plots.len:
     template pw: untyped = state.plots[w]
     let k = state.findPanel(pw.panel)
-    let orderReady = k < 0 or
-      (state.panels[k].laidOut and state.panels[k].shown.len == state.panels[k].layout.traces)
+    let orderReady = k < 0 or state.panels[k].orderKnown
     # The fallback gather order could cause a second ask once the panel's order arrives.
     if not pw.frozen and (not pw.waitsToAsk or orderReady):
       if pw.view in {avCorrelation, avEnvelope, avVibrator} and
@@ -1908,4 +1926,4 @@ proc followPlots*(state: var AppState) =
             if not state.repick(w, k, i): state.followFilters(w, k)
           else:
             state.followFilters(w, k)
-      if pw.waitsToAsk: discard state.askPlot(w)
+      if orderReady and pw.waitsToAsk: discard state.askPlot(w)

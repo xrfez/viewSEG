@@ -32,7 +32,8 @@
 ## as two panels on one record once did to the jobs), `opened` never settled.
 
 ## Without the empty shown-order check, a Spectrogram on the empty Aux plot
-## tries to index the empty order.
+## tries to index the empty order. With an empty plot taken for one not laid out, the
+## window waited for a trace for ever.
 
 import std/[os, sequtils]
 import parseSEG
@@ -153,6 +154,13 @@ proc main*() =
         st.aux.layout.traces == 2)
       doAssert st.settle(st.plots[0].traces == @[base + 3] and not st.plots[0].waiting),
         "a Spectrogram must follow the first trace the Aux plot shows"
+      st.apply Command(kind: ckGather, panel: MainPanel, gather: 1)
+      doAssert st.plots[0].result.problem.len == 0, "the picture went before the layout came"
+      doAssert st.settle(st.plots[0].result.problem == "the plot shows no trace" and
+        not st.plots[0].waiting), "an empty Aux plot must say it shows no trace"
+      st.apply Command(kind: ckGather, panel: MainPanel, gather: 0)
+      doAssert st.settle(st.auxReady and st.plots[0].traces == @[base + 3] and
+        not st.plots[0].waiting)
       st.apply Command(kind: ckClosePlot, plot: st.plots[0].id)
       st.apply Command(kind: ckShowFile, panel: MainPanel, path: other)
       doAssert st.settle(st.mainReady and st.auxReady and

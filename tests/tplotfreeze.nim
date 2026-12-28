@@ -26,14 +26,22 @@
 ## Without the empty-selection check the Spectrogram replaces a selection.
 ## Without the Spectrogram kind check a correlation opens on the default trace.
 ## With the whole-order Spectrogram fallback, clearing the selection averaged the record.
+## Without the edits' stamp in `pickChanged`, a killed trace 1 stayed the window's trace.
+## With every choice stamped as the plot's own, a kill took a window off the trace it was
+## opened on.
+## Without the wait for the panel's order, a step to the next record blanked both windows;
+## with the wait asking at once, it asked for the old record's trace at every change; with
+## only the layout waited for, a plot whose order was still to come said it shows no trace.
 ##
 ## Break to see it fail: in `followSpectra`, skip the repick (an FFT window
 ## keeps the traces it was opened on: "the FFT window did not follow the
 ## selection"). The same skip in `followPlots` fails the New plot blocks.
 
-import std/[assertions, strutils]
-import viewSEG/core/state
+import std/[assertions, importutils, os, strutils]
+import viewSEG/core/[state, tracerules]
 import utils/[fixtures, waiting]
+
+const Land = currentSourcePath().parentDir.parentDir / "samples" / "land" / "shots.sgy"
 
 template settle(st: var AppState; cond: untyped): bool =
   waitUntil((discard st.drainInbox(); cond))
@@ -45,6 +53,7 @@ proc ids(s: Session; traces: openArray[int]): seq[int] =
   for t in traces: result.add s.base + t
 
 proc main*() =
+  privateAccess(AppState) # to hold back a panel's order
 
   withFixtures fx:
     var st = initAppState()
@@ -82,6 +91,36 @@ proc main*() =
       st.apply Command(kind: ckClosePlot, plot: st.plots[0].id)
       st.apply Command(kind: ckUndoEdit, panel: MainPanel)
 
+    block followsKillAndRestore:
+      st.apply Command(kind: ckOpenPlot, plotView: avSpectrogram)
+      st.apply Command(kind: ckSelect, traces: @[s.base + 2], mode: smReplace)
+      st.apply Command(kind: ckOpenPlot, plotView: avEnvelope)
+      st.apply Command(kind: ckClearSelection)
+      # opened on the trace under the pointer, with nothing selected
+      st.apply Command(kind: ckOpenPlot, plotView: avSpectrogram, plotTraces: @[s.base + 5])
+      doAssert st.settle(st.answered(0) and st.answered(1) and st.answered(2))
+      let asks = st.plots[0].asks
+      st.apply Command(kind: ckEdit, panel: MainPanel, edit: teKilled, edited: @[s.base],
+        on: true)
+      for w in 0..1:
+        doAssert st.plots[w].traces == @[s.base + 1],
+          "killing the trace shown was not followed by window " & $w & ": " & $st.plots[w].traces
+      doAssert st.plots[2].traces == @[s.base + 5], "a kill took a window off its own trace"
+      doAssert st.settle(st.answered(0) and st.answered(1))
+      for w in 0..1: doAssert st.plots[w].result.problem.len == 0, st.plots[w].result.problem
+      for n in 0..<20: discard st.drainInbox()
+      doAssert st.plots[0].asks == asks + 1, "one kill must ask once"
+      st.apply Command(kind: ckEdit, panel: MainPanel, edit: teKilled, edited: @[s.base + 9],
+        on: true)
+      doAssert st.plots[0].asks == asks + 1, "killing another trace must not ask"
+      st.apply Command(kind: ckUndoEdit, panel: MainPanel)
+      st.apply Command(kind: ckUndoEdit, panel: MainPanel)
+      for w in 0..1:
+        doAssert st.plots[w].traces == @[s.base],
+          "the trace restored did not come back to window " & $w
+      doAssert st.plots[2].traces == @[s.base + 5]
+      for n in 0..2: st.apply Command(kind: ckClosePlot, plot: st.plots[0].id)
+
     block followsSelection:
       st.apply Command(kind: ckSelect, traces: ids(s, @[0, 1]), mode: smReplace)
       st.apply Command(kind: ckOpenPlot, plotView: avSpectrogram)
@@ -106,9 +145,33 @@ proc main*() =
       doAssert st.plots[0].traces == @[s.base], "clearing the selection must pick trace 1 alone"
       doAssert st.plots[1].traces == @[s.base],
         "with no selection the envelope is not the record's first trace: " & $st.plots[1].traces
+      doAssert st.settle(st.answered(0) and st.answered(1))
       let asks = st.plots[0].asks
-      st.apply Command(kind: ckGather, panel: MainPanel, gather: 1)
-      doAssert st.settle(st.panel(MainPanel).laidOut and st.panel(MainPanel).shown.len > 0)
+      for g in [1, 0, 1]:
+        let had = st.plots[0].asks
+        st.apply Command(kind: ckGather, panel: MainPanel, gather: g)
+        doAssert not st.panel(MainPanel).laidOut
+        doAssert st.plots[0].asks == had, "the old record's trace was asked for again"
+        for w in 0..1:
+          doAssert st.plots[w].result.problem.len == 0 and st.plots[w].waiting and
+            st.plots[w].traces.len == 1,
+            "window " & $w & " dropped its picture before the record was laid out: " &
+            st.plots[w].result.problem
+        doAssert st.settle(st.panel(MainPanel).shown.len > 0 and st.answered(0) and
+          st.answered(1))
+        doAssert st.plots[0].traces == @[s.base + g * Channels]
+        doAssert st.plots[0].asks == had + 1, "one step must ask once"
+      # the layout comes before the order: laid out, with no trace listed yet
+      let k = st.findPanel(MainPanel)
+      let shown = st.panels[k].shown
+      st.panels[k].shown = @[]
+      discard st.drainInbox()
+      doAssert st.plots[0].result.problem.len == 0 and st.plots[0].waiting,
+        "a plot whose order is still to come was taken for an empty one: " &
+        st.plots[0].result.problem
+      st.panels[k].shown = shown
+      doAssert st.settle(st.answered(0) and st.answered(1))
+      doAssert st.plots[0].traces == @[s.base + Channels]
       s = st.sessions[0]
       doAssert st.plots[1].traces == @[s.base + Channels],
         "the envelope did not follow the record: " & $st.plots[1].traces
@@ -355,6 +418,33 @@ proc main*() =
       doAssert g.settle(g.answered(0) and g.plots[0].result.gen == g.plots[0].asked)
       doAssert g.plots[0].traces == @[gs.base + 7], "the latest selection lost: " &
         $g.plots[0].traces
+      discard g.shutdown()
+
+    block followsRule:
+      # a project rule kills the record's first trace, shown and then hidden
+      var g = initAppState()
+      g.apply Command(kind: ckShowFile, panel: MainPanel, path: Land)
+      doAssert g.settle(g.sessions.len == 1 and g.panel(MainPanel).shown.len > 0)
+      g.apply Command(kind: ckGather, panel: MainPanel, gather: 1)
+      doAssert g.settle(g.panel(MainPanel).shown.len > 0)
+      let first = g.sessions[0].base + g.panel(MainPanel).shown[0]
+      g.apply Command(kind: ckOpenPlot, plotView: avSpectrogram)
+      doAssert g.plots[0].traces == @[first]
+      var rule = Command(kind: ckTraceRule, ruleLine: 1001, rulePoint: 101, ruleIndex: 1,
+        ruleComponent: 12, ruleKind: rkKilled, ruleOn: true, ruleAlways: true)
+      for hide in [false, true]:
+        var settings = g.settings
+        settings.hideKilled = hide
+        g.apply Command(kind: ckSettings, settings: settings)
+        rule.ruleForget = false
+        g.apply rule
+        doAssert g.settle(g.plots[0].traces == @[first + 1] and g.answered(0)),
+          "a trace killed by a rule stayed: " & $g.plots[0].traces
+        doAssert g.plots[0].result.problem.len == 0, g.plots[0].result.problem
+        rule.ruleForget = true
+        g.apply rule
+        doAssert g.settle(g.plots[0].traces == @[first] and g.answered(0)),
+          "a rule taken away was not followed: " & $g.plots[0].traces
       discard g.shutdown()
 
     block deadUnreadableAndAllKilled:

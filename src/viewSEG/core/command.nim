@@ -753,7 +753,8 @@ type
         ## Seismic window)
       plotTraces*: seq[int]
         ## ckOpenPlot: survey-wide ids of traces of the panel's file; none:
-        ## its selected traces there, else the trace under the pointer
+        ## its selected traces there, else the trace under the pointer, else
+        ## (a spectrogram) the first shown trace neither killed nor dead
       plotParams*: AnalysisParams
         ## ckOpenPlot, ckPlotDisplay: its settings (frame length and overlap,
         ## the phase's dB threshold, the lags, ...). A cross-correlation uses

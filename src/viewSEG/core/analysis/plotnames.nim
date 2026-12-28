@@ -81,6 +81,9 @@ type
     pickOrder*: uint64 ## the plot's sort generation then
     pickSource*: uint64 ## the record's generation then
     pickShown*: int = -1 ## how many traces the plot had laid out then
+    pickEdits*: int = -1
+      ## the stamp of the file's edits and the trace rules then, when the plot's own
+      ## choice was taken; -1 when the traces were selected or named
 
 const MaxAnalysisWindows* = 32 ## analysis windows open at once, at most
 const MaxPlotTraces* = 256
