@@ -3236,8 +3236,12 @@ those pushed out when you shrank it.
 On Windows and macOS, a detached window returns inside when the main window fully covers it.
 Drag a window back by its viewSEG title bar and drop it loose or on a dock target.
 A dialog's title-bar X, desktop close request or Escape (when its input does not use it)
-acts like Cancel or Close, and closing the detached Seismic plot from the desktop returns it
-to the main dock.
+acts like Cancel or Close. If you quit while work is still writing, the quit question
+takes priority. Choose **Stay** or press Escape to return to the shot-log map with your
+edits intact or to the unanswered shot-log question.
+Closing the detached Seismic plot from the desktop brings it to the front of the main
+dock when no dialog, menu or list is open. Otherwise, dismiss the popup and close
+Seismic again.
 Use the **Window** menu to arrange panels.
 
 | Window menu | What it does |

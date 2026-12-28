@@ -23,7 +23,10 @@ apart at small sizes: positive and negative fill no longer look alike.
 
 Dialog title-bar X buttons, Escape and desktop close requests now dismiss dialogs like Cancel
 or Close, including in their own desktop windows.
-Closing a detached Seismic plot from the desktop returns it to the main dock.
+The quit question now appears over a shot-log import. Stay restores the draft map or
+the unanswered import question.
+Closing a detached Seismic plot from the desktop brings it to the front of the main
+dock when no dialog, menu or list is open.
 
 Agent control no longer slows drawing down while no agent is calling. With a 65 MB record a
 frame took 10 to 12 ms longer for it.

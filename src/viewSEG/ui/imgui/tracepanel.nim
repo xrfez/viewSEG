@@ -1457,7 +1457,8 @@ proc drawTracePanel*(tp: var TracePanelUi; id: string; st: AppState; panel: Pane
   ## title keeps the window's place in the layout; marked as its title in
   ## lower case ("seismic"). Its controls, then the start screen, a note, or
   ## the plot. Returns the commands and actions it asks for, and what lies
-  ## under the mouse. A desktop close returns the Seismic window to `dockspace`.
+  ## under the mouse. A desktop close brings Seismic to the front of `dockspace`
+  ## only when no dialog, menu or list is open.
   tp.stripUi.resetGoToShown()
   result.pick = noPick()
   let name = st.windowTitle(panel)
@@ -1498,9 +1499,11 @@ proc drawTracePanel*(tp: var TracePanelUi; id: string; st: AppState; panel: Pane
     let win = igFindWindowByName(title.cstring)
     if win != nil and win.Viewport != nil:
       let vp = addr win.Viewport.internal_ImGuiViewport
-      if vp != igGetMainViewport() and vp.PlatformRequestClose:
-        # No focus: taking it would close an open dialog without its answer.
+      if vp != igGetMainViewport() and vp.PlatformRequestClose and
+          not igIsPopupOpen_Str("", ImGui_PopupFlags_AnyPopup.cint):
+        # Taking focus or skipping a frame while docking can dismiss an unanswered dialog.
         igSetNextWindowDockID(dockspace, ImGui_Cond_Always.cint)
+        igSetNextWindowFocus()
   let begun =
     if aux: beginClosable(awAux, title.cstring, windowFlags)
     else: igBegin(title.cstring, nil, windowFlags)

@@ -146,7 +146,8 @@ proc drawImportMap*(ui: var ImportMapUi; offer: MapOffer; t: Theme; marks: var M
     seq[Command] =
   ## The map of a staged menu import, until Apply or Cancel. Apply sends
   ## `ckImportShotLog` with `logAcceptMap`; Cancel sends `logDropMap`. A modal
-  ## has no window focus, so the buttons are not gated on it.
+  ## has no window focus, so the buttons are not gated on it. The draft survives
+  ## another popup taking its place.
   if not offer.open or offer.log == nil:
     closeStale()
     ui.review = 0
@@ -154,7 +155,7 @@ proc drawImportMap*(ui: var ImportMapUi; offer: MapOffer; t: Theme; marks: var M
   if ui.review != offer.review: ui.fill(offer.map, offer.log.width, fresh = true)
   ui.review = offer.review
   if ui.dirty or ui.names.len != ui.width: ui.refresh(offer.log)
-  if not igIsPopupOpen_Str(ImportMapId.cstring, 0):
+  if not igIsPopupOpen_Str(ImportMapId.cstring, 0) and levelFree():
     igOpenPopup_Str(ImportMapId.cstring, 0)
   centreModal(ImportMapId)
   let vp = igGetMainViewport()
@@ -325,9 +326,9 @@ const ShotQuestionId = "Import shot log###shotlog.question"
 proc drawShotQuestion*(q: ShotQuestion; marks: var Marks): seq[Command] =
   ## The question of a shot-log import whose file lacks shots of the table, open until
   ## answered: Remove, Keep, or Cancel (or Escape), as `ckAnswerShotImport`. An import
-  ## an agent started is answered here too.
+  ## an agent started is answered here too. The question waits for other popups.
   if q.asked == 0: return
-  if not igIsPopupOpen_Str(ShotQuestionId.cstring, 0):
+  if not igIsPopupOpen_Str(ShotQuestionId.cstring, 0) and levelFree():
     igOpenPopup_Str(ShotQuestionId.cstring, 0)
   centreModal(ShotQuestionId)
   let modal = beginModal(ShotQuestionId, ImGui_WindowFlags_AlwaysAutoResize.cint)

@@ -44,6 +44,11 @@ proc centreModal*(id: string) =
     igSetNextWindowPos(ImVec2_c(x: vp.WorkPos.x + vp.WorkSize.x / 2,
       y: vp.WorkPos.y + vp.WorkSize.y / 2), ImGui_Cond_Always.cint, ImVec2_c(x: 0.5, y: 0.5))
 
+proc levelFree*(): bool {.inline.} =
+  ## True when no popup occupies the current level. Opening another here
+  ## would replace the existing popup before the user could answer it.
+  not igIsPopupOpen_Str("", ImGui_PopupFlags_AnyPopupId.cint)
+
 proc beginModal*(id: string; flags: cint = 0): tuple[shown, dismissed: bool] =
   ## Begins a modal with a title-bar X. Call `endModal` when `shown` is true.
   ## On X, Escape or a desktop close, `dismissed` is true and the popup is already closed.

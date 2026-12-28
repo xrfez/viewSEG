@@ -1,7 +1,9 @@
 ## GUI dismissal through the title bar, Escape and an SDL viewport close request.
 ## With About's nil open flag restored, its desktop close request leaves it open.
 ## Without Seismic's redock on desktop close, it stays outside the main dock.
-## With Seismic taking the focus as it redocks, the open dialog closes with it.
+## Redocking with a popup open loses Store as reference. Without focus on return,
+## Seismic stays behind Missing traces. Reopening either shot-log dialog over the
+## quit question leaves both hidden.
 ## Without beginModal's deferral of a close request, a dialog in the same viewport closes too.
 ## Without the dismissed answer, records.find leaves its database unopened and leave.ask
 ## opens again.
@@ -127,7 +129,12 @@ const windowsWithX = [
 const
   # Dialogs open while the desktop closes Seismic. The last one takes the place of another.
   overSeismic = [
-    Dialog(id: "about", cancel: "about.close", steps: @["menu.Help", "menu.About viewSEG"]),
+    Dialog(id: "about", cancel: "about.close", steps: @["menu.View", "~menu-submenu.Grids",
+      "menu.window.missing", "menu.Help", "menu.About viewSEG"]),
+    Dialog(id: "store-reference", cancel: "store.cancel", seed: Trace,
+      steps: @["!plot.data", "plot.menu.store"]),
+    Dialog(id: "cmp.gather", cancel: "cmp.gather.cancel",
+      steps: @["menu.Process", "menu.CMP gather..."]),
     Dialog(id: "records.find", cancel: "records.find.new", seed: MovedDatabase),
     Dialog(id: "leave.ask", cancel: "leave.ask.stay", seed: BusyProject,
       steps: @["menu.File", "menu.Quit"]),
@@ -211,10 +218,11 @@ proc detach(f: FrameInfo; w: ptr ImGuiWindow) =
   igSetWindowPos_WindowPtr(w, ImVec2_c(x: main.pos.x + main.size.x + 24, y: 120),
     ImGui_Cond_Always.cint)
 
-proc checkDialog(dialog: Dialog; how: CloseWith; closeSeismic = false) =
-  ## With `closeSeismic`, the desktop closes Seismic outside while the dialog is open,
-  ## and the dialog must stay open until `how` dismisses it.
+proc checkDialog(dialog: Dialog; how: CloseWith; closeSeismic = false; quitOver = false) =
+  ## Try closing detached Seismic twice, with the dialog open and after dismissal,
+  ## or ask to quit over a shot-log dialog and answer Stay before dismissing it.
   withFixtures fx:
+    let busy = dialog.seed == BusyProject or quitOver
     let label = dialog.id & " via " & $how & (if closeSeismic: " after Seismic" else: "")
     let since = getMonoTime()
     let id = if dialog.name.len > 0: dialog.name else: "###" & dialog.id
@@ -258,7 +266,7 @@ proc checkDialog(dialog: Dialog; how: CloseWith; closeSeismic = false) =
         JoinFile(path: sps.x, kind: jkSps)]
       opts.openPaths.add fx.stationsSegd()
     defer:
-      if dialog.seed == BusyProject: releaseStep(ClearPhase)
+      if busy: releaseStep(ClearPhase)
     if dialog.seed in {ShotLog, ShotMap, ReplaceShots}:
       shots = fx.dir / "shots.csv"
       const first = "shot point,X,Y,gpstb,stamp\n1,10,20,1456362000000000,1772326800000000\n"
@@ -289,7 +297,11 @@ proc checkDialog(dialog: Dialog; how: CloseWith; closeSeismic = false) =
       of Trace: f.markOf("plot.data").size.x > 0
       of Empty, Compare: true
 
-    opts.onFrame = proc (f: FrameInfo) =
+    proc startWrite(f: FrameInfo) =
+      holdStep(ClearPhase)
+      f.apply(Command(kind: ckClearJobCounts, jobConfirmed: true))
+
+    proc drive(f: FrameInfo) =
       let age = f.index - at
       let w = igFindWindowByName(id.cstring)
       case phase
@@ -309,9 +321,7 @@ proc checkDialog(dialog: Dialog; how: CloseWith; closeSeismic = false) =
           of MovedDatabase: f.apply(Command(kind: ckOpenProject, projectPath: fx.dir))
           of Reference, DamagedReferences:
             f.apply(Command(kind: ckGenerateReference, refGenerate: Sweep))
-          of BusyProject:
-            holdStep(ClearPhase)
-            f.apply(Command(kind: ckClearJobCounts, jobConfirmed: true))
+          of BusyProject: f.startWrite()
           of SurveyCrs:
             f.apply(Command(kind: ckProjectCrs, crsCode: "EPSG:32040"))
           else: discard
@@ -347,7 +357,7 @@ proc checkDialog(dialog: Dialog; how: CloseWith; closeSeismic = false) =
                 mark == "memory.compact" and f.core.recordsPage.plan.len == 0:
               discard
             elif mark == CloseMain:
-              if f.modalOpen:
+              if f.windowPlace("about").inSight:
                 f.sayClosed()
                 inc step
                 at = f.index
@@ -356,24 +366,61 @@ proc checkDialog(dialog: Dialog; how: CloseWith; closeSeismic = false) =
               at = f.index
       of 2:
         if w != nil:
-          if w.Active and not w.Hidden: inc settled
-        if settled == 8:
+          if w.Active and not w.Hidden:
+            inc settled
+            if quitOver:
+              if settled == 1: f.startWrite()
+              if dialog.seed == ShotMap:
+                if settled == 1: doAssert f.clickMark("shotlog.pattern")
+                if settled == 4: f.typeText("draft")
+        if settled >= 8 and (not quitOver or inStep(ClearPhase).len == 1):
           if closeSeismic: f.detach(igFindWindowByName("###plot"))
           if how == Desktop: f.detach(w)
           elif how == TitleBar and w.Pos.y < 0:
             # An auto-sized popup can start above the test display's top edge.
             igSetWindowPos_WindowPtr(w, ImVec2_c(x: w.Pos.x, y: f.mainWindowRect.pos.y + 40),
               ImGui_Cond_Always.cint)
-          (phase, at) = ((if closeSeismic: 5 else: 3), f.index)
-      of 5: # the desktop closes Seismic, then the dialog's own dismissal follows
-        if age == 7: desktopClose(igFindWindowByName("###plot"))
-        if age >= 7:
-          doAssert w.Active and not w.Hidden, label & " closed with Seismic"
+          if quitOver:
+            f.sayClosed()
+            (phase, at) = (6, f.index)
+          else:
+            (phase, at) = ((if closeSeismic: 5 else: 3), f.index)
+      of 6: # Stay restores the draft or question while the write is still held
+        if age in 3..7:
+          doAssert f.windowPlace("leave.ask").inSight, "quit hidden over " & dialog.id
+          doAssert not f.windowPlace(dialog.id).inSight, dialog.id & " covered quit"
+        if age == 7:
+          if how == Escape: f.escape()
+          else: doAssert f.clickMark("leave.ask.stay")
         if age == 14:
+          doAssert not f.windowPlace("leave.ask").shown, label & " did not answer Stay"
+          doAssert f.windowPlace(dialog.id).inSight, label & " did not return after Stay"
+          doAssert inStep(ClearPhase).len == 1, label & " interrupted the pending write"
+          if dialog.seed == ShotMap:
+            doAssert f.markOf("shotlog.patterntext draft").size.x > 0, "lost the draft pattern"
+          # The core refuses map cancellation during a job-count write.
+          releaseStep(ClearPhase)
+        if age >= 14 and not f.core.jobCounts.writing:
+          (phase, at) = (3, f.index)
+      of 5: # the desktop closes Seismic, then the dialog's own dismissal follows
+        if age == 2 and dialog.id == "cmp.gather":
+          doAssert f.clickMark("cmp.gather.component")
+        if age >= 7:
+          doAssert f.windowPlace(dialog.id).inSight, label & " closed with Seismic"
+          doAssert f.windowPlace("plot").apart, "Seismic docked under " & dialog.id
+          if dialog.id == "cmp.gather":
+            doAssert f.markNames("cmp.gather.component.").len > 0, "list absent at " & $age
+        if age == 7: desktopClose(igFindWindowByName("###plot"))
+        if age == 14:
+          if dialog.id == "cmp.gather": f.escape()
+          (phase, at) = (3, f.index)
+      of 7: # a fresh desktop close after the dialog was answered
+        if age == 7:
           let place = f.windowPlace("plot")
           doAssert place.inSight and place.docked and not place.apart,
-            label & ": Seismic did not return to the dock"
-          (phase, at) = (3, f.index)
+            label & ": Seismic did not return in front"
+          checked = true
+          f.stop()
       of 3:
         if how == Escape:
           if dialog.id == "cmp.gather" and age == 2:
@@ -440,11 +487,29 @@ proc checkDialog(dialog: Dialog; how: CloseWith; closeSeismic = false) =
             if dialog.seed == DamagedReferences:
               doAssert readFile(damagedPath) == DamagedIndex and
                 not fileExists(damagedPath & ".damaged"), label & " replaced the index"
-            checked = true
-            f.stop()
+            if closeSeismic:
+              doAssert f.windowPlace("plot").apart, label & " deferred the desktop close"
+              if dialog.id == "about":
+                let tab = f.windowPlace("missing")
+                doAssert tab.inSight and tab.docked, "Missing traces was not in front"
+              desktopClose(igFindWindowByName("###plot"))
+              (phase, at) = (7, f.index)
+            else:
+              checked = true
+              f.stop()
       if overdue(f.index, 380, since):
         doAssert false, label & " did not reach dismissal, step " & $phase & "/" & $step
-    doAssert run(opts) == 0 and checked, label & " was not checked"
+    var failure: ref AssertionDefect = nil
+    opts.onFrame = proc (f: FrameInfo) =
+      try:
+        drive(f)
+      except AssertionDefect as e:
+        failure = e
+        if busy: releaseStep(ClearPhase)
+        f.stop()
+    let status = run(opts)
+    if failure != nil: raise failure
+    doAssert status == 0 and checked, label & " was not checked"
 
 proc checkSeismic() =
   withFixtures fx:
@@ -459,10 +524,20 @@ proc checkSeismic() =
         doAssert not win.HasCloseButton, "Seismic shows a title-bar X"
         dock = win.DockId
         f.detach(win)
-      of 16: desktopClose(win)
-      of 23:
+      of 16: doAssert f.clickMark("menu.Help")
+      of 22:
+        doAssert f.markOf("menu.About viewSEG").size.x > 0, "Help did not open"
+        desktopClose(win)
+      of 29:
+        doAssert f.windowPlace("plot").apart, "Seismic docked under Help"
+        doAssert f.markOf("menu.About viewSEG").size.x > 0, "Help closed with Seismic"
+        f.escape()
+      of 36:
+        doAssert not igIsPopupOpen_Str("", ImGui_PopupFlags_AnyPopup.cint)
+        desktopClose(win)
+      of 43:
         let place = f.windowPlace("plot")
-        doAssert place.shown and place.docked and not place.apart,
+        doAssert place.inSight and place.docked and not place.apart,
           "desktop close did not return Seismic to the dock"
         doAssert win.DockId == dock, "desktop close returned Seismic to the wrong dock"
         checked = true
@@ -470,7 +545,7 @@ proc checkSeismic() =
       else: discard
     let opts = RunOptions(windowSize: (1000, 800), configDir: some(fx.dir / "config"),
       logDir: some(fx.dir / "logs"), indexCacheDir: some(fx.dir / "cache"),
-      userThemeDir: some(fx.dir / "no-user-themes"), onFrame: onFrame, maxFrames: 25)
+      userThemeDir: some(fx.dir / "no-user-themes"), onFrame: onFrame, maxFrames: 45)
     doAssert run(opts) == 0 and checked, "Seismic's desktop close was not checked"
 
 proc checkNested() =
@@ -558,11 +633,16 @@ proc main*() =
   check: checkSeismic()
   check: checkNested()
   for dialog in dialogs:
+    if dialog.seed in {ShotMap, ReplaceShots}:
+      for how in [Escape, Button]:
+        check: checkDialog(dialog, how, quitOver = true)
     for how in CloseWith:
       if how != Desktop or dialog.insideOnly.len == 0:
         check: checkDialog(dialog, how)
   for dialog in overSeismic:
     check: checkDialog(dialog, Button, closeSeismic = true)
+    if CloseMain in dialog.steps:
+      check: checkDialog(dialog, Escape, closeSeismic = true)
   for window in windowsWithX:
     for how in [TitleBar, Desktop]:
       check: checkDialog(window, how)
