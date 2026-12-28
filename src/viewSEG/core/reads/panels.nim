@@ -8,7 +8,7 @@
 ## waits for that its drive does not answer (`Waiting`), a panel's window title and its
 ## tiles. Writers stay in `core/state`.
 
-import std/[algorithm, importutils, math, options, sequtils, sets, strutils, tables, times]
+import std/[algorithm, importutils, math, options, sequtils, sets, setutils, strutils, tables, times]
 from std/os import extractFilename
 import parseSEG
 from processSEG/qc/amplitude import AmplitudeParams
@@ -533,17 +533,20 @@ func panelGuide*(state: AppState; k: int): BreakModel =
   if m.given: m else: BreakModel()
 
 func guidedIndex*(state: AppState; k: int): tuple[exact, other: int] =
-  ## The results in `firstBreaks` of the record panel `panels[k]` shows: the newest of its own
-  ## guide (`exact`) and the newest done one of another (`other`); -1 for none.
+  ## The results in `firstBreaks` for the record and component selection of `panels[k]`.
+  ## Gives the newest of its own guide (`exact`) and the newest done one of another
+  ## (`other`), with -1 for a missing result.
   result = (-1, -1)
   if k < 0 or k >= state.panels.len or state.panels[k].layers.len == 0: return
   let src = state.panels[k].layers[0].source
   if src.kind != lsRecord: return
   let guide = state.panelGuide(k)
   let pick = state.panels[k].layers[0].display.breakPickOn
+  let off = state.panels[k].layers[0].filter.components
   for i in countdown(state.breaks.high, 0):
     template b: untyped = state.breaks[i]
-    if b.key.file == src.file and b.key.gather == src.gather and b.key.pick == pick:
+    if b.key.file == src.file and b.key.gather == src.gather and b.key.pick == pick and
+        b.key.off.toSet == off:
       if b.key.guide == guide:
         if result.exact < 0: result.exact = i
       elif b.state == bkDone and result.other < 0: result.other = i
@@ -791,8 +794,8 @@ func breaksIndex*(state: AppState; k: int): int =
   ## The index in `firstBreaks` of the result the record panel `panels[k]` shows; -1 when it
   ## has none (neither the overlay nor the scope "each trace, around the first break" asked
   ## for one, or no record is shown). That of its own guide when it is
-  ## done; while that is being made, or when it failed, a done one of another guide, if any
-  ## (`shownBreaks` says so: `FirstBreaks.guided`).
+  ## done. While that is being made, or when it failed, a done result of another guide
+  ## for the same component selection can stand in (`FirstBreaks.guided`).
   let (exact, other) = state.guidedIndex(k)
   if exact >= 0 and (state.breaks[exact].state == bkDone or other < 0): exact
   else: other
@@ -838,8 +841,9 @@ func shownBreaks*(state: AppState; k: int): FirstBreaks =
   ## The first-break result of record panel `panels[k]` as its overlay shows it: with the
   ## model it was given, when the panel's display gives one (`withModel`); an empty
   ## result (`bkComputing`) when it has none. While the picks guided by the panel's model are
-  ## being made, or when they could not be, another guide's picks are shown and `guided` says
-  ## so. Made once for each result and model (`breakViews`), not on every frame.
+  ## being made, or when they could not be, another guide's picks for the same component
+  ## selection can stand in and `guided` says so. Made once for each result and model
+  ## (`breakViews`), not on every frame.
   let (bi, v) = state.viewOfPanel(k)
   if bi < 0: return FirstBreaks()
   for c in state.breakViews:

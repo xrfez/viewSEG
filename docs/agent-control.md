@@ -1133,8 +1133,9 @@ once: do not add the others to it), `limitMs`, `sigmaMs`, `neighbourLimitMs` and
 `residualMedianAllMs` and `residualSpreadAllMs` cover traces with both a pick and a model
 time and without an earlier onset (1.4826 times the median absolute deviation).
 `picksGuided` and `guideNote` say, as `panels` does, when the picks shown were guided by another
-model than the one shown (while this one's are made, or when they could not be): then the
-residuals are those of another guide's picks.
+model (while the displayed model's picks are made, or when they could not be made). These
+residuals use picks made with the panel's current component selection. The table is
+unavailable while the first picks for that selection are being made.
 
 **Signal-to-noise** (`picks`): `snrDb` is each trace's ratio in dB, as the overlay's readout gives
 it ([plot window](plot-window.md#first-break-overlay)): (signal + noise) / noise, the mean power of

@@ -848,13 +848,17 @@ from processSEG's first-break rule (`qc/breakrule`).
 The key counts the traces flagged (off the model, off its neighbours or far off the model);
 the tooltip reads "N flagged (M of K compared off the model, P off their neighbours, F far
 off)", the far-off traces not being among the K compared. The given model's numbers apply at
-once to the picks already there; the picks guided by it are made again in the background and
-replace them when done, while the key says "picking again for this model...". Each model a
-panel shows keeps its own picks (two panels on one record with two models each keep theirs;
+once to any picks already available for the same component selection. The picks guided by it
+are made again in the background and replace them when done, while the key says
+"picking again for this model...". Each model a panel shows keeps its own picks (two panels
+on one record with two models each keep theirs;
 the last few models of a record are kept, so going back to one is immediate). If that picking
-is stopped (in Jobs) or fails, the picks guided by the other model stay drawn and the key and
-the tooltip say whose they are; giving the model again picks again. Its boxes take a number
-when Enter is pressed or the box loses focus; Escape puts the old number back.
+is stopped (in Jobs) or fails, picks from another guide for the same component selection stay
+drawn when available, and the key and tooltip say whose they are. Giving the model again
+picks again. Switching components brings back their fit when it is still cached. Until picks
+are available for the selected components, the overlay and map checks wait, and gain around
+the first break uses the whole trace. The model's boxes take a number when Enter is pressed
+or the box loses focus. Escape puts the old number back.
 
 When the survey sets both ends of a trace in a length unit, the model uses the distance
 between them. Otherwise it uses the file's offset as read through the chosen layout (including
