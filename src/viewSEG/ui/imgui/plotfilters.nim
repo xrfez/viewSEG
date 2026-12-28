@@ -158,7 +158,7 @@ proc drawSettings(p: Panel; pr: Processing; hasAux: bool; reach: FilterReach;
       n.dc = dc
       p.send(n, cmds)
     marks.mark("plot.filters dc " & $dc)
-  tip(seismicWords(soDc).explain)
+    tip(seismicWords(soDc).explain)
   igSeparatorText(seismicWords(soBand).label.cstring)
   for b in PassBand:
     if b != PassBand.low: igSameLine(0, -1)
@@ -166,6 +166,7 @@ proc drawSettings(p: Panel; pr: Processing; hasAux: bool; reach: FilterReach;
       n.band = b
       p.send(n, cmds)
     marks.mark("plot.filters band " & $b)
+    tip(filterBandTip(b))
   let half = round(w / 2)
   let lead = round(igCalcTextSize("High-cut", nil, false, -1).x + 2 * igGetStyle().ItemSpacing.x)
   template rampLabel(text: string) =
@@ -236,6 +237,7 @@ proc drawSettings(p: Panel; pr: Processing; hasAux: bool; reach: FilterReach;
       n.notches.delete(i)
       p.send(n, cmds)
     marks.mark("plot.filters notch " & $i & " remove")
+    tip(seismicWords(soNotchRemove).explain)
     igPopID()
   igBeginDisabled(pr.notches.len >= MaxNotches)
   for hz in NotchPresets:
@@ -249,6 +251,7 @@ proc drawSettings(p: Panel; pr: Processing; hasAux: bool; reach: FilterReach;
     n.notches.add NotchFilter()
     p.send(n, cmds)
   marks.mark("plot.filters notch add")
+  tip(seismicWords(soNotchAdd).explain)
   igEndDisabled()
   igSeparatorText(seismicWords(soTracesTab).label.cstring)
   var aux = pr.aux
@@ -395,12 +398,14 @@ proc drawOwnFilter*(draft: var OwnFilter; mixed: bool; n: int; dtMs: float64;
     if igRadioButton_Bool((filterDcLabel(dc) & "##odc").cstring, pr.dc == dc) and pr.dc != dc:
       pr.dc = dc
     marks.mark("plot.ownfilter dc " & $dc)
+    tip(seismicWords(soDc).explain)
   igSeparatorText(seismicWords(soBand).label.cstring)
   for b in PassBand:
     if b != PassBand.low: igSameLine(0, -1)
     if igRadioButton_Bool((filterBandLabel(b) & "##oband").cstring, pr.band == b) and pr.band != b:
       pr.band = b
     marks.mark("plot.ownfilter band " & $b)
+    tip(filterBandTip(b))
   let half = round(w / 2)
   let lead = round(igCalcTextSize("High-cut", nil, false, -1).x + 2 * igGetStyle().ItemSpacing.x)
   template rampLabel(text: string) =
@@ -411,6 +416,7 @@ proc drawOwnFilter*(draft: var OwnFilter; mixed: bool; n: int; dtMs: float64;
     rampLabel("Low-cut")
     discard hertz("##of1", seismicWords(soF1).label, pr.f1, 0, min(pr.f2, nyq) - MinRampHz, half)
     marks.mark("plot.ownfilter f1")
+    tip(seismicWords(soF1).explain)
     igSameLine(0, -1)
     igTextUnformatted("to", nil)
     igSameLine(0, -1)
@@ -418,17 +424,20 @@ proc drawOwnFilter*(draft: var OwnFilter; mixed: bool; n: int; dtMs: float64;
         if pr.band.hasHigh: min(pr.f3, nyq) else: nyq,
       half)
     marks.mark("plot.ownfilter f2")
+    tip(seismicWords(soF2).explain)
   if pr.band.hasHigh:
     rampLabel("High-cut")
     discard hertz("##of3", seismicWords(soF3).label, pr.f3,
         if pr.band.hasLow: pr.f2 else: MinRampHz,
       min(pr.f4, nyq) - MinRampHz, half)
     marks.mark("plot.ownfilter f3")
+    tip(seismicWords(soF3).explain)
     igSameLine(0, -1)
     igTextUnformatted("to", nil)
     igSameLine(0, -1)
     discard hertz("##of4", seismicWords(soF4).label, pr.f4, pr.f3 + MinRampHz, nyq, half)
     marks.mark("plot.ownfilter f4")
+    tip(filterF4Tip(nyq))
   igSeparatorText("Notches")
   var drop = -1
   for i, notch in pr.notches:
@@ -436,28 +445,38 @@ proc drawOwnFilter*(draft: var OwnFilter; mixed: bool; n: int; dtMs: float64;
     var on = notch.on
     if igCheckbox("##on", addr on): pr.notches[i].on = on
     marks.mark("plot.ownfilter notch " & $i & " on")
+    tip(seismicWords(soNotchOn).explain)
     igSameLine(0, -1)
     igTextUnformatted("at", nil)
     igSameLine(0, -1)
     discard hertz("##hz", seismicWords(soNotchHz).label, pr.notches[i].hz, 1, nyq, round(w * 0.5))
+    marks.mark("plot.ownfilter notch " & $i & " hz")
+    tip(seismicWords(soNotchHz).explain)
     igSameLine(0, -1)
     igTextUnformatted("width", nil)
     igSameLine(0, -1)
     discard hertz("##width", seismicWords(soNotchWidth).label, pr.notches[i].widthHz,
         MinNotchWidthHz, 20, round(w * 0.4))
+    marks.mark("plot.ownfilter notch " & $i & " width")
+    tip(seismicWords(soNotchWidth).explain)
     igSameLine(0, -1)
     discard harmonicsBox(pr.notches[i].harmonics, round(w * 0.3))
+    marks.mark("plot.ownfilter notch " & $i & " harmonics")
+    tip(seismicWords(soHarmonics).explain)
     igSameLine(0, -1)
     if igSmallButton(seismicWords(soNotchRemove).label.cstring): drop = i
+    tip(seismicWords(soNotchRemove).explain)
     igPopID()
   if drop >= 0: pr.notches.delete(drop)
   igBeginDisabled(pr.notches.len >= MaxNotches)
   for hz in NotchPresets:
     if igButton(notchPresetLabel(hz).cstring, ImVec2_c(x: 0, y: 0)):
       pr.notches.add NotchFilter(hz: hz, harmonics: 3)
+    tip(notchPresetTip(hz))
     igSameLine(0, -1)
   if igButton(seismicWords(soNotchAdd).label.cstring, ImVec2_c(x: 0,
       y: 0)): pr.notches.add NotchFilter()
+  tip(seismicWords(soNotchAdd).explain)
   igEndDisabled()
   if igButton(seismicWords(soOwnClear).label.cstring, ImVec2_c(x: 0, y: 0)):
     pr = Processing()
@@ -468,9 +487,11 @@ proc drawOwnFilter*(draft: var OwnFilter; mixed: bool; n: int; dtMs: float64;
   if igRadioButton_Bool(seismicWords(soOwnAfter).label.cstring, draft.place == fpAfter):
     draft.place = fpAfter
   marks.mark("plot.ownfilter after")
+  tip(seismicWords(soOwnAfter).explain)
   if igRadioButton_Bool(seismicWords(soOwnInstead).label.cstring, draft.place == fpInstead):
     draft.place = fpInstead
   marks.mark("plot.ownfilter instead")
+  tip(seismicWords(soOwnInstead).explain)
   draft.spec = pr
   igSeparator()
   if igButton(seismicWords(soOwnCancel).label.cstring, ImVec2_c(x: 0, y: 0)): igCloseCurrentPopup()

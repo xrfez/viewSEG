@@ -120,6 +120,7 @@ proc settings(p: Panel; d: DisplaySettings; t: Theme; marks: var Marks;
         p.send(nd, cmds)
       else: notes.add "The AGC window needs 10 to 20 000 ms, not " & significant(typed) & "."
     marks.mark("plot.gain agc window")
+    tip(seismicWords(soAgcWindow).explain)
     igSameLine(0, -1)
     igTextUnformatted("ms", nil)
     if d.gain == dgAuto:
@@ -138,6 +139,7 @@ proc settings(p: Panel; d: DisplaySettings; t: Theme; marks: var Marks;
         p.send(nd, cmds)
       else: notes.add "The fixed gain needs a positive amplitude, not " & significant(typed) & "."
     marks.mark("plot.gain fixed amplitude")
+    tip(seismicWords(soFixed).explain)
     igSameLine(0, -1)
     if igButton(seismicWords(soFromRecord).label.cstring, ImVec2_c(x: 0, y: 0)):
       nd.fixedClip = NaN # core takes it from the record shown
@@ -155,6 +157,7 @@ proc settings(p: Panel; d: DisplaySettings; t: Theme; marks: var Marks;
         nd.normAround = false
         p.send(nd, cmds)
       marks.mark("plot.gain " & $scope)
+      tip(seismicWords(if scope == perTrace: soNormTrace else: soNormPanel).explain)
       if scope == perTrace: igSameLine(0, -1)
     if igRadioButton_Bool(seismicWords(soNormAround).label.cstring, around) and not around:
       nd.normScope = perTrace
@@ -172,6 +175,7 @@ proc settings(p: Panel; d: DisplaySettings; t: Theme; marks: var Marks;
         else: notes.add "The window needs 0 to " & significant(MaxAroundMs) & " ms, not " &
           significant(typed) & "."
       marks.mark("plot.gain around before")
+      tip(seismicWords(soNormBefore).explain)
       igSameLine(0, -1)
       igTextUnformatted(seismicWords(soNormAfter).label.cstring, nil)
       igSameLine(0, -1)
@@ -182,6 +186,7 @@ proc settings(p: Panel; d: DisplaySettings; t: Theme; marks: var Marks;
         else: notes.add "The window needs 0 to " & significant(MaxAroundMs) & " ms, not " &
           significant(typed) & "."
       marks.mark("plot.gain around after")
+      tip(seismicWords(soNormAfter).explain)
       igSameLine(0, -1)
       igTextUnformatted("ms after the expected first break", nil)
       let say = case p.around.effective
@@ -200,6 +205,11 @@ proc settings(p: Panel; d: DisplaySettings; t: Theme; marks: var Marks;
         nd.normStat = stat
         p.send(nd, cmds)
       marks.mark("plot.gain " & $stat)
+      let words = case stat
+        of normRms: soNormRms
+        of normMax: soNormPeak
+        of normPercentile: soNormPercentile
+      tip(seismicWords(words).explain)
     igTextUnformatted("drawn at full scale.", nil)
   of dgExponential:
     if igRadioButton_Bool(seismicWords(soDbPerS).label.cstring, d.timeGain == tgDbPerSecond) and
@@ -207,6 +217,7 @@ proc settings(p: Panel; d: DisplaySettings; t: Theme; marks: var Marks;
       nd.timeGain = tgDbPerSecond
       p.send(nd, cmds)
     marks.mark("plot.gain " & $tgDbPerSecond)
+    tip(seismicWords(soDbPerS).explain)
     igSameLine(0, -1)
     if numberBox("##dbpers", d.dbPerS, "%.1f", w, typed):
       if abs(typed) <= 60:
@@ -215,11 +226,13 @@ proc settings(p: Panel; d: DisplaySettings; t: Theme; marks: var Marks;
         p.send(nd, cmds)
       else: notes.add "The exponential gain needs -60 to 60 dB/s, not " & significant(typed) & "."
     marks.mark("plot.gain dB per second box")
+    tip(seismicWords(soDbPerSValue).explain)
     if igRadioButton_Bool(seismicWords(soPower).label.cstring, d.timeGain == tgPower) and
         d.timeGain != tgPower:
       nd.timeGain = tgPower
       p.send(nd, cmds)
     marks.mark("plot.gain " & $tgPower)
+    tip(seismicWords(soPower).explain)
     igSameLine(0, -1)
     if numberBox("##power", d.power, "%.2f", w, typed):
       if abs(typed) <= 5:
@@ -228,6 +241,7 @@ proc settings(p: Panel; d: DisplaySettings; t: Theme; marks: var Marks;
         p.send(nd, cmds)
       else: notes.add "The power of time needs -5 to 5, not " & significant(typed) & "."
     marks.mark("plot.gain power box")
+    tip(seismicWords(soPowerValue).explain)
     igTextUnformatted(seismicWords(soUntil).label.cstring, nil)
     igSameLine(0, -1)
     if numberBox("##until", d.untilMs, "%.0f", w, typed):
@@ -307,6 +321,7 @@ proc drawGainControls*(p: Panel; box: var GainBox; t: Theme; marks: var Marks;
       if gt in caps.gains:
         let picked = igRadioButton_Bool(gainChoiceWords(gt).label.cstring, shown == gt)
         marks.mark("plot.gain type " & $gt)
+        tip(gainChoiceTip(gt, d))
         igSameLine(explainX, -1)
         dimText(gainChoiceTip(gt, d), t)
         # a click on the explanation picks the type, as a click on the radio does

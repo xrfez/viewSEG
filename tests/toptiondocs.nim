@@ -1,4 +1,5 @@
 ## With Slice's alignment change replaced by a refusal, the window settings command check fails.
+## Seen to fail: seismic.gain.agc-window has an empty explanation.
 ## Removing the exception for a checked correlation box stops it being cleared.
 ## Changing the phase row to a different command fails the store contract.
 ## With the old Name label, the sort row fails the sortable-header label check.
@@ -60,6 +61,8 @@
 ## time line label and tip from its option row" failed.
 ## With the trace filter's Pass band heading taking the DC removal row, "own filter
 ## heading must draw Pass band" failed.
+## With the AGC window's explanation left empty, "seismic.gain.agc-window has an empty explanation".
+## With the high-cut end's static explanation left empty, "seismic.filter.f4 has an empty explanation".
 
 ## Routing Reset or Freeze to the analysis window's generic words fails the Spectrogram
 ## draw checks.
@@ -1246,6 +1249,28 @@ proc main*() =
     doAssert "command \"project crs\"" in docs[crsOk].change and
       "\"choose crs\" sets the system for one file" in docs[crsOk].change and
       "underlayDo system" in docs[crsOk].change
+
+  block stripGainAndFilterExplain:
+    # Every gain and filter option the plot strip names has an explanation.
+    # The AGC window and the static high-cut end were empty; so were the other
+    # gain and filter rows that had no sentence of their own.
+    for option in SeismicOption:
+      let row = seismicWords(option)
+      if row.id == "seismic.gain" or row.id == "seismic.filter" or
+          row.id.startsWith("seismic.gain.") or row.id.startsWith("seismic.filter."):
+        doAssert row.explain.len > 0, row.id & " has an empty explanation"
+    const gain = staticRead("../src/viewSEG/ui/imgui/plotgain.nim")
+    const filters = staticRead("../src/viewSEG/ui/imgui/plotfilters.nim")
+    doAssert "tip(seismicWords(soAgcWindow).explain)" in gain,
+      "the AGC window box has no tooltip"
+    doAssert "tip(gainChoiceTip(" in gain, "a gain type has no tooltip"
+    let filterDraws = filters.split("\nproc drawOwnFilter*", maxsplit = 1)
+    doAssert filterDraws.len == 2
+    doAssert "tip(filterBandTip(" in filterDraws[0], "a pass band has no tooltip"
+    doAssert "tip(filterBandTip(" in filterDraws[1],
+      "the trace filter's pass band has no tooltip"
+    doAssert "tip(filterF4Tip(nyq))" in filterDraws[1],
+      "the trace filter's high-cut end has no tooltip"
 
   echo "toptiondocs: ok"
 
