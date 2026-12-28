@@ -6,10 +6,12 @@
 ## gave 32040; with zone words matched as substrings, "UTM zone 4N" gave
 ## 32614; with H1400 and H1500 taken as the first that is given (the two
 ## datums not compared), "two datums: ..." (a datum 4326 where there should
-## be none).
+## be none). Without the arc-second words, "arc seconds" was no unit known; with "arc" let
+## stand without "second", or with an arc second beside degrees, "arc" and "arc seconds
+## (degrees)" named a unit.
 
 import std/[os, strutils]
-import viewSEG/core/[crsnames, join, surveycrs]
+import viewSEG/core/[crsnames, join, surveycrs, surveyunit]
 
 func rec(id, datum: string; tail = ""): string =
   ## A P1/90 header record: the name in its first 32 columns, the datum in 33-44.
@@ -106,6 +108,14 @@ proc main*() =
       "H12 Geodetic datum spheroid     WGS 84;\nH20 Description of grid units   degrees;\n"
     doAssert latLonOf(head, jkSps)
     doAssert headCrsOf(head, jkSps).datumEpsg == 4326
+    for unit in ["arc seconds", "Seconds of arc", "arc-second", "arcsec", "Arc sec."]:
+      let said = headUnitOf(head.replace("degrees", unit), jkSps)
+      doAssert said.unit == suArcSeconds, unit & ": " & $said
+      doAssert latLonOf(head.replace("degrees", unit), jkSps), unit
+    for unit in ["seconds", "arc", "arc minutes", "arc seconds (degrees)",
+        "degrees, minutes, seconds", "DMS", "grads"]:
+      let said = headUnitOf(head.replace("degrees", unit), jkSps)
+      doAssert said.unit == suNotGiven, unit & ": " & $said
 
   block p190_wgs84:
     let h = headCrsOf(P190 & rec("H1500", "WGS84", " description tail"), jkP1)

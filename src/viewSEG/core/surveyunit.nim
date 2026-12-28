@@ -51,15 +51,16 @@ func unitNamed*(name: string): SurveyUnit =
   ## as they say. Its words are a metre (m, metre, meter, mtr, plurals), a
   ## foot (ft, foot, feet), US or survey, international (intl), a degree,
   ## and blank words such as "grid units"; a foot with US or survey is the
-  ## US survey foot, without it the international foot. A name with any
-  ## other word ("Clarke's foot", "Indian foot", "kilometre") or with words
-  ## that disagree names no unit known.
+  ## US survey foot, without it the international foot. "Arc seconds",
+  ## "seconds of arc" and "arcsec" are arc seconds. A name with any other
+  ## word ("Clarke's foot", "Indian foot", "kilometre", "grads", "seconds"
+  ## without "arc") or with words that disagree names no unit known.
   var text = ""
   for c in name.toLowerAscii:
     if c in {'.', '\''}: discard
     elif c in {'a' .. 'z', '0' .. '9'}: text.add c
     else: text.add ' '
-  var metre, foot, us, intl, degree, other = false
+  var metre, foot, us, intl, degree, arc, second, other = false
   for w in text.splitWhitespace:
     case w
     of "m", "meter", "meters", "metre", "metres", "mtr", "mtrs": metre = true
@@ -68,10 +69,15 @@ func unitNamed*(name: string): SurveyUnit =
     of "us", "usa", "survey", "american": us = true
     of "international", "intl", "intnl", "int", "iso": intl = true
     of "deg", "degs", "degree", "degrees": degree = true
+    of "arc": arc = true
+    of "sec", "secs", "second", "seconds": second = true
+    of "arcsec", "arcsecs", "arcsecond", "arcseconds": (arc, second) = (true, true)
     of "grid", "unit", "units", "linear", "length", "in", "of", "the": discard
     else: other = true
-  if other or metre and (foot or degree) or foot and degree or us and intl: suNotGiven
+  if other or metre and (foot or degree) or foot and degree or us and intl or
+      arc != second or arc and (metre or foot or degree or us or intl): suNotGiven
   elif foot: (if us: suUsFeet else: suFeet)
   elif metre and not (us or intl): suMetres
   elif degree and not (us or intl): suDegrees
+  elif arc: suArcSeconds
   else: suNotGiven

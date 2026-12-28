@@ -193,6 +193,9 @@ type
     mode: PlaceMode
     placer: Placer
     report: CoordReport ## of the modes that do not use the library
+    perDegree: float = 1.0
+      ## how many units of the file's coordinates make a degree: 3600 for arc seconds in a
+      ## geographic system, else 1 (degrees, or no angle)
     xs, ys: seq[float]
     at: seq[int] ## the index in the part of each point in the buffers
 
@@ -351,6 +354,8 @@ proc newPlacing*(fp: FilePlace): Placing =
     result.report.headerDatum = fp.headDatum
     result.report.datumSame = targetDatumIsSame(fp.target.get, fp.headDatumEpsg)
   result.report.sourceFromHeader = src.origin == coHeader
+  result.perDegree =
+    if fp.headUnit.unit == suArcSeconds and labelOf(src.def).geographic: 3600.0 else: 1.0
   if fp.target.isNone:
     result.mode = pmNone
     result.report.noTarget = true
@@ -368,6 +373,14 @@ proc newPlacing*(fp: FilePlace): Placing =
 proc usable(x, y: float): bool {.inline.} =
   not (x.isNaN or y.isNaN)
 
+func writes(p: Placing): bool =
+  ## Whether `place` changes the coordinates it was given.
+  p.mode == pmPlacer or (p.mode == pmSame and p.perDegree != 1.0)
+
+func arcSecondsText(x, y: float): string =
+  ## Coordinates read in arc seconds, as the flagged table shows them.
+  $x & " | " & $y & " (arc seconds)"
+
 proc gather(p: var Placing) =
   p.xs.setLen 0
   p.ys.setLen 0
@@ -384,14 +397,15 @@ proc run(p: var Placing; label: proc (i: int): string; tableLabel: proc (i: int)
 proc place*(p: var Placing; part: var SpsFile) =
   ## Places the points of `part` (SPS R and S records): their easting and northing
   ## become the system's, a point that fails becomes NaN in both. A record with no
-  ## coordinates is left alone and counted. May be called for each part of a file;
-  ## `finish` reports them all. Raises `CoordError`.
+  ## coordinates is left alone and counted. Arc seconds (`headUnit`) become degrees first
+  ## when there is a target system. May be called for each part of a file; `finish` reports
+  ## them all. Raises `CoordError`.
   p.gather()
   let pts = addr part.points
   for i in 0 ..< pts[].len:
     if usable(pts[][i].easting, pts[][i].northing):
-      p.xs.add pts[][i].easting
-      p.ys.add pts[][i].northing
+      p.xs.add pts[][i].easting / p.perDegree
+      p.ys.add pts[][i].northing / p.perDegree
       p.at.add i
     else:
       inc p.report.withoutCoordinates
@@ -405,8 +419,13 @@ proc place*(p: var Placing; part: var SpsFile) =
       let line = if r.line.isNaN: r.lineName else: $r.line
       let point = if r.point.isNaN: r.pointName else: $r.point
       result = line & "/" & point
-  p.run(label, tableLabel)
-  if p.mode == pmPlacer:
+  let arcSeconds = p.perDegree != 1.0
+  let writtenCoordinates = proc (k: int): string =
+    if arcSeconds:
+      let r = addr pts[][at[][k]]
+      result = arcSecondsText(r.easting, r.northing)
+  p.run(label, tableLabel, writtenCoordinates)
+  if p.writes:
     for k, i in p.at:
       pts[][i].easting = p.xs[k]
       pts[][i].northing = p.ys[k]
@@ -438,9 +457,11 @@ proc place*(p: var Placing; pf: var P1File) =
   ## latitude (degrees, negative west and south, as parseSEG reads them) and the results
   ## go into its easting and northing; a record with neither is left alone and counted.
   ## Without it the input is the records' easting and northing, and a record with none
-  ## is left alone and counted. With no target system nothing is written. Raises
-  ## `CoordError`. The flagged table uses the angular fields as written in a P1 card.
+  ## is left alone and counted; arc seconds (`headUnit`) become degrees first. With no
+  ## target system nothing is written. Raises `CoordError`. The flagged table uses the angular fields as written in a P1 card.
   let latLon = p.fp.latLon
+  if latLon: p.perDegree = 1.0 # parseSEG has made the longitude and latitude degrees
+  let arcSeconds = p.perDegree != 1.0
   for lf in pf.files.mitems:
     p.gather()
     let recs = addr lf.records
@@ -448,8 +469,8 @@ proc place*(p: var Placing; pf: var P1File) =
       let r = addr recs[][i]
       let (x, y) = if latLon: (r.longitude, r.latitude) else: (r.easting, r.northing)
       if usable(x, y):
-        p.xs.add x
-        p.ys.add y
+        p.xs.add x / p.perDegree
+        p.ys.add y / p.perDegree
         p.at.add i
       else:
         inc p.report.withoutCoordinates
@@ -459,10 +480,13 @@ proc place*(p: var Placing; pf: var P1File) =
       r.lineName & "/" & r.pointName
     let p1Angles = latLon and lf.format == pfP1
     let writtenCoordinates = proc (k: int): string =
+      let r = addr recs[][at[][k]]
       if p1Angles:
-        result = p1WrittenCoordinates(recs[][at[][k]])
+        result = p1WrittenCoordinates(r[])
+      elif arcSeconds:
+        result = arcSecondsText(r.easting, r.northing)
     p.run(label, writtenCoordinates = writtenCoordinates)
-    if p.mode == pmPlacer or (latLon and p.mode == pmSame):
+    if p.writes or (latLon and p.mode == pmSame):
       for k, i in p.at:
         recs[][i].easting = p.xs[k]
         recs[][i].northing = p.ys[k]
@@ -481,13 +505,18 @@ iterator gridPoints(file: var P1File; angles: bool): var P1Record =
 template applyGrid(p: var Placing; grid: var Option[GridDef]; points: untyped) =
   let target = if p.mode == pmPlacer: p.placer.targetLabel else: p.report.target
   if target.geographic:
-    if grid.isNone:
-      var positions: seq[LonLat] = @[]
-      for point in points:
-        if usable(point.easting, point.northing):
-          positions.add LonLat(lon: point.easting, lat: point.northing)
-      if positions.len > 0:
-        grid = some(initSurveyGrid(p.fp.target.get, positions))
+    var positions: seq[LonLat] = @[] # of the survey that centres the grid
+    for point in points:
+      if usable(point.easting, point.northing):
+        # A longitude past 360 is no degrees, and the grid would wrap it to a false place.
+        if abs(point.northing) < 90.0 and abs(point.easting) <= 360.0:
+          if grid.isNone:
+            positions.add LonLat(lon: point.easting, lat: point.northing)
+        else:
+          (point.easting, point.northing) = (NaN, NaN)
+          inc p.report.failedOnGrid
+    if positions.len > 0:
+      grid = some(initSurveyGrid(p.fp.target.get, positions))
     p.report.placedUnit = suMetres
     if grid.isSome:
       let g = initMeasureGrid(grid.get)
@@ -505,7 +534,9 @@ proc place*(p: var Placing; parts: var openArray[SpsFile]; grid: var Option[Grid
   ## Places SPS parts in the target system and onto `grid` in a geographic target.
   ## Pass all parts of the first survey together so their positions can centre an
   ## empty `grid`. Reuse the definition for later surveys in that target. Raises `CoordError`
-  ## if the transform or grid cannot be made. Points outside the grid become NaNs.
+  ## if the transform or grid cannot be made. A point at or beyond a pole or past 360 degrees
+  ## of longitude does not count for the centre; it, and a point outside the grid, becomes NaNs
+  ## and is counted. With no other point an empty `grid` stays empty.
   for part in parts.mitems:
     p.place(part)
   p.applyGrid(grid, gridPoints(parts))
@@ -513,8 +544,8 @@ proc place*(p: var Placing; parts: var openArray[SpsFile]; grid: var Option[Grid
 proc place*(p: var Placing; file: var P1File; grid: var Option[GridDef]) =
   ## Places P1 records in the target system and onto `grid` in a geographic target.
   ## An empty `grid` is centred on the placed positions across the file. Raises
-  ## `CoordError` if the transform or grid cannot be made. Points outside the grid
-  ## become NaNs in easting and northing.
+  ## `CoordError` if the transform or grid cannot be made. Points no grid can hold are left
+  ## off as for SPS parts, with NaNs in easting and northing.
   p.place(file)
   p.applyGrid(grid, gridPoints(file, p.fp.latLon))
 
@@ -531,6 +562,7 @@ proc finish*(p: var Placing): CoordReport =
   result.placedUnit =
     if p.report.placedUnit == suMetres: suMetres
     elif p.fp.target.isSome: result.target.unit
+    elif p.perDegree != 1.0: suArcSeconds # left as the file gives them
     else: result.source.unit
   result.failedOnGrid = p.report.failedOnGrid
   result.farFromMeridian = p.report.farFromMeridian

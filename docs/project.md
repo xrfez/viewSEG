@@ -1000,6 +1000,14 @@ first survey on the grid sets its centre from the extents of the placed position
 a transverse Mercator in metres on the project's ellipsoid, with scale one at its meridian.
 The caller keeps its definition and passes it back for each later survey. The coordinate report
 counts positions more than 180 km east or west of the meridian in one warning per file.
+A position at or beyond a pole, or past 360 degrees of longitude, is left off the map and
+counted in a warning; it does not count for the centre. A file with no other position sets no
+grid.
+
+Survey coordinates whose headers give arc seconds (SPS H20, "arc seconds" or "seconds of arc")
+become degrees before they are placed in the project's system. With no project system they are
+drawn as the file gives them. Headers that name grads or packed degrees, minutes and seconds
+are read as naming no known unit.
 
 **When an original changes.** After open, a separate background job checks each
 original against its latest import. The Project window offers **Update from the

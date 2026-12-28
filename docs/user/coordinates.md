@@ -51,6 +51,9 @@ file's system only in the case below; for any other file an agent can choose one
 
 ## Latitude and longitude with no datum
 
+SPS headers whose grid units (H20) are degrees or arc seconds make a file one of latitude and
+longitude.
+
 When the project has a system, a file of latitude and longitude whose headers give no datum
 viewSEG recognises is not placed on a guess. A file not yet on the map is refused and waits:
 "... gives latitude and longitude, and its headers name no datum: use Choose system... in the

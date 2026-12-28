@@ -27,6 +27,14 @@
 ## admitted missing coordinates, changed the P1 centre or attempted to centre an empty grid.
 ## Removing the 180 km limit warned about local points. Dropping either warning lost its
 ## count, and dropping the ellipsoid refusal exposed a generic grid-definition error.
+## With a pole or a latitude past it let into the centring, the first survey raised "The
+## survey needs finite positions between the poles"; so did an infinite longitude with the
+## limit of 360 degrees left out. With arc seconds not divided, an arc-second file
+## was left off the grid; with P1 longitudes divided too, a P1 file came out 3600 times too
+## small; without the unit of a file left as given, its arc seconds were called degrees.
+## With the table given the placer's degrees, "coordinates as read" was false. With metres
+## divided too, a header that contradicts its projected system moved the points. With the grid
+## clause on every file or on none, an empty file claimed a grid or a transform hid it.
 
 import std/[assertions, importutils, math, options, streams, strutils]
 import parseSEG
@@ -549,7 +557,202 @@ proc emptyMeasuringGrid() =
   p.place(parts, grid)
   doAssert grid.isNone and p.finish().placedUnit == suMetres, "Empty file cannot centre a grid"
 
+  let words = $coordWords(p.finish(), fp.name)
+  doAssert "on the measuring grid" notin words, "Nothing is on a grid: " & words
+
+const GridClause = "Its positions are on the measuring grid in metres."
+
+func wgs84(headUnit = HeadUnit()): FilePlace =
+  FilePlace(source: src("EPSG:4326"), target: tgt("EPSG:4326"), name: "bad.sps",
+    headUnit: headUnit)
+
+proc badPoints() =
+  let good = [(-96.0, 40.0), (-95.98, 40.02)]
+  var clean = [spsPart(spsPoint("1", "1", good[0][0], good[0][1]),
+    spsPoint("1", "2", good[1][0], good[1][1]))]
+  var cleanGrid = none(GridDef)
+  var c = newPlacing(wgs84())
+  c.place(clean, cleanGrid)
+  for bad in [(-96.0, 90.0), (-96.0, -90.0), (-96.0, 95.0), (-96.0, Inf), (Inf, 40.0),
+      (990130.0, 40.0), (NaN, 40.0), (-96.0, NaN)]:
+    let missing = bad[0].isNaN or bad[1].isNaN
+    for at in 0 .. 2:
+      for later in [false, true]:
+        let where = $bad & " at " & $at & (if later: ", later survey" else: ", first survey")
+        var positions = @good
+        positions.insert(bad, at)
+        var part = SpsFile()
+        var card = p1Of()
+        for (x, y) in positions:
+          part.points.add spsPoint("1", "1", x, y)
+          card.files[0].records.add p1Record("1", "1", x, y, NaN, NaN)
+        var parts = [part]
+        var (grid, cardGrid) = if later: (cleanGrid, cleanGrid) else: (none(GridDef), none(GridDef))
+        var p = newPlacing(wgs84())
+        p.place(parts, grid)
+        var angles = wgs84()
+        angles.latLon = true
+        var q = newPlacing(angles)
+        q.place(card, cardGrid)
+        doAssert grid.get.origin == cleanGrid.get.origin and
+          cardGrid.get.origin == cleanGrid.get.origin, "The bad point moved the centre: " & where
+        var k = 0
+        for i in 0 .. 2:
+          let s = parts[0].points[i]
+          let r = card.files[0].records[i]
+          if i == at:
+            doAssert (s.easting.isNaN or s.northing.isNaN) and
+              (r.easting.isNaN or r.northing.isNaN), "The bad point is on the map: " & where
+          else:
+            let want = clean[0].points[k]
+            doAssert (s.easting, s.northing) == (want.easting, want.northing) and
+              (r.easting, r.northing) == (want.easting, want.northing),
+              "A good point is misplaced: " & where
+            inc k
+        for report in [p.finish(), q.finish()]:
+          doAssert report.failedOnGrid == ord(not missing) and
+            report.withoutCoordinates == ord(missing), where & ": " & $report
+          let words = $coordWords(report, "bad.sps")
+          doAssert GridClause in words and
+            ("1 survey point could not be placed" in words) == not missing, words
+
+proc allPointsBad() =
+  for headDatum in ["", "NAD27"]:
+    var fp = wgs84()
+    fp.headDatum = headDatum
+    if headDatum.len > 0: fp.source = none(SourceCrs)
+    var parts = [spsPart(spsPoint("1", "1", -96.0, 90.0), spsPoint("1", "2", -96.0, 95.0))]
+    var grid = none(GridDef)
+    var p = newPlacing(fp)
+    p.place(parts, grid)
+    doAssert grid.isNone, "No position can centre a grid"
+    for point in parts[0].points:
+      doAssert point.easting.isNaN and point.northing.isNaN, $point
+    let words = $coordWords(p.finish(), fp.name)
+    doAssert "2 survey points could not be placed on the measuring grid and are left off" in
+      words and GridClause notin words and "drawn as they are" notin words, words
+
+proc headed(gridUnits: string): HeadUnit =
+  headUnitOf("H20 Description of grid units   " & gridUnits & ";\n", jkSps)
+
+proc arcSeconds() =
+  let places = [(-99.0, 32.0), (-98.98, 32.02)]
+  for target in ["EPSG:4326", "EPSG:4269", "EPSG:32614"]:
+    var degrees = [spsPart(spsPoint("1", "1", places[0][0], places[0][1]),
+      spsPoint("1", "2", places[1][0], places[1][1]))]
+    var seconds = degrees
+    var card = p1Of()
+    for point in seconds[0].points.mitems:
+      point.easting *= 3600.0
+      point.northing *= 3600.0
+      card.files[0].records.add p1Record("1", "1", NaN, NaN, point.easting, point.northing)
+    var fp = wgs84()
+    fp.target = tgt(target)
+    var degreeGrid, secondGrid, cardGrid = none(GridDef)
+    var d = newPlacing(fp)
+    d.place(degrees, degreeGrid)
+    fp.headUnit = headed("seconds of arc")
+    var s = newPlacing(fp)
+    s.place(seconds, secondGrid)
+    var c = newPlacing(fp)
+    c.place(card, cardGrid)
+    for i, want in degrees[0].points:
+      let got = seconds[0].points[i]
+      let record = card.files[0].records[i]
+      doAssert near(got.easting, want.easting, 1e-6) and near(got.northing, want.northing, 1e-6),
+        target & ": SPS arc seconds misplaced: " & $got.easting & " for " & $want.easting
+      doAssert near(record.easting, want.easting, 1e-6) and
+        near(record.northing, want.northing, 1e-6), target & ": P1 arc seconds misplaced"
+    let report = s.finish()
+    doAssert report.placedUnit == suMetres and report.failedOnGrid == 0, $report
+
+  block nearZero: # small enough to be taken for degrees
+    var parts = [spsPart(spsPoint("1", "1", 36.0, 72.0), spsPoint("1", "2", -36.0, 0.0))]
+    var grid = none(GridDef)
+    var p = newPlacing(wgs84(headed("arc seconds")))
+    p.place(parts, grid)
+    doAssert parts[0].points[0].easting < 2_000.0, "72 arc seconds are 2.2 km: " & $parts
+
+  block p1Angles: # parseSEG has made them degrees, whatever H2000 says of the grid
+    var fp = wgs84(HeadUnit(unit: suArcSeconds, said: "arc seconds"))
+    fp.latLon = true
+    var file = p1Of(p1Record("1", "1", -99.0, 32.0, NaN, NaN))
+    var p = newPlacing(fp)
+    p.place(file)
+    doAssert file.files[0].records[0].easting == -99.0, "P1 degrees were divided"
+
+  block noTarget:
+    var fp = wgs84(headed("arc seconds"))
+    fp.target = none(CrsDef)
+    fp.latLon = true
+    var part = spsPart(spsPoint("1", "1", -356_400.0, 115_200.0))
+    var p = newPlacing(fp)
+    p.place(part)
+    doAssert part.points[0].easting == -356_400.0 and p.finish().placedUnit == suArcSeconds,
+      "With no project system the file is drawn as it is, in arc seconds"
+
+  block flagged:
+    var fp = wgs84(headed("arc seconds"))
+    (fp.source, fp.target) = (src("EPSG:4267"), tgt("EPSG:4269"))
+    var part = spsPart(spsPoint("1", "1", -356_400.0, 360_000.0))
+    var card = p1Of(p1Record("1", "1", NaN, NaN, -356_400.0, 360_000.0))
+    var (p, q) = (newPlacing(fp), newPlacing(fp))
+    p.place(part)
+    q.place(card)
+    for report in [p.finish(), q.finish()]:
+      var r = report
+      r.buildFlaggedStationTable(fp.name)
+      var words: seq[string] = @[]
+      words.moveFlaggedStationWords(r)
+      doAssert words[^1].endsWith("| failed | -356400.0 | 360000.0 (arc seconds)"), $words
+
+  block projectedSystem: # the system's unit is used, as the conflict note says
+    var fp = wgs84(headed("arc seconds"))
+    (fp.source, fp.target) = (src("EPSG:32614"), tgt("EPSG:32614"))
+    var part = spsPart(spsPoint("1", "1", 500_000.0, 3_540_000.0))
+    var p = newPlacing(fp)
+    p.place(part)
+    doAssert part.points[0].easting == 500_000.0 and p.finish().unitConflict.len > 0,
+      "Metres were divided as arc seconds"
+
+proc unknownAngles() =
+  # No unit the import knows: numbers no degree can be are left off, never wrapped.
+  for unit in ["", "grads", "degrees, minutes and seconds", "DMS"]:
+    let head = headed(unit)
+    doAssert head.unit == suNotGiven, unit & ": " & $head
+    let fp = FilePlace(target: tgt("EPSG:4326"), name: "unknown.sps", headUnit: head)
+    var parts = [spsPart(spsPoint("1", "1", -990_130.0, 320_000.0),
+      spsPoint("1", "2", -990_130.0, 30.0), spsPoint("1", "3", -99.0, 32.0))]
+    var grid = none(GridDef)
+    var p = newPlacing(fp)
+    p.place(parts, grid)
+    doAssert "2 survey points could not be placed on the measuring grid" in
+      $coordWords(p.finish(), fp.name), unit
+    doAssert grid.get.origin == LonLat(lon: -99.0, lat: 32.0), unit
+
+proc gridSaid() =
+  proc words(fp: FilePlace; x, y: float): string =
+    var parts = [spsPart(spsPoint("1", "1", x, y))]
+    var grid = none(GridDef)
+    var p = newPlacing(fp)
+    p.place(parts, grid)
+    $coordWords(p.finish(), "said.sps")
+  let target = tgt("EPSG:4326")
+  let transformed = words(FilePlace(source: src("EPSG:32614"), target: target), 5e5, 3.54e6)
+  doAssert "coordinates transformed from" in transformed and GridClause in transformed,
+    transformed
+  let matching = words(FilePlace(target: target, headDatum: "WGS 84", headDatumEpsg: 4326),
+    -99.0, 32.0)
+  doAssert "taken to be in it. " & GridClause in matching, matching
+  let assumed = words(FilePlace(target: target), -99.0, 32.0)
+  doAssert "name no coordinate system" in assumed and GridClause in assumed, assumed
+
 proc main*() =
+  onWorker(badPoints)
+  onWorker(allPointsBad)
+  onWorker(arcSeconds)
+  onWorker(unknownAngles)
+  onWorker(gridSaid)
   onWorker(measuringGrid)
   onWorker(gridEllipsoid)
   onWorker(emptyMeasuringGrid)

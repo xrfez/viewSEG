@@ -78,7 +78,8 @@ type
       ## unit than the source system's; "" when they agree or say nothing
     placedUnit*: SurveyUnit
       ## the positions' unit after placement. Grid placement uses metres. Other
-      ## placement uses the target's unit, or the source's unit without a target.
+      ## placement uses the target's unit, or without a target the source's unit, or
+      ## arc seconds when the file's headers say so.
     withoutCoordinates*: int ## records that had no coordinates to place (left as they were)
     failedOnGrid*: int ## positions outside the usable measuring grid (set to NaNs)
     farFromMeridian*: int ## placed positions more than 180 km from the grid's meridian
@@ -284,7 +285,8 @@ func coordWords*(report: CoordReport; fileName: string;
     mapLoad = false): seq[(Severity, string)] =
   ## The Messages lines for one file's report: the failure alone, or "same
   ## system" alone, or the transform, the counts of points that were not clean,
-  ## and a line for each better way that needs missing grid files. Measuring-grid warnings
+  ## and a line for each better way that needs missing grid files. The line that names the
+  ## system says when positions are on the measuring grid. Measuring-grid warnings
   ## count positions outside the grid and positions more than 180 km from the meridian.
   ## Short station lists give line and point, using numeric values when needed. With `mapLoad`
   ## the file was loaded for the map only, and the lists end with any remaining station count.
@@ -311,29 +313,33 @@ func coordWords*(report: CoordReport; fileName: string;
     result.add (sevWarning, fileName & ": " & countText(report.failedOnGrid) &
       points & " could not be placed on the measuring grid and " &
       (if report.failedOnGrid == 1: "is" else: "are") & " left off the map.")
+  # An empty file, or one whose points were all left off, has nothing on the grid.
+  let onGrid = report.target.geographic and report.placedUnit == suMetres and
+    report.points > report.failed + report.failedOnGrid
+  let gridWords = if onGrid: " Its positions are on the measuring grid in metres." else: ""
   if report.sameSystem:
-    let onGrid = report.target.geographic and report.placedUnit == suMetres
     if report.assumed and report.headerDatum.len > 0:
       if report.datumSame:
         result.add (sevInfo, fileName & "'s headers name " & report.headerDatum &
-          ", the datum of " & labelText(report.target, fileName) & ": taken to be in it.")
+          ", the datum of " & labelText(report.target, fileName) & ": taken to be in it." &
+          gridWords)
       else:
         result.add (sevWarning, fileName & "'s headers name " & report.headerDatum &
           "; the project is in " & labelText(report.target, fileName) &
           (if onGrid: ". The survey is placed on the measuring grid using the project's system."
+            elif report.failedOnGrid > 0: "."
             else: ". The coordinates are drawn as they are, not converted."))
     elif report.assumed:
       result.add (sevInfo, fileName & "'s headers name no coordinate system: taken to " &
-        "be in " & labelText(report.target, fileName) & ".")
+        "be in " & labelText(report.target, fileName) & "." & gridWords)
     else:
       result.add (sevInfo, fileName & " is in the project's system, " &
         labelText(report.target, fileName) &
-        (if onGrid: ". Its positions are on the measuring grid in metres."
-          else: ": no transform."))
+        (if onGrid: "." & gridWords else: ": no transform."))
     result.add unitConflictWords(report, fileName)
     return
   if report.operations.len > 0:
-    result.add (sevInfo, transformedText(report, fileName))
+    result.add (sevInfo, transformedText(report, fileName) & gridWords)
   if report.ballpark > 0 or report.outsideArea > 0 or report.failed > 0:
     let moreHint = if mapLoad: "" else: "the Import survey report lists them all"
     result.add (sevWarning, countsText(report, fileName, moreHint))
