@@ -49,6 +49,7 @@ import ../[agentlevels, analysis, analysisreader, appstate, breaknorm, command, 
   pathlist, project, reader, references, selection, session, settings, signatures, spectra,
   spectrumreader, stationmoves, tiles, traceids, tracerules, vibjudge, vibprofile, watch, zoom]
 import ../app/[messagefile, plotbook, surveystate, vibchoices]
+from ../analysis/plotnames import MaxPlotTraces
 from ../plotoptions import applied
 from ../reads/files import checkingWords, chosenReference, editsAt, editsChecking, effectiveKey,
   gatherOf, hiddenOf, keyOf,
@@ -68,6 +69,8 @@ privateAccess(BreakView)
 privateAccess(AroundCache)
 privateAccess(Overlay)
 privateAccess(KeptStep)
+
+export MaxPlotTraces
 
 proc resample*(state: var AppState; k: int; relevel = false; readAhead = true)
   ## Asks again for `panels[k]`'s view: what its samples hold has changed
@@ -647,76 +650,109 @@ proc openSpectrum*(state: var AppState; cmd: Command) =
       ": left out of the spectrum.")
 
 
-proc clearProjectFfts*(state: var AppState) =
-  ## Drops the old project's FFT windows and their outstanding requests.
+proc clearProjectPlots*(state: var AppState) =
+  ## Drops the old project's plot windows and their outstanding requests.
   for i in 1..<state.spectra.len:
     if not state.spectrumReader.isNil: state.spectrumReader.cancel(state.spectra[i].id)
   state.spectra.setLen 1
   if not state.spectra[0].shown: state.spectrumReader.forget()
+  if not state.analysisReader.isNil:
+    for w in state.plots: state.analysisReader.cancel(w.id)
+  state.plots.setLen 0
 
-proc restoreFfts*(state: var AppState; book: sink PlotBook; startup: bool) =
-  ## Makes the new project's FFT windows before the frontend applies its arrangement.
-  state.clearProjectFfts()
+proc restoreProjectPlots*(state: var AppState; book: sink PlotBook; startup: bool) =
+  ## Makes the project's empty plot windows before the frontend applies its arrangement.
+  state.clearProjectPlots()
   var restored = state.plotBook.restore(book, startup)
-  let dropped = state.plotBook.book.len - restored.len
+  let dropped = state.plotBook.book.len - restored.spectra.len - restored.plots.len
   if dropped > 0:
     state.log.add(sevInfo, "project", "--reset-windows dropped " & $dropped &
       (if dropped == 1: " saved plot window." else: " saved plot windows."))
-  for w in restored.mitems: w.since = state.spectrumGen + 1
-  state.spectra.add restored
+  for w in restored.spectra.mitems: w.since = state.spectrumGen + 1
+  for w in restored.plots.mitems: w.since = state.plotGen + 1
+  state.spectra.add restored.spectra
+  state.plots = move restored.plots
 
-proc restoreProblem(w: var SpectrumWindow; status: SpectrumRestore; problem: string) =
-  if w.restore != status or w.spectrum.problem != problem:
+proc restoreProblem[W: SpectrumWindow | AnalysisWindow](w: var W;
+    status: SpectrumRestore; problem: string) =
+  when W is SpectrumWindow:
+    template shown: untyped = w.spectrum.problem
+  else:
+    template shown: untyped = w.result.problem
+  if w.restore != status or shown != problem:
     w.restore = status
-    w.spectrum.problem = problem
+    shown = problem
     inc w.revision
 
-proc attachRestoredFft(state: var AppState; w, i: int) =
-  template sw: untyped = state.spectra[w]
+proc askRestoredPlot(state: var AppState; w, i: int; traces: seq[int]): bool
+
+func waitsForArchive(state: AppState; window: AnalysisWindow): bool =
+  not state.refsLoaded and state.chosenReference.len > 0 and
+    ((window.view in {avCorrelation, avEnvelope} and not window.params.fileReference) or
+     (window.view == avVibrator and window.params.projectReference))
+
+proc attachRestored(state: var AppState; w, i: int; kind: static[KeptPlotKind]) =
+  when kind == kpFft:
+    template window: untyped = state.spectra[w]
+  else:
+    template window: untyped = state.plots[w]
   let s = state.sessions[i]
   if state.editsChecking(s.path):
-    sw.restoreProblem(srBusy, state.checkingWords(s.path))
-    return
-  let traces = state.plotBook.book.resolveTraces(sw.id, s.len)
-  var matches = false
-  if traces.len > 0: matches = s.recordText(traces[0]) == sw.record
-  if matches:
-    let window = if sw.display.time == stVisible and sw.visibleMs.hi > sw.visibleMs.lo:
-                   (sw.visibleMs.lo, sw.visibleMs.hi)
-                 else: (NaN, NaN)
-    if state.askSpectrum(w, i, traces, window, sw.processing):
-      sw.restore = srNone
-      sw.traces = traces.mapIt(it + s.base)
-      if sw.chosen == soNothing:
-        sw.chosen = if traces.len == 1: soTrace else: soSelection
-    else:
-      sw.restoreProblem(srBusy, s.name & " is busy (a job needs it to itself)")
+    window.restoreProblem(srBusy, state.checkingWords(s.path))
   else:
-    let trace = "trace " & $(sw.first + 1)
-    let what = if sw.record.len > 0: sw.record & " was at " & trace else: trace
-    sw.restoreProblem(srChanged, sw.file & " has changed (" & what & "): not shown")
+    let traces = state.plotBook.book.resolveTraces(kind, window.id, s.len)
+    var matches = false
+    if traces.len > 0: matches = s.recordText(traces[0]) == window.record
+    if matches:
+      when kind == kpAnalysis:
+        if state.waitsForArchive(window):
+          window.restoreProblem(srBusy, "The reference archive is still being read.")
+          return
+      var asked: bool
+      when kind == kpFft:
+        let range = window.visibleMs
+        let time = if window.display.time == stVisible and range.hi > range.lo:
+                     (range.lo, range.hi)
+                   else: (NaN, NaN)
+        asked = state.askSpectrum(w, i, traces, time, window.processing)
+        if asked:
+          window.traces = traces.mapIt(it + s.base)
+          if window.chosen == soNothing:
+            window.chosen = if traces.len == 1: soTrace else: soSelection
+      else:
+        asked = state.askRestoredPlot(w, i, traces)
+      if asked:
+        window.restore = srNone
+      else:
+        window.restoreProblem(srBusy, s.name & " is busy (a job needs it to itself)")
+    else:
+      let trace = "trace " & $(window.first + 1)
+      let what = if window.record.len > 0: window.record & " was at " & trace else: trace
+      window.restoreProblem(srChanged, window.file & " has changed (" & what & "): not shown")
+
+template attachWindow(state: var AppState; w, i, window: untyped) =
+  when typeof(window) is SpectrumWindow: state.attachRestored(w, i, kpFft)
+  else: state.attachRestored(w, i, kpAnalysis)
 
 proc attachRestoredFfts*(state: var AppState; i: int) =
-  ## Asks each frozen FFT waiting for the registered file, with today's edits.
-  for w in 1..<state.spectra.len:
-    template sw: untyped = state.spectra[w]
-    if sw.restore in {srWaiting, srBusy} and samePath(sw.path, state.sessions[i].path):
-      state.attachRestoredFft(w, i)
+  ## At file registration, attaches frozen FFT and analysis windows waiting for that file.
+  forPlotWindows(state.spectra, state.plots, w, window):
+    if window.restore in {srWaiting, srBusy} and samePath(window.path, state.sessions[i].path):
+      state.attachWindow(w, i, window)
 
-proc retryRestoredFfts*(state: var AppState) =
-  ## Tries a restore waiting for the file's edits or an exclusive job.
-  for w in 1..<state.spectra.len:
-    template sw: untyped = state.spectra[w]
-    if sw.restore == srBusy:
+proc retryRestoredPlots*(state: var AppState) =
+  ## Tries a restore waiting for edits, the reference archive or an exclusive job.
+  forPlotWindows(state.spectra, state.plots, w, window):
+    if window.restore == srBusy:
       var session = -1
       for i, s in state.sessions:
-        if samePath(sw.path, s.path):
+        if samePath(window.path, s.path):
           session = i
           break
       if session >= 0:
-        state.attachRestoredFft(w, session)
+        state.attachWindow(w, session, window)
       else:
-        sw.restoreProblem(srWaiting, sw.file & " is not open.")
+        window.restoreProblem(srWaiting, window.file & " is not open.")
 
 proc followSpectrum*(state: var AppState) =
   ## After every change: the live panel follows what it is of
@@ -887,10 +923,6 @@ func plotsUse*(state: AppState; file: SessionId): bool
 const MaxVibratorTraces* = 16
   ## traces a vibrator signature is opened on at most: those its roles
   ## choose from
-
-const MaxPlotTraces* = 256
-  ## traces a spectrogram averages at most (more chosen are taken evenly);
-  ## a curve view draws the first `MaxAnalysisCurves`
 
 func plots*(state: AppState): lent seq[AnalysisWindow] {.inline.} =
   ## The analysis windows, in the order opened.
@@ -1353,7 +1385,8 @@ proc askPlot*(state: var AppState; w: int): bool =
   # the offsets' unit: the import's when joined, else the header's measurement system
   a.offsetUnit = if imported: state.survey.joins[joined].units.file else: offsetUnitOf(s.crs)
   let edits = state.editsAt(s.path)
-  var killed = if pw.frozen: pw.killed else: state.killedOf(i, edits, traces)
+  let frozenSnapshot = pw.frozen and pw.restore == srNone
+  let killed = if frozenSnapshot: pw.killed else: state.killedOf(i, edits, traces)
   if pw.view in {avCorrelation, avEnvelope}:
     # the chosen reference only: none, gone, or another interval is said (a
     # correlation then draws nothing, no auxiliary trace, no first trace; an
@@ -1412,9 +1445,8 @@ proc askPlot*(state: var AppState; w: int): bool =
       "roles taken from the trace identification codes"
   if not state.jobs.hold(s.path): return false
   # frozen: the kills it was frozen with; else the plot's now
-  killed.sort()
-  a.killed = killed
-  if not pw.frozen:
+  a.killed = killed.sorted()
+  if not frozenSnapshot:
     pw.own = state.ownOfTraces(i, traces)
     pw.shifts = shiftsOfTraces(edits, traces)
     pw.reversed = state.reversedOf(i, traces)
@@ -1428,7 +1460,7 @@ proc askPlot*(state: var AppState; w: int): bool =
   a.gen = state.plotGen
   pw.asked = state.plotGen
   pw.waiting = true
-  pw.killed = killed
+  pw.killed = a.killed
   pw.editsSeen = state.editsStamp(edits)
   inc pw.asks
   inc pw.revision
@@ -1443,9 +1475,16 @@ func waitsToAsk(w: AnalysisWindow): bool =
   # The next answers belong to the replacement file, and none has been requested yet.
   w.waiting and w.asked < w.since
 
+proc blockPlot(state: var AppState; w, i: int; problem: string; awaiting = false)
+
 proc setFrozen(state: var AppState; w: int; frozen: bool) =
   template pw: untyped = state.plots[w]
   pw.frozen = frozen
+  inc pw.optionsRevision
+  inc pw.revision
+  if not frozen and pw.restore != srNone:
+    pw.restore = srNone
+    state.blockPlot(w, -1, awaitingWords(pw.view), awaiting = true)
   if pw.asked < pw.since:
     # A deferred ask resumes on unfreeze if the replacement trace is still open.
     let trace = if pw.traces.len > 0: pw.traces[0] else: -1
@@ -1462,7 +1501,9 @@ proc stampPick(state: var AppState; w, k, i: int) =
   ## the selection, the record, the file or the sort asks again.
   template pw: untyped = state.plots[w]
   template p: untyped = state.panels[k]
-  pw.pickSession = int(state.sessions[i].id)
+  let s = state.sessions[i]
+  pw.path = if s.derived or s.gathered: "" else: s.path
+  pw.pickSession = int(s.id)
   pw.pickGather = if p.layers.len > 0: p.layers[0].source.gather else: -1
   pw.pickSelected = state.selection.selectedRevision
   pw.pickOrder = p.orderGen
@@ -1647,6 +1688,26 @@ proc rolesOf(state: AppState; s: Session; fileTraces: openArray[int]; roles: Vib
     # what another file's codes or another layout's choice gave does not carry over
     (result.reference, result.groundForce, result.mass, result.baseplate) = (0, 1, 2, 3)
     result.source = rsPosition
+
+proc askRestoredPlot(state: var AppState; w, i: int; traces: seq[int]): bool =
+  template pw: untyped = state.plots[w]
+  let s = state.sessions[i]
+  let params = pw.params
+  pw.traces = traces.mapIt(it + s.base)
+  if pw.view == avVibrator:
+    if s.isSignature:
+      let profile = state.vibProfileInEffect
+      let (hasSetA, _) = s.codeRolesIn(traces, VibRoles(), asA)
+      pw.params.accelSet = if s.signature.kind == sgVib and hasSetA: asA else: asB
+      pw.params.seedHundred(profile)
+      pw.params.targetPct = if state.hasVibProfileInEffect: profile.targetPct else: NaN
+    pw.params.roles = state.rolesOf(s, traces, pw.params.roles, s.name, pw.params.accelSet)
+  result = state.askPlot(w)
+  if result:
+    pw.filters = filtersText(pw.processing)
+  else:
+    pw.traces.setLen 0
+    pw.params = params
 
 proc vibWindowFile(state: AppState; w: int): int =
   ## The index of the open file window `plots[w]` is of; -1 when none.
@@ -1865,8 +1926,6 @@ func plotsCanOpen*(state: AppState; panel: PanelId): bool =
   ## and say what to click.
   let k = state.findPanel(panel)
   k >= 0 and state.shownFile(k) >= 0
-
-proc blockPlot(state: var AppState; w, i: int; problem: string; awaiting = false)
 
 proc openEmptyPlot(state: var AppState; cmd: Command; k, i: int) =
   ## A new analysis window with no trace to show (none is selected or under the
@@ -2180,7 +2239,8 @@ proc showPlot*(state: var AppState; cmd: Command) =
   var measured = params
   measured.rolesOpen = pw.params.rolesOpen
   (measured.setupOpen, measured.setupSet) = (pw.params.setupOpen, pw.params.setupSet)
-  let changed = measured != pw.params
+  # A restored pick can change display options while it waits for its file or edits.
+  let changed = pw.restore == srNone and measured != pw.params
   let hundredWas = state.oneHundred
   pw.params = params
   if signature and state.inProject and keeps(cmd.origin):
@@ -2243,7 +2303,6 @@ proc showPlot*(state: var AppState; cmd: Command) =
     state.change(cmd.origin, x):
       x.plotOptions.remember(pw.view, remembered)
   state.setFrozen(w, cmd.plotFrozen)
-  inc pw.revision
   if changed and not pw.waitsToAsk and not state.askPlot(w):
     state.log.add(sevWarning, "New plot", "The file of " & pw.title & " is not open any " &
       "more, or busy: it shows what it had.")
@@ -2264,6 +2323,7 @@ proc blockPlot(state: var AppState; w, i: int; problem: string; awaiting = false
   pw.waiting = false
   pw.traces.setLen 0
   pw.file = name
+  pw.path = ""
   pw.record = ""
   pw.result = AnalysisResult(view: pw.view, problem: problem, awaiting: awaiting)
   pw.since = state.plotGen + 1

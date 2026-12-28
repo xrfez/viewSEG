@@ -1,65 +1,85 @@
 ## Descriptions of the project's plot windows in layout.nif.
 
 import std/[math, options, os]
-import ../[log, nif, processing, settingsnif, spectra, viewport]
+import ../[analysis, log, nif, plotoptions, processing, settingsnif, spectra, viewport]
+from ../analysis/plotnames import MaxPlotTraces
 from ../panels import MainPanel
 
 const
   PlotsBytes = 256 * 1024
   MaxTraceRuns = 256
+  WindowLimit = [MaxSpectrumWindows, MaxAnalysisWindows]
+  PlotTags = ["fft", "plot"]
+  PlotNames = ["FFT", "Analysis"]
+  PlotSources = ["spectrum", "New plot"]
   ChosenNames: array[SpectrumOf, string] = ["nothing", "trace", "selection", "visible"]
 
 type
-  FrozenFft = object
+  KeptPlotKind* = enum
+    ## The independent ID ranges of the two kinds of project plot window.
+    kpFft, kpAnalysis
+
+  FrozenPick = object
     path, record: string
     runs: seq[Slice[int]]
     time: Span
     axisT0: Option[float64]
     chosen: SpectrumOf
     processing: Processing
+    fkFrom, fkTo: Option[float64]
 
-  KeptFft = object
+  KeptWindow = object
     id: int
+    kind: KeptPlotKind
     display: SpectrumDisplay
-    frozen: FrozenFft
+    view: AnalysisView
+    options: PlotOptions
+    frozen: FrozenPick
 
   PlotBook* = object
     ## The descriptions in a project's (plots) node.
-    ffts: seq[KeptFft]
+    windows: seq[KeptWindow]
 
-  FftStamp = object
+  WindowStamp = object
     # A frozen pick keeps its file indices even if reopening gives it new session IDs.
-    id, freezes: int
+    id, revision: int
+    kind: KeptPlotKind
     display: SpectrumDisplay
     frozen: bool
 
   PlotBookState* = object
     ## The last derived book and the window settings it was derived from.
     book: PlotBook
-    stamps: seq[FftStamp]
-    said: set[1..MaxSpectrumWindows + 1]
+    stamps: seq[WindowStamp]
+    said: array[KeptPlotKind, set[1..max(MaxSpectrumWindows, MaxAnalysisWindows) + 1]]
     skipAtStart: bool
 
 func len*(book: PlotBook): int {.inline.} =
-  ## The number of FFT descriptions in the book.
-  book.ffts.len
+  ## The number of window descriptions in the book.
+  book.windows.len
 
 func `==`*(a, b: PlotBook): bool =
   ## Whether both books describe the same windows in the same order.
-  a.ffts == b.ffts
+  a.windows == b.windows
 
-func hasFile(f: FrozenFft): bool {.inline.} = f.runs.len > 0
+func hasFile(f: FrozenPick): bool {.inline.} = f.runs.len > 0
 
 func usablePath(path: string): bool =
   path.isAbsolute and '\0' notin path
 
 func finite(x: float64): bool {.inline.} = abs(x) < Inf
 
-proc writeFft(w: var NifWriter; fft: KeptFft) =
-  w.open("fft")
-  w.add int64(fft.id)
-  w.spectrumDisplay("display", fft.display)
-  let f = fft.frozen
+proc writeWindow(w: var NifWriter; window: KeptWindow) =
+  w.open(PlotTags[ord(window.kind)])
+  w.add int64(window.id)
+  case window.kind
+  of kpFft: w.spectrumDisplay("display", window.display)
+  of kpAnalysis:
+    w.open("view")
+    w.add $window.view
+    w.close()
+    w.writePlotOptions(window.options, window.view)
+  let f = window.frozen
   if f.hasFile:
     w.open("frozen")
     w.open("file")
@@ -83,6 +103,11 @@ proc writeFft(w: var NifWriter; fft: KeptFft) =
       w.add f.time.hi
       if f.axisT0.isSome: w.add f.axisT0.get
       w.close()
+    for (tag, value) in [("fromMs", f.fkFrom), ("toMs", f.fkTo)]:
+      if value.isSome:
+        w.open(tag)
+        w.add value.get
+        w.close()
     w.writeProcessing(f.processing, "filters")
     w.close()
   w.close()
@@ -91,7 +116,7 @@ proc writePlots*(w: var NifWriter; book: PlotBook) =
   ## Writes a (plots) node when the book has windows.
   if book.len > 0:
     w.open("plots")
-    for fft in book.ffts: w.writeFft(fft)
+    for window in book.windows: w.writeWindow(window)
     w.close()
 
 proc say(problems: var seq[string]; name: string; n: NifNode; text: string) =
@@ -114,8 +139,9 @@ func number(n: NifNode): float64 =
   of nkFloat: n.floatVal
   else: NaN
 
-func readRuns(n: NifNode): seq[Slice[int]] =
+func readRuns(n: NifNode; kind: KeptPlotKind): seq[Slice[int]] =
   if n.kids.len in 2..MaxTraceRuns * 2 and n.kids.len mod 2 == 0:
+    let limit = if kind == kpFft: MaxSpectrumTraces else: MaxPlotTraces
     var count = 0
     var last = -1'i64
     for i in countup(0, n.kids.high, 2):
@@ -123,7 +149,13 @@ func readRuns(n: NifNode): seq[Slice[int]] =
       let b = n.kids[i + 1]
       if a.kind == nkInt and b.kind == nkInt:
         if a.intVal >= 0 and b.intVal >= a.intVal and b.intVal < int64(high(int)):
-          if a.intVal > last and b.intVal - a.intVal < MaxSpectrumTraces - count:
+          if b.intVal - a.intVal < limit - count:
+            if kind == kpFft:
+              if a.intVal <= last: return @[]
+            else:
+              # Analysis runs are in display order and can run backwards from one to the next.
+              for run in result:
+                if a.intVal <= run.b and b.intVal >= run.a: return @[]
             result.add(int(a.intVal)..int(b.intVal))
             count += int(b.intVal - a.intVal) + 1
             last = b.intVal
@@ -134,15 +166,23 @@ func readRuns(n: NifNode): seq[Slice[int]] =
       else:
         return @[]
 
-proc readFrozen(n: NifNode; name: string; problems: var seq[string]): FrozenFft =
-  result = FrozenFft()
+func fkBound(n: NifNode): Option[float64] =
+  if n.kids.len == 1:
+    let x = n.kids[0].number
+    if TimeMsRange.allows(x): result = some(x)
+
+proc readFrozen(n: NifNode; name: string; window: KeptWindow;
+    problems: var seq[string]): FrozenPick =
+  let kind = window.kind
+  let plot = PlotNames[ord(kind)]
+  result = FrozenPick()
   for c in n.kids:
     if c.kind == nkTree:
       case c.tag
       of "file": result.path = c.atomText
       of "record": result.record = c.atomText
       of "chosen": result.chosen = readChosen(c)
-      of "traces": result.runs = readRuns(c)
+      of "traces": result.runs = readRuns(c, kind)
       of "ms":
         if c.kids.len in 2..3:
           let lo = c.kids[0].number
@@ -155,16 +195,54 @@ proc readFrozen(n: NifNode; name: string; problems: var seq[string]): FrozenFft 
             problems.say(name, c, "FFT time bounds are invalid; using the whole trace.")
         else:
           problems.say(name, c, "FFT time bounds are invalid; using the whole trace.")
+      of "fromMs", "toMs":
+        if kind == kpAnalysis and window.view == avFk:
+          let bound = fkBound(c)
+          if c.tag == "fromMs": result.fkFrom = bound
+          else: result.fkTo = bound
+          if bound.isNone:
+            problems.say(name, c, "Invalid f-k time bound; using the trace's bound.")
+        else:
+          problems.say(name, c, "Unknown frozen " & plot & " setting; skipped.")
       of "filters": result.processing = readProcessing(c, name, Processing(), problems)
-      else: problems.say(name, c, "Unknown frozen FFT setting; skipped.")
+      else: problems.say(name, c, "Unknown frozen " & plot & " setting; skipped.")
     else:
-      problems.say(name, c, "Unknown frozen FFT setting; skipped.")
+      problems.say(name, c, "Unknown frozen " & plot & " setting; skipped.")
   if not result.path.usablePath or not result.hasFile:
-    result = FrozenFft()
-    problems.say(name, n, "Invalid frozen FFT file or trace runs; the window follows the plot.")
+    result = FrozenPick()
+    problems.say(name, n, "Invalid frozen " & plot &
+      " file or trace runs; the window follows the plot.")
+
+func readView(n: NifNode): Option[AnalysisView] =
+  let name = n.atomText
+  for view in AnalysisView:
+    if name == $view: return some(view)
+
+proc readEntry(n: NifNode; name: string; kind: KeptPlotKind; id: int;
+    problems: var seq[string]): Option[KeptWindow] =
+  var window = KeptWindow(id: id, kind: kind)
+  var view: Option[AnalysisView]
+  if kind == kpAnalysis:
+    for setting in n.kids:
+      if setting.isTree("view"): view = readView(setting)
+  if kind == kpFft or view.isSome:
+    window.view = view.get(avSpectrogram)
+    for i in 1..<n.kids.len:
+      let setting = n.kids[i]
+      if setting.isTree("frozen"):
+        window.frozen = readFrozen(setting, name, window, problems)
+      elif kind == kpFft and setting.isTree("display"):
+        window.display = readSpectrumDisplay(setting, name, problems)
+      elif kind == kpAnalysis and setting.isTree("options"):
+        window.options = readPlotOptions(setting, name, window.view, problems)
+      elif not (kind == kpAnalysis and setting.isTree("view")):
+        problems.say(name, setting, "Unknown " & PlotNames[ord(kind)] & " window setting; skipped.")
+    result = some(window)
+  else:
+    problems.say(name, n, "An analysis window needs a known view; skipped.")
 
 proc readPlots*(n: NifNode; name: string; problems: var seq[string]): PlotBook {.raises: [].} =
-  ## Reads up to 32 FFT descriptions from a parsed (plots) node of up to 256 KiB.
+  ## Reads up to 32 windows of each kind from a (plots) node of up to 256 KiB.
   ## Invalid entries are skipped and recoverable problems are appended to `problems`.
   if n.isTree("plots"):
     var w = initNifWriter(breakDepth = -1)
@@ -176,50 +254,53 @@ proc readPlots*(n: NifNode; name: string; problems: var seq[string]): PlotBook {
         problems.say(name, n, "(plots) is over 256 KiB; its windows are skipped.")
         return PlotBook()
     w.close()
-    var ids: set[1..MaxSpectrumWindows + 1]
+    var ids: typeof(default(PlotBookState).said)
     for c in n.kids:
-      if not c.isTree("fft"):
-        problems.say(name, c, "Unknown kind of plot window; skipped.")
-      elif c.kids.len == 0:
-        problems.say(name, c, "An FFT window needs an id; skipped.")
-      else:
-        let id = c.kids[0]
-        if id.kind != nkInt:
-          problems.say(name, c, "An FFT window needs a whole-number id; skipped.")
-        elif id.intVal notin 1..MaxSpectrumWindows + 1:
-          problems.say(name, c, "FFT window id " & $id.intVal & " is out of range; skipped.")
-        elif int(id.intVal) in ids:
-          problems.say(name, c, "FFT window id " & $id.intVal & " is repeated; skipped.")
-        elif result.len == MaxSpectrumWindows:
-          problems.say(name, c, "More than " & $MaxSpectrumWindows & " FFT windows; skipped.")
+      if c.isTree("fft") or c.isTree("plot"):
+        let kind = if c.tag == "fft": kpFft else: kpAnalysis
+        let plot = PlotNames[ord(kind)]
+        let limit = WindowLimit[ord(kind)]
+        if c.kids.len == 0:
+          problems.say(name, c, plot & " window needs an id; skipped.")
         else:
-          let number = int(id.intVal)
-          ids.incl number
-          var fft = KeptFft(id: number, display: SpectrumDisplay())
-          for i in 1..<c.kids.len:
-            let setting = c.kids[i]
-            if setting.isTree("display"):
-              fft.display = readSpectrumDisplay(setting, name, problems)
-            elif setting.isTree("frozen"):
-              fft.frozen = readFrozen(setting, name, problems)
-            else:
-              problems.say(name, setting, "Unknown FFT window setting; skipped.")
-          result.ffts.add fft
+          let id = c.kids[0]
+          if id.kind != nkInt:
+            problems.say(name, c, plot & " window needs a whole-number id; skipped.")
+          elif id.intVal notin 1..limit + 1:
+            problems.say(name, c, plot & " window id " & $id.intVal & " is out of range; skipped.")
+          elif int(id.intVal) in ids[kind]:
+            problems.say(name, c, plot & " window id " & $id.intVal & " is repeated; skipped.")
+          elif ids[kind].card == limit:
+            problems.say(name, c, "More than " & $limit & " " & plot & " windows; skipped.")
+          else:
+            let number = int(id.intVal)
+            let passed = readEntry(c, name, kind, number, problems)
+            if passed.isSome:
+              ids[kind].incl number
+              result.windows.add passed.get
+      else:
+        problems.say(name, c, "Unknown kind of plot window; skipped.")
 
-func entry(book: PlotBook; id: int): int =
-  for i, fft in book.ffts:
-    if fft.id == id: return i
+func kindOf(w: SpectrumWindow): KeptPlotKind {.inline.} = kpFft
+func kindOf(w: AnalysisWindow): KeptPlotKind {.inline.} = kpAnalysis
+
+func entry(book: PlotBook; kind: KeptPlotKind; id: int): int =
+  for i, window in book.windows:
+    if window.kind == kind and window.id == id: return i
   result = -1
 
-func keptFrozen(w: SpectrumWindow; old: PlotBook): FrozenFft =
+func keptFrozen[W: SpectrumWindow | AnalysisWindow](w: W; old: PlotBook): FrozenPick =
   if w.restore != srNone:
-    let i = old.entry(w.id)
-    if i >= 0: result = old.ffts[i].frozen
+    let i = old.entry(w.kindOf, w.id)
+    if i >= 0:
+      result = old.windows[i].frozen
   elif w.path.usablePath and w.traces.len > 0:
-    result = FrozenFft(path: w.path, record: w.record, chosen: w.chosen, processing: w.processing)
-    if w.visibleMs.lo.finite and w.visibleMs.hi.finite and w.visibleMs.hi > w.visibleMs.lo:
-      result.time = w.visibleMs
-      if w.axisT0Ms.finite: result.axisT0 = some(w.axisT0Ms)
+    result = FrozenPick(path: w.path, record: w.record, processing: w.processing)
+    when W is SpectrumWindow:
+      result.chosen = w.chosen
+      if w.visibleMs.lo.finite and w.visibleMs.hi.finite and w.visibleMs.hi > w.visibleMs.lo:
+        result.time = w.visibleMs
+        if w.axisT0Ms.finite: result.axisT0 = some(w.axisT0Ms)
     let base = w.traces[0] - w.first
     for id in w.traces:
       let index = id - base
@@ -231,96 +312,146 @@ func keptFrozen(w: SpectrumWindow; old: PlotBook): FrozenFft =
       else:
         result.runs.add(index..index)
       if result.runs.len > MaxTraceRuns:
-        return FrozenFft()
+        return FrozenPick()
+  when W is AnalysisWindow:
+    if result.hasFile and w.view == avFk:
+      result.fkFrom = if w.params.fkFromMs.finite: some(w.params.fkFromMs) else: none(float64)
+      result.fkTo = if w.params.fkToMs.finite: some(w.params.fkToMs) else: none(float64)
 
-func writtenBytes(fft: KeptFft): int =
+func writtenBytes(window: KeptWindow): int =
   var w = initNifWriter(breakDepth = -1)
   let mark = w.text.len
-  w.writeFft(fft)
+  w.writeWindow(window)
   w.text.len - mark
 
-func kept(spectra: seq[SpectrumWindow]; old: PlotBook): PlotBook =
+template forPlotWindows*(spectra, plots, index, window, body: untyped) =
+  ## Applies `body` to both window lists, skipping the live Spectrum panel.
+  for index in 1..<spectra.len:
+    template window: untyped = spectra[index]
+    body
+  for index in 0..<plots.len:
+    template window: untyped = plots[index]
+    body
+
+func description(w: SpectrumWindow): KeptWindow =
+  KeptWindow(id: w.id, kind: kpFft, display: w.display)
+
+func description(w: AnalysisWindow): KeptWindow =
+  KeptWindow(id: w.id, kind: kpAnalysis, view: w.view, options: w.optionsOf)
+
+proc kept(spectra: seq[SpectrumWindow]; plots: seq[AnalysisWindow]; old: PlotBook;
+    log: var MessageLog): PlotBook =
   # Reserve space for every window's settings before adding frozen traces.
   var used = "(plots)".len
-  for i in 1..<spectra.len:
-    let w = KeptFft(id: spectra[i].id, display: spectra[i].display)
-    used += w.writtenBytes
-    result.ffts.add w
-  for i in 1..<spectra.len:
-    if spectra[i].frozen:
-      var fft = result.ffts[i - 1]
-      fft.frozen = keptFrozen(spectra[i], old)
-      if fft.frozen.hasFile:
-        let extra = fft.writtenBytes - result.ffts[i - 1].writtenBytes
+  forPlotWindows(spectra, plots, i, w):
+    let window = w.description
+    used += window.writtenBytes
+    result.windows.add window
+  if used > PlotsBytes:
+    for window in result.windows.mitems:
+      if window.options.vibrator.tops.len > 0:
+        let had = window.writtenBytes
+        window.options.vibrator.tops = @[]
+        used -= had - window.writtenBytes
+        if used <= PlotsBytes: break
+    log.add(sevWarning, "plots", "The plot settings exceed 256 KiB. Some reference top " &
+      "frequencies will come from the project or file when the project opens again.")
+  var at = 0
+  forPlotWindows(spectra, plots, i, w):
+    if w.frozen:
+      var window = result.windows[at]
+      window.frozen = keptFrozen(w, old)
+      if window.frozen.hasFile:
+        let extra = window.writtenBytes - result.windows[at].writtenBytes
         if used + extra <= PlotsBytes:
           used += extra
-          result.ffts[i - 1] = fft
+          result.windows[at] = window
+    inc at
 
 func book*(state: PlotBookState): lent PlotBook {.inline.} =
   ## The most recently derived book.
   state.book
 
 proc skipStartupPlots*(state: var PlotBookState; skip: bool) =
-  ## Whether the startup project's saved FFT windows are suppressed.
+  ## Whether the startup project drops its saved plot windows.
   state.skipAtStart = skip
 
 proc restore*(state: var PlotBookState; book: sink PlotBook; startup: bool):
-    seq[SpectrumWindow] =
-  ## Takes a project's book and makes its empty FFT windows in their saved order.
+    tuple[spectra: seq[SpectrumWindow]; plots: seq[AnalysisWindow]] =
+  ## Makes the project's empty windows in their saved order, skipping the live Spectrum panel.
   let skip = startup and state.skipAtStart
   state = PlotBookState(book: book)
   if not skip:
-    for fft in state.book.ffts:
-      var w = SpectrumWindow(id: fft.id, display: fft.display, panel: MainPanel,
-        spectrum: Spectrum(problem: "the plot shows no file"))
-      let f = fft.frozen
-      if f.hasFile:
-        w.frozen = true
-        w.restore = srWaiting
-        w.path = f.path
-        w.file = f.path.extractFilename
-        w.record = f.record
-        w.first = f.runs[0].a
-        for run in f.runs: w.chosenCount += run.b - run.a + 1
-        w.chosen = f.chosen
-        w.visibleMs = f.time
-        w.axisT0Ms = f.axisT0.get(NaN)
-        w.processing = f.processing
-        w.spectrum.problem = w.file & " is not open."
-      result.add w
+    for window in state.book.windows:
+      let f = window.frozen
+      let frozen = f.hasFile
+      let file = if frozen: f.path.extractFilename else: ""
+      let first = if frozen: f.runs[0].a else: 0
+      let restore = if frozen: srWaiting else: srNone
+      var count = 0
+      for run in f.runs: count += run.b - run.a + 1
+      case window.kind
+      of kpFft:
+        let problem = if frozen: file & " is not open." else: "the plot shows no file"
+        result.spectra.add SpectrumWindow(id: window.id, panel: MainPanel,
+          display: window.display, frozen: frozen, restore: restore, path: f.path, file: file,
+          record: f.record, first: first, chosen: f.chosen, chosenCount: count, visibleMs: f.time,
+          axisT0Ms: f.axisT0.get(NaN), processing: f.processing,
+          spectrum: Spectrum(problem: problem))
+      of kpAnalysis:
+        let problem = if frozen: file & " is not open." else: awaitingWords(window.view)
+        var params = window.options.applied(window.view, AnalysisParams())
+        if window.view == avFk:
+          params.fkFromMs = f.fkFrom.get(NaN)
+          params.fkToMs = f.fkTo.get(NaN)
+        result.plots.add AnalysisWindow(id: window.id, panel: MainPanel, view: window.view,
+          params: params, frozen: frozen, restore: restore, path: f.path, file: file,
+          record: f.record, first: first, chosenCount: count, processing: f.processing,
+          result: AnalysisResult(view: window.view, problem: problem, awaiting: not frozen))
 
-func resolveTraces*(book: PlotBook; id, traceCount: int): seq[int] =
-  ## The kept file indices in order, or an empty list if a run exceeds the file's bounds.
-  let i = book.entry(id)
+func resolveTraces*(book: PlotBook; kind: KeptPlotKind; id, traceCount: int): seq[int] =
+  ## The kept file indices in window order, or empty if a run exceeds the file's bounds.
+  let i = book.entry(kind, id)
   if i >= 0:
-    for run in book.ffts[i].frozen.runs:
+    for run in book.windows[i].frozen.runs:
       if run.b >= traceCount: return @[]
       for t in run: result.add t
 
-proc update*(state: var PlotBookState; spectra: seq[SpectrumWindow]; log: var MessageLog): bool =
-  ## Derives and compares the book after a change to the FFT list, display or freeze state.
-  var changed = state.stamps.len != spectra.len - 1 or state.book.len != spectra.len - 1
+func stamp(w: SpectrumWindow): WindowStamp =
+  WindowStamp(kind: kpFft, id: w.id, display: w.display, frozen: w.frozen,
+    revision: w.freezeApplies)
+
+func stamp(w: AnalysisWindow): WindowStamp =
+  WindowStamp(kind: kpAnalysis, id: w.id, frozen: w.frozen, revision: w.optionsRevision)
+
+proc update*(state: var PlotBookState; spectra: seq[SpectrumWindow]; plots: seq[AnalysisWindow];
+    log: var MessageLog): bool =
+  ## Derives the book after a list, option or freeze change, using stamps before reading traces.
+  let count = max(spectra.len - 1, 0) + plots.len
+  var changed = state.stamps.len != count or state.book.len != count
   if not changed:
-    for i in 1..<spectra.len:
-      template w: untyped = spectra[i]
-      if state.stamps[i - 1] != FftStamp(id: w.id, display: w.display,
-          frozen: w.frozen, freezes: w.freezeApplies):
-        changed = true
-        break
+    var at = 0
+    block checking:
+      forPlotWindows(spectra, plots, i, w):
+        if state.stamps[at] != w.stamp:
+          changed = true
+          break checking
+        inc at
   if changed:
-    let book = kept(spectra, state.book)
+    let book = kept(spectra, plots, state.book, log)
     state.stamps.setLen 0
     var said: typeof(state.said)
-    for i in 1..<spectra.len:
-      template w: untyped = spectra[i]
-      state.stamps.add FftStamp(id: w.id, display: w.display,
-        frozen: w.frozen, freezes: w.freezeApplies)
-      if w.frozen and w.id in state.said:
-        said.incl w.id
-      elif w.frozen and not book.ffts[i - 1].frozen.hasFile:
-        log.add(sevWarning, "spectrum", w.title &
-          " cannot be kept frozen. It will follow the plot when the project opens again.")
-        said.incl w.id
+    forPlotWindows(spectra, plots, i, w):
+      let at = state.stamps.len
+      let kind = book.windows[at].kind
+      state.stamps.add w.stamp
+      if w.frozen:
+        if w.id in state.said[kind]:
+          said[kind].incl w.id
+        elif not book.windows[at].frozen.hasFile:
+          log.add(sevWarning, PlotSources[ord(kind)], w.title &
+            " cannot be kept frozen. It will follow the plot when the project opens again.")
+          said[kind].incl w.id
     state.said = said
     result = book != state.book
     if result: state.book = book

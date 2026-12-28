@@ -41,7 +41,8 @@ from ../windowbook import MapBookKind, MapBookRole, WindowBook, mapAt, scaleOf
 import base
 from files import askCorrelateAgain, marksKeyOf, startListing, surveyWorkRuns
 from geometry import dropUnderlays, loadProjectUnderlays, queueOpenMoves
-from plots import clearProjectFfts, followPlots, releaseFollowed, resample, restoreFfts
+from plots import clearProjectPlots, followPlots, plots, releaseFollowed, resample,
+  restoreProjectPlots
 from records import DropOldJoins, adoptRecords, dropShotTableView, followMoves, forgetFileMemory,
   writeLists
 from survey as flowSurvey import adoptMapFile, askHeldSurvey, drainProjectMoves, lookAgain,
@@ -195,7 +196,7 @@ proc keepDefaultProjectIn*(state: var AppState; dir: string) =
 proc openStartupProject*(state: var AppState; project: Option[string]; by: CommandOrigin;
     paths: seq[string]; resetWindows = false) =
   ## Opens the startup project and then browses the supplied data.
-  ## With `resetWindows`, drops the startup project's saved FFT windows.
+  ## With `resetWindows`, drops the startup project's saved plot windows.
   assertUiThread()
   state.plotBook.skipStartupPlots(resetWindows)
   var request = StartRequest(project: project, by: by, reopenLast: state.settings.reopenProject,
@@ -295,7 +296,7 @@ proc saveSettings*(state: var AppState; first = false) =
 proc keepPlots(state: var AppState) =
   ## Marks the project layout for saving when its plot descriptions changed.
   if state.inProject:
-    if state.plotBook.update(state.spectra, state.log):
+    if state.plotBook.update(state.spectra, state.plots(), state.log):
       inc state.layoutRev
       state.layoutAt = getMonoTime()
 
@@ -308,7 +309,7 @@ proc followPlotWindows*(state: var AppState; followed: seq[SessionId]) =
 proc saveArrangement*(state: var AppState; first = false) =
   ## Hands the window layout to the disk thread; `first`: before what waits
   ## there. It is the open project's (in its folder); with no project open,
-  ## nothing is saved. A window setting or an open FFT window is kept even when
+  ## nothing is saved. A window setting or an open plot window is kept even when
   ## the toolkit has yet to hand over the arrangement. A file already known to exist
   ## is rewritten even when the book is back at the defaults, so a layer returned
   ## to untouched does not stay in the file. That is remembered from the load and
@@ -562,7 +563,7 @@ proc useArchive(state: var AppState; folder: string) =
   state.loadReferences(state.refsHome)
 
 proc resetProjectWindows(state: var AppState) =
-  state.clearProjectFfts()
+  state.clearProjectPlots()
   state.plotBook = PlotBookState()
   if state.windows != WindowBook() or state.keptWindows != WindowBook():
     state.windows = WindowBook()
@@ -807,7 +808,7 @@ proc takeProjectLayout(state: var AppState; news: var ProjectNews; d: SwitchDisp
     state.takeWindows(WindowBook())
   state.layoutOnDisk = news.layoutFound
   if d != swFirstNew:
-    state.restoreFfts(move news.plots, news.startup.isSome)
+    state.restoreProjectPlots(move news.plots, news.startup.isSome)
 
 proc reportProject(state: var AppState; news: ProjectNews; carry: SessionCarry) =
   template p: untyped = state.project

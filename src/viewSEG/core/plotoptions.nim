@@ -105,6 +105,14 @@ func optionsOf*(p: AnalysisParams; view: AnalysisView): PlotOptions =
   of avFk: result.fk = FkOptions(floorDb: p.floorDb, colourMap: p.colourMap, raw: p.fkRaw)
   of avOrientation: discard
 
+func optionsOf*(w: AnalysisWindow): PlotOptions =
+  ## The window's settings for its project layout. A signature file's drive and
+  ## recorded 100 % force are set from its file and project when it is shown.
+  result = w.params.optionsOf(w.view)
+  if w.view == avVibrator and w.sweep.given:
+    result.vibrator.forceHundredPct = NaN
+    result.vibrator.targetPct = VibratorOptions().targetPct
+
 func remember*(o: var PlotOptions; view: AnalysisView; p: AnalysisParams) =
   ## Takes the options of kind `view` out of `p`.
   let got = p.optionsOf(view)

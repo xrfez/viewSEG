@@ -311,57 +311,69 @@ proc spectrumDisplay*(w: var NifWriter; tag: string; d: SpectrumDisplay) =
   w.choice("phasePicture", PhasePictureNames[d.phasePicture])
   w.close()
 
-proc writePlotOptions(w: var NifWriter; o: PlotOptions) =
-  ## The New plot windows' remembered options, a tree per kind. A mass or a
-  ## limit that is not set is left out.
-  w.open("plotOptions")
-  w.open("spectrogram")
-  w.value("windowMs", o.spectrogram.windowMs)
-  w.value("overlap", o.spectrogram.overlap)
-  w.value("floorDb", o.spectrogram.floorDb)
-  w.choice("colourMap", ColourMapNames[o.spectrogram.colourMap])
-  w.close()
-  w.open("correlation")
-  w.value("maxLagMs", o.correlation.maxLagMs)
-  w.choice("phaseShow", PhaseShowNames[o.correlation.phaseShow])
-  w.close()
-  w.open("envelope")
-  w.choice("phaseAgainst", PhaseAgainstNames[o.envelope.phaseAgainst])
-  w.choice("phaseShow", PhaseShowNames[o.envelope.phaseShow])
-  w.close()
-  w.open("vibrator")
-  if not o.vibrator.reactionMassKg.isNaN: w.value("reactionMassKg", o.vibrator.reactionMassKg)
-  if not o.vibrator.baseplateMassKg.isNaN: w.value("baseplateMassKg", o.vibrator.baseplateMassKg)
-  w.value("harmonics", o.vibrator.harmonics)
-  w.choice("phaseShow", PhaseShowNames[o.vibrator.phaseShow])
-  w.value("projectReference", o.vibrator.projectReference)
-  w.value("rolesOpen", o.vibrator.rolesOpen)
-  w.value("details", o.vibrator.details)
-  if o.vibrator.setupSet: w.value("setupOpen", o.vibrator.setupOpen)
-  w.value("qcWindowMs", o.vibrator.qcWindowMs)
-  w.open("qc")
-  for name, x in fieldPairs(o.vibrator.qc):
-    if not x.isNaN: w.value(name, x)
-  w.close()
-  if not o.vibrator.targetPct.isNaN: w.value("targetPct", o.vibrator.targetPct)
-  if not o.vibrator.forceHundredPct.isNaN: w.value("forceHundredPct",
-      o.vibrator.forceHundredPct)
-  if not o.vibrator.forceHundredWeighted.isNaN:
-    w.value("forceHundredWeighted", o.vibrator.forceHundredWeighted)
-  w.value("forceHundredScoped", true)
-  w.open("tops")
-  for t in o.vibrator.tops:
-    w.open("top")
-    w.add t.reference
-    w.add t.hz
+const
+  SettingsPlotViews = [avSpectrogram, avCorrelation, avEnvelope, avVibrator, avFk]
+  PlotOptionTags: array[AnalysisView, string] = ["spectrogram", "envelope",
+    "correlation", "vibrator", "fk", ""]
+
+proc writeOptions(w: var NifWriter; o: PlotOptions; view: AnalysisView) =
+  case view
+  of avSpectrogram:
+    w.value("windowMs", o.spectrogram.windowMs)
+    w.value("overlap", o.spectrogram.overlap)
+    w.value("floorDb", o.spectrogram.floorDb)
+    w.choice("colourMap", ColourMapNames[o.spectrogram.colourMap])
+  of avCorrelation:
+    w.value("maxLagMs", o.correlation.maxLagMs)
+    w.choice("phaseShow", PhaseShowNames[o.correlation.phaseShow])
+  of avEnvelope:
+    w.choice("phaseAgainst", PhaseAgainstNames[o.envelope.phaseAgainst])
+    w.choice("phaseShow", PhaseShowNames[o.envelope.phaseShow])
+  of avVibrator:
+    if not o.vibrator.reactionMassKg.isNaN: w.value("reactionMassKg", o.vibrator.reactionMassKg)
+    if not o.vibrator.baseplateMassKg.isNaN: w.value("baseplateMassKg", o.vibrator.baseplateMassKg)
+    w.value("harmonics", o.vibrator.harmonics)
+    w.choice("phaseShow", PhaseShowNames[o.vibrator.phaseShow])
+    w.value("projectReference", o.vibrator.projectReference)
+    w.value("rolesOpen", o.vibrator.rolesOpen)
+    w.value("details", o.vibrator.details)
+    if o.vibrator.setupSet: w.value("setupOpen", o.vibrator.setupOpen)
+    w.value("qcWindowMs", o.vibrator.qcWindowMs)
+    w.open("qc")
+    for name, x in fieldPairs(o.vibrator.qc):
+      if not x.isNaN: w.value(name, x)
     w.close()
+    if not o.vibrator.targetPct.isNaN: w.value("targetPct", o.vibrator.targetPct)
+    if not o.vibrator.forceHundredPct.isNaN: w.value("forceHundredPct",
+        o.vibrator.forceHundredPct)
+    if not o.vibrator.forceHundredWeighted.isNaN:
+      w.value("forceHundredWeighted", o.vibrator.forceHundredWeighted)
+    w.value("forceHundredScoped", true)
+    w.open("tops")
+    for t in o.vibrator.tops:
+      w.open("top")
+      w.add t.reference
+      w.add t.hz
+      w.close()
+    w.close()
+  of avFk:
+    w.value("floorDb", o.fk.floorDb)
+    w.choice("colourMap", ColourMapNames[o.fk.colourMap])
+    w.value("raw", o.fk.raw)
+  of avOrientation: discard
+
+proc writePlotOptions*(w: var NifWriter; o: PlotOptions; view: AnalysisView) =
+  ## Writes the settings of one analysis view in an (options) tree.
+  w.open("options")
+  w.writeOptions(o, view)
   w.close()
-  w.close()
-  w.open("fk")
-  w.value("floorDb", o.fk.floorDb)
-  w.choice("colourMap", ColourMapNames[o.fk.colourMap])
-  w.value("raw", o.fk.raw)
-  w.close()
+
+proc writePlotOptions(w: var NifWriter; o: PlotOptions) =
+  w.open("plotOptions")
+  for view in SettingsPlotViews:
+    w.open(PlotOptionTags[view])
+    w.writeOptions(o, view)
+    w.close()
   w.close()
 
 proc writeJoinOptions*(w: var NifWriter; j: JoinOptions) =
@@ -1069,94 +1081,111 @@ proc ranged(r: var Reading; n: NifNode; range: SettingRange; x: var float64) =
   if range.allows(v): x = v
   else: r.unusable(n.kids[0], n.tag, "a number " & range.words)
 
+proc readOptions(r: var Reading; k: NifNode; view: AnalysisView; o: var PlotOptions) =
+  case view
+  of avSpectrogram:
+    for c in k.kids:
+      if c.isTree("windowMs"): r.ranged(c, WindowMsRange, o.spectrogram.windowMs)
+      elif c.isTree("overlap"): r.ranged(c, OverlapRange, o.spectrogram.overlap)
+      elif c.isTree("floorDb"): r.ranged(c, FloorDbRange, o.spectrogram.floorDb)
+      elif c.isTree("colourMap"): r.choice(c, ColourMapNames, o.spectrogram.colourMap)
+      else: r.unknown(c, k.tag)
+  of avCorrelation:
+    for c in k.kids:
+      if c.isTree("maxLagMs"): r.ranged(c, LagMsRange, o.correlation.maxLagMs)
+      elif c.isTree("phaseShow"): r.choice(c, PhaseShowNames, o.correlation.phaseShow)
+      else: r.unknown(c, k.tag)
+  of avEnvelope:
+    for c in k.kids:
+      if c.isTree("phaseAgainst"): r.choice(c, PhaseAgainstNames, o.envelope.phaseAgainst)
+      elif c.isTree("phaseShow"): r.choice(c, PhaseShowNames, o.envelope.phaseShow)
+      else: r.unknown(c, k.tag)
+  of avVibrator:
+    var scoped = false # the 100 % force is kept per judged signal (older files: one value)
+    for c in k.kids:
+      if c.isTree("reactionMassKg"): r.ranged(c, MassKgRange, o.vibrator.reactionMassKg)
+      elif c.isTree("baseplateMassKg"): r.ranged(c, MassKgRange, o.vibrator.baseplateMassKg)
+      elif c.isTree("harmonics"):
+        var h = o.vibrator.harmonics
+        r.integer(c, int(HarmonicRange.lo), int(HarmonicRange.hi), h)
+        o.vibrator.harmonics = h
+      elif c.isTree("phaseShow"): r.choice(c, PhaseShowNames, o.vibrator.phaseShow)
+      elif c.isTree("projectReference"): r.flag(c, o.vibrator.projectReference)
+      elif c.isTree("limitsOn") or c.isTree("limits"):
+        discard # the point limits are gone: an older file's are read and left out
+      elif c.isTree("rolesOpen"): r.flag(c, o.vibrator.rolesOpen)
+      elif c.isTree("details"): r.flag(c, o.vibrator.details)
+      elif c.isTree("setupOpen"):
+        r.flag(c, o.vibrator.setupOpen)
+        o.vibrator.setupSet = true
+      elif c.isTree("qcWindowMs"): r.ranged(c, WindowMsRange,
+          o.vibrator.qcWindowMs)
+      elif c.isTree("targetPct"): r.ranged(c, TargetPctRange, o.vibrator.targetPct)
+      elif c.isTree("forceHundredPct"): r.ranged(c, ForceHundredRange,
+          o.vibrator.forceHundredPct)
+      elif c.isTree("forceHundredWeighted"): r.ranged(c, ForceHundredRange,
+          o.vibrator.forceHundredWeighted)
+      elif c.isTree("forceHundredScoped"): scoped = true
+      elif c.isTree("qc"):
+        # a limit written is on; one left out is off
+        o.vibrator.qc = QcLimits(avgPhaseDeg: NaN, peakPhaseDeg: NaN,
+          avgDistortionPct: NaN,
+          peakDistortionPct: NaN, avgForcePct: NaN, peakForcePct: NaN)
+        for l in c.kids:
+          var known = false
+          for name, x in fieldPairs(o.vibrator.qc):
+            if l.isTree(name):
+              known = true
+              if name == "sweepMatchPct": r.ranged(l, SweepMatchRange, x)
+              elif name == "sweepDelaySamples": r.ranged(l, SweepDelayRange, x)
+              else: r.ranged(l, NumberRange, x)
+          if not known: r.unknown(l, "qc")
+      elif c.isTree("tops"):
+        var got: seq[TopFrequency] = @[]
+        for t in c.kids:
+          let shaped = t.isTree("top") and t.kids.len == 2
+          let named = shaped and t.kids[0].kind == nkString and usableText(t.kids[0].text)
+          if named and t.kids[1].kind in {nkFloat, nkInt}:
+            let hz = if t.kids[1].kind == nkFloat: t.kids[1].floatVal
+                     else: float64(t.kids[1].intVal)
+            if t.kids[0].text == RecordedKey: discard # kept per file layout since: dropped
+            elif TopHzRange.allows(hz): got = got.withTop(t.kids[0].text, hz)
+            else: r.unusable(t.kids[1], "top", "a number " & TopHzRange.words)
+          else: r.unusable(t, "tops", "(top \"reference\" hertz)")
+        o.vibrator.tops = got
+      else: r.unknown(c, k.tag)
+    if not scoped and not o.vibrator.forceHundredPct.isNaN and
+        o.vibrator.reactionMassKg > 0 and o.vibrator.baseplateMassKg > 0:
+      # the one value of an older file belongs to the signal judged then: with the masses
+      # typed that was GF (M, B) (the recorded GF is judged alone only without them)
+      (o.vibrator.forceHundredWeighted, o.vibrator.forceHundredPct) = (
+        o.vibrator.forceHundredPct, NaN)
+  of avFk:
+    for c in k.kids:
+      if c.isTree("floorDb"): r.ranged(c, FloorDbRange, o.fk.floorDb)
+      elif c.isTree("colourMap"): r.choice(c, ColourMapNames, o.fk.colourMap)
+      elif c.isTree("raw"): r.flag(c, o.fk.raw)
+      else: r.unknown(c, k.tag)
+  of avOrientation:
+    for c in k.kids: r.unknown(c, k.tag)
+
 proc plotOptions(r: var Reading; n: NifNode; o: var PlotOptions) =
   for k in n.kids:
-    if k.isTree("spectrogram"):
-      for c in k.kids:
-        if c.isTree("windowMs"): r.ranged(c, WindowMsRange, o.spectrogram.windowMs)
-        elif c.isTree("overlap"): r.ranged(c, OverlapRange, o.spectrogram.overlap)
-        elif c.isTree("floorDb"): r.ranged(c, FloorDbRange, o.spectrogram.floorDb)
-        elif c.isTree("colourMap"): r.choice(c, ColourMapNames, o.spectrogram.colourMap)
-        else: r.unknown(c, "spectrogram")
-    elif k.isTree("phase"):
-      discard # retired plot options
-    elif k.isTree("correlation"):
-      for c in k.kids:
-        if c.isTree("maxLagMs"): r.ranged(c, LagMsRange, o.correlation.maxLagMs)
-        elif c.isTree("phaseShow"): r.choice(c, PhaseShowNames, o.correlation.phaseShow)
-        else: r.unknown(c, "correlation")
-    elif k.isTree("envelope"):
-      for c in k.kids:
-        if c.isTree("phaseAgainst"): r.choice(c, PhaseAgainstNames, o.envelope.phaseAgainst)
-        elif c.isTree("phaseShow"): r.choice(c, PhaseShowNames, o.envelope.phaseShow)
-        else: r.unknown(c, "envelope")
-    elif k.isTree("vibrator"):
-      var scoped = false # the 100 % force is kept per judged signal (older files: one value)
-      for c in k.kids:
-        if c.isTree("reactionMassKg"): r.ranged(c, MassKgRange, o.vibrator.reactionMassKg)
-        elif c.isTree("baseplateMassKg"): r.ranged(c, MassKgRange, o.vibrator.baseplateMassKg)
-        elif c.isTree("harmonics"):
-          var h = o.vibrator.harmonics
-          r.integer(c, int(HarmonicRange.lo), int(HarmonicRange.hi), h)
-          o.vibrator.harmonics = h
-        elif c.isTree("phaseShow"): r.choice(c, PhaseShowNames, o.vibrator.phaseShow)
-        elif c.isTree("projectReference"): r.flag(c, o.vibrator.projectReference)
-        elif c.isTree("limitsOn") or c.isTree("limits"):
-          discard # the point limits are gone: an older file's are read and left out
-        elif c.isTree("rolesOpen"): r.flag(c, o.vibrator.rolesOpen)
-        elif c.isTree("details"): r.flag(c, o.vibrator.details)
-        elif c.isTree("setupOpen"):
-          r.flag(c, o.vibrator.setupOpen)
-          o.vibrator.setupSet = true
-        elif c.isTree("qcWindowMs"): r.ranged(c, WindowMsRange,
-            o.vibrator.qcWindowMs)
-        elif c.isTree("targetPct"): r.ranged(c, TargetPctRange, o.vibrator.targetPct)
-        elif c.isTree("forceHundredPct"): r.ranged(c, ForceHundredRange,
-            o.vibrator.forceHundredPct)
-        elif c.isTree("forceHundredWeighted"): r.ranged(c, ForceHundredRange,
-            o.vibrator.forceHundredWeighted)
-        elif c.isTree("forceHundredScoped"): scoped = true
-        elif c.isTree("qc"):
-          # a limit written is on; one left out is off
-          o.vibrator.qc = QcLimits(avgPhaseDeg: NaN, peakPhaseDeg: NaN,
-            avgDistortionPct: NaN,
-            peakDistortionPct: NaN, avgForcePct: NaN, peakForcePct: NaN)
-          for l in c.kids:
-            var known = false
-            for name, x in fieldPairs(o.vibrator.qc):
-              if l.isTree(name):
-                known = true
-                if name == "sweepMatchPct": r.ranged(l, SweepMatchRange, x)
-                elif name == "sweepDelaySamples": r.ranged(l, SweepDelayRange, x)
-                else: r.ranged(l, NumberRange, x)
-            if not known: r.unknown(l, "qc")
-        elif c.isTree("tops"):
-          var got: seq[TopFrequency] = @[]
-          for t in c.kids:
-            let shaped = t.isTree("top") and t.kids.len == 2
-            let named = shaped and t.kids[0].kind == nkString and usableText(t.kids[0].text)
-            if named and t.kids[1].kind in {nkFloat, nkInt}:
-              let hz = if t.kids[1].kind == nkFloat: t.kids[1].floatVal
-                       else: float64(t.kids[1].intVal)
-              if t.kids[0].text == RecordedKey: discard # kept per file layout since: dropped
-              elif TopHzRange.allows(hz): got = got.withTop(t.kids[0].text, hz)
-              else: r.unusable(t.kids[1], "top", "a number " & TopHzRange.words)
-            else: r.unusable(t, "tops", "(top \"reference\" hertz)")
-          o.vibrator.tops = got
-        else: r.unknown(c, "vibrator")
-      if not scoped and not o.vibrator.forceHundredPct.isNaN and
-          o.vibrator.reactionMassKg > 0 and o.vibrator.baseplateMassKg > 0:
-        # the one value of an older file belongs to the signal judged then: with the masses
-        # typed that was GF (M, B) (the recorded GF is judged alone only without them)
-        (o.vibrator.forceHundredWeighted, o.vibrator.forceHundredPct) = (
-          o.vibrator.forceHundredPct, NaN)
-    elif k.isTree("fk"):
-      for c in k.kids:
-        if c.isTree("floorDb"): r.ranged(c, FloorDbRange, o.fk.floorDb)
-        elif c.isTree("colourMap"): r.choice(c, ColourMapNames, o.fk.colourMap)
-        elif c.isTree("raw"): r.flag(c, o.fk.raw)
-        else: r.unknown(c, "fk")
-    else: r.unknown(k, "plotOptions")
+    var known = k.isTree("phase") # retired plot options
+    for view in SettingsPlotViews:
+      if k.isTree(PlotOptionTags[view]):
+        r.readOptions(k, view, o)
+        known = true
+        break
+    if not known: r.unknown(k, "plotOptions")
+
+proc readPlotOptions*(n: NifNode; name: string; view: AnalysisView;
+    problems: var seq[string]): PlotOptions {.raises: [].} =
+  ## Reads one analysis view's options using the settings ranges and defaults.
+  var r = Reading(name: name)
+  result = PlotOptions()
+  r.readOptions(n, view, result)
+  problems.add r.problems
 
 proc readJoinOptions*(n: NifNode; name: string; base: JoinOptions;
     problems: var seq[string]): JoinOptions =

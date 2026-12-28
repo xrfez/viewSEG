@@ -30,6 +30,11 @@ unstated and the result names both. An explicit binary header value still wins.
 Projects reopen their FFT windows at their saved positions and sizes, with their display
 choices. A frozen FFT fills when you open its file again.
 
+Projects reopen their FFT, spectrogram, envelope, cross-correlation, vibrator signature,
+f-k and node orientation windows at their saved positions and sizes, with their options.
+A frozen window fills when you open its file again. Starting with `--reset-windows`
+discards these saved windows and gives the count in Messages.
+
 The **Compare two traces** toolbar button opens or closes the Compare window and lights up
 while it is open. It follows Node orientation and shares its icon with the menu and window.
 

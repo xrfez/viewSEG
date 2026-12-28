@@ -93,6 +93,7 @@ func everyWindow(core: AppState): seq[string] =
   result.add "settings"
   for w in core.spectra:
     if w.id != LiveSpectrum: result.add "fft-" & $w.id
+  for w in core.plots: result.add "newplot-" & $w.id
 
 proc mainRect(window: ptr SDL_Window): Rect =
   ## Where the main window is, in the desktop's coordinates.

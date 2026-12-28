@@ -5,6 +5,7 @@
 
 import ../[edits, geophonefix, panels, plotcursor, processing, sigtypes]
 from ../editmarks import shiftNote
+from ../spectra import SpectrumRestore, srNone
 import plotmodel
 
 type
@@ -20,6 +21,9 @@ type
     frozen*: bool ## keeps the traces and the file it had when frozen
     panel*: PanelId ## the plot it is of
     file*: string ## its file's name
+    path*: string ## the source file for a saved pick
+    restore*: SpectrumRestore ## a restored frozen pick's status until it attaches
+    chosenCount*: int ## the saved pick's trace count while its file is absent
     sweep*: SweepIdentity ## a signature file's sweep: when, which controller, vibrator and point
     record*: string ## the record's FFID, or its place in the file
     traces*: seq[int] ## survey-wide ids, in the order drawn
@@ -61,6 +65,7 @@ type
     cursorOn*: int ## the plot it is held in (curve views: 0 the top one)
     front*: int ## bumped when it is to be brought forward
     revision*: int ## bumped on every change
+    optionsRevision*: int ## bumped when a display command can change the kept description
     pickSession*: int = -1 ## the plot's file when the traces were last chosen
     pickGather*: int = -1 ## and the record
     pickSelected*: int = -1 ## the selection's revision then
@@ -69,6 +74,8 @@ type
     pickShown*: int = -1 ## how many traces the plot had laid out then
 
 const MaxAnalysisWindows* = 32 ## analysis windows open at once, at most
+const MaxPlotTraces* = 256
+  ## The most traces taken by an analysis pick before view-specific limits.
 
 func reference*(w: AnalysisWindow): lent string {.inline.} =
   ## The reference of the displayed answer, unchanged while a newer one is on its way.
@@ -136,10 +143,11 @@ func reverseLine*(w: AnalysisWindow): string =
 
 func label*(w: AnalysisWindow): string =
   ## What a window is of, in words: "trace 12 · FFID 151 · shot.sgd".
-  if w.traces.len == 0:
+  let count = if w.restore == srNone: w.traces.len else: w.chosenCount
+  if count == 0:
     if w.file.len > 0: return "nothing · " & w.file
     return "nothing"
-  result = if w.traces.len == 1: "trace " & $(w.first + 1) else: $w.traces.len & " traces"
+  result = if count == 1: "trace " & $(w.first + 1) else: $count & " traces"
   if w.record.len > 0: result.add " · " & w.record
   if w.file.len > 0: result.add " · " & w.file
 

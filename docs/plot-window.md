@@ -1101,6 +1101,19 @@ An agent's filter edits last for the session at every control level. See [Perfor
 
 ## New plot
 
+Open spectrogram, envelope, cross-correlation, vibrator signature, f-k and node orientation
+windows return when you reopen the project, with their saved positions, sizes and options.
+A window that follows the Seismic plot fills when you show a record. A frozen window keeps
+its trace order and plot filters, and a frozen f-k also keeps its time box. It waits for you
+to open its file, then reads the traces with today's edits. If a saved trace is missing or
+the first trace's record name has changed, the window stays empty and says why.
+
+viewSEG recalculates results once traces are available. Held cursors and plot zoom start
+at their defaults.
+The vibrator signature works out the roles and the file's 100 % force when its traces come.
+A pick on a correlated view or a gather comes back following, as does a pick that is too
+large to save. Messages names each window that will come back following.
+
 **New plot** opens a window of a plot's traces in one of the signal-analysis views
 processSEG offers. Above its plots a window has three texts. The first line says what
 the window is of, the plot's filters with the traces they passed by, a trace's own

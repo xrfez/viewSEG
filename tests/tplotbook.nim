@@ -2,10 +2,13 @@
 ## Without the id, repeat, entry-count, byte and run checks, invalid descriptions are admitted.
 ## Without ordered FFT runs, a saved pick can repeat or move backwards through its traces.
 ## Without clearing the warning on unfreeze, the next unkeepable pick goes unreported.
+## Without separate limits and IDs, valid analysis entries are lost beside FFTs.
+## Without validating analysis picks, overlapping runs or an invalid f-k bound get through.
+## Without fitting options in the byte budget, the reader skips every window.
 
-import std/[assertions, options, os, sequtils, strutils]
+import std/[assertions, math, options, os, sequtils, strutils]
 import viewSEG/core/app/plotbook
-import viewSEG/core/[layouts, log, processing, spectra]
+import viewSEG/core/[analysis, layouts, log, processing, spectra]
 
 proc document(plots: string): string =
   "(layout (version 1) (imgui \"arrangement\") (plots " & plots & "))"
@@ -29,13 +32,14 @@ proc main*() =
     let copy = readLayout(saved, "layout.nif", problems)
     doAssert copy.plots == layout.plots and problems.len == 0, $problems
     var state: PlotBookState
-    let windows = state.restore(copy.plots, startup = true)
+    let windows = state.restore(copy.plots, startup = true).spectra
     doAssert windows.len == 2 and windows[0].display.scale == ssLinear
     let frozen = windows[1]
     doAssert frozen.path == path and frozen.first == 11 and frozen.chosenCount == 31
     doAssert frozen.processing.aux and frozen.processing.dc == dcMean
     doAssert frozen.visibleMs.lo == 5 and frozen.visibleMs.hi == 2000 and frozen.axisT0Ms == -10
-    doAssert copy.plots.resolveTraces(7, 50) == toSeq(11..39) & @[45, 46]
+    doAssert copy.plots.resolveTraces(kpFft, 7, 50) == toSeq(11..39) & @[45, 46]
+    doAssert copy.plots.resolveTraces(kpFft, 7, 20).len == 0, "a run passed the file's end"
     doAssert "(plots" notin layoutDocument(layout, includeWindows = false)
     let arrangement = readLayout(parseNif(saved, "named.nif"), "named.nif", problems,
       projectPlots = false)
@@ -59,7 +63,7 @@ proc main*() =
       "(fft 16 (frozen (file " & nifString(path & '\0') & ") (traces 1 1)))")
     let layout = readLayout(doc, "layout.nif", problems)
     var state: PlotBookState
-    let windows = state.restore(layout.plots, startup = false)
+    let windows = state.restore(layout.plots, startup = false).spectra
     doAssert windows.mapIt(it.id) == @[2, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16],
       "invalid or repeated FFT id was kept"
     doAssert windows.allIt(not it.frozen), "invalid frozen traces were kept"
@@ -73,7 +77,7 @@ proc main*() =
     for id in 1..MaxSpectrumWindows: entries.add "(fft " & $id & ") "
     let full = readLayout(document(entries), "layout.nif", notes)
     var state: PlotBookState
-    let windows = state.restore(full.plots, startup = false)
+    let windows = state.restore(full.plots, startup = false).spectra
     doAssert windows.len == MaxSpectrumWindows and freeSpectrumId(windows) == 32,
       "layout exceeded the FFT window limit"
     doAssert notes.notices("More than 32") == 1
@@ -89,8 +93,46 @@ proc main*() =
       let layout = readLayout(document("(fft 1 (frozen " & file &
         " (traces " & runs & ")))"), "layout.nif", problems)
       var state: PlotBookState
-      let windows = state.restore(layout.plots, startup = false)
+      let windows = state.restore(layout.plots, startup = false).spectra
       doAssert not windows[0].frozen, "unordered FFT trace runs were kept"
+
+  block mixed:
+    var problems: seq[string] = @[]
+    let plots = "(fft 1) (plot 1 (view \"spectrogram\") (options (windowMs 256))) " &
+      "(plot 1 (view \"envelope\")) (plot 2 (view \"unknown\")) " &
+      "(plot 2 (view \"" & $avFk & "\") (frozen " & file &
+      " (traces 9 9 2 4) (fromMs 30) (toMs -999999999999999999))) " &
+      "(plot 3 (view \"envelope\") (frozen " & file & " (traces 2 4 0 2))) " &
+      "(plot 4 (view \"envelope\") (frozen " & file & " (traces 0 256)))"
+    let layout = readLayout(document(plots), "layout.nif", problems)
+    let again = readLayout(layoutDocument(layout), "layout.nif", problems)
+    doAssert again.plots == layout.plots and again.imgui == layout.imgui
+    var state: PlotBookState
+    let windows = state.restore(again.plots, startup = true)
+    doAssert windows.spectra.mapIt(it.id) == @[1] and windows.plots.mapIt(it.id) == @[1, 2, 3, 4],
+      "plot IDs were not checked separately"
+    doAssert windows.plots[1].view == avFk, "an unknown view took the saved f-k's ID"
+    doAssert windows.plots[0].params.windowMs == 256
+    doAssert windows.plots[1].frozen and windows.plots[1].params.fkFromMs == 30 and
+      windows.plots[1].params.fkToMs.isNaN, "invalid f-k time bound"
+    doAssert again.plots.resolveTraces(kpAnalysis, 2, 10) == @[9, 2, 3, 4]
+    doAssert not windows.plots[2].frozen, "overlapping analysis traces were kept"
+    doAssert not windows.plots[3].frozen, "overlong analysis traces were kept"
+    doAssert problems.notices("known view") == 1 and problems.notices("repeated") == 1 and
+      problems.notices("Invalid f-k time bound") == 1, $problems
+
+  block mixedCount:
+    var problems: seq[string] = @[]
+    var entries = ""
+    for id in 1..33:
+      entries.add "(plot " & $id & " (view \"envelope\")) "
+      entries.add "(fft " & $id & ") "
+    let layout = readLayout(document(entries), "layout.nif", problems)
+    var state: PlotBookState
+    let windows = state.restore(layout.plots, startup = true)
+    doAssert windows.spectra.len == 32 and windows.plots.len == 32,
+      "plot count was not bounded for each kind"
+    doAssert problems.notices("More than 32") == 2
 
   block followingFallback:
     var state: PlotBookState
@@ -98,18 +140,18 @@ proc main*() =
     var window = SpectrumWindow(id: 1, file: "shot.sgy", path: path, frozen: true)
     for t in countup(0, 512, 2): window.traces.add t
     var windows = @[SpectrumWindow(id: LiveSpectrum), window]
-    doAssert state.update(windows, log)
-    doAssert not state.update(windows, log)
+    doAssert state.update(windows, @[], log)
+    doAssert not state.update(windows, @[], log)
     windows[1].display.scale = ssLinear
-    doAssert state.update(windows, log)
+    doAssert state.update(windows, @[], log)
     doAssert log.len == 1, "repeated the fallback message"
     let saved = layoutDocument(Layout(plots: state.book))
     doAssert "(frozen" notin saved, "more than 256 runs were written"
     doAssert "(fft 1" in saved and "(scale linear)" in saved
     windows[1].frozen = false
-    discard state.update(windows, log)
+    discard state.update(windows, @[], log)
     windows[1].frozen = true
-    discard state.update(windows, log)
+    discard state.update(windows, @[], log)
     doAssert log.len == 2, "a second freeze did not report that the pick cannot be kept"
 
   block writerBytes:
@@ -117,9 +159,25 @@ proc main*() =
     var log = initMessageLog()
     let large = path & "x".repeat(256 * 1024)
     doAssert state.update(@[SpectrumWindow(id: LiveSpectrum),
-      SpectrumWindow(id: 1, path: large, frozen: true, traces: @[0])], log)
+      SpectrumWindow(id: 1, path: large, frozen: true, traces: @[0])], @[], log)
     let saved = layoutDocument(Layout(plots: state.book))
     doAssert "(fft 1" in saved and "(frozen" notin saved, "the writer exceeded the plots budget"
     doAssert log.len == 1
+
+  block optionsBytes:
+    var state: PlotBookState
+    var log = initMessageLog()
+    let large = "x".repeat(256 * 1024)
+    let plots = @[AnalysisWindow(id: 1, view: avVibrator,
+      params: AnalysisParams(tops: @[TopFrequency(reference: large, hz: 80)])),
+      AnalysisWindow(id: 2, view: avSpectrogram, params: AnalysisParams(windowMs: 256))]
+    doAssert state.update(@[SpectrumWindow(id: LiveSpectrum)], plots, log)
+    let saved = layoutDocument(Layout(imgui: "arrangement", plots: state.book))
+    var notes: seq[string] = @[]
+    let copy = readLayout(saved, "layout.nif", notes)
+    doAssert copy.plots.len == 2 and copy.imgui == "arrangement" and notes.len == 0,
+      "large settings prevented the plot windows from loading"
+    let windows = state.restore(copy.plots, startup = true)
+    doAssert windows.plots[1].params.windowMs == 256 and log.len == 1
 
 when isMainModule: main()

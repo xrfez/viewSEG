@@ -3299,13 +3299,12 @@ back in Messages. If a layout is loading, the check waits until it opens or fail
 **When the menus cannot be reached** (the main window somewhere you cannot see it, say),
 start viewSEG with `--reset-windows`: the windows are as at a first start (every window
 shown and docked) and the main window opens in the middle of the primary screen at its
-default size. Starting with this switch also discards the project's saved FFT windows and
+default size. Starting with this switch also discards the project's saved FFT and analysis windows and
 their frozen picks and filters. Messages gives the number discarded. The arrangement is
 saved as usual from then on. Ctrl+Shift+R resets the arrangement in a running viewSEG
-when the main window has the keyboard. Deleting `layout.nif` in the folder of the project
-viewSEG opens at the start (the
-default project's is `default/layout.nif` in the settings folder) also works, with viewSEG
-closed.
+when the main window has the keyboard. With viewSEG closed, you can also delete
+`layout.nif` in the project folder. The default project's file is
+`default/layout.nif` in the settings folder.
 
 **Your kills, polarity reversals and per-trace filters are remembered with each file**
 by its content. Rename or move a file and open it again to see its edits. Messages

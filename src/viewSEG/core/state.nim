@@ -4215,7 +4215,7 @@ proc drainInbox*(state: var AppState): bool =
     discard state.browseDrop.take(job.id)
     state.onFinished(job)
     state.survey.releaseSurvey(job)
-  if result: flowPlots.retryRestoredFfts(state)
+  if result: flowPlots.retryRestoredPlots(state)
   if not state.surveyWorkRuns:
     let closing = state.survey.surveyLeave.takeClose()
     if closing.isSome: state.apply(closing.get)
