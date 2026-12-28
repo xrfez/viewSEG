@@ -114,6 +114,10 @@
 ##   `modelOf`, `differenceMs`, the rule's flags), a number the program lacks is `null`, never
 ##   0, with the row saying why; paging (offset, limit, past the end, the hard cap), the `only`
 ##   choices, the summary's counts and the residual's median and spread;
+##   allowing the first-pass fallback judged a trace with an earlier onset, replacing the mask
+##   made an ineligible trace comparable, and keeping that residual left it in the summary.
+##   Omitting the explanation lost the pick row's reason or the map's unjudged count.
+##   Omitting the onset from the revision made a changed onset time look unchanged.
 ## - the sentences instead of rows: first breaks being made or failed, no model for a filter
 ##   that needs one, no record shown, the overlay off, no survey, a check that did not run;
 ## - the same from an `AppState` on a synthetic shot: the `state` tool's parts `picks` and
@@ -4321,6 +4325,33 @@ proc main*() =
       "the record's median signal-to-noise ratio: " & $s
     doAssert not s.hasKey("residualMedianMs") and not s.hasKey("offModel")
     doAssert s["limitMs"].getFloat == 12.0 and s["sigmaMs"].kind == JNull
+
+  block earlierOnsetIsNotAComparison:
+    var b = handMade()
+    b.geometry.firstMs = @[10.0, 20.0, NaN, NaN, 62.0, 60.0]
+    b.geometry.firstConf = @[1.0, 1.0, 0.0, 0.0, 1.0, 1.0]
+    b.confidence[4] = 0
+    b.earlierMs[4] = 41.2
+    b.setRule()
+    doAssert b.rule.nComparable == 3 and not b.mismatched(6) and not b.rule.firstPick[4],
+      "the rule judged an earlier-onset trace by its first-pass pick"
+    let t = b.table()
+    let row = t.rowsOf[4]
+    doAssert row[t.col("pickMs")].getFloat == 50.0 and row[t.col("confidence")].getFloat == 0.0
+    doAssert row[t.col("flags")].elems == @[%"faint"], $row
+    doAssert row[t.col("residualMs")].kind == JNull and t["summary"]["residualRows"].getInt == 3,
+      "the earlier-onset trace still has a residual"
+    doAssert row[t.col("why")].getStr == "cannot judge: earlier onset at 41.2 ms",
+      "the pick row lost the onset reason: " & $row
+    let hits = b.filterHitsOf(1000)
+    doAssert 1006 notin hits.offModel.traces and 1006 notin hits.offNeighbours.traces
+    doAssert "1 trace with an earlier onset" in hits.notJudged,
+      "the map lost its unjudged onset count: " & hits.notJudged
+    b.earlierMs[4] = 40.0
+    doAssert b.table()["revision"] != t["revision"], "the onset time did not change the revision"
+    b.geometry.eligible = @[false, true, true, true, true, true]
+    b.setRule()
+    doAssert b.rule.nComparable == 2, "the onset re-enabled a trace outside the rule's mask"
 
   block timeBase:
     # trace 4 of the file (row 2... row index 4 - 2 = 2 is the unpicked): use trace 5 (row 3)

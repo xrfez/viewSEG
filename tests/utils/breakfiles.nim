@@ -54,6 +54,24 @@ type Tweak* = proc (i: int; k: var TraceKeys): float64
   ## Sets the keys of trace `i` of `customShot` (they start as `shotSegy`'s: record 1, channel
   ## `i + 1`, the interval `Dt`, the offset `offsetOf(i)`) and returns its first break in ms.
 
+proc earlierShot*(fx: Fixtures; traces = 3; offset = NaN): string =
+  ## A record of repeating groups of three traces: a stronger arrival after a detectable
+  ## earlier onset, only the earlier arrival, and steady weak noise. Times are in file ms.
+  result = fx.dir / "earlier.sgy"
+  var w = openSeismicWriter(result, SegyOutputOptions(traceSorting: 1))
+  for i in 0 ..< traces:
+    let row = i mod 3
+    var buf = newSeq[float32](Samples)
+    if row < 2: buf.addRicker(Dt, 437, 30, 1.0)
+    if row == 0: buf.addRicker(Dt, 505, 30, 20.0)
+    buf.addNoise(0.05, int64(row + 1))
+    var k = initTraceKeys()
+    (k.record, k.channel, k.t0Ms, k.intervalUs, k.status) = (1.0, float64(i + 1), 0.0,
+      Dt * 1000, tsLive)
+    k.offset = offset
+    w.writeTrace(k, buf)
+  doAssert w.close().len == 0
+
 proc customShot*(fx: Fixtures; name: string; traces: int; tweak: Tweak; dtMs = Dt): string =
   ## A shot of `traces` traces whose keys and first breaks `tweak` chooses; each trace's data
   ## start at its own `t0Ms`, and carry its wavelet where `tweak` says, in a little noise (a

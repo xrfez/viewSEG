@@ -24,7 +24,7 @@
 ##   none (`snrWhy`), and the record's median (`snr`): `core/snrwindows`. The readout ends with
 ##   them.
 
-import std/[math, strutils]
+import std/[math, strutils, tables]
 import parseSEG
 import processSEG/qc/[firstbreak, shotfit]
 import breakmodel, breakrule, components, edits, jobs, join, mapkinds, processing, session,
@@ -82,6 +82,8 @@ type
     state*: BreakState
     first*: int               ## the file's trace number of the record's first trace
     pickMs*: seq[float64]     ## per trace of the record; NaN for no pick
+    earlierMs*: Table[int, float64]
+      ## Detected onsets before the displayed picks, in file-time ms, keyed by record index.
     modelMs*: seq[float64]    ## per trace of the record; NaN where the model gives none
     confidence*: seq[float64] ## of each pick, 0 .. 1
     skipped*: seq[SkipReason]
@@ -275,9 +277,10 @@ func confidenceOf*(b: FirstBreaks; trace: int): float64 =
   else: 0.0
 
 func differenceMs*(b: FirstBreaks; trace: int): float64 =
-  ## Pick less model for file trace `trace`; NaN unless it has both.
+  ## Pick less model for file trace `trace`. NaN if either time is missing or the pick has
+  ## an earlier onset.
   let (p, m) = (b.pickOf(trace), b.modelOf(trace))
-  if known(p) and known(m): p - m else: NaN
+  if known(p) and known(m) and b.place(trace) notin b.earlierMs: p - m else: NaN
 
 func mismatched*(b: FirstBreaks; trace: int): bool =
   ## Whether file trace `trace` is flagged: off the model (its residual past the record's
@@ -323,12 +326,22 @@ func snrCarryOf*(b: FirstBreaks; trace: int): SnrCarry =
 func setRule*(b: var FirstBreaks) =
   ## Applies the rule (`applyRule`) to the picks and the model times of `b`, and sets
   ## `flagged`, `thresholdMs`, `compared`, `offModel` and `medianDiffMs` from it, so the
-  ## flags, the counts and the words are one finding.
+  ## flags, the counts and the words are one finding. A pick behind an earlier onset is
+  ## left out of the comparisons, including the fallback to a first-pass pick.
   let n = b.pickMs.len
   let intercept = if b.isGiven: b.given.interceptMs
                   elif b.hasFit: b.fit.interceptMs
                   else: NaN
-  b.rule = applyRule(b.pickMs, b.confidence, b.modelMs, b.geometry, b.isGiven, intercept)
+  if b.earlierMs.len == 0:
+    b.rule = applyRule(b.pickMs, b.confidence, b.modelMs, b.geometry, b.isGiven, intercept)
+  else:
+    var geometry = b.geometry
+    if geometry.eligible.len != n:
+      geometry.eligible = newSeq[bool](n)
+      for live in geometry.eligible.mitems: live = true
+    for i in b.earlierMs.keys:
+      geometry.eligible[i] = false
+    b.rule = applyRule(b.pickMs, b.confidence, b.modelMs, geometry, b.isGiven, intercept)
   b.flagged = b.rule.flagged
   b.flagged.setLen n
   b.thresholdMs = b.rule.limitMs
@@ -432,6 +445,12 @@ func statusWords*(b: FirstBreaks): string =
 
 func ms(x: float64): string = formatFloat(x, ffDecimal, 1) & " ms"
 
+func earlierWords*(b: FirstBreaks; trace: int; shiftMs = 0.0): string =
+  ## Why the pick of file trace `trace` cannot be judged, or "" without an earlier onset.
+  ## The onset is in file time plus `shiftMs`, the same edit shift as the displayed pick.
+  let onset = b.earlierMs.getOrDefault(b.place(trace), NaN)
+  if known(onset): "cannot judge: earlier onset at " & ms(onset + shiftMs) else: ""
+
 func displayShiftMs*(e: FileEdits; trace: int; dtMs: float64; ruleKilled = false): float64 =
   ## The display-time move to add to a file-time pick so it sits where the plot draws the
   ## shifted samples. The stored pick stays file time. The move is `snappedShiftMs` (the
@@ -445,7 +464,8 @@ func readoutText*(b: FirstBreaks; trace: int; edits = FileEdits(); ruleKilled = 
   ## The overlay's words for file trace `trace`, for the status bar. The model time is
   ## file time (`modelOf`). The pick time is display time: file time (`pickOf`) plus the
   ## edit shift the plot applies (`displayShiftMs`), so it matches the pick bar on the
-  ## drawn trace. The difference is that display pick less the file-time model. "" when
+  ## drawn trace. An earlier onset uses the same edit shift and replaces the difference
+  ## with a reason. The difference is display pick less the file-time model. "" when
   ## the trace has neither time nor an SNR result. A killed or dead trace keeps its reason
   ## and the record's median even without a time.
   let shift = displayShiftMs(edits, trace, b.dtMs, ruleKilled)
@@ -456,9 +476,10 @@ func readoutText*(b: FirstBreaks; trace: int; edits = FileEdits(); ruleKilled = 
   if known(m): result.add "model " & ms(m) else: result.add "no model"
   result.add ", "
   if known(p): result.add "pick " & ms(p) else: result.add "no pick"
+  let earlier = b.earlierWords(trace, shift)
   let d = p - m
-  if known(d):
-    result.add ", " & (if d >= 0: "+" else: "") & formatFloat(d, ffDecimal, 1) & " ms"
+  if earlier.len > 0: result.add ", " & earlier
+  elif known(d): result.add ", " & signedMs(d)
   if i >= 0 and i < b.rule.flagged.len:
     if i < b.rule.firstPick.len and b.rule.firstPick[i]:
       result.add ", the first pass's pick (the guided one was not within the window)"
@@ -706,9 +727,12 @@ func modelWordsOf(b: FirstBreaks; unit: SurveyUnit): string =
 
 func modelWords*(b: FirstBreaks; unit: SurveyUnit; fromSurvey = false): string =
   ## `modelWordsOf`, with a line saying where the unit came from when it is the survey's
-  ## (`fromSurvey`: the file names none).
+  ## (`fromSurvey`: the file names none), and the count of picks with an earlier onset.
   result = b.modelWordsOf(unit)
   if result.len > 0 and fromSurvey: result.add "\n" & UnitFromSurvey
+  if b.earlierMs.len > 0:
+    result.addSep("\n")
+    result.add "Cannot judge picks with an earlier onset: " & $b.earlierMs.len
 
 type KeyParts* = object
   ## What the overlay's key shows (it is one width whatever the model).
@@ -747,8 +771,8 @@ type BreakFilterHits* = object
   ## What the map's first-break filters (`BreakFilters`) find in a record: the overlay's flags.
   offModel*, offNeighbours*: FilterHits
   notJudged*: string
-    ## the traces with no break found and those beyond the offsets where breaks are seen, in
-    ## a line ("" when none)
+    ## Traces with no break found, beyond the usable offsets, or with an earlier onset,
+    ## in a line ("" when none).
 
 func filterHitsOf*(b: FirstBreaks; base: int): BreakFilterHits =
   ## The overlay's flags of `b` (the result as the overlay shows it: `withModel` applied) as the
@@ -791,4 +815,7 @@ func filterHitsOf*(b: FirstBreaks; base: int): BreakFilterHits =
       if r.nBeyond > 0:
         parts.add $r.nBeyond & (if parts.len == 0: (if r.nBeyond == 1: " trace" else: " traces")
           else: "") & " beyond the offsets where breaks are seen"
+      if b.earlierMs.len > 0:
+        let n = b.earlierMs.len
+        parts.add $n & (if n == 1: " trace" else: " traces") & " with an earlier onset"
       if parts.len > 0: result.notJudged = "First breaks: " & parts.join("; ") & ": not judged."

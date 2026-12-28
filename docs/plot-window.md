@@ -730,6 +730,12 @@ found near the model) is then left out of the picture, which shows the picks tha
 something. Tick it to draw them faint as before. It is a drawing choice only (no new picking),
 kept as `breakShowWeak` in `settings.nif` and always written. The agent's `display` command takes it.
 
+If the picker finds an earlier onset at 10 dB or more in its search window, the later pick
+keeps its time and has zero confidence. **Show weak picks** draws it faint. The trace readout
+says "cannot judge: earlier onset at 412.0 ms", using the same time shift as the pick. The
+first-break key's tooltip and Explain count these picks. They are excluded from comparisons
+with the model and neighbours, including the fallback to a first-pass pick.
+
 **Colours and size.** The key's popover has a colour box for each bar (the pick's and the
 model's), a **Reset colours** button (back to the theme's pink and blue) and a **Size**
 choice. Medium, the default, makes a bar about 80 % of one trace's width on the screen

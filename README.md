@@ -12,6 +12,9 @@ where they were recorded.
   and find the missing traces the acquisition template calls for. Follow a
   trace from the record to its station, then export folder QC counts for the
   daily report. [Missing traces and templates](docs/user/QUICKSTART.md#missing-traces)
+- **Check first-break picks.** Compare picks with the fitted model and nearby traces,
+  and see when an earlier onset makes a pick doubtful.
+  [First-break overlay](docs/plot-window.md#first-break-overlay)
 - **See why a sweep failed.** Compare phase, force, frequency and distortion
   against the planned sweep. The verdict names findings such as a late start,
   a wrong frequency band or reversed polarity.

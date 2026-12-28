@@ -29,6 +29,7 @@
 
 ## With CMP rows described as a receiver gather, the model and shot note named a receiver.
 ## Without the open message for unknown starts, the gather did not say how many used zero.
+## Omitting the fitted pass's result lost the earlier onset in the quiet line's late trace.
 
 import std/[algorithm, assertions, json, math, os, sequtils, strutils, tables]
 import parseSEG
@@ -222,26 +223,39 @@ proc main*() =
       (k.srcPoint, k.offset) = (1000.0 + float64(j), abs(x))
       (k.srcX, k.srcY, k.rcvX, k.rcvY) = (x, 0.0, 0.0, 0.0)
       shots.add (k, arrivalMs(abs(x)) + (if x < 0: 18.0 else: 0.0) + (if j == 40: 40.0 else: 0.0))
-    let shownShots = shownOrder().mapIt(shots[it])
+    let order = shownOrder()
+    let shownShots = order.mapIt(shots[it])
     let g = gatherSessionOf(shownShots).breaksOfGather
     withFixtures fx:
-      let path = fx.dir / "line.sgy"
-      var w = openSeismicWriter(path, SegyOutputOptions(traceSorting: 1))
-      for j in 0 ..< Traces:
-        var k = shots[j].keys
-        k.rcvLine = 1.0
-        k.rcvPoint = float64(j)
-        var samples = newSeq[float32](breakfiles.Samples)
-        samples.addRicker(Dt, shots[j].atMs + 25, 30, 1.0)
-        w.writeTrace(k, samples)
-      doAssert w.close().len == 0
-      var f = openSeismic(path, keys = true)
-      let line = breaksOfRecord(addr f, path, 0 ..< f.len, [])
-      f.close()
-      let at = shownOrder().find(40)
+      proc pickLine(noise: bool): FirstBreaks =
+        let path = fx.dir / ("line-" & $noise & ".sgy")
+        var w = openSeismicWriter(path, SegyOutputOptions(traceSorting: 1))
+        for j in 0 ..< Traces:
+          var k = shots[j].keys
+          k.rcvLine = 1.0
+          k.rcvPoint = float64(j)
+          var samples = newSeq[float32](breakfiles.Samples)
+          samples.addRicker(Dt, shots[j].atMs + 25, 30, 1.0)
+          # Match the gather's noise when comparing the same shots in a different order.
+          if noise: samples.addNoise(0.03, int64(order.find(j) + 1))
+          w.writeTrace(k, samples)
+        doAssert w.close().len == 0
+        var f = openSeismic(path, keys = true)
+        result = breaksOfRecord(addr f, path, 0 ..< f.len, [])
+        f.close()
+      # In quiet traces, the high cut makes the wavelet's earlier energy detectable.
+      let quiet = pickLine(false)
+      doAssert quiet.twoPass and "earlier onset at 312.0 ms" in quiet.readoutText(40),
+        "the fitted pass lost its earlier onset: " & quiet.readoutText(40)
+      doAssert quiet.pickOf(40) == 380 and quiet.faintOf(40) and not quiet.mismatched(40)
+      let line = pickLine(true)
+      let at = order.find(40)
       doAssert g.rule.offNeighbours[at] or g.rule.offModel[at] or g.rule.farOff[at],
         "the late shot is not flagged"
-      doAssert line.rule.offNeighbours[40] or line.rule.offModel[40] or line.rule.farOff[40]
+      doAssert "earlier onset" notin g.readoutText(at) and
+        "earlier onset" notin line.readoutText(40), "the noisy late shot has an earlier onset"
+      doAssert line.rule.offNeighbours[40] or line.rule.offModel[40] or line.rule.farOff[40],
+        "the late shot is not flagged on the line: " & line.readoutText(40)
       doAssert g.rule.offNeighbours[at] == line.rule.offNeighbours[40],
         "off its neighbours: the gather " & $g.rule.offNeighbours[at] & ", the line " &
         $line.rule.offNeighbours[40]

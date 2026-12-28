@@ -38,7 +38,7 @@
 ## fields. `kept` says whether the list is "kept" in the project, "not kept" (its last write
 ## failed) or "session only", and `notes` why.
 
-import std/[algorithm, hashes, json, math, options, strutils, times]
+import std/[algorithm, hashes, json, math, options, strutils, tables, times]
 import parseSEG
 from processSEG/qc/breakfit import median, robustSigma
 import ../core/[edits, firstbreaks, geometryqc, mapkinds, recordqc, recordtime, rulewords, session,
@@ -389,6 +389,8 @@ proc pickRow(b: FirstBreaks; keys: openArray[TraceKeys]; e: FileEdits; c: PickCo
   elif pick.isNaN: why.add "no pick: the picker found no break"
   if model.isNaN: why.add "no model time"
   if pick.isNaN or model.isNaN: why.add "no residual"
+  let earlier = b.earlierWords(t)
+  if earlier.len > 0: why.add earlier
   if not off.finite: why.add "no offset"
   let snr = b.snrOf(t)
   if snr.isNaN:
@@ -416,7 +418,7 @@ proc revisionOf(b: FirstBreaks; e: FileEdits; c: PickContext;
   for r in b.skipped: h = h !& hash(ord(r))
   for i in 0 ..< b.pickMs.len:
     let (a, s) = b.shiftsOf(e, c, i)
-    h = h !& hash(a) !& hash(s)
+    h = h !& hash(a) !& hash(s) !& hash(b.earlierMs.getOrDefault(i, NaN))
   # The marks themselves, not whether a read is under way: a refresh that finds the same marks
   # leaves the revision as it was.
   h = h !& hash(c.marks.whyNot) !& hash(basis)
@@ -462,8 +464,8 @@ func picksSummary(b: FirstBreaks; skips: openArray[Skip]): JsonNode =
     "medianPickMinusModelCovers": "the comparable traces (`comparableTraces`): the program's",
     "residualRows": residuals.len, "residualMedianAllMs": num(median(residuals)),
     "residualSpreadAllMs": num(robustSigma(residuals)),
-    "residualAllCovers": "every trace that has both a pick and a model time; the spread is " &
-      "1.4826 times the median absolute deviation of pick less model",
+    "residualAllCovers": "traces with both a pick and a model time and without an earlier " &
+      "onset. The spread is 1.4826 times the median absolute deviation of pick less model",
     "offModelRows": b.rule.nOffModel + b.rule.nFarOff,
     "snrMedianDb": num(b.snr.medianDb), "snrMeasuredTraces": b.snr.measured,
     "snrGapMs": num(b.snrGapMs), "snrMeaning": SnrMeaning,
@@ -488,7 +490,8 @@ func picksTable*(b: FirstBreaks; keys: openArray[TraceKeys]; edits: FileEdits;
   ## flags are `killed`, `offModel`, `farOff`, `offNeighbours`, `noBreak`, `beyondRange` and
   ## `faint` (a pick not compared with the model); `snrDb` is the trace's signal-to-noise ratio
   ## (`core/snrwindows`) and the summary has the record's median (`snrMedianDb`); when a
-  ## number is `null`, `why` says why. `marks` lists the stored judgments and overrides for
+  ## number is `null`, `why` says why. For a pick with an earlier onset, `why` names its
+  ## file time and the residual is `null`. `marks` lists the stored judgments and overrides for
   ## each trace, with a stale reason when the picker inputs or live pick changed.
   ## Only the rows `only` keeps (`PickRows`) are given, `page` of them. Without a result that is
   ## done, or with no model for a filter that needs one, a sentence says so instead.

@@ -5,6 +5,10 @@
 In a continuous record whose traces have their own start times, the status bar now says
 "start" instead of "shot", and the menus say "From this trace on".
 
+First-break picks with a detectable earlier onset keep their time. They appear faint with
+**Show weak picks**, and the trace readout gives the onset time. The "off the model" and
+"off its neighbours" counts can differ from an older version for the same files.
+
 If a Start time sort cannot read a trace header, the plot keeps its previous order and
 Messages gives the read error. The sort can be tried again. Output reports the error
 for that file and removes the partial file. Traces without a start time still sort last.

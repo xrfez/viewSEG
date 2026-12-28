@@ -1109,14 +1109,18 @@ trace is `picked` or, when the picker looked and found no break, `unpicked`, so 
 unpicked + skippedTotal` is `traces`. An auxiliary trace is picked like any other. `only`
 `skipped` gives the traces left out.
 
+A pick that has an earlier onset has confidence 0 and the `faint` flag. Its `why` gives
+"cannot judge: earlier onset at 412.0 ms" in file time. The row keeps `pickMs` and
+`modelMs` and has a null `residualMs`.
+
 **Summary** (`picks`): the program's own counts under the program's names, those of `panels`'
 `firstBreaks`: `comparableTraces`, `noBreakFoundTraces`, `beyondRangeTraces`,
 `farOffModelTraces`, `offModelTraces` (which does not include the far-off ones: `only` `offModel`
 gives both, `offModelRows` in all), `offNeighbourTraces`, `flaggedTraces` (each flagged trace
 once: do not add the others to it), `limitMs`, `sigmaMs`, `neighbourLimitMs` and
 `medianPickMinusModelMs` (the median of the comparable traces' residuals). Apart from them,
-`residualMedianAllMs` and `residualSpreadAllMs` cover every trace with both a pick and a model
-time (1.4826 times the median absolute deviation), not only the comparable ones.
+`residualMedianAllMs` and `residualSpreadAllMs` cover traces with both a pick and a model
+time and without an earlier onset (1.4826 times the median absolute deviation).
 `picksGuided` and `guideNote` say, as `panels` does, when the picks shown were guided by another
 model than the one shown (while this one's are made, or when they could not be): then the
 residuals are those of another guide's picks.

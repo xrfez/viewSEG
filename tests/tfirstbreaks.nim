@@ -39,6 +39,14 @@
 ## recorded, given true, on a view false: another result in run 1", and a heap-use-after-free in
 ## `fitBreakLine` under the address sanitizer, there and with the traces lost in the second pass.
 
+## Using the picker without its earlier-onset output failed "missing earlier onset".
+## Keeping the onset of a discarded edge pick failed "an onset survived a pick on the guided
+## window's edge". Keeping absent onsets inflated the key's count. Keeping the first pass's
+## onset after a later guide excluded it failed "onset inherited from the first pass".
+## Explaining a missing onset gave an ordinary pick an earlier-onset reason.
+## Omitting the readout reason or the key's count lost the corresponding onset explanation.
+## Keeping the first pass's onsets after a cut left an onset in the failed result's summary.
+
 import std/[algorithm, assertions, json, math, os, strutils]
 import parseSEG
 from parseSEG/model/traceindex import mindex
@@ -125,6 +133,57 @@ proc breaksWith(path: string; killed, spoiled: openArray[int]; guide: BreakModel
     view = view, unitOff = [12])
 
 proc main*() =
+
+  block earlierOnsetWithoutOffsets:
+    withFixtures fx:
+      let b = breaksOf(fx.earlierShot())
+      doAssert b.pickOf(0) == 480 and b.confidenceOf(0) == 0 and b.faintOf(0)
+      doAssert b.picks[0].col == 240 and b.picks[0].snrDb > 20
+      let words = b.readoutText(0)
+      doAssert "cannot judge: earlier onset at 418.0 ms" in words, "missing earlier onset: " &
+        words
+      let summary = b.modelWords(suMetres)
+      doAssert "Cannot judge picks with an earlier onset: 1" in summary,
+        "missing or wrong earlier-onset count: " & summary
+      doAssert abs(b.pickOf(1) - 418) <= 8 and b.confidenceOf(1) >= ConfidentPick
+      doAssert "cannot judge" notin b.readoutText(1),
+        "an ordinary pick got an earlier-onset reason"
+      doAssert b.confidenceOf(2) < ConfidentPick and "cannot judge" notin b.readoutText(2),
+        b.readoutText(2)
+
+  block earlierOnsetsFollowTheGuidedPass:
+    withFixtures fx:
+      let path = fx.earlierShot(traces = BreakChunk + 4, offset = 400)
+      var f = openSeismic(path, keys = true)
+      defer: f.close()
+      let rows = 0 ..< f.len
+      let laterChunk = 3 * ((BreakChunk + 2) div 3)
+      let wide = BreakModel(source: bmGiven, v1: 2000, interceptMs: 280)
+      for workers in [1, 2]:
+        let b = breaksOfRecord(addr f, path, rows, [3], guide = wide, pick = pbAsRecorded,
+          workers = workers, gather = true)
+        doAssert b.twoPass and b.receiverGather and b.pickOf(0) > 460
+        for i in [0, laterChunk]:
+          doAssert "earlier onset at 416.0 ms" in b.readoutText(i), "missing guided onset: " &
+            b.readoutText(i)
+        doAssert "earlier onset" notin b.readoutText(3), "a killed trace has an onset"
+      let late = BreakModel(source: bmGiven, v1: 2000, interceptMs: 350)
+      let b = breaksOfRecord(addr f, path, rows, [], guide = late, pick = pbAsRecorded)
+      doAssert b.pickOf(0) > 460 and b.confidenceOf(0) >= ConfidentPick
+      doAssert "earlier onset" notin b.readoutText(0), "onset inherited from the first pass"
+      let edge = BreakModel(source: bmGiven, v1: 2000, interceptMs: 180)
+      let dropped = breaksOfRecord(addr f, path, rows, [], guide = edge, pick = pbAsRecorded)
+      doAssert dropped.pickOf(0).isNaN and "earlier onset" notin dropped.readoutText(0),
+        "an onset survived a pick on the guided window's edge"
+      when not defined(windows):
+        let whole = readFile(path)
+        let cutAfterFirstPass = proc (done, total: int): bool =
+          if done == rows.len: writeFile(path, whole[0 ..< whole.len - 1000])
+          true
+        let cut = breaksOfRecord(addr f, path, rows, [], progress = cutAfterFirstPass,
+          guide = wide, pick = pbAsRecorded)
+        doAssert cut.state == bkFailed and cut.picked == 0, cut.why
+        doAssert "earlier onset" notin cut.modelWords(suMetres), "a cut file kept the first onset"
 
   block modelAndPicksMatchTheGeometry:
     withFixtures fx:

@@ -65,7 +65,7 @@
 ## The job is posted as `mkFirstBreaks`; the state drops an answer whose job
 ## it no longer waits for.
 
-import std/[algorithm, cpuinfo, math, options, os, sequtils]
+import std/[algorithm, cpuinfo, math, options, os, sequtils, tables]
 import parseSEG
 from join import angularOffset, suNotGiven, suMetres, suFeet, suUsFeet
 import processSEG/core/[pool, rows, types, workspace]
@@ -305,6 +305,8 @@ proc breaksOfRecord*(file: ptr SeismicFile; path: string; traces: Slice[int];
   ##   is in another unit than the rest's (`core/receivergather`).
   ## - `workers` is the number of threads the filtering and picking of a chunk are shared among
   ##   (0: `defaultBreakWorkers`); the result does not depend on it.
+  ## - A pick behind an earlier onset keeps its time and the onset's file time (`earlierMs`).
+  ##   It has confidence 0 and is left out of the rule's comparisons.
   ## - With `shared`, those threads are that pool's (a caller that judges many records makes
   ##   one pool and passes it to each call; `workers` is then not used). The pool is not
   ##   used by another thread meanwhile.
@@ -392,20 +394,30 @@ proc breaksOfRecord*(file: ptr SeismicFile; path: string; traces: Slice[int];
   let passes = (if guide.given: 3 else: 2) + (if pick == pbAsRecorded: 1 else: 0)
   let total = n * passes
   var cutStop = ""
-  type Guided = tuple[params: FirstBreakParams; rows: seq[bool]]
+  type
+    Guided = tuple[params: FirstBreakParams; rows: seq[bool]]
+    PassPicks = object
+      picks: seq[FirstBreakPick]
+      earlierMs: Table[int, float64]
+  proc showPass(b: var FirstBreaks; pass: PassPicks) =
+    b.earlierMs = pass.earlierMs
+    b.picked = 0
+    for i, pick in pass.picks:
+      (b.pickMs[i], b.confidence[i]) = (pick.timeMs, pick.confidence)
+      if not pick.timeMs.isNaN: inc b.picked
   template stopIfCut() =
     ## A file cut short while open: no pick is kept, and the result names the file.
     if cutStop.len > 0:
       result.state = bkFailed
       result.why = cutStop
       result.picked = 0
+      result.earlierMs.clear()
       for i in 0 ..< n:
         result.pickMs[i] = NaN
         result.modelMs[i] = NaN
         result.confidence[i] = NaN
       return
-  proc runPass(guides: seq[Guided]; dst: var seq[FirstBreakPick]; doneBefore: int;
-      smooth: bool) =
+  proc runPass(guides: seq[Guided]; dst: var PassPicks; doneBefore: int; smooth: bool) =
     ## Picks the rows each guide names with its parameters into `dst` (the others stay), the
     ## record read a chunk at a time; with `smooth`, on a zero-phase high-cut copy of the chunk.
     ## A guided pick on the first or last sample of its search window is no pick: that is the
@@ -468,8 +480,8 @@ proc breaksOfRecord*(file: ptr SeismicFile; path: string; traces: Slice[int];
         skip.sort()
         skip = deduplicate(skip, isSorted = true)
         let meta = initChunkMeta(rowsOf(chunkKeys, counts), dt, 0, skip)
-        var got = newSeq[FirstBreakPick](part.len)
-        pool[].pickInto(plans[gi], picked, meta, got)
+        var got, earlier = newSeq[FirstBreakPick](part.len)
+        pool[].pickInto(plans[gi], picked, meta, got, earlier)
         let pickedRows = rowBlock(picked)
         let guided = not guides[gi].params.guideVelocity.isNaN
         for r in 0 ..< part.len:
@@ -485,23 +497,25 @@ proc breaksOfRecord*(file: ptr SeismicFile; path: string; traces: Slice[int];
                     chunkKeys[r].t0Ms, dt, nSamp, meta.firstSample, live.a, live.b,
                     guides[gi].params):
                   pick = noPick()
-            dst[row] = pick
+            dst.picks[row] = pick
+            if pick.col >= 0 and earlier[r].col >= 0:
+              dst.earlierMs[row] = earlier[r].timeMs
+            else:
+              dst.earlierMs.del(row)
       first = part.b + 1
       if progress != nil and not progress(doneBefore + part.b - traces.a + 1, total):
         raise newException(JobCancelledError, "cancelled")
   # The first pass: the picker's defaults over each whole trace.
-  var picks = newSeq[FirstBreakPick](n)
+  var firstPass = PassPicks(picks: newSeq[FirstBreakPick](n))
   var everyRow = newSeq[bool](n)
   for i in 0 ..< n: everyRow[i] = true
-  runPass(@[(FirstBreakParams(windowMs: FirstPassWindowMs), everyRow)], picks, 0, false)
+  runPass(@[(FirstBreakParams(windowMs: FirstPassWindowMs), everyRow)], firstPass, 0, false)
   stopIfCut()
   # The rows not live once the first pass has read them all, ascending. The fit's meta borrows
   # this list; `dead` may move, since each later pass adds the rows it cannot read.
   let settled = deduplicate(sorted(dead), isSorted = true)
-  for i in 0 ..< n:
-    result.pickMs[i] = picks[i].timeMs
-    result.confidence[i] = picks[i].confidence
-    if not picks[i].timeMs.isNaN: inc result.picked
+  result.showPass(firstPass)
+  let picks = firstPass.picks
   # Where a join set both ends in a length unit, take the distance between the survey's
   # positions (a header offset the join kept is not trusted over them: it may be scaled);
   # else the keys': the headers' (as the layout the file was opened with reads them) or
@@ -588,8 +602,7 @@ proc breaksOfRecord*(file: ptr SeismicFile; path: string; traces: Slice[int];
   # `fitBreakLine` takes `mask`, not `eligible`: a row that is not live has no pick to count, and
   # a confident pick without an offset counts in `used`, which the words of an untrusted pass read
 
-  proc guidedBy(m: BreakModel; src: seq[FirstBreakPick]; doneBefore: int;
-      halfMs: float64): seq[FirstBreakPick] =
+  proc guidedBy(m: BreakModel; src: PassPicks; doneBefore: int; halfMs: float64): PassPicks =
     ## `src` with each eligible trace picked again within `halfMs` of `m`'s time (the search
     ## interval is centred on `m`); a pick on the first or last sample of that interval is none.
     var guides: seq[Guided] = @[]
@@ -617,11 +630,12 @@ proc breaksOfRecord*(file: ptr SeismicFile; path: string; traces: Slice[int];
   var fitted = picks
   var final = firstTrim
   if firstTrim.trimmed.trusted:
-    let again = guidedBy(firstTrim.fit.fitModel, picks, n, firstW)
+    let again = guidedBy(firstTrim.fit.fitModel, firstPass, n, firstW)
     stopIfCut()
-    let secondTrim = fitBreakLine(meta, again, mask)
+    let secondTrim = fitBreakLine(meta, again.picks, mask)
     if secondTrim.trimmed.trusted:
-      (fitted, final) = (again, secondTrim)
+      (fitted, final) = (again.picks, secondTrim)
+      result.showPass(again)
       result.twoPass = true
     else:
       result.passNote = trustNote("The second, guided pass", secondTrim.trimmed.used,
@@ -629,25 +643,12 @@ proc breaksOfRecord*(file: ptr SeismicFile; path: string; traces: Slice[int];
   else:
     result.passNote = trustNote("The first pass", firstTrim.trimmed.used,
       "no second pass was made: the first-pass picks are shown")
-  var shown = fitted
-  # a given model guides a third pass; its window is the scatter of the fit in use. Its search
-  # interval is centred on the given model, and `withModel` judges its picks against the same
-  # model with the same half-width
-  var shownW = firstW
-  if guide.given:
-    shownW = guideWindowMs(final.trimmed.sigmaMs)
-    shown = guidedBy(guide, picks, 2 * n, shownW)
-    stopIfCut()
-    result.twoPass = true
-  if result.twoPass: # the picks shown are the guided passes'
-    result.pickWindowMs = GuidedWindowMs
-    if smoothed: (result.pickedOn, result.highCutHz) = (pbSmoothed, cutHz)
+  # A given model guides a third pass with the scatter of the fit in use.
+  # `withModel` judges those picks against that model with the same half-width.
+  let shownW = if guide.given: guideWindowMs(final.trimmed.sigmaMs) else: firstW
+  let guided = if guide.given: guidedBy(guide, firstPass, 2 * n, shownW) else: PassPicks()
+  stopIfCut()
   result.picks = fitted
-  result.picked = 0
-  for i in 0 ..< n:
-    result.pickMs[i] = shown[i].timeMs
-    result.confidence[i] = shown[i].confidence
-    if not shown[i].timeMs.isNaN: inc result.picked
   result.used = final.trimmed.used
   if final.trimmed.trusted:
     result.fit = final.fit
@@ -675,22 +676,27 @@ proc breaksOfRecord*(file: ptr SeismicFile; path: string; traces: Slice[int];
       result.geometry.firstConf[i] = picks[i].confidence
     # the picks' own scatter about the record's fit, and how many it compares within the range:
     # the rule's limits, and a given model's match, are measured against these
-    var fp, fc = newSeq[float64](n)
-    for i in 0 ..< n: (fp[i], fc[i]) = (fitted[i].timeMs, fitted[i].confidence)
-    let own = applyRule(fp, fc, final.fit.modelMs, result.geometry)
-    result.geometry.ownSigmaMs = own.misfitSigmaMs
-    result.geometry.ownComparable = own.nComparable
-    result.geometry.guideWindowMs = shownW
     result.setRule()
+    result.geometry.ownSigmaMs = result.rule.misfitSigmaMs
+    result.geometry.ownComparable = result.rule.nComparable
+  if guide.given:
+    result.showPass(guided)
+    result.twoPass = true
+    if final.trimmed.trusted:
+      result.geometry.guideWindowMs = shownW
+      result.setRule()
+  if result.twoPass:
+    result.pickWindowMs = GuidedWindowMs
+    if smoothed: (result.pickedOn, result.highCutHz) = (pbSmoothed, cutHz)
   # The scan uses the default fit. For As recorded, keep the picks and rule above and
   # obtain that same fit for SNR only, with the same fallback to the trusted first pass.
   result.snrWhy = snrStart(why, keys)
   if final.trimmed.trusted:
     var reference = final
     if pick == pbAsRecorded and prepareSmoothing().len == 0:
-      let smooth = guidedBy(firstTrim.fit.fitModel, picks, total - n, firstW)
+      let smooth = guidedBy(firstTrim.fit.fitModel, firstPass, total - n, firstW)
       stopIfCut()
-      let refit = fitBreakLine(meta, smooth, mask)
+      let refit = fitBreakLine(meta, smooth.picks, mask)
       reference = if refit.trimmed.trusted: refit else: firstTrim
     result.snrGapMs = guideWindowMs(reference.trimmed.sigmaMs)
     let rotated = if result.fittedFrom.len > 0: rotatedOf(f, traces, keys) else: @[]

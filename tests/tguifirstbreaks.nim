@@ -34,6 +34,7 @@
 ## Ignoring the pick visibility switch adds the mark to the readout with picks hidden.
 ## Ignoring the trace match adds the next trace's mark to the unmarked trace's readout.
 ## Ignoring the end of the mark rows raises an IndexDefect when there are no marks.
+## Omitting the onset output or its readout reason failed "no earlier onset in the trace readout".
 ##
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
 
@@ -265,7 +266,7 @@ proc main*() =
 
   block noOffsetsPicksAloneAndWhy:
     withFixtures fx:
-      let file = fx.shotSegy("none.sgy", gNothing)
+      let file = fx.earlierShot()
       var steps: seq[Step]
       let config = fx.dir / "config-none"
       createDir(config)
@@ -281,11 +282,26 @@ proc main*() =
           d.firstBreaks = true
           f.apply(Command(kind: ckDisplay, panel: MainPanel, display: d))
           return false
-        result = f.shown and f.markOf("plot.first break pick 3").size.x > 0
+        result = f.shown and f.markOf("plot.first break pick 1").size.x > 0
         if result:
-          doAssert f.markOf("plot.first break model 3").size.x == 0, "a model without offsets"
+          doAssert f.markOf("plot.first break model 1").size.x == 0, "a model without offsets"
+          doAssert f.markOf("plot.first break pick 0").size.x == 0, "a weak pick drawn by default"
           doAssert f.markOf("plot.first break note").size.x > 0,
             "the key does not say why there is no model")
+      steps.add Step(name: "show weak picks", act: proc (f: FrameInfo) =
+        var d = f.panel.layers[0].display
+        d.breakShowWeak = true
+        f.apply(Command(kind: ckDisplay, panel: MainPanel, display: d)),
+        done: proc (f: FrameInfo): bool =
+        f.markOf("plot.first break pick 0").size.x > 0)
+      steps.add Step(name: "read the weak pick", act: proc (f: FrameInfo) =
+        f.moveMouse(f.markOf("plot.first break pick 0").centre),
+        done: proc (f: FrameInfo): bool =
+        result = f.pick.found and f.pick.trace == 0 and
+          f.markOf("status.firstbreak").size.x > 0
+        if result:
+          doAssert "cannot judge: earlier onset at 418.0 ms" in f.pick.breaks,
+            "no earlier onset in the trace readout: " & f.pick.breaks)
       runSteps("no offsets", opts, steps)
 
   block storedMarksOnThePlot:
