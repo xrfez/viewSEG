@@ -38,12 +38,14 @@ func problem*(t: TrayFlow): string {.inline.} =
   t.problem
 
 proc showMain*(t: var TrayFlow; window: ptr SDL_Window) =
-  ## The main window shown, restored and in front: out of the tray, or from
-  ## the taskbar, or from behind other windows.
-  if t.hidden:
+  ## The main window shown, restored and in front: out of the tray, from the
+  ## taskbar, from behind other windows, or when a detached window is put back
+  ## into a main window that is hidden or minimised.
+  let flags = SDL_GetWindowFlags(window)
+  if t.hidden or (flags and SDL_WINDOW_HIDDEN) != 0:
     discard SDL_ShowWindow(window) # its SDL children (viewports) come back with it
     t.hidden = false
-  if (SDL_GetWindowFlags(window) and SDL_WINDOW_MINIMIZED) != 0:
+  if (flags and SDL_WINDOW_MINIMIZED) != 0:
     discard SDL_RestoreWindow(window)
   discard SDL_RaiseWindow(window)
 

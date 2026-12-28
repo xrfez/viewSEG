@@ -42,6 +42,9 @@ clicked alone, and Alt + arrow does nothing.
 Detached dockable windows have a **Put back into the main window** button beside
 the X. It returns a single window or the whole detached group to its previous
 docks, with a default place for windows that have no previous dock available.
+If the main window is hidden or minimised, the click shows it and brings it
+to the front. The button stays left of the X, and is left off a bar too short
+for both.
 
 Under Xwayland, viewSEG follows the desktop's display scale for each screen,
 including fractional scales and changes while the program is open. A desktop that

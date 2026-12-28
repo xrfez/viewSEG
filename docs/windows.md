@@ -18,7 +18,11 @@ On Linux, detached windows stay separate when the main window covers them, even
 those pushed out when you shrank it and those the desktop's own move puts over it.
 On Windows and macOS, a detached window returns inside when the main window fully covers it.
 Click **Put back into the main window**, the arrow beside the X in viewSEG's own
-title or tab bar, to dock a detached window and bring it forward. The button
+title or tab bar, to dock a detached window and bring it forward. If the main
+window is hidden in the tray, minimised, or behind other windows, that click
+shows it and brings it to the front, the same way the tray's Show does. The
+button stands left of the X. On a bar too short for both, the button is not
+drawn; the X, the menu and dragging stay. The button
 returns every window in a detached group to its own dock. When there is no
 previous dock or it is gone, panels return to their default area and other
 windows join the Seismic tabs. The previous dock and floating size are remembered

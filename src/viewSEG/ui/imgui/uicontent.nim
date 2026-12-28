@@ -307,7 +307,7 @@ proc drawUi*(ui: var Ui): set[MenuAction] =
     var s = ui.core.settings
     s.readout = status.fields
     ui.core.apply Command(kind: ckSettings, settings: s)
-  ui.layout.drawDockSpace(ui.windows, ui.look.theme)
+  ui.layout.drawDockSpace(ui.windows, ui.look.theme, ui.tray)
   # Each window is drawn when it is shown (the View menu), after it is
   # brought forward or placed as asked (`beforeDrawing`).
   ui.windows.beforeDrawing(awSeismic) # always shown

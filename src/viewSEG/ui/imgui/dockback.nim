@@ -68,7 +68,8 @@ proc drawGlyph(bb: ImRect_c; hovered, held: bool; marks: var Marks; name: string
 
 proc titleButton(w: ptr ImGuiWindow; marks: var Marks; name: string): bool =
   # Append to the real window so ImGui routes the hit and keyboard focus as for its X.
-  discard igBegin(w.Name, nil, w.Flags)
+  # The X keeps its place. Omit the control when both do not fit.
+  result = false
   let style = igGetStyle()
   let size = igGetFontSize()
   let bar = ImGuiWindow_TitleBarRect(w)
@@ -77,56 +78,59 @@ proc titleButton(w: ptr ImGuiWindow; marks: var Marks; name: string): bool =
   let y = bar.Min.y + style.FramePadding.y
   let bb = ImRect_c(Min: ImVec2_c(x: right - size, y: y),
     Max: ImVec2_c(x: right, y: y + size))
-  igPushClipRect(w.OuterRectClipped.Min, w.OuterRectClipped.Max, false)
-  let layer = w.DC.NavLayerCurrent
-  w.DC.NavLayerCurrent = ImGui_NavLayer_Menu
-  let id = igGetID_Str(ReturnLabel.cstring)
-  var hovered, held: bool
-  result = false
-  if igItemAdd(bb, id, nil, ImGui_ItemFlags_NoNavDefaultFocus.cint):
-    result = igButtonBehavior(bb, id, addr hovered, addr held, 0)
-    if held and igIsMouseDragging(ImGui_MouseButton_Left.cint, -1):
-      igStartMouseMovingWindow(w)
-    # The native title runs up to the close button. Clear the extra control's
-    # slot before drawing the glyph, including when the title is clipped.
-    let bg = if w.Collapsed: ImGui_Col_TitleBgCollapsed else: ImGui_Col_TitleBg
-    ImDrawList_AddRectFilled(w.DrawList, ImVec2_c(x: bb.Min.x - style.ItemInnerSpacing.x, y: y),
-      ImVec2_c(x: right + style.ItemInnerSpacing.x, y: bb.Max.y),
-      igGetColorU32_Col(bg.cint, 1) or 0xff000000'u32, 0, 0)
-    igRenderNavCursor(bb, id, ImGui_NavRenderCursorFlags_Compact.cint, -1)
-    drawGlyph(bb, hovered, held, marks, name)
-  w.DC.NavLayerCurrent = layer
-  igPopClipRect()
-  igEnd()
+  if bb.Min.x >= bar.Min.x:
+    discard igBegin(w.Name, nil, w.Flags)
+    igPushClipRect(w.OuterRectClipped.Min, w.OuterRectClipped.Max, false)
+    let layer = w.DC.NavLayerCurrent
+    w.DC.NavLayerCurrent = ImGui_NavLayer_Menu
+    let id = igGetID_Str(ReturnLabel.cstring)
+    var hovered, held: bool
+    if igItemAdd(bb, id, nil, ImGui_ItemFlags_NoNavDefaultFocus.cint):
+      result = igButtonBehavior(bb, id, addr hovered, addr held, 0)
+      if held and igIsMouseDragging(ImGui_MouseButton_Left.cint, -1):
+        igStartMouseMovingWindow(w)
+      # The native title runs up to the close button. Clear the extra control's
+      # slot before drawing the glyph, including when the title is clipped.
+      let bg = if w.Collapsed: ImGui_Col_TitleBgCollapsed else: ImGui_Col_TitleBg
+      ImDrawList_AddRectFilled(w.DrawList, ImVec2_c(x: bb.Min.x - style.ItemInnerSpacing.x, y: y),
+        ImVec2_c(x: right + style.ItemInnerSpacing.x, y: bb.Max.y),
+        igGetColorU32_Col(bg.cint, 1) or 0xff000000'u32, 0, 0)
+      igRenderNavCursor(bb, id, ImGui_NavRenderCursorFlags_Compact.cint, -1)
+      drawGlyph(bb, hovered, held, marks, name)
+    w.DC.NavLayerCurrent = layer
+    igPopClipRect()
+    igEnd()
 
 proc tabButton(node: ptr ImGuiDockNode; marks: var Marks; name: string): bool =
   result = false
   if igDockNodeBeginAmendTabBar(node):
-    # Use a trailing slot so tabs leave room for the button even when they scroll.
-    # ImGui otherwise leaves the slot next to the last tab when there is spare room.
     let bar = node.TabBar
-    let tab = igTabBarFindTabByID(bar, igGetID_Str(ReturnLabel.cstring))
-    if tab != nil:
-      tab.Offset = max(0, bar.BarRect.Max.x - bar.BarRect.Min.x - tab.Width)
-    igPushStyleColor_U32(ImGui_Col_Tab.cint, 0)
-    igPushStyleColor_U32(ImGui_Col_TabDimmed.cint, 0)
-    igPushStyleColor_U32(ImGui_Col_TabHovered.cint, 0)
     let size = igGetFontSize()
-    igSetNextItemWidth(size)
-    result = igTabItemButton(ReturnLabel.cstring,
-      ImGui_TabItemFlags_Trailing.cint or ImGui_TabItemFlags_NoTooltip.cint)
-    igPopStyleColor(3)
-    let held = igIsItemActive()
-    # ImGui treats the empty end of this bar as a drag handle.
-    # Keep that gesture when the pointer starts on the return button.
-    if held and igIsMouseDragging(ImGui_MouseButton_Left.cint, -1):
-      igStartMouseMovingWindowOrNode(node.VisibleWindow, node, false)
-    if igIsItemVisible():
-      let a = igGetItemRectMin()
-      let b = igGetItemRectMax()
-      let y = a.y + igGetStyle().FramePadding.y
-      drawGlyph(ImRect_c(Min: ImVec2_c(x: a.x, y: y), Max: ImVec2_c(x: b.x, y: y + size)),
-        igIsItemHovered(0), held, marks, name)
+    let span = bar.BarRect.Max.x - bar.BarRect.Min.x # what the X leaves; negative on a short bar
+    if span >= size:
+      # Use a trailing slot so tabs leave room for the button even when they scroll.
+      # ImGui otherwise leaves the slot next to the last tab when there is spare room.
+      let tab = igTabBarFindTabByID(bar, igGetID_Str(ReturnLabel.cstring))
+      if tab != nil:
+        tab.Offset = max(0, span - tab.Width)
+      igPushStyleColor_U32(ImGui_Col_Tab.cint, 0)
+      igPushStyleColor_U32(ImGui_Col_TabDimmed.cint, 0)
+      igPushStyleColor_U32(ImGui_Col_TabHovered.cint, 0)
+      igSetNextItemWidth(size)
+      result = igTabItemButton(ReturnLabel.cstring,
+        ImGui_TabItemFlags_Trailing.cint or ImGui_TabItemFlags_NoTooltip.cint)
+      igPopStyleColor(3)
+      let held = igIsItemActive()
+      # ImGui treats the empty end of this bar as a drag handle.
+      # Keep that gesture when the pointer starts on the return button.
+      if held and igIsMouseDragging(ImGui_MouseButton_Left.cint, -1):
+        igStartMouseMovingWindowOrNode(node.VisibleWindow, node, false)
+      if igIsItemVisible():
+        let a = igGetItemRectMin()
+        let b = igGetItemRectMax()
+        let y = a.y + igGetStyle().FramePadding.y
+        drawGlyph(ImRect_c(Min: ImVec2_c(x: a.x, y: y), Max: ImVec2_c(x: b.x, y: y + size)),
+          igIsItemHovered(0), held, marks, name)
     igDockNodeEndAmendTabBar()
 
 proc draw*(back: var DockBack; space: ImGuiID; marks: var Marks) =

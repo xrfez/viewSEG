@@ -11,7 +11,7 @@ import imguin/cimgui
 import ../../core/[geometry, screens, state]
 from frames import windowsArranged
 from spectrumwindow import SpectrumWindowTitle
-import dockback, icons, marks, messages, placement, style, windows
+import dockback, icons, marks, messages, placement, style, trayflow, windows
 
 type
   Gather = object
@@ -299,9 +299,11 @@ proc drawReturnButtons*(lay: var LayoutFlow; wins: WindowsUi; marks: var Marks) 
   ## Adds a return button to each detached title or tab bar.
   lay.dockBack.draw(wins.dockspace, marks)
 
-proc drawDockSpace*(lay: var LayoutFlow; wins: var WindowsUi; theme: Theme) =
+proc drawDockSpace*(lay: var LayoutFlow; wins: var WindowsUi; theme: Theme;
+    tray: var TrayFlow) =
   ## The dockspace over the rest of the main window, on the backdrop colour,
-  ## with a gap around and between the panels (the splitters).
+  ## with a gap around and between the panels (the splitters). A window put
+  ## back shows and raises the main window the way the tray does.
   let vp = igGetMainViewport()
   let backdrop = vec4(theme.roles[rlBackdrop])
   let gap = igGetStyle().DockingSeparatorSize
@@ -323,8 +325,7 @@ proc drawDockSpace*(lay: var LayoutFlow; wins: var WindowsUi; theme: Theme) =
     lay.buildLayout(dockId, igGetContentRegionAvail())
   if lay.dockBack.restore(dockId, defaultDock):
     let window = SDL_GetWindowFromID(SDL_WindowID(cast[uint](vp.PlatformHandle)))
-    if (SDL_GetWindowFlags(window) and SDL_WINDOW_MINIMIZED) != 0:
-      discard SDL_RestoreWindow(window)
+    tray.showMain(window)
   igPushStyleColor_Vec4(ImGui_Col_Border.cint, backdrop) # ImGui draws splitters in it
   discard igDockSpace(dockId, ImVec2_c(x: 0, y: 0), 0, nil)
   igPopStyleColor(1)
