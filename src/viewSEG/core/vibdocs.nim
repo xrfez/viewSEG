@@ -530,7 +530,8 @@ func vibSettingTip*(st: AppState; w: AnalysisWindow; setting: VibSetting): strin
     "Use on a sweep where the vibrator held its target force: 100 % force becomes this " &
       "sweep's average force divided by the target" &
       (if target.isNaN: "" else: " (" & sensible(target) & " %)") &
-      ". Changing the target on this sweep rescales each 100 % force set from it" &
+      ". A target changed afterwards leaves the 100 % force as it was set: press this " &
+      "again to set it for the new target" &
       (if whyNot.len > 0: ". Not available yet: " & whyNot else: "")
   of vsTargetForce:
     "The drive level the sweep was set to, % of 100 % force (the vibrator's force setting, " &

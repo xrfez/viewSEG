@@ -46,8 +46,6 @@ type
     ## Source of one signal's 100 % force.
     how*: HundredHow = hhTyped ## How the value was given.
     file*: string              ## The file name shown in the source note.
-    path*: string              ## The source file's path when known.
-    record*: string            ## The sweep's record in that file when known.
     atPct*: float64 = NaN      ## The target in percent at which the force was set.
     vibrator*: int             ## The source sweep's vibrator for display. Zero when unknown.
 
@@ -163,9 +161,6 @@ type
     forceHundredWeightedOrigin*: HundredOrigin ## the made ground force's own source
     forceHundredHow*: HundredHow = hhTyped ## how the recorded 100 % force was given
     forceHundredFile*: string ## the file the window showed when it was given; "": unknown
-    forceHundredPath*: string ## the recorded 100 % force's source file path when known
-    forceHundredRecord*: string
-      ## the record of that file, for a file that holds several sweeps; "": unknown
     forceHundredAtPct*: float64 = NaN ## the target force (%) it was given at; NaN: unknown
     forceHundredVibrator*: int
       ## the vibrator of the sweep it was set on; 0: unknown (information only)
@@ -370,32 +365,29 @@ func forceAxisLabel*(plots: openArray[AnalysisPlot]): string =
 
 func `==`*(a, b: HundredOrigin): bool =
   ## Compares sources, including an unset target.
-  a.how == b.how and a.file == b.file and a.path == b.path and a.record == b.record and
+  a.how == b.how and a.file == b.file and
     (a.atPct == b.atPct or (a.atPct.isNaN and b.atPct.isNaN)) and a.vibrator == b.vibrator
 
 func hundredOrigin*(p: AnalysisParams; weighted: bool): HundredOrigin =
   ## The source of the requested ground force's full scale.
   if weighted: p.forceHundredWeightedOrigin
   else: HundredOrigin(how: p.forceHundredHow, file: p.forceHundredFile,
-    path: p.forceHundredPath, record: p.forceHundredRecord, atPct: p.forceHundredAtPct,
-    vibrator: p.forceHundredVibrator)
+    atPct: p.forceHundredAtPct, vibrator: p.forceHundredVibrator)
 
 func setRecordedOrigin*(p: var AnalysisParams; source: HundredOrigin) =
   ## Sets the recorded force's provenance as a unit.
-  (p.forceHundredHow, p.forceHundredFile, p.forceHundredPath, p.forceHundredRecord,
-    p.forceHundredAtPct, p.forceHundredVibrator) =
-    (source.how, source.file, source.path, source.record, source.atPct, source.vibrator)
+  (p.forceHundredHow, p.forceHundredFile, p.forceHundredAtPct, p.forceHundredVibrator) =
+    (source.how, source.file, source.atPct, source.vibrator)
 
-func hundredSource*(p: AnalysisParams; here = false; target = NaN; weighted = false): string =
-  ## Where the 100 % force box's value came from, for the note beside it: "typed", "set from
-  ## this sweep, target 60 %" (`here`: it was set on the sweep the window shows), "set on
+func whole(x: float64): string =
+  if x == round(x): $int64(x) else: formatFloat(x, ffDecimal, 1)
+
+func hundredSource*(p: AnalysisParams; weighted = false): string =
+  ## Where the 100 % force box's value came from, for the note beside it: "typed", "set on
   ## a.dat (vibrator 12) at target 60 %", "from the project's QC profile, set on a.dat
-  ## (vibrator 12) at target 60 %"; the vibrator is the one of the sweep it was set on, whatever
-  ## the window shows now. A `target` typed in the window (NaN: none) that is not the one the
-  ## value was set at is named after it: "..., not the 50 % typed now". "" when no value is
-  ## given for the requested signal or its source is unknown.
-  func whole(x: float64): string =
-    if x == round(x): $int64(x) else: formatFloat(x, ffDecimal, 1)
+  ## (vibrator 12) at target 60 %"; the file and the vibrator are those of the sweep it was
+  ## set on, whatever the window shows now. "" when no value is given for the requested
+  ## signal or its source is unknown.
   result = ""
   let value = if weighted: p.forceHundredWeighted else: p.forceHundredPct
   if not value.isNaN:
@@ -404,16 +396,24 @@ func hundredSource*(p: AnalysisParams; here = false; target = NaN; weighted = fa
     of hhUnknown: discard
     of hhTyped: result = "typed"
     of hhSweep:
-      if here: result = "set from this sweep"
-      else:
-        result = "set " & (if source.file.len > 0: "on " & source.file else: "from a sweep")
-        if source.vibrator > 0: result.add " (vibrator " & $source.vibrator & ")"
-      if not source.atPct.isNaN:
-        result.add (if here: ", target " else: " at target ") & whole(source.atPct) & " %"
-        if not target.isNaN and target != source.atPct:
-          result.add ", not the " & whole(target) & " % typed now"
+      result = "set " & (if source.file.len > 0: "on " & source.file else: "from a sweep")
+      if source.vibrator > 0: result.add " (vibrator " & $source.vibrator & ")"
+      if not source.atPct.isNaN: result.add " at target " & whole(source.atPct) & " %"
     if result.len > 0 and not weighted and p.forceHundredFromProfile:
       result = "from the project's QC profile, " & result
+
+func hundredRetarget*(p: AnalysisParams; target: float64; weighted = false): string =
+  ## What to say under the 100 % force box when its value was set from a sweep at another
+  ## target than the `target` typed now (NaN: none): the value stays as it was set, and the
+  ## button sets it for the new target. "" when there is nothing to say. Words only: no value
+  ## is worked out from a source.
+  let value = if weighted: p.forceHundredWeighted else: p.forceHundredPct
+  let source = p.hundredOrigin(weighted)
+  if not value.isNaN and source.how == hhSweep and not source.atPct.isNaN and
+      not target.isNaN and target != source.atPct:
+    "The 100 % force was set at target " & whole(source.atPct) & " % and stays as it is. " &
+      "For the " & whole(target) & " % typed now, press Set from this sweep again."
+  else: ""
 
 func hundredGuard*(controllerPct, targetPct: float64): string =
   ## What to say when "Set from this sweep" is pressed on a sweep whose own controller reports

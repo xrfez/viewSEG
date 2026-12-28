@@ -1585,11 +1585,10 @@ right of that line's first row. A change works it out again.
     target. The **Target force (%)** box stands first, and the button is not active until a
     target is typed: the line beside it says "type the target force first". In a SEG-Y window
     the 100 the box opens with is built in, not typed: type it when the sweep was at full
-    scale. Change the target while the window shows the sweep the value was set from, and the
-    value is worked out again for the new target ("set from this sweep, target 60 %"). A typed
-    value and one set from another sweep stay; the words beside the box say when that sweep's
-    target is not the one typed now. It is a hand change, kept like a typed value (per signal
-    judged), also after a restart.
+    scale. A target changed afterwards moves no 100 % force: the value stays as it was set
+    ("set on a.dat (vibrator 12) at target 60 %"), and a line under the box says at which
+    target that was and to press **Set from this sweep** again for the one typed now. It is a
+    hand change, kept like a typed value (per signal judged), also after a restart.
   - **Limits...** opens the six pass or fail limits (always applied), **Same sweep ≤** (the
     recorded reference against the project's reference, amplitudes matched, then the RMS of what
     remains as a percent of the signal, 1 by default; empty keeps that default; a value not

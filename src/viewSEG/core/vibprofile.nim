@@ -33,7 +33,6 @@ type
     how*: HundredHow = hhTyped
     atPct*: float64 = NaN ## the target force (%) it was given at
     file*: string ## the file the window showed when it was given
-    path*: string ## the source file path when known
 
   VibQcProfile* = object
     ## Settings taken from one Vibrator window. A project without
@@ -56,7 +55,6 @@ type
     hundredHow*: HundredHow = hhTyped ## how `forceHundredPct` (the default) was given
     hundredAtPct*: float64 = NaN ## the target force (%) it was given at
     hundredFile*: string ## the file the window showed when it was set or typed; "": not known
-    hundredPath*: string ## the source file path when known
     hundredVibrator*: int ## the vibrator of that file's sweep; 0: not known
     olderHundreds*: seq[VibHundred]
       ## 100 % forces an older version kept per vibrator that differ from each other (or from
@@ -150,7 +148,7 @@ func sameHundred*(a, b: VibHundred): bool =
   ## Whether `a` and `b` are the same value, given in the same way (a NaN equal to a NaN).
   a.vibrator == b.vibrator and sameFloat(a.pct, b.pct) and a.unit == b.unit and
     a.accelSet == b.accelSet and a.setKnown == b.setKnown and a.how == b.how and
-    sameFloat(a.atPct, b.atPct) and a.file == b.file and a.path == b.path
+    sameFloat(a.atPct, b.atPct) and a.file == b.file
 
 func sameHundreds(a, b: seq[VibHundred]): bool =
   result = a.len == b.len
@@ -162,7 +160,7 @@ func hundredOf*(p: VibQcProfile): VibHundred =
   ## there is none.
   VibHundred(vibrator: p.hundredVibrator, pct: p.forceHundredPct, unit: p.forceHundredUnit,
     accelSet: p.forceHundredSet, setKnown: p.forceHundredSetKnown, how: p.hundredHow,
-    atPct: p.hundredAtPct, file: p.hundredFile, path: p.hundredPath)
+    atPct: p.hundredAtPct, file: p.hundredFile)
 
 func setHundred*(p: var VibQcProfile; h: VibHundred) =
   ## `h` as the project's one 100 % force (an empty one clears it).
@@ -173,7 +171,6 @@ func setHundred*(p: var VibQcProfile; h: VibHundred) =
   p.hundredHow = h.how
   p.hundredAtPct = h.atPct
   p.hundredFile = h.file
-  p.hundredPath = h.path
   p.hundredVibrator = h.vibrator
 
 func sameKind*(a, b: VibHundred): bool =
@@ -238,8 +235,7 @@ func `==`*(a, b: VibQcProfile): bool =
     sameFloat(a.forceHundredWeighted, b.forceHundredWeighted) and
     a.madeHundredOrigin == b.madeHundredOrigin and
     a.hundredHow == b.hundredHow and sameFloat(a.hundredAtPct, b.hundredAtPct) and
-    a.hundredFile == b.hundredFile and a.hundredPath == b.hundredPath and
-    a.hundredVibrator == b.hundredVibrator and
+    a.hundredFile == b.hundredFile and a.hundredVibrator == b.hundredVibrator and
     sameHundreds(a.olderHundreds, b.olderHundreds) and sameHundred(a.olderSingle, b.olderSingle)
 
 func merged*(stored, had, now: VibQcProfile): VibQcProfile =
@@ -275,7 +271,7 @@ func merged*(stored, had, now: VibQcProfile): VibQcProfile =
       had.forceHundredSet != now.forceHundredSet or
       had.forceHundredSetKnown != now.forceHundredSetKnown or
       had.hundredHow != now.hundredHow or had.hundredFile != now.hundredFile or
-      had.hundredPath != now.hundredPath or had.hundredVibrator != now.hundredVibrator or
+      had.hundredVibrator != now.hundredVibrator or
       not sameFloat(had.hundredAtPct, now.hundredAtPct))
   if hundredChanged:
     # the one 100 % force, whatever vibrator's sweep it was set on; what an older document
@@ -360,7 +356,7 @@ func profileOf*(limits: QcLimits; qcWindowMs: float64; harmonics: int;
     forceHundredSet = asB; fromFile = ""; judge = joRecorded; madeReactionKg = NaN;
     madeBaseplateKg = NaN; forceHundredWeighted = NaN; hundredHow = hhTyped;
     hundredAtPct = NaN; hundredVibrator = 0; forceHundredSetKnown = true;
-    hundredFile = ""; hundredPath = ""; madeHundredOrigin = HundredOrigin()): VibQcProfile =
+    hundredFile = ""; madeHundredOrigin = HundredOrigin()): VibQcProfile =
   ## The profile a Vibrator window is using. Pass that window's values, not a
   ## signature file's built-in reset (which clears a typed 100 % force and drive
   ## level). `referenceId` is the archive id, never samples. `topHz` is the top
@@ -371,7 +367,7 @@ func profileOf*(limits: QcLimits; qcWindowMs: float64; harmonics: int;
   ## the value from a project that did not record it (`forceHundredSetKnown`). `fromFile`
   ## names the file the window showed. `judge` is the ground force switch, with the masses
   ## (weights) and the 100 % force it needs. `hundredFile` and `hundredVibrator` say which
-  ## sweep the recorded full scale was set on, with `hundredPath` when known.
+  ## sweep the recorded full scale was set on.
   ## `madeHundredOrigin` is the source of the made signal's full scale.
   VibQcProfile(limits: limits, qcWindowMs: qcWindowMs, harmonics: harmonics,
     accelSet: accelSet, forceScale: scale, forceHundredPct: forceHundredPct,
@@ -380,8 +376,8 @@ func profileOf*(limits: QcLimits; qcWindowMs: float64; harmonics: int;
     referenceId: referenceId, topHz: topHz, fromFile: fromFile, judge: judge,
     madeReactionKg: madeReactionKg, madeBaseplateKg: madeBaseplateKg,
     forceHundredWeighted: forceHundredWeighted, hundredHow: hundredHow,
-    hundredAtPct: hundredAtPct, hundredFile: hundredFile, hundredPath: hundredPath,
-    hundredVibrator: hundredVibrator, madeHundredOrigin: madeHundredOrigin)
+    hundredAtPct: hundredAtPct, hundredFile: hundredFile, hundredVibrator: hundredVibrator,
+    madeHundredOrigin: madeHundredOrigin)
 
 func typedForce(x: float64): bool {.inline.} =
   x > 0 and x < Inf

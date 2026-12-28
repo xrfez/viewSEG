@@ -2920,7 +2920,8 @@ What you see, top down:
      no sensor sensitivities). Take it from the vibrator's own QC, or press **Set from this
      sweep** on a sweep where the vibrator held its target force: the box becomes this
      sweep's average force divided by the target's share. The button waits until you have typed
-     the target; change the target on that same sweep and the 100 % force is worked out again.
+     the target; a target changed afterwards leaves the 100 % force as it was set, and a
+     line under the box says to press the button again for the new target.
      It is kept like a typed value,
      per signal judged, and it is **one for the project**: it applies to every vibrator, in
      every window and in the folder QC, whichever vibrator's sweep it was set on (the note

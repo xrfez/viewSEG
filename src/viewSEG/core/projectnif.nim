@@ -429,7 +429,6 @@ proc writeVibProfile(w: var NifWriter; p: VibQcProfile) =
   if finite(one.atPct): w.value("hundredAtPct", one.atPct)
   if finite(one.pct): # (typed or set from a sweep: where it was given)
     if one.file.len > 0: w.value("hundredFile", one.file)
-    if one.path.len > 0: w.value("hundredPath", one.path)
     if one.vibrator > 0: w.value("hundredVibrator", int64(one.vibrator))
   for e in p.olderHundreds:
     # (a tag of its own: a reader that took one unit for every vibrator's value keeps these
@@ -1335,7 +1334,6 @@ proc vibProfile(r: var Reading; n: NifNode; d: var ProjectDoc) =
         else: r.problem(c, "(hundredHow) needs sweep")
       of "hundredAtPct": r.number(c, TargetPctRange, d.vibProfile.hundredAtPct)
       of "hundredFile": r.text(c, d.vibProfile.hundredFile)
-      of "hundredPath": r.text(c, d.vibProfile.hundredPath)
       of "hundredVibrator": r.whole(c, 1, 1_000_000, d.vibProfile.hundredVibrator)
       of "vibratorHundred", "hundredFor":
         # `hundredFor` was written with one unit for every vibrator's value: its unit is not

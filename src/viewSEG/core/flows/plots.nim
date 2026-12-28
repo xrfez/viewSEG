@@ -507,8 +507,6 @@ func seedHundred(params: var AnalysisParams; p: VibQcProfile; fromProject = true
     else: (h.accelSet, h.setKnown)
   params.forceHundredHow = h.how
   params.forceHundredFile = h.file
-  params.forceHundredPath = h.path
-  params.forceHundredRecord = ""
   params.forceHundredAtPct = h.atPct
   params.forceHundredVibrator = h.vibrator
   params.forceHundredFromProfile = fromProject and not h.pct.isNaN
@@ -536,7 +534,7 @@ proc vibProfileOf*(state: AppState; w: AnalysisWindow): VibQcProfile =
     p.forceHundredPct, p.targetPct, refId, top, p.forceHundredUnit, p.forceHundredSet,
     w.file, p.roles.judge, p.reactionMassKg, p.baseplateMassKg, p.forceHundredWeighted,
     p.forceHundredHow, p.forceHundredAtPct, p.forceHundredVibrator, p.forceHundredSetKnown,
-    p.forceHundredFile, p.forceHundredPath, p.forceHundredWeightedOrigin)
+    p.forceHundredFile, p.forceHundredWeightedOrigin)
 
 proc signatureAsk(state: AppState; s: Session; p: AnalysisParams): SignatureAsk =
   ## What a signature file adds to the Vibrator window's ask: the user's force scale (the
@@ -1276,8 +1274,8 @@ proc openPlot*(state: var AppState; cmd: Command) =
       w.params.targetPct = NaN
     w.params.forceHundredSet = w.params.accelSet
     if not useDefaults:
-      let sweep = AnalysisWindow(file: w.file, record: w.record, path: s.path,
-        forces: (if s.isSignature: foSignature else: foUser), params: AnalysisParams())
+      let sweep = AnalysisWindow(file: w.file, params: AnalysisParams(),
+        forces: (if s.isSignature: foSignature else: foUser))
       discard sweep.settleHundred(sigVibrator(s), w.params)
     if useProfile:
       # a window opened on a file starts from the vibrator QC profile in effect, so two
@@ -1517,7 +1515,6 @@ proc showPlot*(state: var AppState; cmd: Command) =
         next = state.vibProfileOf(pw)
         (next.forceHundredPct, next.forceHundredUnit, next.targetPct) = (NaN, "", NaN)
         (next.hundredHow, next.hundredAtPct) = (hhTyped, NaN)
-        next.hundredPath = ""
       else:
         if reactionMoved or plateMoved:
           # the two weights are one pair: the one changed here, the other as the profile holds

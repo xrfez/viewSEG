@@ -21,8 +21,8 @@
 ## plot"; with Judge left inside Setup, "the Judge box is inside Setup"; with Details ignored,
 ## "details did not happen".
 ## Without a SEG-Y window's built-in 100 told from a typed one, "the target is asked for did not
-## happen". With the record left out of `hundredSetHere`, "the first record's 100 % force
-## ... became ...".
+## happen". With a target changed on the next record working the value out again, "the first
+## record's 100 % force ... became ...".
 ## With the Details tooltip hardcoded to "recorded reference", "the Details tip reads"
 ## reported the wrong noun for a seismic auxiliary trace.
 ##

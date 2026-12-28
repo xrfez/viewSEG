@@ -21,8 +21,11 @@
 ##   force typed;
 ## - the target force first (`targetFirst`): with none typed Set from this sweep does nothing and
 ##   the line beside it says so; 60 typed and the button pressed straight from the box gives the
-##   average over 60 %; 50 typed works it out again; the next sweep in the window and a new
-##   window have the 50. In the roles M's polarity is greyed, GF's is not;
+##   average over 60 %; 50 typed leaves the value and a line says to press the button again,
+##   which gives the average over 50 %; the next sweep in the window and a new window have
+##   the 50. The controller reports 30 %: a line says so on the sweep the value was set from,
+##   not on the next sweep and not for a typed value. In the roles M's polarity is greyed,
+##   GF's is not;
 ## - the 100 % force box grows with a long number typed in it (uismall-counts.png): a small
 ##   one, as the box shows the number applied (nine digits, so a long run of decimals).
 ##
@@ -37,7 +40,10 @@
 ## the folder without a verdict". Updating findings only while judged failed with
 ## "the wheel kept a warning after the verdict was lost". With M's polarity offered on a `.dat`,
 ## "M's polarity can be chosen on a .dat"; with the button active on an empty target, "nothing
-## says to type the target first".
+## says to type the target first". With the line of a target changed not drawn, "100 % is the
+## average over 60 %" did not finish; with the controller's line drawn whatever file the value
+## was set on, "the next sweep's controller is held against a value set on another sweep";
+## drawn for a typed value too, "a typed 100 % force is said to be set from this sweep".
 
 import std/[assertions, importutils, math, monotimes, options, os, strutils, times]
 import parseSSDAT
@@ -237,8 +243,10 @@ proc main*() =
       # Set from this sweep with no target typed, the target typed after it, the next sweep, and
       # the Roles table's M row
       let dir = fx.dir / "target"
-      let first = datFile(dir, "0051_20010203T040506.789000000Z.dat")
-      let next = datFile(dir, "0052_20010203T040606.789000000Z.dat")
+      # (both controllers report 30 %: far from either target typed here)
+      let low = SynthDat(samples: 12000, forceAvg: 30)
+      let first = datFile(dir, "0051_20010203T040506.789000000Z.dat", low)
+      let next = datFile(dir, "0052_20010203T040606.789000000Z.dat", low)
       func params(f: FrameInfo): AnalysisParams = f.core.plots[0].params
       func settled(f: FrameInfo): bool =
         f.core.plots.len == 1 and f.core.plots[0].result.gen > 0 and not f.core.plots[0].waiting
@@ -305,22 +313,38 @@ proc main*() =
           abs(f.params.forceHundredPct - f.average / 0.6) < 1e-6 * f.average,
           $f.params.forceHundredPct & " of " & $f.average
         doAssert not f.shown(W & ".target first")
+        doAssert f.shown(W & ".hundred guard"),
+          "set at 60 % on a sweep its controller reports at 30 %, and no line says so"
         f.shoot("target-typed.png")
         f.retype(W & ".target force", "50")
         f.pressKey(skEnter, true)
         f.pressKey(skEnter, false)
-      do: f.settled and f.params.targetPct == 50
-      list.step "worked out again for the new target":
-        doAssert abs(f.params.forceHundredPct - f.average / 0.5) < 1e-6 * f.average,
-          "the target went from 60 to 50 and the 100 % force stayed " & $f.params.forceHundredPct
+      do: f.settled and f.params.targetPct == 50 and f.shown(W & ".hundred retarget")
+      list.step "the value stays, and a line says how to set it for 50 %":
+        doAssert abs(f.params.forceHundredPct - f.average / 0.6) < 1e-6 * f.average,
+          "the target went from 60 to 50 and the 100 % force became " & $f.params.forceHundredPct
+        f.shoot("target-changed-before.png")
+        f.click(W & ".set hundred")
+      do: f.settled and abs(f.params.forceHundredPct - f.average / 0.5) < 1e-6 * f.average
+      list.step "pressed again: the average over 50 %":
         f.moveMouse(vec2(4, 4))
-      do: true
+      do: not f.shown(W & ".hundred retarget")
       list.step "the next sweep":
         f.shoot("target-changed.png")
         f.apply Command(kind: ckShowFile, panel: MainPanel, path: next)
       do: f.settled and f.core.plots[0].file == next.extractFilename
       list.step "the next sweep has the target":
         doAssert f.params.targetPct == 50, "the next sweep's target is " & $f.params.targetPct
+        doAssert f.shown(W & ".set hundred") and not f.shown(W & ".hundred guard"),
+          "the next sweep's controller is held against a value set on another sweep"
+        var q = f.params
+        (q.forceHundredPct, q.forceHundredHow) = (1000.0, hhTyped)
+        f.apply Command(kind: ckPlotDisplay, plot: f.core.plots[0].id, plotParams: q)
+      do: f.settled and f.params.forceHundredPct == 1000
+      list.step "a typed value is not held against the controller":
+        doAssert f.params.forceHundredFile == next.extractFilename and
+          f.shown(W & ".set hundred") and not f.shown(W & ".hundred guard"),
+          "a typed 100 % force is said to be set from this sweep"
         f.apply Command(kind: ckClosePlot, plot: f.core.plots[0].id)
       do: f.core.plots.len == 0
       list.step "a new window":

@@ -507,7 +507,7 @@ refused when no table part is named, and a non-zero `offset` when more than one 
   sweep is not available until a target force is given, and a command that gives a 100 % force
   with `forceHundredHow` "set from a sweep" and no target is refused with the same words, "type
   the target force first". With either force value, `forceHundredHow` records where that value
-  came from. A new `targetPct` rescales each 100 % force set from the sweep on show. Its
+  came from. A new `targetPct` moves no 100 % force: give the value again for the new target. Its
   ground-force polarity is as recorded or reversed.
   Judge set, Advanced, the force scale and the Job weights are for a signature file; Judge set
   is for a `.vib` alone. Roles... is shown only when a signature file's ground force is

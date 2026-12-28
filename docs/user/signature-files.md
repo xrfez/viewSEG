@@ -274,13 +274,15 @@ which. The fundamental says whether the drive level is at target; a raw peak wel
 at distortion or decoupling. The fundamental's peak decides nothing.
 
 **Where the 100 % force comes from.** Beside its box a note says whether it was typed, or set
-from a sweep ("set from this sweep, target 60 %", or on which file, which vibrator's sweep and
-at which target force: "set on a.dat (vibrator 12) at target 60 %"; "not the 50 % typed now"
-follows when the target in the window is another), or taken from the project's QC profile. "Set
-from this sweep" waits until a target is typed. Each ground force has its own source. Changing
-the target scales each value set from the current sweep by its previous target divided by the
-new target. Typed values and values from other sweeps keep their scale. Clearing the target
-keeps both values and their sources. Folder QC uses a 100 % target when a 100 % force is
+from a sweep (on which file, which vibrator's sweep and at which target force: "set on a.dat
+(vibrator 12) at target 60 %"), or taken from the project's QC profile. "Set
+from this sweep" waits until a target is typed. Each ground force has its own source. A 100 %
+force changes only when you type it or press "Set from this sweep": a target changed or
+cleared afterwards leaves both values and their sources. When the target typed now is not the
+one a value was set at, a line under the box says so ("The 100 % force was set at target 60 %
+and stays as it is. For the 50 % typed now, press Set from this sweep again."): the average
+force is then judged against the new target on the old scale, so press the button again when
+this sweep was driven at the new target. Folder QC uses a 100 % target when a 100 % force is
 available and the target is empty. Set the full-scale force once on a
 high-force sweep and every later sweep is read against it, so a low-force sweep simply reads low.
 There is **one 100 % force for the project**, kept in its QC profile and used for every vibrator,

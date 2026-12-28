@@ -314,7 +314,7 @@ proc row(door: Door; f: Files; config, project: string) =
     st.change(params, frozen, origin)
     let w = st.plots[0]
     expected.forceHundredRecordedOrigin = HundredOrigin(how: hhSweep, file: w.file,
-      path: w.path, record: w.record, atPct: params.targetPct, vibrator: st.vibratorOf(w))
+      atPct: params.targetPct, vibrator: st.vibratorOf(w))
     if not sweeps:
       wanted = expected
       if origin == coWindow: kept = expected

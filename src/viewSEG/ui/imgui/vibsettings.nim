@@ -429,8 +429,7 @@ proc drawForceGroup(w: AnalysisWindow; name: string; planeAt: int; box: float32;
     marks.mark(name & ".force unit")
   # where the value came from: typed, or set on a sweep (which file, which vibrator, which
   # target); it is the project's one, used for every vibrator
-  let here = w.hundredSetHere(weighted)
-  let source = hundredSource(w.params, here, w.params.givenTarget(w.forces), weighted)
+  let source = hundredSource(w.params, weighted)
   # (the sentence of a project that kept different values: made once a frame, and only when shown)
   let said = if source.len > 0: source
              elif planeAt >= 0 and p.forceHundredPct.isNaN: st.hundredConflictNote(w)
@@ -454,11 +453,17 @@ proc drawForceGroup(w: AnalysisWindow; name: string; planeAt: int; box: float32;
   if hint.len > 0:
     wrapped(hint, t, colour = rlWarning)
     marks.mark(name & ".hundred hint")
-  if here:
-    # set on this very sweep: when the controller reports another force for it than the target
-    # typed, say so (the value is set all the same)
-    let guard = hundredGuard(w.result.controllerAvgForcePct,
-      w.params.hundredOrigin(weighted).atPct)
+  # set at another target than the one typed now: the value stays, and the words say which
+  # button sets it for the new target
+  let retarget = hundredRetarget(w.params, w.params.givenTarget(w.forces), weighted)
+  if retarget.len > 0:
+    wrapped(retarget, t, colour = rlWarning)
+    marks.mark(name & ".hundred retarget")
+  let origin = w.params.hundredOrigin(weighted)
+  if origin.how == hhSweep and origin.file == w.file:
+    # set on a sweep of this file: when the controller reports another force for it than the
+    # target typed, say so (the value is set all the same)
+    let guard = hundredGuard(w.result.controllerAvgForcePct, origin.atPct)
     if guard.len > 0:
       wrapped(guard, t, colour = rlWarning)
       marks.mark(name & ".hundred guard")
