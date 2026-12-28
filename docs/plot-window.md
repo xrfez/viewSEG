@@ -219,7 +219,7 @@
 
     | Type | On the samples | Reference (full scale at 0 dB) | Settings |
     |---|---|---|---|
-    | Let viewSEG choose (default; not a type) | AGC on shot, receiver and CMP records, nothing on stacked data | as AGC or None | the AGC window |
+    | Let viewSEG choose (default; not a type) | AGC or nothing, by the kind of record (the row's tip names the kinds) | as AGC or None | the AGC window |
     | None | nothing; 0 dB whatever the amount (greyed) | the record's clip percentile of \|x\| (99 by default), held while panning | |
     | Fixed | nothing | one amplitude, the same for every record and file until changed, so records compare; taken from the record shown when Fixed is chosen | the amplitude; "From this record" |
     | Normalized | each trace to the same level (per trace, or per trace around its expected first break), or nothing (whole record) | that level: RMS, peak or clip percentile, of each trace, of its window around the first break, or of the record | each trace, each trace around the first break (its window), or the whole record; the level |
@@ -240,7 +240,7 @@
 
     | Setting | Default |
     |---|---|
-    | Gain | Let viewSEG choose (AGC on shot, receiver and CMP records, none on stacked data) |
+    | Gain | Let viewSEG choose |
     | AGC window | 500 ms |
     | Fixed amplitude | none until Fixed is chosen: then the record's clip percentile |
     | Normalized | each trace, to its clip percentile of the whole trace (zooming does not change the level; the reader decodes whole traces, as it does for filters); the window around the first break, when chosen: 20 ms before to 40 ms after |
@@ -1111,8 +1111,8 @@ state it), and the most any frequency is raised by, 40 dB unless set (0 to 60).
   "The low end is not restored here." while it is on.
 
 **Raw / processed:** the **Raw** toggle beside the button, and `P` while the plot has
-the focus, bypass or reapply the plot filters under the same gain. A trace's own filter
-still runs. The toggle and shortcut are available when a plot filter or low-end
+the focus, bypass or reapply the plot filters and low-end restoration under the same gain.
+A trace's own filter still runs, on an auxiliary trace too whatever the Aux box says. The toggle and shortcut are available when a plot filter or low-end
 restoration is set. **The Aux traces** go through any applicable plot filters only when
 "Filter the Aux traces too" is ticked. A plot of auxiliary traces alone
 takes its level from them, so an auxiliary trace shown alone is drawn. **Filters that reach no
@@ -1705,7 +1705,7 @@ its shortcut shown there.
 | Page Down / Page Up | Next / previous gather |
 | Home / End | First / last gather |
 | Ctrl + G | Go to a record number |
-| `P` | Raw ↔ processed: bypass or reapply the plot filters under the same gain (not Space: with keyboard navigation on, Space presses the control that has the keyboard's focus, such as the strip button clicked last) |
+| `P` | Raw ↔ processed: bypass or reapply the plot filters and low-end restoration under the same gain (not Space: with keyboard navigation on, Space presses the control that has the keyboard's focus, such as the strip button clicked last) |
 | `K` | Kill or restore the hovered trace (or the selection, when it holds that trace) |
 | `R` | Reverse the polarity of the hovered trace, or put it back (or the selection, when it holds that trace) |
 | `F` | Amplitude spectrum (FFT) of the hovered trace (or the selection) in a new window |

@@ -1120,7 +1120,7 @@ when no map applies to the file.
 | Copy the trace under the pointer into a compare slot (one trace, even if several are selected) | right-click: Compare > Set as A / Set as B | |
 | Undo the last kill, restore or polarity change | Edit > Undo (or right-click: Undo) | Ctrl+Z when focus is on file edits |
 | Redo what was undone | Edit > Redo (or right-click: Redo) | Ctrl+Shift+Z or Ctrl+Y when focus is on file edits |
-| See the traces without the filters, or filtered again | the strip's Raw toggle | `P` |
+| Bypass the plot's filters and a restored low end, or put them back | the strip's Raw toggle | `P` |
 
 **The low frequencies a geophone lost** below its natural frequency can be restored in the
 plot: type the natural frequency and damping in Project > Project settings... > Sensors, open
@@ -1218,15 +1218,17 @@ you set:
   its next two harmonics (x3); **+ Notch** one of your own. Each has its frequency, its
   width (the notch is gone half the width away) and how many harmonics it takes, and can
   be turned off or removed.
-- **Filter the Aux traces too**: off, the auxiliary traces are shown as recorded; on,
+- **Filter the Aux traces too**: off, these filters pass the auxiliary traces by; on,
   they go through the same filters (a notch on an aux reference shows where it passes that
   frequency).
-- **No filters** takes them all away.
+- **No filters** takes them all away and unticks Restore low frequencies.
 
-The **Raw** toggle beside the drop-down (or `P`) shows the traces without the filters,
-under the same gain, so you can compare; press it again for the filtered traces. The
-filters stay on for the next record and file, and a new plot starts with the ones you
-set last. Changing a corner never reads the file again: viewSEG filters the samples it
+The **Raw** toggle beside the drop-down (or `P`) takes these filters and a restored low
+end off the plot, under the same gain, so you can compare; press it again to put them
+back. A filter set on one trace (right-click: Filter this trace...) is not one of them: it
+runs whatever Raw and the Aux box say ([the plot window](../plot-window.md#filters) has the
+rest). The filters stay on for the next record and file, and a new plot starts with the
+ones you set last. Changing a corner never reads the file again: viewSEG filters the samples it
 already holds, and only the traces and times you are looking at (and a little around
 them), so it is as quick on a huge file as on a small one.
 
@@ -1354,19 +1356,20 @@ its colours where the accent is too close to the traces); the trace itself keeps
 its line, where it is a line and not a dense band, takes the colour. Nothing is read again for any of this.
 
 **Gain.** The drop-down in the strip shows the gain, and its settings are in the same
-list. The first row is a checkbox, **Let viewSEG choose**, ticked at first: AGC on shot,
-receiver and CMP records, none on stacked data. Beside it, dim text says what that picks for
+list. The first row is a checkbox, **Let viewSEG choose**, ticked at first: AGC or no
+gain, by the kind of record (its tip names the kinds). Beside it, dim text says what that picks for
 the record shown (**now: AGC 500 ms**, or **now: none, stacked data**). Untick the box
 to pick the type yourself; ticking it again hands the choice back. Under a line, the six
 types are radios, the one in use selected (the one viewSEG picked, while the box is
-ticked; clicking a radio unticks the box and sets that type): **None** (the samples as
-recorded, one scale for the record, and no gain amount: the amount's buttons and box are
+ticked; clicking a radio unticks the box and sets that type): **None** (no gain: one
+scale for the record, and no gain amount: the amount's buttons and box are
 greyed and read 0.0 dB; what you set is kept for the other types), **Fixed** (one scale for every record, so records
 compare), **Normalized** (every trace, or the record, to the same level), **Exponential**
-(more gain later in the record: dB per second, or a power of time, rising until the time
+(a gain that changes with time: dB per second, or a power of time, more gain later for a
+positive number and less for a negative one, until the time
 in its "until" box, 2 000 ms at first, and held after it, so the deep part of the record
-is not blown out; it applies to seismic traces only: an aux reference or other auxiliary trace is left
-as recorded), **Float** (the scale follows what is in view) and **AGC**. Under
+is not blown out; it applies to seismic traces only: an aux reference or other auxiliary trace
+gets none of it), **Float** (the scale follows what is in view) and **AGC**. Under
 **Normalized**, **Each trace, around the first break** takes each trace's level over a
 window around the time the first-break model expects its first arrival (20 ms before to
 40 ms after, in two boxes) instead of over the whole trace, so a weak first arrival

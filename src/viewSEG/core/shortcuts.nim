@@ -114,7 +114,7 @@ const
       keys: "Ctrl+G", what: "Go to a record number",
       covers: "G", chord: "Ctrl+G"),
     ShortcutRow(group: sgPlot, gesture: gsKey, id: "plot.raw",
-      keys: "P", what: "Show the traces raw, or through the filters",
+      keys: "P", what: "Raw: bypass the plot's filters and a restored low end, or put them back",
       covers: "P", chord: "P"),
     ShortcutRow(group: sgPlot, gesture: gsKey, id: "plot.correlate",
       keys: "C", what: "Correlate with the selected reference, or show the raw record",

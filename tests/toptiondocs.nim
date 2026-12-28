@@ -3,6 +3,9 @@
 ## Removing the AGC, gain choice, plot pass band, trace pass band or trace high-cut end
 ## tooltip call fails its source check. Clearing After fails the own-filter explanation check.
 ## Restoring the old wording loses the scope, cutoff, Nyquist and plot-filter qualifications.
+## With Raw's row or tip naming the plot filters alone, the low-end restoration check fails.
+## With the automatic gain's row naming shot, receiver and CMP records alone, the offset
+## gather and unknown kind checks fail.
 ## Pointer-based placement overlaps AGC. Dropping either edge constraint on placement lets
 ## the disabled + Notch tip leave the viewport. Dropping the hover check shows help at rest.
 ## Removing the exception for a checked correlation box stops it being cleared.
@@ -1374,6 +1377,8 @@ proc main*() =
         (seismicWords(soNormPercentile).explain, "percentile of |x| in the selected scope"),
         (seismicWords(soDbPerSValue).explain, "falling gain"),
         (seismicWords(soPowerValue).explain, "falling curve"),
+        (seismicWords(soGainChoose).explain, "offset and other gathers"),
+        (seismicWords(soGainChoose).explain, "record of unknown kind"),
         (seismicWords(soUntil).explain, "holds steady"),
         (gainChoiceTip(dgExponential, DisplaySettings()), "holds steady after Until"),
         (seismicWords(soNotchRemove).explain, "Removes this notch."),
@@ -1382,6 +1387,10 @@ proc main*() =
         (notchPresetTip(60), "below Nyquist"),
         (seismicWords(soOwnAfter).explain, "applicable plot filters"),
         (seismicWords(soRaw).explain, "plot filters"),
+        (seismicWords(soRaw).explain, "low-end restoration"),
+        (seismicWords(soRaw).explain, "own filter still runs"),
+        (filterRawTip(Processing(geophone: GeophoneFix(on: true))), "low-end restoration"),
+        (filterRawTip(Processing(band: pbHighCut, raw: true)), "low-end restoration"),
         (filterRawTip(Processing()), "plot filter"),
         (filterRawTip(Processing(band: pbHighCut)), "plot filters"),
         (filterRawTip(Processing(band: pbHighCut, raw: true)), "plot filters"),

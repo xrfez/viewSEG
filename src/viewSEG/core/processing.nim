@@ -27,8 +27,9 @@
 ## side or a notch that cannot be is left out, so moving a slider never
 ## stops the processing.
 ##
-## `raw` shows the traces without the filters and as the geophone gave them (the
-## display gain still applies, so the two compare); `aux` puts the auxiliary traces through
+## `raw` shows the traces without these filters and as the geophone gave them (the
+## display gain still applies, so the two compare; a trace's own filter, a reversal, a kill
+## and a time shift still apply too); `aux` puts the auxiliary traces through
 ## the filters too (processSEG passes them by otherwise, as it does dead
 ## traces: `auxLiveRows`).
 ##
@@ -69,7 +70,8 @@ type
 
   Processing* = object
     ## A layer's filters, and how they are shown (the module documentation).
-    raw*: bool          ## the traces without the filters: as recorded, under the same gain
+    raw*: bool          ## the traces without these filters and `geophone`, under the same gain;
+                        ## a trace's own filter and its edits still apply
     aux*: bool          ## the auxiliary traces go through the filters too
     dc*: DcRemoval = dcNone
     band*: PassBand = pbNone

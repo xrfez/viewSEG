@@ -474,8 +474,8 @@ const
         "Forget this monitor's calibration and use the assumed size",
         "", NoSettingsCommand, ""),
       soGainChoose: row("gain.auto", "Let viewSEG choose",
-        "AGC on shot, receiver and CMP records, none on stacked data. Untick to pick the " &
-      "type yourself.",
+        "AGC on shot, receiver, CMP, offset and other gathers, none on stacked data and a " &
+          "record of unknown kind. Untick to pick the type yourself.",
         "command \"display\": display.gain", "", ""),
       soClip: row("gain.clip", "Full scale at the",
         "The percentile of |x| drawn at full scale at 0 dB (the colour map's ends: black and " &
@@ -639,7 +639,8 @@ const
           "first breaks",
         "command \"processing\": processing.geophone.limitDb", "", "dB"),
       soRaw: row("filter.raw", "Raw",
-        "Shows the traces without plot filters, under the same gain.",
+        "Shows the traces without plot filters and low-end restoration, under the same gain. " &
+          "A trace's own filter still runs.",
         "command \"processing\": processing.raw", "", ""),
       soShowPicks: row("breaks.picks", "Show picks",
         "",
@@ -874,10 +875,14 @@ func reachText*(reach: FilterReach): string =
   of frNone, frAll: ""
 
 func filterRawTip*(pr: Processing): string =
-  ## Explains how the Raw toggle bypasses plot filters, or why it is disabled.
+  ## Explains what the Raw toggle bypasses (plot filters and low-end restoration, never a
+  ## trace's own filter), or why it is disabled.
   if not pr.changesPlot: "Raw is unavailable until a plot filter or low-end restoration is set"
-  elif pr.raw: "Raw (on). Click to reapply the plot filters (" & rawKeyTip & ")"
-  else: "Raw (off). Click to bypass the plot filters under the same gain (" & rawKeyTip & ")"
+  elif pr.raw:
+    "Raw (on). Click to reapply the plot filters and low-end restoration (" & rawKeyTip & ")"
+  else:
+    "Raw (off). Click to bypass the plot filters and low-end restoration under the same " &
+      "gain. A trace's own filter still runs (" & rawKeyTip & ")"
 
 template gainChoiceWords*(gain: DisplayGain): untyped =
   ## The manual gain choice's row.
