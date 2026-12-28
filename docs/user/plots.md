@@ -28,7 +28,7 @@ The text names the settings in force: your filters, the reference, the units. Th
 
 **Shows.** Time in ms across, frequency in Hz up; the colour is the amplitude in dB below the largest amplitude in the picture (0 dB is the brightest cell). One cell is one frame and one frequency bin.
 
-**Computed from.** The traces chosen. Each trace's mean is removed first. Hann frames of the length set above (Hann), overlapping by the overlap set above. Through the filters set in the Seismic window, if any are on. A trace's own filter, a reversed polarity and a time shift are applied as set.
+**Computed from.** The chosen traces, averaged when several are selected. With no selection or trace under the pointer, the first shown trace that is neither killed nor marked dead is used. If all are killed or dead, the first shown trace is used. Each trace's mean is removed first. Hann frames of the length set above (Hann), overlapping by the overlap set above. Through the filters set in the Seismic window, if any are on. A trace's own filter, a reversed polarity and a time shift are applied as set.
 
 **Reading it.** A sweep is a line climbing (or falling) across the picture; a vertical streak is a short broadband burst such as a spike; a horizontal band is a steady tone such as power-line noise; a band that fades shows lost energy at those frequencies.
 

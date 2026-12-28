@@ -63,6 +63,9 @@ server, and it works without a network. Run `viewSEG` on Linux or
 Find the guide for the job you want to do or the code you want to change.
 [Documentation index](docs/index.md) · [Building and testing](docs/building.md)
 
+The Spectrogram opens on a single trace by default and averages several when selected.
+[Spectrogram and other analysis plots](docs/plot-window.md#new-plot)
+
 Pick a display size under **Window > Size**. In a narrow window, **»** opens the
 remaining menus. [Windows and display scale](docs/windows.md)
 

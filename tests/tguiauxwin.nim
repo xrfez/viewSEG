@@ -420,6 +420,23 @@ proc main*() =
     proc closeFft(f: FrameInfo) =
       f.apply Command(kind: ckCloseSpectrum, spectrum: f.core.spectra[^1].id)
     step("close the FFT window", closeFft, proc (f: FrameInfo): bool = f.core.spectra.len == 1)
+    step("point at the killed trace without a selection", proc (f: FrameInfo) =
+      f.apply Command(kind: ckClearSelection)
+      pointAt = f.atPosition(0)
+      f.moveMouse(pointAt), after(4))
+    step("Aux trace menu", proc (f: FrameInfo) = f.click(pointAt, button = 3),
+      proc (f: FrameInfo): bool = f.markOf("aux.menu.newplot").size.x > 0)
+    clickMark("aux.menu.newplot")
+    clickMark("aux.menu.newplot." & $avSpectrogram)
+    step("Spectrogram of the trace under the pointer", noop, proc (f: FrameInfo): bool =
+      result = f.core.plots.len == 1 and not f.core.plots[0].waiting
+      if result:
+        doAssert f.core.plots[0].traces == @[base + 3],
+          "the Aux trace menu must use the trace under the pointer"
+        doAssert f.core.plots[0].result.leftOut == 1)
+    step("close the Spectrogram", proc (f: FrameInfo) =
+      f.apply(Command(kind: ckClosePlot, plot: f.core.plots[0].id)),
+      proc (f: FrameInfo): bool = f.core.plots.len == 0)
     # a kill made in the Aux window is the file's: the Seismic window, shown with its
     # Aux traces and the killed ones hidden, leaves the trace out
     step("Seismic + Aux, killed traces hidden", seismicAndAux,

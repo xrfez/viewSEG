@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+The Spectrogram opens on one trace when nothing is selected and no trace is under the pointer.
+It uses the first shown trace that is neither killed nor marked dead, or the first shown trace
+if all are killed or dead. Selecting several traces shows their power average.
+
 Phase in Vibrator, Envelope and Cross-correlation defaults to **Followed**. It tracks the
 difference through full turns and resumes from the last drawn value after a gap. Gaps
 at least a pixel wide stay open when curves are reduced to fit the screen. Older settings

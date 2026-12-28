@@ -1215,9 +1215,9 @@ does not.
 
 - **View > Analysis**, on the traces selected in the Seismic window (only the six
   plot rows are greyed while no file is shown; the submenu stays enabled, and Compare
-  two traces still runs. With no trace selected a plot window opens and says what to
-  click, for example "Click a trace in the Seismic window to show its spectrogram.",
-  and fills in as soon as one is selected);
+  two traces still runs). With no trace selected or under the pointer, a Spectrogram
+  opens on the first shown trace that is neither killed nor marked dead, or the first
+  shown trace if all are killed or dead. Other views that need a selection ask for one;
 - **the plot's right-click menu > New plot**, on the trace under the pointer, or on the
   selection when that trace is in it.
 
@@ -1240,9 +1240,11 @@ one's is left out too, and counted "at another interval", as a spectrum window d
 trace with no sample interval of its own takes its file's, and is left out when it has
 none. A soft fill and a thin outline around the **Freeze** pin and label show when it is on. Unless
 **Freeze** is on (the pin at the right of the first row of controls), a window
-follows the Seismic plot it was opened from, as the Spectrum panel does: the selection in
-the record on show. With no selection, an envelope uses the first trace, an f-k uses
-the seismic traces, and a vibrator signature uses the recorded reference and the next channels. A new record, a sort, a kill or a restore, the plot's
+follows the plot it was opened from, as the Spectrum panel does: the selection in
+the record on show. With no selection, the spectrogram and envelope follow the first
+shown trace that is neither killed nor marked dead, or the first shown if all are.
+An f-k uses the seismic traces, and a vibrator signature uses the recorded reference and the
+next channels. A new record, a sort, a kill or a restore, the plot's
 filters, a reversal, reverse-all and another file opened in the plot all work it out again. A file that cannot feed
 the view (a vibrator signature of a record with no recorded reference, or no aux reference on a seismic record) leaves the window open and says
 so, and a file that can brings the numbers back. Frozen, a window keeps the traces and the
@@ -1252,7 +1254,7 @@ settings works out from the traces it is frozen on.
 
 | View | Of | Shows | processSEG |
 |---|---|---|---|
-| **Spectrogram** | the traces (several: their power average) | amplitude against time and frequency, in dB from the largest, in a density colour map, with its scale | `averageSpectrogramInto` |
+| **Spectrogram** | one trace by default, or the power average of several chosen traces | amplitude against time and frequency, in dB from the largest, in a density colour map, with its scale | `averageSpectrogramInto` |
 | **Envelope and instantaneous frequency** | the first trace | the trace, its envelope and its instantaneous frequency (Hz); with a usable reference, the phase difference (°) and the reference's dim frequency | `analyticInto`, `wrapDeg` |
 | **Cross-correlation** | each trace (up to 8) against a reference | the correlation coefficient and its envelope against lag; the amplitude ratio (dB) and phase difference (°) per frequency | `crossCorrelateInto`, `compareInto` |
 | **Vibrator signature** | a vibrator unit: its reference (Ref), ground force (GF), reaction-mass (M) and baseplate (B) traces | against sweep time, for the ground force judged: its phase to Ref; its force (fundamental and peak, in % of the 100 % force when that is set); the frequency (Ref's and the ground force's); the distortion (THD, %); the stretches past a peak limit in the error colour; with Details also the other ground force, M, B, the recorded reference, the harmonics and a table per signal | `analyzeVibrators` |

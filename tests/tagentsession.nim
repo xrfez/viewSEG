@@ -677,6 +677,12 @@ proc main*() =
       st.agent(%*{"kind": "clear edits"})
       st.agentLevel = alKeep
       st.agent(%*{"kind": "clear selection"})
+      st.agent(%*{"kind": "hover", "trace": -1})
+      let firstShown = st.firstTrace + st.panel(MainPanel).shown[0]
+      st.agent(%*{"kind": "open plot", "plotView": "spectrogram"})
+      doAssert st.plots[0].traces == @[firstShown],
+        "the agent's Spectrogram must open on the first shown trace without a selection"
+      st.agent(%*{"kind": "close plot", "plot": st.plots[0].id})
       # Before the file is loaded: the choice is kept, and taken back. Seen to fail
       # when this stood after the join, which loads the file and refuses the choice.
       st.agent(%*{"kind": "choose crs", "crsChoice": {"path": sps.s, "code": "EPSG:4267",

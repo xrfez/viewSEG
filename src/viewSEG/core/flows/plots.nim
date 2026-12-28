@@ -34,7 +34,7 @@ import ../app/[comparestate, messagefile, plotbook, surveystate, vibchoices]
 from ../analysis/plotnames import MaxPlotTraces
 from ../plotoptions import applied
 from ../reads/files import checkingWords, chosenReference, editsAt, editsChecking, gatherOf,
-  pilotOfRecord, recordText, reversedOwnOrRule, samePath, traceRules
+  pilotOfRecord, recordText, reversedOwnOrRule, samePath, traceKilled, traceRules
 from ../reads/panels import joinedOf
 from ../reads/settings import hasVibProfileInEffect, keeps, vibProfileInEffect
 from ../reads/spectra import editsStamp, filtersText, ownKeyOf, pilotKeyOf, sameFollow,
@@ -798,6 +798,21 @@ proc gatherOrder(state: AppState; k, i: int): seq[int] =
   else:
     for t in s.gathers[g].traces: result.add t
 
+proc defaultTrace(state: AppState; k, i: int): (seq[int], string) =
+  ## Takes the first shown trace that is neither killed nor marked dead from cached
+  ## trace metadata. If all are killed or dead, takes the first shown trace.
+  let order {.cursor.} = state.panels[k].shown
+  if order.len == 0:
+    result = (@[], "the plot shows no trace")
+  else:
+    let keys {.cursor.} = state.sessions[i].file.index.keys
+    var first = order[0]
+    for t in order:
+      if keys[t].status != tsDead and not state.traceKilled(i, t):
+        first = t
+        break
+    result = (@[first], "")
+
 proc codeRolesIn(s: Session; fileTraces: openArray[int]; roles: VibRoles;
     accelSet = asB): (bool, VibRoles) =
   ## `roles` with the places the identification codes of `fileTraces` (indices in `s`'s
@@ -1183,8 +1198,8 @@ proc vibRolesLine*(state: AppState; w: AnalysisWindow; long = true): string =
 
 func plotsCanOpen*(state: AppState; panel: PanelId): bool =
   ## Whether the analysis windows (FFT, New plot) can be opened on `panel`: it
-  ## shows a file. Nothing else is needed: with no trace selected they open
-  ## and say what to click.
+  ## shows a file. With no trace selected, a Spectrogram can use a trace shown
+  ## by the panel and other analysis windows can ask what to click.
   let k = state.findPanel(panel)
   k >= 0 and state.shownFile(k) >= 0
 
@@ -1211,13 +1226,11 @@ proc openEmptyPlot(state: var AppState; cmd: Command; k, i: int) =
   state.stampPick(state.plots.high, k, i)
 
 proc openPlot*(state: var AppState; cmd: Command) =
-  ## `ckOpenPlot`: a new analysis window of `cmd.plotTraces` (else the
-  ## selected traces of the panel's file, else the trace under the
-  ## pointer). A node orientation, when no traces are named, takes the
-  ## traces the plot shows, in its order, whatever is selected. With nothing
-  ## to show, the window opens empty and says what to click, and a selection
-  ## fills it; otherwise the numbers are asked for at once. An envelope is of
-  ## the first trace. A vibrator signature opened on one trace takes
+  ## `ckOpenPlot` uses `cmd.plotTraces`, the file's selection or the trace under the pointer.
+  ## Without a choice, a Spectrogram takes the first shown trace neither killed nor dead
+  ## (the first shown trace if all are). A window without traces awaits selection.
+  ## Node orientation without named traces uses all shown traces in order.
+  ## An envelope keeps the first trace. A vibrator signature opened on one trace takes
   ## the record's coded traces when its first traces carry the vibrator codes. A `.vib`
   ## without ground force keeps the reference and the chosen set's accelerations. Outside a
   ## signature file, it adds traces after the first coded trace up to `MaxVibratorTraces`.
@@ -1257,6 +1270,7 @@ proc openPlot*(state: var AppState; cmd: Command) =
     if t in s: traces.add t - s.base
     else: inc outside
   traces = deduplicate(traces)
+  if ids.len == 0 and cmd.plotView == avSpectrogram: (traces, _) = state.defaultTrace(k, i)
   if traces.len == 0 and ids.len == 0:
     state.openEmptyPlot(cmd, k, i)
     return
@@ -1267,14 +1281,15 @@ proc openPlot*(state: var AppState; cmd: Command) =
     # the first ones, side by side: taken evenly, their spacing would not be
     state.log.add(sevInfo, s.name, "An f-k of the first " & $MaxPlotTraces & " of the " &
       $traces.len & " traces.")
-  let order = state.gatherOrder(k, i)
   if cmd.plotView == avFk:
+    let order = state.gatherOrder(k, i)
     # the rows go in the order the plot shows, whatever chose them, so the sign
     # of a dip does not depend on how the window was opened
     var rank = initTable[int, int]()
     for j, t in order: rank[t] = j
     traces = traces.sortedByIt(rank.getOrDefault(it, order.len))
-  state.shapeOpened(cmd.plotView, i, traces, order)
+    state.shapeOpened(cmd.plotView, i, traces, order)
+  else: state.shapeOpened(cmd.plotView, i, traces)
   let useDefaults = cmd.plotParams == AnalysisParams()
   let useProfile = cmd.plotView == avVibrator and s.isSignature and
     state.hasVibProfileInEffect and useDefaults
@@ -1699,10 +1714,9 @@ proc defaultOf(state: AppState; view: AnalysisView; k, i: int; order: seq[int]):
   ## What `view` shows of the record with no selection, and why it cannot
   ## when the record has nothing for it.
   case view
-  of avEnvelope:
-    if order.len == 0: return (@[], "the plot shows no trace")
-    (@[order[0]], "")
-  of avSpectrogram, avCorrelation, avOrientation:
+  of avEnvelope, avSpectrogram:
+    state.defaultTrace(k, i)
+  of avCorrelation, avOrientation:
     if order.len == 0: return (@[], "the plot shows no trace")
     var traces = order
     state.shapeOpened(view, i, traces)

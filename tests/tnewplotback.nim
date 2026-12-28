@@ -461,6 +461,22 @@ proc main*() =
       doAssert st.floorClick() == live, "a floor change was remembered differently after restart"
       doAssert not toSeq(st.log.items).anyIt("busy" in it.text), "an empty spectrogram asked"
 
+    block frozenSpectrogram:
+      let project = fx.dir / "Frozen Spectrogram"
+      block save:
+        var st = create(config, project)
+        defer: st.shutdown()
+        st.show(path)
+        st.apply Command(kind: ckOpenPlot, plotView: avSpectrogram, plotTraces: @[2, 3])
+        st.change(0, st.plots[0].params, frozen = true)
+      var st = open(config, project)
+      defer: st.shutdown()
+      st.show(path)
+      doAssert st.settle(st.answered)
+      let base = st.sessions[0].base
+      doAssert st.plots[0].frozen and st.plots[0].traces == @[base + 2, base + 3] and
+        st.plots[0].result.used == 2, "the project must restore the Spectrogram's kept traces"
+
     block forceSettings:
       let four = fx.vibFourSegy
       let sweep = datFile(fx.dir / "data", "0043_20010203T040507.789000000Z.dat")

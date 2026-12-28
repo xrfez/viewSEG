@@ -1,8 +1,8 @@
 ## The plots of the special views open with a file shown and no trace selected,
 ## in the running frontend, headless, by real clicks:
 ##
-## - View > Analysis > each view (spectrogram, envelope,
-##   cross-correlation, vibrator signature, f-k) with no trace selected opens a
+## - View > Analysis > Spectrogram opens on the first shown trace with no selection;
+## - the envelope, cross-correlation, vibrator signature and f-k each open a
 ##   window that is shown and says what to click (`awaitingWords`), not a
 ##   refusal;
 ## - the toolbar's FFT button does the same, with its spectrum's words;
@@ -15,7 +15,7 @@
 ## while no trace is selected, "the FFT button opened no window"; with the empty window
 ## not following the selection, "the windows filled in did not happen".
 ##
-## `VIEWSEG_SCREENSHOTS=<dir>` saves the menu open, an empty spectrogram window and
+## `VIEWSEG_SCREENSHOTS=<dir>` saves the menu open, the spectrogram window and
 ## an empty FFT window there (the synthetic fixture).
 ##
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
@@ -101,10 +101,15 @@ proc main*() =
         doAssert f.core.plots.len == n + 1, "View > Analysis > " & $v &
           " opened no window: " & $f.core.plots.len
         let w = f.core.plots[n]
-        doAssert w.view == v and w.traces.len == 0 and w.result.awaiting and
-          w.result.problem == awaitingWords(v), $v & " window: " & w.result.problem
+        doAssert w.view == v
+        if v == avSpectrogram:
+          doAssert w.traces == @[0] and not w.result.awaiting,
+            "View > Analysis > Spectrogram must open on trace 1"
+        else:
+          doAssert w.traces.len == 0 and w.result.awaiting and
+            w.result.problem == awaitingWords(v), $v & " window: " & w.result.problem
         f.markOf("new plot " & $w.id).size.x > 0)
-      if n == 0: shot("spectrogram-empty")
+      if n == 0: shot("spectrogram-one-trace")
     for n, v in Views: openView(n, v)
     click("tool.FFT")
     step("the toolbar's FFT opened its window", noop, proc (f: FrameInfo): bool =
@@ -121,6 +126,7 @@ proc main*() =
       for n, v in Views:
         let w = f.core.plots[n]
         if w.result.awaiting: result = false
+        elif v == avSpectrogram and w.traces != @[0, 1, 2, 3]: result = false
         elif v != avVibrator and w.traces.len == 0: result = false)
 
     var at = 0

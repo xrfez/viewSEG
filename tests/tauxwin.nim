@@ -31,6 +31,9 @@
 ## unknown; with `followAux` restarting the read at every call (the plot read again each frame,
 ## as two panels on one record once did to the jobs), `opened` never settled.
 
+## Without the empty shown-order check, a Spectrogram on the empty Aux plot
+## tries to index the empty order.
+
 import std/[os, sequtils]
 import parseSEG
 import viewSEG/core/[settingsnif, state]
@@ -142,9 +145,15 @@ proc main*() =
         st.mainReady and st.panel(MainPanel).layers[0].source.gather == 1)
       doAssert st.aux.layout.traces == 0 and st.aux.laidOut,
         "a record with no auxiliary traces: an empty layout"
+      st.apply Command(kind: ckOpenPlot, plotOf: st.aux.id, plotView: avSpectrogram)
+      doAssert st.plots[0].traces.len == 0 and st.plots[0].result.awaiting,
+        "an empty Aux plot opened a Spectrogram on a seismic trace"
       st.apply Command(kind: ckGather, panel: MainPanel, gather: 0)
       doAssert st.settle(st.auxReady and st.aux.layers[0].source.gather == 0 and
         st.aux.layout.traces == 2)
+      doAssert st.settle(st.plots[0].traces == @[base + 3] and not st.plots[0].waiting),
+        "a Spectrogram must follow the first trace the Aux plot shows"
+      st.apply Command(kind: ckClosePlot, plot: st.plots[0].id)
       st.apply Command(kind: ckShowFile, panel: MainPanel, path: other)
       doAssert st.settle(st.mainReady and st.auxReady and
         st.aux.layers[0].source.file == st.panel(MainPanel).layers[0].source.file and

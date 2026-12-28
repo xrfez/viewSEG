@@ -201,7 +201,7 @@ proc spectrogramOf*(rows: openArray[seq[float32]]; dtMs, t0Ms: float64;
   result.image = img
   result.note = $windowLen & "-sample frames (" & $(float64(windowLen) * dtMs) &
     " ms) every " & $hop & " samples" &
-    (if rows.len > 1: ", " & $rows.len & " traces" else: "")
+    (if rows.len > 1: ", " & $rows.len & " traces averaged" else: "")
 
 # --------------------------------------------------------------- envelope --
 

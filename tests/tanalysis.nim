@@ -27,6 +27,8 @@
 ## the spectrogram: peak at 7.8125 Hz"; with an empty trace left out of the
 ## average, "the spectrogram used 1 traces, not 2"; with a short trace's
 ## samples not copied, "a short trace was left out of the average".
+## With the count alone in the Spectrogram note, the eight-trace note failed
+## the assertion that it says the traces were averaged.
 ## With a line per trace in a correlation's note, "the cross-correlation note ... was ..."
 ## for eight traces; with the plot's filters joined to a note, the same for the
 ## spectrogram once a band-pass is on. With a line for each copy of the reference, "two
@@ -397,10 +399,11 @@ proc main*() =
                 r.note & "\" was \"" & seen[n][i].note & "\""
               doAssert r.warning == seen[n][i].warning, label & ": the " & $r.view &
                 " warning \"" & r.warning & "\" was \"" & seen[n][i].warning & "\""
-      # one trace and eight: the same note but for the count of traces, and a
+      # one trace and eight: the same note but for the average, and a
       # correlation's one trace has its match, shift and turn in a line of its own
       let (one, eight) = (seen[0], seen[1])
-      doAssert eight[0].note == one[0].note & ", 8 traces", eight[0].note & " / " & one[0].note
+      doAssert eight[0].note == one[0].note & ", 8 traces averaged",
+        eight[0].note & " / " & one[0].note
       doAssert one[1].note.len > 0, "an envelope against a reference has no note"
       doAssert eight[1].note == one[1].note, eight[1].note & " / " & one[1].note
       let lines = one[CorrelationAt].note.splitLines

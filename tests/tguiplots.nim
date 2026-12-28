@@ -8,6 +8,8 @@
 ## - its cursor, the window focused, steps a frame with Right and a
 ##   frequency bin with Up, held where the keys put it, and reads its time,
 ##   frequency and dB; Esc lets it go;
+## - clicking a trace in Seismic makes the Spectrogram follow it and Esc
+##   clears the selection, so it follows the first shown trace;
 ## - an envelope window's curve plots take the same cursor: clicked, Right
 ##   holds it a sample on in that plot, with the time written on the axis
 ##   and the reading "Held · ...";
@@ -22,7 +24,7 @@
 ##   wavenumber (per trace), the frequency, dB and the apparent velocity;
 ## - seven more windows each open inside the main window;
 ## - the toolbar's Spectrogram button is enabled with no trace selected: a click
-##   opens a window that says what to click, which two selected traces then fill.
+##   opens on the first trace and follows the next selection.
 ##
 ## - each Freeze pin toggles (the envelope and the vibrator signature): frozen
 ##   on, the window keeps its filters while the plot's change; off, it follows.
@@ -41,12 +43,12 @@
 ## the vibrator signature's table not drawn, "details on did not happen";
 ## with an f-k's velocity not read, "0.0 /trace · 125.2 Hz: -49.35 dB";
 ## with the toolbar's Spectrogram dispatch left out of the app, "the toolbar's
-## Spectrogram opens its window did not happen"; with no empty window opened, "a click on it
-## opens an empty window did not happen".
+## Spectrogram opens its window did not happen".
 ##
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
 
 import support/viewmenu
+import imguin/cimgui
 import std/[math, options, os, sets, strutils]
 import viewSEG/core/[analysis, geometry, state]
 import viewSEG/ui/imgui/app
@@ -166,6 +168,31 @@ proc main*() =
       true)
     key("Esc", skEscape)
     step("let go", noop, proc (f: FrameInfo): bool = not f.core.plots[0].cursor.held)
+    var spectrogramAt: ImVec2_c
+    step("clear the Seismic plot for selection", proc (f: FrameInfo) =
+      spectrogramAt = igFindWindowByName("###newplot-1").Pos
+      let origin = igGetMainViewport().Pos
+      igSetWindowPos_Str("###newplot-1", ImVec2_c(x: origin.x, y: origin.y + 870),
+        ImGui_Cond_Always.cint)
+      igSetWindowCollapsed_Str("###newplot-1", true, ImGui_Cond_Always.cint),
+      proc (f: FrameInfo): bool = f.markOf("new plot 1.image").size.x == 0)
+    step("point at trace 3 in Seismic", proc (f: FrameInfo) =
+      pointAt = f.traceX(2)
+      f.moveMouse(pointAt),
+      proc (f: FrameInfo): bool = f.pick.found and f.pick.position == 2)
+    proc clickTrace(f: FrameInfo) =
+      f.pressMouse(pointAt, true)
+      f.pressMouse(pointAt, false)
+    step("focus Seismic", clickTrace, after(3))
+    step("click trace 3 in Seismic", clickTrace, proc (f: FrameInfo): bool =
+      f.core.selection.selectedCount == 1 and f.core.plots[0].traces == @[2])
+    key("Esc in Seismic", skEscape)
+    step("Spectrogram goes back to trace 1", noop, proc (f: FrameInfo): bool =
+      f.core.selection.selectedCount == 0 and f.core.plots[0].traces == @[0])
+    step("restore the analysis window's placement", proc (f: FrameInfo) =
+      igSetWindowPos_Str("###newplot-1", spectrogramAt, ImGui_Cond_Always.cint)
+      igSetWindowCollapsed_Str("###newplot-1", false, ImGui_Cond_Always.cint),
+      proc (f: FrameInfo): bool = f.markOf("new plot 1.image").size.x > 0)
     # closed (it floats over the plot's middle), its number free again
     step("closed", proc (f: FrameInfo) =
       f.apply(Command(kind: ckClosePlot, plot: 1)),
@@ -205,14 +232,26 @@ proc main*() =
       f.apply(Command(kind: ckClosePlot, plot: 1)),
       proc (f: FrameInfo): bool = f.core.plots.len == 0)
     # the plot's menu over a trace: its cross-correlation against the pilot
-    step("over trace 3", proc (f: FrameInfo) = f.moveMouse(f.traceX(2)),
-      proc (f: FrameInfo): bool = f.pick.found and f.pick.position == 2)
-    step("the plot's menu", proc (f: FrameInfo) =
-      pointAt = f.traceX(2)
-      f.pressMouse(pointAt, true, 3)
-      f.pressMouse(pointAt, false, 3),
-      proc (f: FrameInfo): bool = f.markOf("plot.menu.newplot").size.x > 0)
-    to("plot.menu.newplot")
+    proc seismicTraceMenu() =
+      step("over trace 3", proc (f: FrameInfo) = f.moveMouse(f.traceX(2)),
+        proc (f: FrameInfo): bool = f.pick.found and f.pick.position == 2)
+      step("the plot's menu", proc (f: FrameInfo) =
+        pointAt = f.traceX(2)
+        f.pressMouse(pointAt, true, 3)
+        f.pressMouse(pointAt, false, 3),
+        proc (f: FrameInfo): bool = f.markOf("plot.menu.newplot").size.x > 0)
+      to("plot.menu.newplot")
+    seismicTraceMenu()
+    click("plot.menu.newplot." & $avSpectrogram)
+    step("Spectrogram of the trace under the pointer", noop, proc (f: FrameInfo): bool =
+      result = f.core.plots.len == 1 and not f.core.plots[0].waiting
+      if result:
+        doAssert f.core.plots[0].traces == @[2],
+          "the Seismic trace menu must use the trace under the pointer")
+    step("close the menu's Spectrogram", proc (f: FrameInfo) =
+      f.apply(Command(kind: ckClosePlot, plot: 1)),
+      proc (f: FrameInfo): bool = f.core.plots.len == 0)
+    seismicTraceMenu()
     click("plot.menu.newplot." & $avCorrelation)
     step("a correlation", noop, proc (f: FrameInfo): bool =
       result = f.core.plots.len == 1 and not f.core.plots[0].waiting
@@ -359,8 +398,7 @@ proc main*() =
               "new plot " & $w.id & " at " & $r & " is not inside the main window's " & $room)
 
     # the toolbar's Spectrogram button, as View > Analysis > Spectrogram: enabled
-    # with no trace selected, where it opens a window that says what to click; two
-    # traces clicked then fill that window without reopening it
+    # with no trace selected, where it opens on trace 1 and follows the selection.
     var plots = 0
     step("no trace selected", proc (f: FrameInfo) =
       f.apply(Command(kind: ckClearSelection)), after(2))
@@ -368,20 +406,20 @@ proc main*() =
       doAssert f.core.selection.selectedCount == 0
       plots = f.core.plots.len, after(1))
     click("tool." & avSpectrogram.viewName)
-    step("a click on it opens an empty window", noop, proc (f: FrameInfo): bool =
+    step("a click on it opens on trace 1", noop, proc (f: FrameInfo): bool =
       result = f.core.plots.len == plots + 1
       if result:
         let w = f.core.plots[^1]
-        doAssert w.view == avSpectrogram and w.traces.len == 0 and w.result.awaiting and
-          w.result.problem == awaitingWords(avSpectrogram), "the empty window: " & $w.traces)
+        doAssert w.view == avSpectrogram and w.traces == @[0] and not w.result.awaiting,
+          "the toolbar's Spectrogram must open on trace 1")
     step("two selected for the toolbar", proc (f: FrameInfo) =
       f.apply(Command(kind: ckSelect, traces: @[0, 1], mode: smReplace)),
       proc (f: FrameInfo): bool =
         f.core.selection.selectedCount == 2 and f.core.plots[^1].traces == @[0, 1])
-    step("the empty window filled in", noop, proc (f: FrameInfo): bool =
+    step("the window averages the selection", noop, proc (f: FrameInfo): bool =
       let w = f.core.plots[^1]
       doAssert w.view == avSpectrogram and plots + 1 == f.core.plots.len, "no new window"
-      not w.result.awaiting)
+      not w.waiting and "2 traces averaged" in w.result.note)
 
     var at = 0
     var started = false

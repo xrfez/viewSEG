@@ -277,7 +277,9 @@ func spectrogramText(f: ExplainFacts): string =
       "dB below the largest amplitude in the picture (0 dB is the brightest cell" &
       (if known(f.floorDb): ", " & num(f.floorDb) & " dB the lowest colour" else: "") & ").",
       "One cell is one frame and one frequency bin."),
-    part("Computed from", f.what("The traces chosen."),
+    part("Computed from", f.what("The chosen traces, averaged when several are selected. " &
+      "With no selection or trace under the pointer, the first shown trace that is neither " &
+      "killed nor marked dead is used. If all are killed or dead, the first shown trace is used."),
       (if f.count > 1: "Several traces are combined as their power average (RMS)." else: ""),
       "Each trace's mean is removed first.",
       closed(frame & " (Hann), overlapping by " & (if known(f.overlap): num(f.overlap) &

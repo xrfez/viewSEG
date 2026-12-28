@@ -20,12 +20,18 @@
 ## Seen to fail: with the windows locked to the traces that opened them,
 ## "the spectrogram did not follow the selection".
 ## Without the open-file check, a frozen FFT tried to read the closed file and raised IndexDefect.
+## With the no-selection open left empty, a Spectrogram on a 24-trace
+## record did not show trace 1 alone.
+## Skipping the kill or dead check picks the first killed or dead trace.
+## Without the empty-selection check the Spectrogram replaces a selection.
+## Without the Spectrogram kind check a correlation opens on the default trace.
+## With the whole-order Spectrogram fallback, clearing the selection averaged the record.
 ##
 ## Break to see it fail: in `followSpectra`, skip the repick (an FFT window
 ## keeps the traces it was opened on: "the FFT window did not follow the
 ## selection"). The same skip in `followPlots` fails the New plot blocks.
 
-import std/strutils
+import std/[assertions, strutils]
 import viewSEG/core/state
 import utils/[fixtures, waiting]
 
@@ -48,13 +54,41 @@ proc main*() =
       st.panel(MainPanel).shown.len > 0)
     var s = st.sessions[0]
 
+    block opensOnOneTrace:
+      doAssert st.panel(MainPanel).shown.len == 24
+      st.apply Command(kind: ckOpenPlot, plotView: avSpectrogram)
+      doAssert st.plots[0].traces == @[s.base],
+        "a Spectrogram opened on a record of 24 traces shows trace 1 alone"
+      doAssert st.settle(st.answered(0)) and st.plots[0].result.used == 1
+      doAssert st.plots[0].title.startsWith("Spectrogram 1: trace 1 ·")
+      doAssert st.plots[0].headLine.startsWith("trace 1 ·")
+      st.apply Command(kind: ckClosePlot, plot: st.plots[0].id)
+      st.apply Command(kind: ckOpenPlot, plotView: avCorrelation)
+      doAssert st.plots[0].result.awaiting, "a correlation with no selection must ask for a trace"
+      st.apply Command(kind: ckClosePlot, plot: st.plots[0].id)
+
+    block skipsKilled:
+      st.apply Command(kind: ckEdit, panel: MainPanel, edit: teKilled, edited: @[s.base],
+        on: true)
+      st.apply Command(kind: ckOpenPlot, plotView: avSpectrogram)
+      doAssert st.plots[0].traces == @[s.base + 1], "the default did not skip the killed trace"
+      doAssert st.settle(st.answered(0)) and st.plots[0].result.used == 1
+      st.apply Command(kind: ckSelect, traces: @[s.base + 2], mode: smReplace)
+      st.apply Command(kind: ckOpenPlot, plotView: avEnvelope)
+      st.apply Command(kind: ckClearSelection)
+      doAssert st.plots[0].traces == @[s.base + 1] and st.plots[1].traces == @[s.base + 1],
+        "both windows must follow the first unkilled trace when the selection is cleared"
+      st.apply Command(kind: ckClosePlot, plot: st.plots[1].id)
+      st.apply Command(kind: ckClosePlot, plot: st.plots[0].id)
+      st.apply Command(kind: ckUndoEdit, panel: MainPanel)
+
     block followsSelection:
       st.apply Command(kind: ckSelect, traces: ids(s, @[0, 1]), mode: smReplace)
       st.apply Command(kind: ckOpenPlot, plotView: avSpectrogram)
       st.apply Command(kind: ckOpenPlot, plotView: avEnvelope)
       st.apply Command(kind: ckOpenPlot, plotView: avEnvelope)
       doAssert st.plots.len == 3, st.log[st.log.len - 1].text
-      doAssert st.plots[0].traces == ids(s, @[0, 1])
+      doAssert st.plots[0].traces == ids(s, @[0, 1]), "the selection must win over the default"
       doAssert st.plots[1].traces == ids(s, @[0]), "an envelope is of the first selected"
       doAssert not st.plots[0].frozen
       doAssert st.settle(st.answered(0) and st.answered(1) and st.answered(2))
@@ -69,6 +103,7 @@ proc main*() =
     block followsRecord:
       # no selection: the record's own traces; the next record is followed
       st.apply Command(kind: ckClearSelection)
+      doAssert st.plots[0].traces == @[s.base], "clearing the selection must pick trace 1 alone"
       doAssert st.plots[1].traces == @[s.base],
         "with no selection the envelope is not the record's first trace: " & $st.plots[1].traces
       let asks = st.plots[0].asks
@@ -77,6 +112,7 @@ proc main*() =
       s = st.sessions[0]
       doAssert st.plots[1].traces == @[s.base + Channels],
         "the envelope did not follow the record: " & $st.plots[1].traces
+      doAssert st.plots[0].traces == @[s.base + Channels]
       doAssert st.plots[0].asks > asks, "the spectrogram did not ask again for the record"
       doAssert st.plots[0].record.len > 0
 
@@ -87,10 +123,11 @@ proc main*() =
       st.apply Command(kind: ckSort, panel: MainPanel,
         order: @[SortKey(field: hfChannel, descending: true)])
       doAssert st.settle(st.panel(MainPanel).shown.len > 0 and
-        st.panel(MainPanel).shown[0] != 0)
+        st.panel(MainPanel).shown[0] == 2 * Channels - 1)
       doAssert st.plots[1].traces != before,
         "the envelope did not follow the sort: still " & $st.plots[1].traces
       doAssert st.plots[1].first == st.panel(MainPanel).shown[0]
+      doAssert st.plots[0].traces == @[s.base + 2 * Channels - 1]
       st.apply Command(kind: ckSort, panel: MainPanel, order: @[])
       doAssert st.settle(st.panel(MainPanel).shown.len > 0 and st.panel(MainPanel).shown[0] == Channels)
 
@@ -318,6 +355,40 @@ proc main*() =
       doAssert g.settle(g.answered(0) and g.plots[0].result.gen == g.plots[0].asked)
       doAssert g.plots[0].traces == @[gs.base + 7], "the latest selection lost: " &
         $g.plots[0].traces
+      discard g.shutdown()
+
+    block deadUnreadableAndAllKilled:
+      var g = initAppState()
+      let path = fx.deadAndNotANumberSegy()
+      g.apply Command(kind: ckShowFile, panel: MainPanel, path: path)
+      doAssert g.settle(g.sessions.len == 1 and g.panel(MainPanel).shown.len == Channels)
+      let base = g.sessions[0].base
+      g.apply Command(kind: ckEdit, panel: MainPanel, edit: teKilled, on: true,
+        edited: @[base, base + 1, base + 2, base + 3])
+      var settings = g.settings
+      settings.hideKilled = true
+      g.apply Command(kind: ckSettings, settings: settings)
+      doAssert g.settle(g.panel(MainPanel).shown.len == Channels - 4)
+      doAssert g.panel(MainPanel).shown[0] == 4
+      g.apply Command(kind: ckOpenPlot, plotView: avSpectrogram)
+      doAssert g.plots[0].traces == @[base + 5], "the default did not skip the dead trace"
+      g.apply Command(kind: ckClosePlot, plot: g.plots[0].id)
+      g.apply Command(kind: ckEdit, panel: MainPanel, edit: teKilled, on: true, edited: @[base + 5])
+      g.apply Command(kind: ckOpenPlot, plotView: avSpectrogram)
+      doAssert g.settle(g.answered(0))
+      doAssert g.plots[0].traces == @[base + 6] and g.plots[0].result.notNumber == 1,
+        "the default did not report the unreadable trace"
+      g.apply Command(kind: ckClosePlot, plot: g.plots[0].id)
+      settings.hideKilled = false
+      g.apply Command(kind: ckSettings, settings: settings)
+      doAssert g.settle(g.panel(MainPanel).shown.len == Channels)
+      var all: seq[int] = @[]
+      for i in 0..<Channels: all.add base + i
+      g.apply Command(kind: ckEdit, panel: MainPanel, edit: teKilled, on: true, edited: all)
+      g.apply Command(kind: ckOpenPlot, plotView: avSpectrogram)
+      doAssert g.settle(g.answered(0))
+      doAssert g.plots[0].traces == @[base] and g.plots[0].result.leftOut == 1,
+        "with every trace killed, the default must name trace 1"
       discard g.shutdown()
 
 when isMainModule:
