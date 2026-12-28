@@ -4,7 +4,7 @@
 ##
 ## Seen to fail with the leading forward coefficient changed for the projection,
 ## geodesic distances and convergence, and with the leading inverse coefficient
-## changed for the round trip. The array check fails if an ordinate is changed.
+## changed for the round trip. The array check fails without the in-place projection.
 ## The extent, series limits and invalid-input checks fail with their checks removed.
 
 import std/[assertions, math]
@@ -12,7 +12,7 @@ when defined(release):
   import std/[monotimes, times]
 import nimProjStatic
 from nimProjStatic/private/abi import PJ, PJ_COORD, proj_create, proj_destroy, proj_errno
-import viewSEG/core/[mapview, measuregrid]
+import processSEG/survey/measuregrid
 from viewSEG/core/store/sqlite import nil
 
 type ProjFactors {.importc: "PJ_FACTORS", header: "proj.h", bycopy, completeStruct.} = object
@@ -68,7 +68,7 @@ proc lattice() =
           let y = float64(j) * 25_000.0
           let ll = referenceLonLat(t, x, y)
           let xy = toGrid(g, ll)
-          let back = toLonLat(g, xy)
+          let back = toLonLat(g, xy.x, xy.y)
           let expected = proj_factors(p, radians(ll))
           doAssert proj_errno(p) == 0, "PROJ convergence"
           let gridError = hypot(xy.x - x, xy.y - y)
@@ -140,15 +140,17 @@ proc arrays() =
   let g = initMeasureGrid(initGridDef(Meridian, 32.0, Wgs84.a, Wgs84.invF))
   let lons = [Meridian, -95.7, -97.1, NaN, -97.0]
   let lats = [32.0, 31.8, 33.6, 34.0, NaN]
-  let batch = placeOnGrid(g, lons, lats)
-  doAssert batch.len == lons.len, "array result has one point per input"
-  for i, p in batch:
+  var x = lons
+  var y = lats
+  toGridInto(g, x, y, x, y)
+  for i in 0..<lons.len:
     let single = toGrid(g, LonLat(lon: lons[i], lat: lats[i]))
-    doAssert cast[uint64](p.x) == cast[uint64](single.x) and
-      cast[uint64](p.y) == cast[uint64](single.y), "array differs from single point"
-  doAssert placeOnGrid(g, [], []).len == 0, "empty arrays"
+    doAssert cast[uint64](x[i]) == cast[uint64](single.x) and
+      cast[uint64](y[i]) == cast[uint64](single.y), "in-place array differs from single point"
+  var emptyX, emptyY: array[0, float64]
+  toGridInto(g, emptyX, emptyY, emptyX, emptyY)
   doAssertRaises(ValueError):
-    discard placeOnGrid(g, [], lats)
+    toGridInto(g, [], lats, x, y)
 
 proc surveyExtent() =
   let points = [LonLat(lon: 179.81, lat: 31.92), LonLat(lon: -179.75, lat: 32.152),
@@ -161,7 +163,7 @@ proc surveyExtent() =
   let east = toGrid(g, points[1])
   doAssert west.x < 0.0 and east.x > 0.0 and east.x - west.x < 50_000.0,
     "grid positions stay close across the antimeridian"
-  doAssert abs(toLonLat(g, west).lon - points[0].lon) < 1e-10,
+  doAssert abs(toLonLat(g, west.x, west.y).lon - points[0].lon) < 1e-10,
     "inverse longitude wraps at the antimeridian"
   let wide = [LonLat(lon: 0.0), LonLat(lon: 160.0), LonLat(lon: -170.0)]
   doAssert centredOn(wide, Wgs84.a, Wgs84.invF).origin.lon == 95.0, "shortest longitude arc"
@@ -198,10 +200,10 @@ proc invalidInputs() =
 
   block inverseDomain:
     let g = initMeasureGrid(initGridDef(0.0, 0.0, Wgs84.a, Wgs84.invF))
-    for p in [MapPoint(y: 20_000_000.0), MapPoint(x: 20_000_000.0),
-        MapPoint(x: NaN), MapPoint(y: NaN), MapPoint(x: Inf)]:
-      let ll = toLonLat(g, p)
-      doAssert ll.lon.isNaN and ll.lat.isNaN, "invalid inverse position " & $p
+    for (x, y) in [(0.0, 20_000_000.0), (20_000_000.0, 0.0),
+        (NaN, 0.0), (0.0, NaN), (Inf, 0.0)]:
+      let ll = toLonLat(g, x, y)
+      doAssert ll.lon.isNaN and ll.lat.isNaN, "invalid inverse position " & $(x, y)
 
 when defined(release):
   proc measurePlacement() =
@@ -214,10 +216,10 @@ when defined(release):
       lats[i] = 29.3 + float64(i div 1_000) * 0.0054
     let cpuStart = cpuTime()
     let start = getMonoTime()
-    let points = placeOnGrid(g, lons, lats)
+    toGridInto(g, lons, lats, lons, lats)
     let elapsed = (getMonoTime() - start).inNanoseconds
     let cpuElapsed = cpuTime() - cpuStart
-    doAssert points.len == Count and points[^1].x > 0.0
+    doAssert lons[^1] > 0.0
     echo "Placed one million points in ", float64(elapsed) / 1e6, " ms elapsed, ",
       cpuElapsed * 1e3, " ms CPU"
 
