@@ -46,8 +46,8 @@
 ## ... window: one of window, plot, ...". With the plot's image drawn time
 ## down after the agent turned it, "turned: the killed trace's row 776"
 ## (pixels of ink). With the sign not lingering (`lingering` never set),
-## "no lingering sign after the agent went". Closing the client after the connected
-## frame drew but before checking it also gave that failure with the live client count.
+## "no lingering sign after the agent went"; with the connected mark and colour drawn while it
+## lingers, "connected, after the agent went"; with half of `SignLinger`, "it lingered 2516 ms".
 ## With `pictureOf` not knowing a panel with no trace to draw, "not idle with every trace
 ## hidden: ... not drawn yet"; with the plot's last image given whatever the window shows,
 ## "a screenshot of the plot with every trace hidden".
@@ -247,6 +247,7 @@ proc agent(s: Scenario) {.thread.} =
 
 var calls: Channel[string] ## the short-lived agent's steps, for the main thread
 var seen: Channel[bool] ## the main thread's word to it
+var asked: MonoTime ## when it made its last call; read once its thread is joined
 
 proc shortLived(s: Scenario) {.thread.} =
   ## An agent that connects, gives a command, and while still connected says
@@ -262,11 +263,11 @@ proc shortLived(s: Scenario) {.thread.} =
     return
   calls.send("connected")
   discard seen.recv() # the main thread saw the sign
+  asked = getMonoTime()
   if c.call("state", %*{"parts": ["program"]}).failed:
     calls.send("problem: state failed")
     return
   c.close()
-  calls.send("gone")
 
 proc main*() =
 
@@ -360,7 +361,9 @@ proc main*() =
       var stage = 0 # 0 connecting, 1 connected, 2 gone: lingering, 3 back to "agents: on"
       var problem = ""
       let since = getMonoTime()
-      var gone, back: MonoTime # when the agent went, and when the sign said so
+      var left = false # no agent was connected any more when the frame before ended
+      var lingered = false # a frame showed the lingering sign
+      var back: MonoTime # when the sign was "agents: on" again
       proc ink(f: FrameInfo): Rgba =
         ## The sign's colour: of its pixels, the one farthest from its
         ## background (the commonest), the core of a stroke.
@@ -407,22 +410,22 @@ proc main*() =
             seen.send(true)
             stage = 2
         of 2:
-          if ok and msg == "gone": gone = getMonoTime()
-          if gone != MonoTime():
-            if f.markOf("status.agent lingering").size.x > 0:
-              if f.agentControl.lastCall != "state": fail("the last call: " &
-                f.agentControl.lastCall)
-              elif f.markOf("status.agent connected").size.x > 0: fail("connected, and lingering")
-              elif f.ink.nearest(colours) != 1:
-                fail("the lingering sign is not halfway to dim: " & $f.ink)
-            elif f.markOf("status.agent connected").size.x <= 0:
-              # A client can leave after this frame drew the connected sign.
-              if getMonoTime() - gone < initDuration(seconds = 1):
-                fail("no lingering sign after the agent went")
-              else:
-                back = getMonoTime()
-                if f.ink.nearest(colours) != 2: fail("the sign is not dim again: " & $f.ink)
-                else: stage = 3
+          if f.markOf("status.agent lingering").size.x > 0:
+            if f.agentControl.lastCall != "state": fail("the last call: " &
+              f.agentControl.lastCall)
+            elif f.markOf("status.agent connected").size.x > 0: fail("connected, and lingering")
+            elif f.ink.nearest(colours) != 1:
+              fail("the lingering sign is not halfway to dim: " & $f.ink)
+            else: lingered = true
+          elif f.markOf("status.agent connected").size.x > 0:
+            # (an agent that leaves while a frame is drawn may still be in its sign)
+            if left: fail("connected, after the agent went")
+          elif not lingered: fail("no lingering sign after the agent went")
+          else:
+            back = getMonoTime()
+            if f.ink.nearest(colours) != 2: fail("the sign is not dim again: " & $f.ink)
+            else: stage = 3
+          left = f.agentControl.clients == 0
         else: f.stop()
         if stage < 3 and getMonoTime() - since > Patience:
           fail("stopped at stage " & $stage & ": the last call " & f.agentControl.lastCall &
@@ -435,11 +438,11 @@ proc main*() =
       calls.close()
       seen.close()
       doAssert code == 0 and problem.len == 0, problem
-      let lingered = (back - gone).inMilliseconds
-      # (the call was answered before the agent said it had gone)
-      doAssert lingered >= SignLinger.inMilliseconds - 1000, "it lingered " & $lingered & " ms"
-      echo "tguiagent: the sign said the agent's last call for ", lingered,
-        " ms after it went"
+      # (from just before the call was sent, so never less than the program's own time)
+      let shown = back - asked
+      doAssert shown >= SignLinger, "it lingered " & $shown.inMilliseconds & " ms"
+      echo "tguiagent: the sign said the agent's last call for ", shown.inMilliseconds,
+        " ms after it"
 
     block anAgentKillsATrace:
       results.open()
