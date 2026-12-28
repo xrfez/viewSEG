@@ -300,7 +300,8 @@ proc drawTraceMenu(mu: var TraceMenusUi; st: AppState; k: int; marks: var Marks;
   menuHeading(marks, "Analyse", "plot.menu.heading.analyse")
   let newPlot = igBeginMenu((IconPulse & "  New plot").cstring, under >= 0)
   marks.mark("plot.menu.newplot")
-  tip("Open a plot of the selected traces")
+  if tip("Open a plot of the selected traces", submenuOpen = newPlot):
+    marks.mark("plot.menu.newplot tip")
   if newPlot:
     for e in PlotEntries:
       if igMenuItem_Bool((e.icon & "  " & e.name).cstring,
@@ -313,7 +314,8 @@ proc drawTraceMenu(mu: var TraceMenusUi; st: AppState; k: int; marks: var Marks;
     igEndMenu()
   let compare = igBeginMenu((IconPulse & "  Compare").cstring, under >= 0)
   marks.mark("plot.menu.compare")
-  tip("Copy this trace into one of the two compare slots")
+  if tip("Copy this trace into one of the two compare slots", submenuOpen = compare):
+    marks.mark("plot.menu.compare tip")
   if compare:
     # The trace under the pointer, not the selection: a comparison is one trace a slot.
     if igMenuItem_Bool("Set as A", nil, false, under >= 0):

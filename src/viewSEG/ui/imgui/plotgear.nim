@@ -71,7 +71,7 @@ proc drawVendorFields(p: Panel; st: AppState; marks: var Marks; prefix: string;
   igSeparator()
   let open = igBeginMenu(seismicWords(soVendor).label.cstring, true)
   marks.mark(prefix & "vendor")
-  tip(seismicWords(soVendor).explain)
+  tip(seismicWords(soVendor).explain, submenuOpen = open)
   if open:
     let first = vendorFieldMenu(list, shown, "")
     if first.filtered:

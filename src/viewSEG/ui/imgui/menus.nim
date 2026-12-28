@@ -297,8 +297,9 @@ proc item(a: MenuAction; res: var MenuResult; enabled = true; prefix = "menu-lab
     res.actions.incl a
   if marked != nil: marked[].mark("menu." & $a)
 
-proc tip(text: string; mark = "") =
-  if igIsItemHovered(ImGui_HoveredFlags_ForTooltip.cint or
+proc tip(text: string; mark = ""; submenuOpen = false) =
+  # An item's tooltip would be drawn over the submenu it has opened: none while it is open.
+  if not submenuOpen and igIsItemHovered(ImGui_HoveredFlags_ForTooltip.cint or
       ImGui_HoveredFlags_AllowWhenDisabled.cint) and igBeginItemTooltip():
     igPushTextWrapPos(igGetCursorPosX() + igGetFontSize() * TipWidth)
     igTextUnformatted(text.cstring, nil)
@@ -377,7 +378,8 @@ proc drawProjects(input: MenuInput; res: var MenuResult) =
   tip(projectTip & " For choices that apply across projects, open Program settings.",
     "menu." & $maProject)
   igBeginDisabled(input.projectName.len == 0)
-  if markedMenu("Vendor map", true):
+  let vendor = markedMenu("Vendor map", true)
+  if vendor:
     if marked != nil: marked[].mark("menu.project.vendor")
     var rules = @[("Automatic", "automatic")]
     for name in input.vendorMaps: rules.add (name, name)
@@ -392,7 +394,7 @@ proc drawProjects(input: MenuInput; res: var MenuResult) =
         "Automatic (every map loaded is offered; the most specific one that matches a file " &
         "decodes it), one map by name (only that one, and only for the files it matches), or " &
         "None" else: "A vendor map is chosen for a project: outside one, every map loaded is " &
-        "offered (Automatic)")
+        "offered (Automatic)", "menu.Vendor map", submenuOpen = vendor)
   let noProject = input.projectName.len == 0
   let databases = markedMenu("Database", true)
   if marked != nil: marked[].mark("menu.Database")
@@ -427,7 +429,8 @@ proc drawProjects(input: MenuInput; res: var MenuResult) =
     tip("This computer's project databases: name, folder, when last opened, size and " &
       "whether the project folder is still there. Deleting one does not touch the folder")
     igEndMenu()
-  tip("Back up or import the records database, or list this computer's project databases")
+  tip("Back up or import the records database, or list this computer's project databases",
+    "menu.Database", submenuOpen = databases)
   igSeparator()
   let survey = markedMenu("Survey", true)
   marked[].mark("menu.Survey")
@@ -514,7 +517,7 @@ proc drawLayouts(input: MenuInput; res: var MenuResult) =
         igPopID()
     igEndMenu()
   tip(if mine: "Arrange the windows as a layout you saved does"
-      else: "The layouts you save are listed here")
+      else: "The layouts you save are listed here", "menu.Load", submenuOpen = load)
   igBeginDisabled(not input.keepsLayouts)
   item(maSaveLayout, res)
   tip("Keep the windows as they are now under a name, to load again")
@@ -691,7 +694,7 @@ proc drawAnalysisMenu(input: MenuInput; res: var MenuResult) =
         "cross-correlation against the project's reference. The plot follows Seismic unless frozen"
       elif input.canPlot: "A window of the selected traces: it opens now and shows them " &
         "once you click a trace in the Seismic window"
-      else: "Open a file to plot traces, or open Compare two traces.")
+      else: "Open a file to plot traces, or open Compare two traces.", submenuOpen = open)
   if open:
     for e in PlotEntries:
       if not e.fft:

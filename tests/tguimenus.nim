@@ -23,7 +23,9 @@
 ## acts on Trace 9, not 3 selected traces"; with the all-traces item never
 ## ticked, "the tick: 0 pixels"; with the header's right click opening
 ## nothing (no `igOpenPopup` on its button), "the header's values: the
-## header's menu opens did not happen".
+## header's menu opens did not happen"; with the menu bar's Project > Database
+## tooltip drawn over its open submenu, "a tooltip was drawn over Project >
+## Database's open submenu".
 ##
 ## Seen to fail at 702 ms on a 1920 by 1080 display. The menu extended
 ## seven pixels below the main window and got its own viewport. Reading
@@ -197,6 +199,32 @@ proc main*() =
         plot = f.markOf("plot.data")
         theme = f.theme)
     rightClickStep("a trace", 20, "Trace 21")
+    # The plot menu's submenus: the tooltip of New plot or Compare is not drawn over the
+    # submenu it has opened.
+    var newPlotTip, compareTip = false
+    var trace: Vec2
+    step("a trace's menu: point at the trace", proc (f: FrameInfo) =
+      trace = f.pointAt(20, tMs = 240)
+      f.moveMouse(trace), proc (f: FrameInfo): bool = true)
+    step("a trace's menu: it opens", proc (f: FrameInfo) = f.click(trace, button = 3),
+      proc (f: FrameInfo): bool = f.markOf("plot.menu").size.x > 0 and wait > 3)
+    step("point at New plot until its tooltip delay passes", proc (f: FrameInfo) =
+      f.moveMouse(f.markOf("plot.menu.newplot").centre), proc (f: FrameInfo): bool =
+        newPlotTip = newPlotTip or f.markNames("plot.menu.newplot tip").len > 0
+        wait > 90 and f.markNames("plot.menu.newplot.").len > 0)
+    step("point at Compare until its tooltip delay passes", proc (f: FrameInfo) =
+      f.moveMouse(f.markOf("plot.menu.compare").centre), proc (f: FrameInfo): bool =
+        compareTip = compareTip or f.markNames("plot.menu.compare tip").len > 0
+        wait > 90 and f.markOf("plot.menu.compareA").size.x > 0)
+    step("Esc closes the plot's menu", proc (f: FrameInfo) =
+      # off the menu: under the pointer a submenu would open again after Esc
+      f.moveMouse(vec2(plot.pos.x + 2, plot.pos.y + 2)), proc (f: FrameInfo): bool =
+      # Esc closes a submenu first: press again until the whole menu is closed
+      if f.markOf("plot.menu").size.x == 0:
+        result = true
+      elif wait mod 8 == 0:
+        f.pressKey(skEscape, true)
+        f.pressKey(skEscape, false))
     # three traces selected: a right click on one of them acts on all three
     proc selectStep(name: string; position: int; ctrl: bool) =
       ## Steps: the pointer over `position`, then a click there (with Ctrl
@@ -310,6 +338,30 @@ proc main*() =
     step("its Traces tab", proc (f: FrameInfo) = f.click(h), proc (f: FrameInfo): bool =
       f.markOf("plot.more.header.auto").size.x > 0 and f.markOf("plot.more.header.offset").size.x > 0)
 
+    # Project > Database: with its submenu open, the item's tooltip is not drawn over it;
+    # the greyed Window > Load (no saved layout) keeps its tooltip.
+    var databaseTip, loadTip = false
+    step("the Project menu", noop, proc (f: FrameInfo): bool =
+      # the first click may only close another popover: click again until the menu shows
+      if f.markOf("menu.Database").size.x > 0:
+        result = true
+      elif wait mod 8 == 0:
+        let at = f.markOf("menu.Project").centre
+        f.moveMouse(at)
+        f.pressMouse(at, true)
+        f.pressMouse(at, false))
+    step("point at Database until its submenu and the tooltip delay pass", proc (f: FrameInfo) =
+      f.moveMouse(f.markOf("menu.Database").centre), proc (f: FrameInfo): bool =
+        databaseTip = databaseTip or f.markNames("menu.Database.tip:").len > 0
+        wait > 90 and f.markOf("menu.project.database.backup").size.x > 0)
+    step("point at Window", proc (f: FrameInfo) =
+      f.moveMouse(f.markOf("menu.Window").centre), proc (f: FrameInfo): bool =
+        f.markOf("menu.Load").size.x > 0)
+    step("point at the greyed Load until its tooltip shows", proc (f: FrameInfo) =
+      f.moveMouse(f.markOf("menu.Load").centre), proc (f: FrameInfo): bool =
+        loadTip = loadTip or f.markNames("menu.Load.tip:").len > 0
+        wait > 90 and f.markOf("menu.Load").size.x > 0)
+
     # ------------------------------------------------------------ driver --
     proc onFrame(f: FrameInfo) =
       if at >= steps.len or failed.len > 0:
@@ -334,6 +386,10 @@ proc main*() =
     doAssert code == 0, "run() exit code " & $code
     doAssert failed.len == 0, failed
     doAssert at == steps.len, "stopped at " & steps[min(at, steps.high)].name
+    doAssert not databaseTip, "a tooltip was drawn over Project > Database's open submenu"
+    doAssert not newPlotTip, "a tooltip was drawn over the plot menu's open New plot"
+    doAssert not compareTip, "a tooltip was drawn over the plot menu's open Compare"
+    doAssert loadTip, "the greyed Window > Load drew no tooltip"
     doAssert ticks.len == 4 and ticks[0] == 0 and ticks[1] == 0 and ticks[2] == 0,
       "a tick before the reversal: " & $ticks
     doAssert ticks[3] > 5, "the tick: " & $ticks[3] & " pixels"
