@@ -17,9 +17,12 @@
 ## - A pick the fit finds off the model (`mismatched`) has a link along time
 ##   between the two bars and a heavier pick bar.
 ## - Times are drawn where the plot draws that sample: each trace's own time
-##   axis moved to the layout's (`plotShift`), and a pick also by the trace's
-##   edit shift (`displayShiftMs`). The model is not moved by an edit.
-## - A stored mark (`core/records/pickstore`, read as `PickMark`) of a trace in view is
+##   axis moved to the layout's (`plotShift`), and a pick also by the trace's edit shift
+##   (`displayShiftMs`). The model is not moved by an edit. `fileTime` is the way back,
+##   from what is under the pointer.
+## - A hand pick is a full-width bar with a filled dot, or a separate line at wide views.
+##   The program's pick on that trace stays faint. Killing the trace hides the hand pick.
+## - An agent mark (`core/records/pickstore`, read as `PickMark`) of a trace in view is
 ##   drawn on that trace's live pick, in a third ink: kept (`bmKept`) two ticks along time at
 ##   the ends of the pick's bar, refused (`bmRefused`) one across its centre, cannot judge
 ##   (`bmUnjudged`) a half-length one there, and an override (`bmOverride`) its own bar at
@@ -35,6 +38,7 @@
 
 import std/[algorithm, math, options]
 import ../core/[edits, firstbreaks, geometry, orientation, panels, pickstrip, viewport]
+from ../core/pick import Pick
 import ../core/app/pickstate
 import ../core/records/pickstore
 
@@ -53,6 +57,8 @@ type
     bmRefused  ## "bad": a tick along time across the bar's centre
     bmUnjudged ## "cannot judge": a half-length tick at the centre
     bmOverride ## a stored override: a bar at its time, linked to the live pick
+    bmHand     ## the user's pick bar, line or link in stored ink
+    bmHandDot  ## the filled centre of a hand-pick bar
 
   BreakMark* = object
     ## A segment, in screen pixels.
@@ -60,7 +66,7 @@ type
     a*, b*: Vec2
     position*: int ## the plot's position of the trace (a line's: of its first end)
     trace*: int    ## the trace's number in its file (-1 for a line)
-    faint*: bool   ## a pick of low confidence
+    faint*: bool   ## a weak pick or the program pick under a hand pick
     heavy*: bool   ## a pick that disagrees with the model
     stale*: bool   ## a stored mark that no longer matches the shown picks
 
@@ -97,14 +103,14 @@ func barThickness*(size: BreakSize; kind: MarkKind; heavy, lines: bool): float32
 
 func isStored*(k: MarkKind): bool {.inline.} =
   ## Whether `k` is a stored mark's kind (a third ink), not the model's, the pick's or a link.
-  k in bmKept .. bmOverride
+  k in bmKept .. bmHandDot
 
 func markOpacity*(m: BreakMark): float32 {.inline.} =
   ## The opacity of a mark's ink in both renderers. A stale stored mark keeps its shape.
   case m.kind
   of bmLink: 0.55'f32
   of bmPick: (if m.faint: 0.45'f32 else: 1'f32)
-  of bmModel: 1'f32
+  of bmModel, bmHand, bmHandDot: 1'f32
   of bmKept, bmRefused, bmUnjudged, bmOverride: (if m.stale: 0.7'f32 else: 1'f32)
 
 func staleIn*(b: FirstBreaks; rows: openArray[PickMark]; traces: Slice[int]; basis: uint64): bool =
@@ -128,7 +134,7 @@ func shows*(k: MarkKind; picks, model: bool): bool {.inline.} =
   of bmModel: model
   of bmPick: picks
   of bmLink: picks and model
-  of bmKept, bmRefused, bmUnjudged, bmOverride: picks
+  of bmKept .. bmHandDot: picks
 
 func along*(p: Vec2; s: ScreenAxis): float32 {.inline.} =
   if s == saX: p.x else: p.y
@@ -139,6 +145,12 @@ func at*(s: ScreenAxis; a, b: float32): Vec2 {.inline.} =
 
 func other*(s: ScreenAxis): ScreenAxis {.inline.} = (if s == saX: saY else: saX)
 
+func fileTime*(p: Pick; edits: FileEdits; dtMs: float64; killed = false): float64 {.inline.} =
+  ## The file time of the point under the pointer on the trace under it (`p`, as the plot's
+  ## hover found it): the plot's time on the trace's own axis (`laterMs`), less the edit
+  ## shift its samples are drawn with. The inverse of where `breakGeometry` draws a pick.
+  p.at.tMs + p.laterMs - displayShiftMs(edits, p.trace, dtMs, killed)
+
 func breakGeometry*(b: FirstBreaks; shown: openArray[int]; layout: PanelLayout;
     view: Viewport; m: Turn; plot: Rect; size = bzMedium; ui = 1'f32;
     showWeak = true; edits = FileEdits(); killed: seq[int] = @[];
@@ -146,7 +158,8 @@ func breakGeometry*(b: FirstBreaks; shown: openArray[int]; layout: PanelLayout;
   ## The marks of the traces of `layout` in `view`, in `plot` (pixels),
   ## turned as `m` says, bars of `size` (`barWidth`; `ui`: the interface
   ## scale). `shown[position]` is the file trace at each position. Without
-  ## `showWeak` a pick that is `faint` has no mark. Empty unless `b` is done.
+  ## `showWeak`, a weak pick is hidden unless the trace has a visible hand pick.
+  ## Empty unless `b` is done.
   ## `modelOf` and `pickOf` are file time. Both are drawn on the layout's axis
   ## (including after filtering, `plotShift`). The pick, including a far-off first-pass
   ## marker (`pickOf`), is then moved by the trace's edit shift
@@ -155,7 +168,7 @@ func breakGeometry*(b: FirstBreaks; shown: openArray[int]; layout: PanelLayout;
   ## (`killed`: the traces a project rule kills too, ascending).
   ## A reversal changes no time. `stored` holds marks in file trace order on a record
   ## or gather trace order on a receiver gather. `basis` identifies the picker inputs
-  ## (`basisOf`). Each visible mark uses `staleOf` for its shade. Line mode
+  ## (`basisOf`). Agent marks use `staleOf` for their shade; a hand pick is never stale. Line mode
   ## appends stored marks after the pick lines and skips that pass when `stored` is empty.
   result = BreakGeometry()
   if b.state != bkDone or shown.len == 0 or layout.traces <= 0: return
@@ -175,9 +188,16 @@ func breakGeometry*(b: FirstBreaks; shown: openArray[int]; layout: PanelLayout;
       killed.binarySearch(trace) >= 0))
   func timeY(t, shift: float64): float32 =
     if t.isNaN: NaN.float32 else: screenOf(view, m, plot, axTime, t + shift)
+  func byHand(stored: openArray[PickMark]; trace: int): bool =
+    result = false
+    let i = stored.firstMark(trace)
+    if i < stored.len:
+      let mark {.cursor.} = stored[i]
+      result = mark.trace == trace and mark.source == psUser and mark.pickMs.isSome and
+        not edits.has(teKilled, trace) and killed.binarySearch(trace) < 0
   let tick = 3 * ui ## half the length of a verdict's tick along time
   proc addStored(o: var seq[BreakMark]; rows: openArray[PickMark]; trace, p: int;
-      c, h: float32) =
+      c, h: float32; lines: bool; previous: var BreakMark) =
     ## The stored marks of file trace `trace` at position `p`, centre `c`, a bar of half
     ## length `h`. The caller passes the record's rows as `rows`.
     var i = rows.lowerBound(int64(trace), proc (mark: PickMark; key: int64): int =
@@ -207,10 +227,27 @@ func breakGeometry*(b: FirstBreaks; shown: openArray[int]; layout: PanelLayout;
         if mk.pickMs.isSome and not dead:
           let y = timeY(mk.pickMs.get, shift)
           let liveY = timeY(live, shift)
-          if not y.isNaN and inside(y): put(bmOverride, c - h, c + h, y, y, stale)
-          if not y.isNaN and not liveY.isNaN and liveY != y and (inside(y) or inside(liveY)):
-            put(bmOverride, c, c, liveY, y, stale)
+          if mk.source == psUser:
+            if inside(y):
+              if lines and previous.kind == bmHand and previous.position == p - 1:
+                let (x0, y0) = (previous.b.along(ta), previous.b.along(tb))
+                let mid = (x0 + c) / 2
+                put(bmHand, x0, mid, y0, y0, false)
+                put(bmHand, mid, mid, y0, y, false)
+                put(bmHand, mid, c, y, y, false)
+              else:
+                let half = perPos / 2
+                put(bmHand, c - half, c + half, y, y, false)
+              previous = BreakMark(kind: bmHand, b: tb.other.at(c, y), position: p)
+              if not lines: put(bmHandDot, c, c, y, y, false)
+            if not lines and not liveY.isNaN and liveY != y and (inside(y) or inside(liveY)):
+              put(bmHand, c, c, liveY, y, false)
+          else:
+            if not y.isNaN and inside(y): put(bmOverride, c - h, c + h, y, y, stale)
+            if not y.isNaN and not liveY.isNaN and liveY != y and (inside(y) or inside(liveY)):
+              put(bmOverride, c, c, liveY, y, stale)
         inc i
+  var previous: BreakMark
   if not result.lines:
     let half = barWidth(size, perPos, ui) / 2
     for p in vis.a .. min(vis.b, shown.high):
@@ -218,21 +255,23 @@ func breakGeometry*(b: FirstBreaks; shown: openArray[int]; layout: PanelLayout;
       let (model, pick) = times(trace)
       let c = centre(p)
       let off = b.mismatched(trace)
+      let hand = byHand(stored, trace)
       var ym, yp = NaN.float32
       if not model.isNaN: ym = screenOf(view, m, plot, axTime, model)
       if not pick.isNaN: yp = screenOf(view, m, plot, axTime, pick)
       if not ym.isNaN and inside(ym):
         result.marks.add BreakMark(kind: bmModel, a: tb.other.at(c - half, ym),
           b: tb.other.at(c + half, ym), position: p, trace: trace)
-      if not yp.isNaN and inside(yp) and (showWeak or not b.faintOf(trace)):
+      if not yp.isNaN and inside(yp) and (showWeak or hand or not b.faintOf(trace)):
         let h = half * pickShare(size)
         result.marks.add BreakMark(kind: bmPick, a: tb.other.at(c - h, yp),
           b: tb.other.at(c + h, yp), position: p, trace: trace,
-          faint: b.faintOf(trace), heavy: off)
+          faint: b.faintOf(trace) or hand, heavy: off)
       if off and not ym.isNaN and not yp.isNaN and (inside(ym) or inside(yp)):
         result.marks.add BreakMark(kind: bmLink, a: tb.other.at(c, ym), b: tb.other.at(c, yp),
           position: p, trace: trace)
-      if stored.len > 0: result.marks.addStored(stored, trace, p, c, half * pickShare(size))
+      if stored.len > 0:
+        result.marks.addStored(stored, trace, p, c, half * pickShare(size), false, previous)
   else:
     # a line through the times, drawn per pixel column from the earliest to the
     # latest time any trace of the column has (so no trace's time is dropped when
@@ -251,12 +290,17 @@ func breakGeometry*(b: FirstBreaks; shown: openArray[int]; layout: PanelLayout;
       let (model, pick) = times(trace)
       let c = centre(p)
       let col = clamp(int(floor(c - plot.pos.along(ta))), 0, width - 1)
+      let hand = byHand(stored, trace)
       var ys: array[bmModel .. bmPick, float32]
       for (kind, value) in [(bmModel, model), (bmPick, pick)]:
         ys[kind] = NaN.float32
-        if not value.isNaN and (showWeak or kind == bmModel or not b.faintOf(trace)):
+        if not value.isNaN and (showWeak or hand or kind == bmModel or not b.faintOf(trace)):
           ys[kind] = screenOf(view, m, plot, axTime, value)
-          if inside(ys[kind]):
+          if kind == bmPick and hand and inside(ys[kind]):
+            let y = ys[kind]
+            result.marks.add BreakMark(kind: bmPick, a: tb.other.at(c, y - 0.6),
+              b: tb.other.at(c, y + 0.6), position: p, trace: trace, faint: true)
+          elif inside(ys[kind]):
             lo[kind][col] = min(lo[kind][col], ys[kind])
             hi[kind][col] = max(hi[kind][col], ys[kind])
       if b.mismatched(trace) and flagged < MaxLineMarks and not ys[bmModel].isNaN and
@@ -265,7 +309,8 @@ func breakGeometry*(b: FirstBreaks; shown: openArray[int]; layout: PanelLayout;
         result.marks.add BreakMark(kind: bmLink, a: tb.other.at(c, ys[bmModel]),
           b: tb.other.at(c, ys[bmPick]), position: p, trace: trace)
         result.marks.add BreakMark(kind: bmPick, a: tb.other.at(c - 2, ys[bmPick]),
-          b: tb.other.at(c + 2, ys[bmPick]), position: p, trace: trace, heavy: true)
+          b: tb.other.at(c + 2, ys[bmPick]), position: p, trace: trace, heavy: true,
+          faint: hand)
     for kind in bmModel .. bmPick:
       for col in 0 ..< width:
         if hi[kind][col] >= lo[kind][col]:
@@ -276,7 +321,7 @@ func breakGeometry*(b: FirstBreaks; shown: openArray[int]; layout: PanelLayout;
             position: -1, trace: -1)
     if stored.len > 0:
       for p in vis.a .. min(vis.b, shown.high):
-        result.marks.addStored(stored, shown[p], p, centre(p), 2)
+        result.marks.addStored(stored, shown[p], p, centre(p), 2, true, previous)
 
 proc breakGeometry*(b: FirstBreaks; shown: openArray[int]; layout: PanelLayout;
     view: Viewport; m: Turn; plot: Rect; size = bzMedium; ui = 1'f32;

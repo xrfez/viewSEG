@@ -103,7 +103,7 @@ import ../../gpu/[plotimage, textures]
 import ../../view/[areabands, breakbars, displayheader, editwait, flagrow, maplayers, plotink,
   theme, timeaxis]
 from ../../core/app/pickstate import basisOf, emptyMarkRows, firstMark, markWords, staleOf
-from ../../core/records/pickstore import PickMark
+from ../../core/records/pickstore import PickMark, psUser
 from ../../core/optiondocs import FilterOrder, OptionDoc
 from ../../core/seismicdocs import seismicDocs
 from plotfilters import filterKeys
@@ -123,7 +123,7 @@ const
 
 type
   DragKind = enum
-    dkNone, dkPan, dkBox
+    dkNone, dkPan, dkBox, dkPick
 
   Drag = object
     ## A mouse button held down over the plot.
@@ -132,12 +132,13 @@ type
     press: ImVec2_c ## where it went down, in ImGui's coordinates
     start: Viewport ## the view then
     moved: bool     ## the pointer moved past ImGui's drag threshold
+    source: uint64  ## the panel source where the pick began
 
   Gesture = enum
     gsNone, gsWheel, gsKeyZoom, gsKeyPan, gsPage, gsBarWheel
 
   ClickKind = enum
-    clNone, clClick, clCtrlClick, clShiftClick
+    clNone, clClick, clCtrlClick, clShiftClick, clPick
 
   TracePanelUi* = object
     ## The plot window's own state between frames: its GPU objects, the
@@ -945,7 +946,7 @@ func clampTo(p: ImVec2_c; r: Rect): Vec2 =
 
 proc handleMouse(tp: var TracePanelUi; after: var Viewport; view: Viewport; plot: Rect;
     m: Turn; lim: ViewLimits; hovered, held: bool; t: Theme; remember, menu: var bool;
-    click: var ClickKind) =
+    click: var ClickKind; p: Panel; sorting: bool) =
   ## The wheel and the buttons over the plot (the invisible button just
   ## drawn over it), turned as `m` says. A left press released where it went
   ## down is a click. A right press on the plot while its menu is open
@@ -965,8 +966,14 @@ proc handleMouse(tp: var TracePanelUi; after: var Viewport; view: Viewport; plot
   if igIsItemActivated():
     for b in [ImGui_MouseButton_Left, ImGui_MouseButton_Middle, ImGui_MouseButton_Right]:
       if tp.drag.kind == dkNone and igIsMouseClicked_Bool(b.cint, false):
-        tp.drag = Drag(kind: (if b == ImGui_MouseButton_Right: dkBox else: dkPan),
-          button: b.cint, press: mouse, start: after)
+        let plain = not (io.KeyCtrl or io.KeyShift or io.KeyAlt or io.KeySuper)
+        if b == ImGui_MouseButton_Left and tp.stripUi.picking and plain:
+          # The click that brings the window forward picks nothing.
+          if tp.focus.acts and not sorting:
+            tp.drag = Drag(kind: dkPick, button: b.cint, press: mouse, source: p.sourceGen)
+        else:
+          tp.drag = Drag(kind: (if b == ImGui_MouseButton_Right: dkBox else: dkPan),
+            button: b.cint, press: mouse, start: after)
   elif held and tp.drag.kind == dkNone and
       igIsMouseClicked_Bool(ImGui_MouseButton_Right.cint, false) and
       igIsItemHovered(ImGui_HoveredFlags_AllowWhenBlockedByPopup.cint):
@@ -992,6 +999,11 @@ proc handleMouse(tp: var TracePanelUi; after: var Viewport; view: Viewport; plot
                 elif io.KeyShift: clShiftClick
                 elif io.KeyCtrl: clCtrlClick
                 else: clClick
+      tp.drag = Drag()
+  of dkPick:
+    if not down:
+      if tp.stripUi.picking and not held and tp.drag.source == p.sourceGen:
+        click = clPick
       tp.drag = Drag()
   of dkBox:
     let a = clampTo(tp.drag.press, plot)
@@ -1100,8 +1112,9 @@ proc handleKeys(tp: var TracePanelUi; after: var Viewport; view: Viewport; plot:
     if tp.drag.kind != dkNone:
       if tp.drag.kind == dkPan and tp.drag.moved: after = tp.drag.start
       tp.drag = Drag()
-    elif not tp.bars.cancel(after) and selected:
-      res.commands.add Command(kind: ckClearSelection)
+    elif not tp.bars.cancel(after):
+      if tp.stripUi.picking: tp.stripUi.leavePicking()
+      elif selected: res.commands.add Command(kind: ckClearSelection)
 
 proc borrowedRows(st: AppState; k: int): lent seq[PickMark] =
   ## The shown record or gather's marks, one lookup for the frame; empty when the overlay is off.
@@ -1483,7 +1496,18 @@ proc drawPlot(tp: var TracePanelUi; st: AppState; k: int; t: Theme; fonts: Fonts
     tp.turned = turn.orientation
     tp.headerExtent = headerExtent
     var click = clNone
-    tp.handleMouse(after, view, plot, turn, limNow, hovered, held, t, remember, menu, click)
+    tp.handleMouse(after, view, plot, turn, limNow, hovered, held, t, remember, menu, click,
+      p, sorting)
+    if tp.stripUi.picking and hovered and tp.drag.kind notin {dkPan, dkBox}:
+      igSetMouseCursor(ImGuiMouseCursor_None.cint)
+      let mouse = igGetIO_Nil().MousePos
+      let dl = igGetForegroundDrawList_ViewportPtr(igGetWindowViewport())
+      let r = 7 * uiScale
+      for axis in [saX, saY]:
+        let a = vec(axis, mouse.along(axis) - r, mouse.along(other(axis)))
+        let b = vec(axis, mouse.along(axis) + r, mouse.along(other(axis)))
+        ImDrawList_AddLine(dl, a, b, u32(t.roles[rlPopup]), 3 * uiScale)
+        ImDrawList_AddLine(dl, a, b, u32(t.roles[rlText]), uiScale)
     case tp.bars.drawScrollBars(after, view, pos, size, barsUnder, limNow, turn, t, marks)
     of beNone, beDrag: discard
     of beGrab:
@@ -1495,6 +1519,12 @@ proc drawPlot(tp: var TracePanelUi; st: AppState; k: int; t: Theme; fonts: Fonts
       st.selection.anySelected or st.lastTracesKept > 0, recordOf(st, p),
       shownSignature(st, p) and p.caps.stepsRecords,
       remember, res)
+    if p.caps.breaks and not igGetIO_Nil().WantTextInput and plotPressed("plot.handPick", hovered):
+      if tp.stripUi.picking or st.handPickWhy(k).len == 0:
+        tp.stripUi.togglePicking(p, res.commands)
+        # The key works over a window without the focus. Its next click is then a pick, not
+        # the click that brings the window forward.
+        if tp.stripUi.picking: igSetWindowFocus_Nil()
     if p.caps.filters and st.chosenReference.len > 0 and not igGetIO_Nil().WantTextInput and
         plotPressed("plot.correlate", hovered):
       res.commands.add Command(kind: ckCorrelate, panel: p.id, correlate: not st.correlateOn)
@@ -1519,8 +1549,18 @@ proc drawPlot(tp: var TracePanelUi; st: AppState; k: int; t: Theme; fonts: Fonts
             while i < rows.len and rows[i].trace == trace:
               let mark {.cursor.} = rows[i]
               let stale = mark.staleOf(basis, breaks.pickOf(trace))
-              res.pick.breaks.addSep("; ")
-              res.pick.breaks.add mark.markWords(stale, gathered = breaks.receiverGather)
+              if mark.source == psUser and mark.pickMs.isSome:
+                let dead = st.cachedEffective(k).killed.binarySearch(trace) >= 0 or
+                  st.editsOf(k).has(teKilled, trace)
+                if not dead:
+                  # Beside the program's words, in their time: the program still judges by
+                  # its own pick, so its warnings stay.
+                  res.pick.breaks.addSep("; ")
+                  res.pick.breaks.add "by hand " & formatFloat(mark.pickMs.get +
+                    displayShiftMs(st.editsOf(k), trace, p.layout.dtMs), ffDecimal, 1) & " ms"
+              else:
+                res.pick.breaks.addSep("; ")
+                res.pick.breaks.add mark.markWords(stale, gathered = breaks.receiverGather)
               inc i
       if st.settings.cursorLine and res.pick.inside:
         tp.drawCursorLine(mouse, pos, size, turn, res.pick.at.tMs, p.layout.dtMs, ink, t, marks)
@@ -1537,8 +1577,8 @@ proc drawPlot(tp: var TracePanelUi; st: AppState; k: int; t: Theme; fonts: Fonts
     elif not hovered and tp.hovering:
       res.commands.add Command(kind: ckHover, trace: -1)
       tp.hovering = false
-    # A click selects the trace, Ctrl + click adds it or takes it out, Shift
-    # + click selects the traces from the one clicked last, in the order shown.
+    # A release off the plot has no trace. Selection and hand picking use the same
+    # drawn row as the status bar, even when several traces share a pixel.
     if under >= 0:
       case click
       of clNone: discard
@@ -1547,14 +1587,26 @@ proc drawPlot(tp: var TracePanelUi; st: AppState; k: int; t: Theme; fonts: Fonts
       of clShiftClick:
         res.commands.add Command(kind: ckSelect, mode: smRange,
           traces: p.rangeOf(base, st.selection.anchor, under, st.sorting(k)))
+      of clPick:
+        let killed = st.cachedEffective(k).killed.binarySearch(res.pick.trace) >= 0
+        let time = res.pick.fileTime(st.editsOf(k), p.layout.dtMs, killed)
+        res.commands.add Command(kind: ckHandPick, pickPanel: p.id,
+          handPicks: @[HandPick(trace: under, fileMs: some(time))])
     editKeys(st, k, if hovered: under else: -1, res)
+    if tp.stripUi.picking and hovered and under >= 0 and not igGetIO_Nil().WantTextInput and
+        plotPressed("plot.removeHandPick", true):
+      let cmd = st.removeHandPicks(k, under)
+      if cmd.handPicks.len > 0: res.commands.add cmd
     if menu:
       tp.menus.openOn(st, k, under, res.pick, res.commands)
+    if tp.stripUi.picking: # after the menu took the readout it holds
+      res.pick.breaks.addSep("  ")
+      res.pick.breaks.add "Pick: click, Delete, Esc"
     tp.cur = after
     if after != p.view:
       res.commands.add Command(kind: ckView, panel: p.id, view: after, remember: remember)
   ImPlot_PopStyleColor(1)
-  tp.menus.drawPopups(st, k, t, menu, marks, res)
+  tp.menus.drawPopups(st, k, t, menu, marks, res, tp.stripUi)
   tp.stripUi.drawSortPopup(p, st, marks, res.commands)
   tp.stripUi.drawGoTo(st, p, marks, res)
 
@@ -1688,6 +1740,10 @@ proc drawTracePanel*(tp: var TracePanelUi; id: string; st: AppState; panel: Pane
         discard igBeginChild_Str("##strip", ImVec2_c(x: 0,
           y: max(igGetFrameHeightWithSpacing(), room)), 0.ImGuiChildFlags, 0.ImGuiWindowFlags)
       let top = igGetCursorPosY()
+      let shown {.cursor.} = p.layers[0].display
+      if tp.stripUi.picking and
+          (not (shown.firstBreaks and shown.breakShowPicks) or st.handPickWhy(k).len > 0):
+        tp.stripUi.leavePicking() # a pick made now would not be drawn, or not be kept
       tp.stripUi.drawControls(st, p, t, marks, result, ask, ppi, mon, tp.cur, breaks, rows, basis)
       tp.stripHeight = igGetCursorPosY() - top
       if cramped:

@@ -421,11 +421,12 @@ func commandDisposition*(kind: CommandKind; origin: CommandOrigin;
     inProject, opening: bool): CommandDisposition =
   ## What becomes of a command of `kind` from `origin`, where `inProject` tells
   ## whether a project is open and `opening` whether one is being opened. While
-  ## none is open and one is opening, a window command waits and an agent command
-  ## or a single trace-rule edit is refused; a cancel or remove is carried out, so
-  ## the open can be stopped.
+  ## none is open and one is opening, a window command waits and an agent command,
+  ## a single trace-rule edit or a hand pick is refused; a cancel or remove is
+  ## carried out, so the open can be stopped.
   if inProject or not opening or kind in {ckCancelJob, ckRemoveJob}: cmApply
-  elif origin == coAgent or kind == ckTraceRule: cmRefuse
+  # A hand pick that waited would be made after the click, on whatever record is shown then.
+  elif origin == coAgent or kind in {ckTraceRule, ckHandPick}: cmRefuse
   else: cmWait
 
 func closeDisposition*(inProject, isDefault, surveyBusy, restarts: bool): CloseDisposition =

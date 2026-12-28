@@ -243,7 +243,7 @@ proc main*() =
       "remember place, window layout, save layout, load layout, import layout, export edits, " &
       "import edits, " &
       "forget files, remove old records, edit survey reading, trace rules action, " &
-      "answer shot import, " &
+      "hand pick, answer shot import, " &
       "add leap second, remove leap second, reload leap " &
       "seconds, reset leap seconds, agent level."
     doAssert writes in description, "the command description should explain write approval"

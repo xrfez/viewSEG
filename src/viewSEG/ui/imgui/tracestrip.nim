@@ -7,8 +7,8 @@ from explainmenu import TipWidth
 from mapstrip import MapStripUi
 import ../../core/seismicdocs
 import ../../core/[components, geometry, state, wiggle]
-from ../../core/app/pickstate import markedIn
-from ../../core/records/pickstore import PickMark
+from ../../core/app/pickstate import firstMark, markedIn
+from ../../core/records/pickstore import PickMark, psUser
 from ../../core/numbertext import toFloatGuarded
 from ../../core/processing import reach
 import ../../view/[breakbars, plotink, strip, theme]
@@ -45,6 +45,7 @@ type
 
   TraceStripUi* = object                    ## Keeps the strip's inputs and layout between
                                             ## frames, and the gear and Go to popups' state.
+    picking: bool
     traceBox, timeBox: ScaleBox
     gainBox: GainBox
     openSort: bool                          ## open the custom sort keys next frame
@@ -221,6 +222,22 @@ proc refresh(w: var StripWords; st: AppState; p: Panel) =
         w.edits.add line
     (w.seismic, w.aux) = st.shownKinds(p)
 
+func picking*(s: TraceStripUi): bool {.inline.} =
+  ## Whether plain left gestures make first-break picks.
+  s.picking
+
+proc leavePicking*(s: var TraceStripUi) {.inline.} =
+  ## Leaves the hand-pick tool.
+  s.picking = false
+
+proc togglePicking*(s: var TraceStripUi; p: Panel; commands: var seq[Command]) =
+  ## Toggles hand picking and shows the first-break overlay and its picks on entry.
+  s.picking = not s.picking
+  if s.picking:
+    var d = p.layers[0].display
+    (d.firstBreaks, d.breakShowPicks) = (true, true)
+    commands.add Command(kind: ckDisplay, panel: p.id, display: d)
+
 proc drawControls*(s: var TraceStripUi; st: AppState; p: Panel; t: Theme; marks: var Marks;
     res: var PanelOutput; ask: var ViewAsk; ppi: float64; mon: MonitorInfo; view: Viewport;
     breaks: FirstBreaks; rows: openArray[PickMark]; basis: uint64) =
@@ -338,9 +355,15 @@ proc drawControls*(s: var TraceStripUi; st: AppState; p: Panel; t: Theme; marks:
             var nd = d
             nd.firstBreaks = not d.firstBreaks
             res.commands.add Command(kind: ckDisplay, panel: p.id, display: nd)
+          let why = st.handPickWhy(pk)
+          gap()
+          if wordButton("Pick", icon, t, marks, "plot.hand pick", selected = s.picking,
+              enabled = why.len == 0, tipText = if why.len > 0: why else:
+              "Pick first breaks by hand (B). Plain left drag picks instead of panning."):
+            s.togglePicking(p, res.commands)
           if d.firstBreaks:
             let unit = st.breakOffsetUnit(pk)
-            var marked = 0
+            var marked, manual = 0
             var stale = false
             if rows.len > 0:
               let i = st.shownFile(pk)
@@ -349,10 +372,13 @@ proc drawControls*(s: var TraceStripUi; st: AppState; p: Panel; t: Theme; marks:
                 if g in 0 ..< st.sessions[i].gathers.len:
                   let traces = st.sessions[i].gathers[g].traces
                   marked = rows.markedIn(traces)
+                  let first = rows.firstMark(traces.a)
+                  for j in first ..< first + marked:
+                    if rows[j].source == psUser and rows[j].pickMs.isSome: inc manual
                   stale = breaks.staleIn(rows, traces, basis)
             let chosen = drawBreakKey(breaks, unit, st.breakUnitFromSurvey(pk), d,
               plotInk(t, d), t, icon, marks, marked, stale, st.gatherMarksChanged(breaks.key.file),
-              restored = p.layers[0].processing.geophone.on and
+              hand = manual, restored = p.layers[0].processing.geophone.on and
                 not p.layers[0].processing.raw and s.lowEnd.restores)
             if chosen.changed:
               res.commands.add Command(kind: ckDisplay, panel: p.id, display: chosen.display)

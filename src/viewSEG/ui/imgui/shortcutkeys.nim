@@ -15,6 +15,8 @@ func imguiKey*(name: string): ImGuiKey =
   of "P": ImGui_Key_P
   of "G": ImGui_Key_G
   of "C": ImGui_Key_C
+  of "B": ImGui_Key_B
+  of "Delete": ImGui_Key_Delete
   of "Backspace": ImGui_Key_Backspace
   of "Escape": ImGui_Key_Escape
   of "Enter": ImGui_Key_Enter

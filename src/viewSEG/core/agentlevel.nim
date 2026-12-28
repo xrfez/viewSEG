@@ -164,6 +164,7 @@ const NeedOf*: array[CommandKind, Need] = [
     ckSensor: nKeep,
     ckOwnPosition: nLook,
     ckPickVerdict: nKeep,
+    ckHandPick: nNever,
     ckReceiverGather: nChange,
     ckCmpGather: nChange,
     ckImportShotLog: nKeep,
@@ -209,7 +210,7 @@ const
   FileRefusal* = {ckExportSettings, ckResetSettings, ckSaveLayout, ckExportLayout, ckImportLayout,
       ckExportLog, ckExportEdits, ckImportEdits, ckForgetFiles, ckCompactDatabase, ckNewProject,
       ckAddLeap, ckRemoveLeap, ckReloadLeaps, ckResetLeaps, ckCutGather, ckExportShotSps,
-      ckAnswerShotImport, ckTraceRulesAction, ckSurveyDraft}
+      ckAnswerShotImport, ckTraceRulesAction, ckSurveyDraft, ckHandPick}
     ## The kinds the schema does not offer. A write is asked at write, and the
     ## level sentence refuses it below write. A never stays refused: the answer to
     ## a shot-log import's open question (`ckAnswerShotImport`) is the user's, in the

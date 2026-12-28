@@ -651,9 +651,10 @@ same setting. For each trace of the record shown the plot draws, in the theme's 
 
 A trace is flagged, with a thin line joining the two bars and a heavier pick bar, when it is
 off the model or off its neighbours (below). A pick that is not compared (confidence below 0.5,
-or farther from the model than the guided window, 20 to 100 ms from the fit's scatter) is a weak pick: it is not drawn unless **Show weak picks**
-is ticked (below), and then faint with no line; the counts and the flags are the same either way. A trace with no pick shows only the model bar; a trace the model cannot
-place (no offset) only the pick. The bars have a halo in the plot's background colour, so they
+or farther from the model than the guided window, 20 to 100 ms from the fit's scatter) is
+a weak pick. It appears faintly when **Show weak picks** is ticked or the trace has a
+hand pick. Counts and flags stay the same. Where there is no program pick or no offset,
+the corresponding pick or model bar is absent. The bars have a halo in the plot's background colour, so they
 read over the wiggles and over density. They follow zoom, pan, the sort order and the trace
 filter, are drawn for the traces in view only, and a killed trace has none. Bars, stored marks
 and their links use the same time origin as the samples. If filtering hides the record's first
@@ -669,28 +670,28 @@ survey) beside it. Hover it for everything else: the model's velocity or velocit
 intercept, crossover, the record's median of pick less model, the counts, and where the
 offsets came from.
 
-**Stored marks.** A mark kept in the project's records database (an agent's `pick verdict`,
-or a hand-pick later) is drawn on the record's trace with the overlay on and its picks shown,
-in a colour distinct from the model and the pick. A verdict sits on the trace's pick. **Kept**
+**Stored marks.** The plot shows [hand picks](#pick-first-breaks-by-hand) and an agent's
+`pick verdict` marks when the overlay and its picks are visible. Both use the stored-mark
+colour. An agent's verdict sits on the program's pick. **Kept**
 (good) is two short ticks along time at the ends of the pick's bar, **refused** (bad) one tick
-across its centre, **cannot judge** one half as long. An override (the time the mark gives instead
+across its centre, **cannot judge** one half as long. An agent's override (the time it gives instead
 of the pick's) is its own bar at that time, joined to the live pick by a segment in the stored colour
 whether or not the model is shown, moved by a time-shift edit as the pick is, and not drawn
-on a killed trace (a verdict on a killed trace is still drawn). A stale mark uses a dimmed
-shade of the stored colour in both bar and line mode, including the override's join. A mark
+on a killed trace (a verdict on a killed trace is still drawn). A stale agent mark uses a dimmed
+shade of the stored colour in both bar and line mode, including the override's join. An agent mark
 becomes stale if the pick settings, guide model or killed traces changed, or if the live pick
 differs from the one judged. A verdict whose trace has no live pick sits at the time it judged.
 Polarity is never drawn. With the picks hidden or the overlay off, no mark is drawn. Where the
-traces are closer than three pixels, every stored mark of a trace in view keeps its
-individual shape over the pick lines. The key counts marks in the record's file trace range
+traces are closer than three pixels, each agent mark keeps its shape
+over the pick lines. Hand picks form a separate line and never go stale. The key counts marks in the record's file trace range
 as "marked N" and says "marked N, stale" when any of those marks are stale. The agent's strip
 (`screenshot` with `strip`) uses the same shade on the record's marks.
 With no stored marks, the frame looks up the cache once and skips the stored-mark pass.
 When the overlay shows a finished set of picks, the status bar appends each stored mark
-on the hovered trace to the first-break readout. It gives who made the mark, any verdict,
-up to 60 characters of its reason, any override and why the mark is stale. The pick time
-includes the trace's display shift. The override keeps its original time and is labelled
-"override 412.0 ms file time", for example.
+on the hovered trace to the first-break readout. Both the program's pick and the time
+labelled "by hand" include the trace's display shift. An agent mark shows the source,
+any verdict, up to 60 characters of its reason and why it is stale, if applicable.
+An agent's override keeps its original time, for example "override 412.0 ms file time".
 
 **On a receiver gather.** Each trace shows the marks of its source file and trace, with
 the same shapes and stale shading on the plot and the screenshot strip. The key counts
@@ -732,9 +733,9 @@ opens the popover (a click on the key's "given" or count part does too). The two
 `display` command takes them.
 
 **Showing the weak picks.** The popover's "Colours and size" part has a **Show weak picks** box,
-off by default: a pick that is not compared with the model (low in confidence, or no break
-found near the model) is then left out of the picture, which shows the picks that mean
-something. Tick it to draw them faint as before. It is a drawing choice only (no new picking),
+off by default. This hides picks that the program cannot compare with the model, except
+on traces with a visible hand pick. There the program's pick stays faint for comparison.
+Tick the box to show the other weak picks faintly too. It is a drawing choice only (no new picking),
 kept as `breakShowWeak` in `settings.nif` and always written. The agent's `display` command takes it.
 
 If the picker finds an earlier onset at 10 dB or more in its search window, the pick has two
@@ -939,6 +940,33 @@ others. Changing the model here saves it in `project.nif`. A new project starts 
 **Fitted to this record**. An agent's model lasts for this session only. Changing a
 colour leaves the saved model alone. Presets omit the model. The noisy-trace test's
 exclusion area keeps using the fitted model.
+
+### Pick first breaks by hand
+
+Press **B**, click **Pick** beside the first-break overlay, or choose **Pick first breaks by
+hand** in the plot menu. The overlay opens with picks visible. Click a trace at the arrival
+time to save or move its pick. The plot uses the trace and time under the pointer when
+you release the button. Where traces share a pixel, the status bar names the trace you
+will pick. Releasing outside the plot leaves picks unchanged. The click that brings the
+window forward picks nothing. Use the middle button to pan. Ctrl and Shift clicks still
+select traces.
+
+Press **Delete** over a trace to remove your pick, or over a selected trace to remove your
+picks on the selected traces of the record shown. The plot menu's **Remove my pick** works
+with the tool off too. **Esc** cancels a held gesture first and leaves the tool on the next
+press. Switching off the overlay or its picks also leaves the tool.
+
+The project saves your pick in file time, on the source trace of a shot, receiver or CMP
+gather. Reopening the same content brings it back. A header alignment or time-shift edit
+moves the bar with the trace. Killed traces keep their picks hidden. The bar and its centre
+dot use the stored-mark colour, and the program's pick stays underneath in a faint shade.
+At wide views, hand picks have their own line. The key counts picks **by hand**, and the
+trace readout adds your time (**by hand**) to the program's words, which keep their warnings.
+
+The tool needs a writable project records database. Its tooltip explains an unavailable
+database or a correlated view. A time outside the samples is refused. If a source has
+changed, reopen the file or make the gather again. The first-break fit and the QC rules use
+the program's picks.
 
 ## Polarity
 
@@ -1778,10 +1806,10 @@ shows, even with Freeze on.
 | Input | Action |
 |---|---|
 | Move the mouse | **Hover:** the trace under the cursor is drawn in the hover colour, its source and receiver light up on the map (see [Linking the plot and the map](#linking-the-plot-and-the-map)), and the status bar reads it out; where the trace has no place on the map, the status bar says why |
-| Left click | **Select** that trace (replaces the selection) |
+| Left click | **Select** that trace, or place your first-break pick with **Pick** on |
 | Ctrl + left click | Add the trace to the selection, or take it out; the rest stays |
 | Shift + left click | Select every trace from the one clicked last to this one, in the order shown (replaces the selection) |
-| Left drag | **Pan** |
+| Left drag | **Pan**, or pick where you release with **Pick** on |
 | Shift + left drag | **Box select:** the traces and time window in the box become the selection; the spectrum and f-k windows follow the box while it is drawn, and show it once released |
 | Ctrl + left drag | **Velocity ruler:** a line from press to release; its apparent velocity is shown beside it until Esc |
 | Right drag | **Box zoom** to the dragged rectangle |
@@ -1814,7 +1842,9 @@ shows, even with Freeze on.
 | `H` | Show the trace's headers |
 | `M` | Select the trace's station on the map, with the station's traces: its receiver (in a receiver gather, its source); over a selected trace, those of the selection |
 | Ctrl + Z, Ctrl + Shift + Z or Ctrl + Y | Undo or redo by focus ([Everywhere](#everywhere)) |
-| Esc | Cancel, innermost first: the drag in progress, else the ruler, else the selection and the traces selected last |
+| `B` | Enter or leave [hand picking](#pick-first-breaks-by-hand) |
+| Delete | With **Pick** on, remove your pick from the hovered trace or its selection |
+| Esc | Cancel, innermost first: the drag in progress, else the ruler, else hand picking, else the selection and the traces selected last |
 
 ### The map
 

@@ -447,7 +447,7 @@ from flows/records import adoptRecords, adoptRuleBaseline, exportEdits, followLo
   refusesEdits, reopenIfImportClosed, takeEditsList, takeHashed, takeIdentified, takeImported,
   takeLooked
 export flowRecords.HandOverWait, flowRecords.setStationMoves, flowRecords.setTraceRules
-export flowRecords.lookupWait, flowRecords.GatherReadOnly
+export flowRecords.handPickWhy, flowRecords.lookupWait, flowRecords.GatherReadOnly
 export flowRecords.traceRuleWords, flowRecords.keysHeld, flowRecords.undoKeptEdit,
   flowRecords.redoKeptEdit, flowRecords.undoTraceRules, flowRecords.redoTraceRules
 from flows/mapqc import applyFoldBins, endBreaksWork, endMapWork, followMapWork, storeQcLimits,
@@ -2338,10 +2338,9 @@ proc retryListing(state: var AppState) =
   state.startListing(paths, f.title, f.folder, state.listedBy) # the same listing
 
 proc apply*(state: var AppState; cmd: Command) =
-  ## Carries out `cmd`. Anything slow it starts runs as a job; `drainInbox`
-  ## takes in the result. While no project is open and one is being opened, every
-  ## window command waits until that open is answered. An agent command or a single trace-rule
-  ## edit is refused while opening. A cancel or remove still runs, so the open can be stopped.
+  ## Runs `cmd`, leaving slow work to jobs whose results `drainInbox` takes. While opening
+  ## the first project, most window commands wait. Agent commands, single trace-rule edits
+  ## and hand picks are refused. Cancel and remove still run so the open can be stopped.
   assertUiThread()
   if cmd.kind in {ckJoin, ckUpdateSurvey, ckClearSurvey, ckLoadSurvey, ckImportAgain} and
       state.refuseSurveyWork(): return
@@ -2776,7 +2775,7 @@ proc sensorCommand(state: var AppState; cmd: Command) =
 
 
 func pickWritesOut*(state: AppState): seq[string] {.inline.} =
-  ## The verdicts waiting for a file's content or for a write answer, one line each.
+  ## Verdicts and hand-pick changes waiting for file content or a write answer.
   state.verdicts.writesOut
 
 proc shownPickMarks*(state: AppState; panel: int): PickMarks {.inline.} =
@@ -3901,6 +3900,7 @@ proc applyCommand(state: var AppState; cmd: Command) =
   of ckProjectAuxMark: state.projectAuxMark(cmd)
   of ckStationMove, ckTraceRule: flowRecords.keptListCommand(state, cmd)
   of ckPickVerdict: flowRecords.pickVerdict(state, cmd)
+  of ckHandPick: flowRecords.handPick(state, cmd)
   of ckTraceRulesAction: flowRecords.traceRulesAction(state, cmd)
   of ckSensor: state.sensorCommand(cmd)
   of ckOwnPosition: state.askOwnPosition(cmd)

@@ -1,7 +1,7 @@
 ## The decisions `apply` and the project flow take from `core/app/lifecycle`.
 ## Each was seen to fail first, one condition removed at a time: the open project
 ## (`inProject or`), the open under way (`not opening or`), the cancel and remove
-## exemption, the agent refusal, the trace-rule refusal; the missing project, the
+## exemption, the agent refusal, the trace-rule and the hand-pick refusal; the missing project, the
 ## default project, the survey wait, the new start; `ccDefer` dropped from `leaves`.
 ## For Open, the tables also fail with each request, arrival, outcome, inspection,
 ## startup, fallback or job-end condition removed in isolation.
@@ -27,6 +27,8 @@ proc main*() =
         (ckBrowse, coAgent, false, true, cmRefuse),
         (ckTraceRule, coWindow, false, true, cmRefuse),
         (ckTraceRule, coWindow, true, true, cmApply),
+        (ckHandPick, coWindow, false, true, cmRefuse),
+        (ckHandPick, coWindow, true, true, cmApply),
         (ckCancelJob, coWindow, false, true, cmApply),
         (ckCancelJob, coAgent, false, true, cmApply),
         (ckRemoveJob, coWindow, false, true, cmApply),
@@ -37,12 +39,12 @@ proc main*() =
   block every_command_kind:
     # With a project open, or none being opened, everything is carried out; while
     # one opens, only a cancel or remove is, an agent's is refused, and of a
-    # window's only a single trace-rule edit is refused, the rest waits.
+    # window's only a single trace-rule edit and a hand pick are refused, the rest waits.
     for kind in CommandKind:
       for origin in CommandOrigin:
         let opening =
           if kind in {ckCancelJob, ckRemoveJob}: cmApply
-          elif origin == coAgent or kind == ckTraceRule: cmRefuse
+          elif origin == coAgent or kind in {ckTraceRule, ckHandPick}: cmRefuse
           else: cmWait
         for (inProject, isOpening, want) in [(true, true, cmApply), (true, false, cmApply),
             (false, false, cmApply), (false, true, opening)]:

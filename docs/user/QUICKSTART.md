@@ -1161,16 +1161,19 @@ when no map applies to the file.
 | Zoom in or out about the pointer | wheel | `+` / `-` |
 | Zoom up and down only (time; the traces when time runs across) | Ctrl + wheel | Ctrl + Up / Down |
 | Zoom across only (the traces; time when it runs across) | Shift + wheel, or the sideways wheel | Ctrl + Right / Left |
-| Pan | drag with the left or middle button | arrows, the way they point (a tenth of the view; with Shift, a whole view) |
+| Pan | drag with the middle button, or the left button with **Pick** off | arrows, the way they point (a tenth of the view; with Shift, a whole view) |
 | Pan with a scroll bar | drag its thumb; click the bar for a whole view; or the wheel over it | |
 | Zoom to a box | drag with the right button | |
 | Fit the whole record (in wiggles: as far as one pixel a trace, from the first) | the fit button | Ctrl+0 |
 | Go back to the view before | the back button | Backspace |
 | Step the selection to the next or previous trace | | Alt+Right / Alt+Left (Alt+Down / Alt+Up when time runs across) |
-| Select a trace | click it | |
+| Select a trace | click it with **Pick** off | |
+| Enter or leave [hand picking](../plot-window.md#pick-first-breaks-by-hand) | **Pick** beside the first-break overlay | `B` |
+| Keep or move your first-break pick | with **Pick** on, click a trace at its arrival | |
+| Remove your picks | right-click and choose **Remove my pick** | Delete with **Pick** on |
 | Add a trace to the selection, or take it out | Ctrl + click | |
 | Select every trace from the one clicked last to this one | Shift + click | |
-| Cancel a drag, else clear the selection and the traces the windows stay on | | Esc |
+| Cancel a drag, else leave hand picking, else clear the selection and the traces the windows stay on | | Esc |
 | Kill or restore the trace under the pointer (the selection, if it is in it) | right-click: Kill / Restore | `K` |
 | Reverse its polarity, or put it back | right-click: Reverse polarity | `R` |
 | Its amplitude spectrum (the selection's, averaged, if it is in it) in a window of its own | right-click: New plot > FFT | `F` |
@@ -1587,8 +1590,10 @@ from the traces beside it on its receiver line (this finds one wrong station, ev
 real first breaks bend away from a straight model, and a block of wrong stations flags only
 itself). A trace where the picker found no break (a faint pick) is **no break found**, and one
 beyond the offsets where breaks are seen at all (where fewer than a fifth of the traces have a
-break near the model) is never judged: both are weak picks, counted apart and never flagged; they are not drawn unless **Show weak picks**
-(overlay settings, the wheel at the key's end) is ticked, and then faint with no line. The overlay settings also choose what the picking reads: **Pick on Smoothed** (the default: a
+break near the model) is never judged. Both are weak picks, counted apart and never flagged.
+A weak pick shows faintly beside a hand pick or when you tick **Show weak picks** in the
+overlay settings (the wheel at the key's end). The overlay settings also choose what the
+picking reads: **Pick on Smoothed** (the default: a
 60 Hz zero-phase high cut of each trace, so slowly building breaks are picked nearer their
 start; the plot's samples are not changed) or **As recorded**. A trace whose break was found 100 to 400 ms from the model (a station placed a
 few hundred metres wrong) is **far off the model** and flagged; a pick farther off, or before

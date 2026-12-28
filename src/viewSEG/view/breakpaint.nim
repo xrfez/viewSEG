@@ -30,7 +30,9 @@ proc paintMarks*(pixels: var seq[Rgba]; w, h: int; g: BreakGeometry; size: Break
       var (x0, x1) = (min(m.a.x, m.b.x), max(m.a.x, m.b.x))
       var (y0, y1) = (min(m.a.y, m.b.y), max(m.a.y, m.b.y))
       let across = y1 - y0 <= x1 - x0
-      if across: (y0, y1) = (y0 - t / 2, y1 + t / 2) # a bar across a trace
+      if m.kind == bmHandDot:
+        (x0, x1, y0, y1) = (m.a.x - t, m.a.x + t, m.a.y - t, m.a.y + t)
+      elif across: (y0, y1) = (y0 - t / 2, y1 + t / 2) # a bar across a trace
       else: (x0, x1) = (x0 - t / 2, x1 + t / 2) # a bar along time
       let px0 = int(round(x0))
       let py0 = int(round(y0))
@@ -40,4 +42,6 @@ proc paintMarks*(pixels: var seq[Rgba]; w, h: int; g: BreakGeometry; size: Break
       let alpha = m.markOpacity
       for y in max(0, py0) ..< min(h, py1):
         for x in max(0, px0) ..< min(w, px1):
-          pixels[y * w + x].blend(colour, alpha)
+          if m.kind != bmHandDot or
+              (float32(x) - m.a.x)^2 + (float32(y) - m.a.y)^2 <= t * t:
+            pixels[y * w + x].blend(colour, alpha)

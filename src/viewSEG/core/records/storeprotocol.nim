@@ -190,7 +190,7 @@ type
     rqPlan ## `compactionPlan` (bulk); the answer is `rows`
     rqShots ## `readShotTable` (interactive); the answer is `shotTable`
     rqPicksRead ## First-break marks for one content of a project.
-    rqPicksWrite ## Replace the supplied trace and source pairs for one content.
+    rqPicksWrite ## Keep or remove marks for one content.
     rqListsRead
       ## `readLists` of the open project store, or of `path` when that is set
       ## (interactive). The answer has `listsRead` and the two lists
@@ -235,6 +235,8 @@ type
       ## `rqListsRead`: the project the lists are for, copied onto the answer
     pickContent*: ContentId ## The source file's content for either pick request.
     picks*: seq[PickMark] ## The marks to store for `rqPicksWrite`.
+    removeUserPicks*: seq[int64] ## User trace ordinals to delete before replacing marks.
+    pickSources*: seq[LookupItem] ## Source stamps to recheck before keeping hand picks.
     stationMoves*: StationMoves ## `rqListsWrite`
     traceRules*: TraceRules ## `rqListsWrite`
     truncateWal*: bool ## `rqClose`: checkpoint TRUNCATE before the connection goes
@@ -685,8 +687,10 @@ func picksReadRequest*(store: StoreId; id: ContentId): Request {.inline.} =
   Request(store: store, kind: rqPicksRead, pickContent: id)
 
 func picksWriteRequest*(store: StoreId; id: ContentId;
-    marks: sink seq[PickMark]): Request {.inline.} =
-  ## Keeps `marks` together in this project. A closed store, the user's database, a
-  ## read-only store and one that could not be opened refuse the write (`akUnavailable`;
-  ## the last two with the same words).
-  Request(store: store, kind: rqPicksWrite, pickContent: id, picks: marks)
+    marks: sink seq[PickMark]; removeUser: sink seq[int64] = @[];
+    sources: sink seq[LookupItem] = @[]): Request {.inline.} =
+  ## Keeps `marks` and removes user rows together after verifying `sources`. A closed store,
+  ## the user's database, a read-only store and one that could not be opened refuse the write
+  ## (`akUnavailable`; the last two with the same words).
+  Request(store: store, kind: rqPicksWrite, pickContent: id, picks: marks,
+    removeUserPicks: removeUser, pickSources: sources)

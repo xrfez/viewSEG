@@ -27,6 +27,8 @@
 ## Seen to fail: with the new expectations and the old `writeRefused`, the
 ## `fileSentence` check failed for export edits ("The user does this in the window").
 ## Removing the special case alone (`if false:`) fails the same check.
+## Classing hand picks as keep failed with "hand pick is nKeep". Leaving them out of
+## `FileRefusal` failed the compile-time check that a never is refused.
 
 import std/[json, strutils]
 import viewSEG/core/[agentlevel, state]
@@ -69,7 +71,7 @@ const
     ckNewProject,
     ckAddLeap, ckRemoveLeap,
     ckReloadLeaps, ckResetLeaps, ckCutGather, ckExportShotSps, ckAnswerShotImport,
-    ckTraceRulesAction, ckSurveyDraft}
+    ckTraceRulesAction, ckSurveyDraft, ckHandPick}
   WasPreferences = {ckSettings, ckRememberPlace, ckImportSettings, ckLayout, ckLoadLayout,
     ckAgentLevel}
 
@@ -151,7 +153,7 @@ proc main*() =
         ckLoadLayout, ckSaveLayout, ckImportLayout, ckExportEdits, ckImportEdits, ckForgetFiles,
         ckCompactDatabase, ckAddLeap,
         ckRemoveLeap, ckReloadLeaps, ckResetLeaps, ckAgentLevel, ckAnswerShotImport,
-        ckTraceRulesAction, ckSurveyDraft}
+        ckTraceRulesAction, ckSurveyDraft, ckHandPick}
     var counts: array[Need, int]
     for k in CommandKind:
       let want =
@@ -164,7 +166,7 @@ proc main*() =
       inc counts[NeedOf[k]]
     doAssert Looks * Keeps == {} and Looks * Writes == {} and Keeps * Writes == {}
     doAssert counts[nLook] == 10 and counts[nKeep] == 42 and counts[nWrite] == 6 and
-      counts[nNever] == 20 and counts[nChange] == 77, $counts
+      counts[nNever] == 21 and counts[nChange] == 77, $counts
     doAssert ckUnderlay notin Nevers and NeedOf[ckUnderlay] == nChange, "D246"
 
   block varyingKinds:

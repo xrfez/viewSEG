@@ -102,6 +102,10 @@ Both open as Followed. Older Signed choices and newly saved choices are kept.
 The Envelope shows phase only against a usable reference. Otherwise it shows amplitude
 and instantaneous frequency and asks you to choose a reference.
 
+With **Pick** on (`B`) in the Seismic window, a click on a trace makes or moves your own
+first-break pick, and Delete removes it. The project keeps your picks, and they stay
+beside the program's when the file is opened again.
+
 In a continuous record whose traces have their own start times, the status bar now says
 "start" instead of "shot", and the menus say "From this trace on".
 

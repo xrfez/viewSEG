@@ -112,6 +112,7 @@
 
 import std/[atomics, locks, monotimes, options, os, times]
 import ../[inbox, log, stationmoves, threads, timedwait, tracerules]
+from ../identity import quickIdentity
 import ../filesystem
 import ../store/db
 import ./[foldread, jobcountread, jobcountwrite, jobqueries, liststore, pickstore, queries, schema,
@@ -712,7 +713,14 @@ proc picksTurn(w: var Worker; q: var Queued) =
     let id = q.req.pickContent
     try:
       if writing:
-        let number = w.slots[i].db.writePicks(id, q.req.picks)
+        for source in q.req.pickSources:
+          var modified: Time
+          let identity = quickIdentity(source.path, modified)
+          if identity.size != source.stamp.size or identity.quick != source.stamp.quick or
+              nsOf(modified) != source.stamp.modified:
+            raise newException(IOError, source.path.extractFilename &
+              " has changed on disk. Reopen the file or gather again.")
+        let number = w.slots[i].db.writePicks(id, q.req.picks, q.req.removeUserPicks)
         if number == w.slots[i].lastSeq + 1:
           w.slots[i].lastSeq = number
       else:

@@ -35,11 +35,12 @@ Mouse gestures are listed after the keys of each group.
 | Ctrl+G | Go to a record number |
 | P | Raw: bypass the plot's filters and a restored low end, or put them back ([Filters](../plot-window.md#filters)) |
 | C | Correlate with the selected reference, or show the raw record |
+| B | Enter or leave hand picking |
 | Move the pointer | The trace under it is highlighted, and read out on the status bar |
-| Left click | Select that trace |
+| Left click | Select that trace, or place a first-break pick with Pick on |
 | Ctrl + click | Add the trace to the selection, or take it out |
 | Shift + click | Select from the trace clicked last to this one |
-| Left drag | Pan |
+| Left drag | Pan, or pick where you release with Pick on |
 | Middle drag | Pan |
 | Right drag | Zoom to the box |
 | Right-click | The menu of the trace under the pointer |
@@ -59,12 +60,13 @@ Mouse gestures are listed after the keys of each group.
 | Ctrl+Z | Undo the last edit of the file shown, or undo a rule change in focused Trace rules |
 | Ctrl+Shift+Z, Ctrl+Y | Redo the last edit undone in the file shown or in focused Trace rules |
 | Ctrl+A | Select every trace the Seismic window shows |
+| Delete | Remove your picks on the hovered trace or selection while hand picking |
 | R | Reverse the polarity of the trace under the pointer, or put it back |
 | K | Kill the trace under the pointer, or restore it |
 | E | Exclude the trace under the pointer from the plot's filters, or put it back |
 | F | Open the amplitude spectrum of the trace under the pointer |
 | M | Select the trace's station on the map |
-| Escape | Cancel the drag, or clear the selection |
+| Escape | Cancel the drag, leave hand picking, or clear the selection |
 
 ## Spectrum and graphs
 

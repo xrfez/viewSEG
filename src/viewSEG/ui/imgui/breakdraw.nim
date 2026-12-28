@@ -5,7 +5,8 @@
 ## colours and what the overlay cannot show (never over the traces).
 ## The bars are marked ("plot.first break model N", "plot.first break pick N",
 ## "plot.first break link N", and "plot.first break kept N", `refused`, `unjudged` and
-## `override` for a stored mark, for the first few in view) for tests. The key adds the
+## `override` for agent marks, `by hand` and `hand dot` for hand picks) for the first few
+## in view for tests. The key adds the
 ## stored marks' swatch and their count when the record has some, with "stale" when any
 ## is stale. The count is named "plot.first break key marked".
 
@@ -38,7 +39,8 @@ proc drawBreakMarks*(g: BreakGeometry; ink: PlotInk; d: DisplaySettings; marks: 
   ## each, then the mark in its colour; `d.breakSize` sets the thickness and the two
   ## `d.breakShow...` switches hide a kind (`shows`). A stored mark is in `ink.breakKept`,
   ## dimmed by `markOpacity` when stale. It is named "plot.first break kept N" (or
-  ## `refused`, `unjudged`, `override`) in either mode.
+  ## `refused`, `unjudged`, `override`, `by hand`) in either mode. The filled centre of a
+  ## hand-pick bar is named "plot.first break hand dot N".
   if g.marks.len == 0: return
   let size = d.breakSize
   let dl = igGetWindowDrawList()
@@ -55,14 +57,20 @@ proc drawBreakMarks*(g: BreakGeometry; ink: PlotInk; d: DisplaySettings; marks: 
         of bmModel: ink.breakModel
         of bmPick: ink.breakPick
         of bmLink: ink.breakPick
-        of bmKept, bmRefused, bmUnjudged, bmOverride: ink.breakKept
+        of bmKept .. bmHandDot: ink.breakKept
       if pass == 0:
         if mk.kind != bmLink:
-          ImDrawList_AddLine(dl, mk.a.onTime(time), mk.b.onTime(time), u32(halo),
-            thick + 2.4 * u)
+          if mk.kind == bmHandDot:
+            ImDrawList_AddCircleFilled(dl, mk.a.onTime(time), thick + u, u32(halo), 0)
+          else:
+            ImDrawList_AddLine(dl, mk.a.onTime(time), mk.b.onTime(time), u32(halo),
+              thick + 2.4 * u)
       else:
-        ImDrawList_AddLine(dl, mk.a.onTime(time), mk.b.onTime(time),
-          u32(mix(colour, mk.markOpacity)), thick)
+        let rgba = u32(mix(colour, mk.markOpacity))
+        if mk.kind == bmHandDot:
+          ImDrawList_AddCircleFilled(dl, mk.a.onTime(time), thick, rgba, 0)
+        else:
+          ImDrawList_AddLine(dl, mk.a.onTime(time), mk.b.onTime(time), rgba, thick)
         if (not g.lines or mk.kind.isStored) and drawn < MarkedBars:
           let (lo, hi) = (ImVec2_c(x: min(mk.a.x, mk.b.x) - 1, y: min(mk.a.y, mk.b.y) - 1),
             ImVec2_c(x: max(mk.a.x, mk.b.x) + 1, y: max(mk.a.y, mk.b.y) + 1))
@@ -74,6 +82,8 @@ proc drawBreakMarks*(g: BreakGeometry; ink: PlotInk; d: DisplaySettings; marks: 
             of bmRefused: "plot.first break refused "
             of bmUnjudged: "plot.first break unjudged "
             of bmOverride: "plot.first break override "
+            of bmHand: "plot.first break by hand "
+            of bmHandDot: "plot.first break hand dot "
           marks.markRect(name & $mk.position, lo, hi)
           inc drawn
   ImPlot_PopPlotClipRect()
@@ -258,7 +268,7 @@ proc drawModelChoice(b: FirstBreaks; unit: SurveyUnit; m: var BreakModel; t: The
 
 proc drawBreakKey*(b: FirstBreaks; unit: SurveyUnit; fromSurvey: bool; d: DisplaySettings;
     ink: PlotInk; t: Theme; height: float32; marks: var Marks; stored = 0; stale = false;
-    gatherAgain = false; restored = false):
+    gatherAgain = false; restored = false; hand = 0):
     tuple[changed: bool; display: DisplaySettings] =
   ## The key, in the strip right of the overlay's button (never over the
   ## traces), one width whatever the model: a swatch and a word for each bar ("model",
@@ -271,7 +281,7 @@ proc drawBreakKey*(b: FirstBreaks; unit: SurveyUnit; fromSurvey: bool; d: Displa
   ## on the rest (or on the wheel at its end) opens the popover: where the model comes from
   ## (fitted, or the one the user gives), the bars' colours and size. The result says whether
   ## `d` changed. With picks shown and `stored` above zero, the key
-  ## adds a swatch in their ink and "marked N", with ", stale" when `stale` is true.
+  ## adds a swatch in their ink and "marked N", with the count `hand` and a stale note when needed.
   ## With `restored` (the plot's traces have their low end restored, and the picks are of the
   ## traces as recorded) the key ends in `PickedAsRecorded`.
   ## With picks shown, `gatherAgain` draws the changed-source warning in the warning colour.
@@ -301,6 +311,7 @@ proc drawBreakKey*(b: FirstBreaks; unit: SurveyUnit; fromSurvey: bool; d: Displa
   var storedW = 0'f32
   if stored > 0 and d.breakShowPicks:
     storedWords = "marked " & $stored
+    if hand > 0: storedWords.add ", " & $hand & " by hand"
     if stale: storedWords.add ", stale"
     storedW = swatch / 2 + 4 * u + igCalcTextSize(storedWords.cstring, nil, false, -1).x + 10 * u
   let keyWidth = width + givenW + offW + storedW

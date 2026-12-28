@@ -19,6 +19,8 @@
 ## "line mode draws 4000 ticks, wanted every mark".
 ## Using the picker's origin after filtering failed "model-to-pick link misses 120–148 ms"
 ## and displaced the verdict and the override in bar and line modes.
+## With the far end of a flagged pick's bar left out in line mode, "the bar of flagged trace 0
+## is not 4 px long at its own time" and "the picture zoomed out is not the one before hand picks".
 
 import std/[assertions, math, strutils]
 import viewSEG/core/[breakmodel, edits, firstbreaks, geometry, orientation, panels, session,
@@ -44,6 +46,10 @@ proc made(n: int): FirstBreaks =
     result.pickMs[i] = 100 + 0.3 * float64(i)
     result.modelMs[i] = result.pickMs[i]
     result.confidence[i] = 1
+
+func mixed(h: var uint64; x: uint64) =
+  ## FNV-1a over whole words.
+  h = (h xor x) * 0x100000001b3'u64
 
 proc main*() =
   let plot = Rect(pos: vec2(0, 0), size: vec2(600, 400))
@@ -464,6 +470,65 @@ proc main*() =
     doAssert dimmed, "a stale line-mode override has no dimmed ink"
 
   echo "tbreakbars: ok"
+
+  block sameAsBeforeHandPicks:
+    ## Without a hand pick the bars, the marks and the picture are the ones drawn before the
+    ## program had hand picks: `want` was printed by this block on the code of 7e1953b16.
+    ## Every position is a whole number of quarter pixels, or 0.6 px or a bar's half away from
+    ## one, so rounding to an eighth gives one number on every machine.
+    const n = 1600
+    const basis = 7'u64
+    var b = made(n)
+    var shown = newSeq[int](n)
+    for i in 0 ..< n:
+      shown[i] = i
+      b.modelMs[i] = 100 + 0.25 * float64(i div 2)
+      b.pickMs[i] = b.modelMs[i] + 0.25 * float64(i mod 5)
+      if i mod 100 == 0: # 16 off the model
+        b.pickMs[i] += 80
+        b.flagged[i] = true
+      elif i mod 7 == 0: b.confidence[i] = 0.1
+    var e: FileEdits
+    discard e.setTimeShifts([410, 510], 8.0, 2.0)
+    discard e.change(teKilled, [420], true)
+    var rows: seq[PickMark]
+    for i in countup(402, 440, 6):
+      rows.add PickMark(trace: int64(i), source: psAgent, reason: "r", basis: basis,
+        verdict: [pvGood, pvBad, pvCannotJudge][i div 6 mod 3], algorithmMs: some(b.pickOf(i)),
+        pickMs: if i mod 4 == 0: some(300.0) else: none(float64))
+    let layout = PanelLayout(traces: n, samples: 1000, dtMs: 1, t0Ms: 0)
+    let plot = Rect(pos: vec2(0, 0), size: vec2(800, 512))
+    for (name, traces, want) in [
+        ("zoomed out", Span(lo: -0.5, hi: 1599.5),
+          (1645, 519312505082184837'u64, 3000426104042033591'u64)),
+        ("zoomed in", Span(lo: 399.5, hi: 439.5),
+          (94, 12919254942967027377'u64, 14978982793081267609'u64))]:
+      let view = Viewport(traces: traces, timeMs: Span(lo: 0, hi: 512), columns: 800, rows: 512)
+      let g = breakGeometry(b, shown, layout, view, TimeDown, plot, edits = e, stored = rows,
+        basis = basis)
+      doAssert g.lines == (name == "zoomed out")
+      if g.lines:
+        for m in g.marks:
+          if m.kind == bmPick and m.position >= 0:
+            doAssert abs(m.b.x - m.a.x - 4) < 0.01 and m.a.y == m.b.y and
+              abs(m.a.y - float32(b.pickOf(m.trace))) < 0.01,
+              "the bar of flagged trace " & $m.trace & " is not 4 px long at its own time"
+      var marks, picture = 0xcbf29ce484222325'u64
+      for m in g.marks:
+        marks.mixed uint64(ord(m.kind) * 8 + ord(m.faint) * 4 + ord(m.heavy) * 2 + ord(m.stale))
+        for x in [m.position, m.trace]: marks.mixed cast[uint64](int64(x))
+        for x in [m.a.x, m.a.y, m.b.x, m.b.y]: marks.mixed cast[uint64](int64(round(x * 8)))
+      var pixels = newSeq[Rgba](800 * 512)
+      for p in pixels.mitems: p = Rgba(r: 255, g: 255, b: 255, a: 255)
+      pixels.paintMarks(800, 512, g, bzMedium, 1, true, true, Rgba(r: 0, g: 0, b: 0, a: 255),
+        Rgba(r: 0, g: 0, b: 255, a: 255), Rgba(r: 0, g: 255, b: 0, a: 255))
+      for p in pixels:
+        picture.mixed (uint64(p.r) shl 16) or (uint64(p.g) shl 8) or uint64(p.b)
+      let got = (g.marks.len, marks, picture)
+      doAssert got[0] == want[0] and marks == want[1],
+        "the marks " & name & " are not the ones before hand picks: " & $got
+      doAssert picture == want[2],
+        "the picture " & name & " is not the one before hand picks: " & $got
 
 when isMainModule:
   main()

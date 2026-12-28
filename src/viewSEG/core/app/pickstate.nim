@@ -1,4 +1,4 @@
-## An agent's verdicts on first-break picks, kept in the project's records database
+## First-break verdicts and hand picks kept in the project's records database
 ## (`records/pickstore`), as `state` wires them:
 ##
 ## - `verdict` takes an agent's `pick verdict` on one trace of the record a panel shows
@@ -6,17 +6,18 @@
 ##   pick judged (`algorithmMs`), the model's time (`modelMs`), the residual of the override
 ##   (when one is given, else of the pick judged) against the model, the basis (`basisOf`)
 ##   and the time of the mark. A refused verdict sends nothing; its reason is returned.
-## - A verdict is handed to the open records database, or held by path until the file's
-##   first content is made. `wait` names each pending verdict (`writesOut`). A second
+## - `keep` submits a batch of hand picks or removals for one content. Verdicts and
+##   hand-pick changes wait by path for a new file's content. `writesOut` lists pending
+##   changes until the database answers. Removing a hand pick leaves the verdict. A second
 ##   verdict on a source file trace replaces the first, including across a receiver gather
 ##   and the shot record. Both use the picks of the panel where the verdict was given.
-## - A verdict lost while waiting for content, or a failed write, is said once in Messages.
+## - A change lost while waiting for content, or a failed write, is said once in Messages.
 ##   A database switch reports unconfirmed writes and stops tracking them.
 ## - Stored marks are read for confirmed contents shown with the overlay on, including the
 ##   sources of receiver gathers. Reads share one cache per content. Each shown gather
 ##   also keeps its rows in gather trace order. New source bindings and completed reads
 ##   renew the affected snapshots. The last completed snapshot stays visible during a
-##   refresh; after a verdict's own write it is `pmReading` until then. A failed read is
+##   refresh; after a write it is `pmReading` until then. A failed read is
 ##   asked again once before its reason is kept. Replacement answers need a fresh snapshot.
 ##   `waitsOn` matches outstanding writes by content and file trace.
 
@@ -58,16 +59,25 @@ type
     id: RequestId
     label: string
     content: ContentId
-    fileTrace: int ## the zero-based trace in that content
+    fileTrace: int ## the zero-based trace in that content, -1 for the user's write
+    count: int     ## number of changes in a hand-pick write
 
   PendingMark = object
     label: string
     mark: PickMark
 
+  HandBatch* = object
+    ## Hand picks and removals for one source content.
+    marks: seq[PickMark]
+    removed: seq[int64]
+    sources: seq[LookupItem]
+
   PendingFile = object
     request: RequestId ## the make that must bind the file before any mark is written
     key: string        ## the file group in a make shared by several groups
     marks: seq[PendingMark]
+    hand: seq[HandBatch]
+    handLabel: string
 
   PickStanding* = enum ## Whether the shown record or gather has a completed marks read.
     pmReading          ## a read is due or in flight
@@ -110,7 +120,7 @@ type
     byContent: Table[int64, seq[int]]
     due, changedSources: HashSet[int]
 
-  PickState* = object       ## Pending verdicts, write answers and reads for the shown contents.
+  PickState* = object       ## Pending pick changes, write answers and reads for shown contents.
     pending: OrderedTable[string, PendingFile]
     handed: seq[HandedMark] ## oldest first
     followed: GatherFollow
@@ -149,7 +159,7 @@ func note*(marks: PickMarks): lent string {.inline.} =
   ## Names unavailable gather sources with their reasons when known.
   marks.note
 
-func firstMark*(marks: seq[PickMark]; trace: int): int {.inline.} =
+func firstMark*(marks: openArray[PickMark]; trace: int): int {.inline.} =
   ## Lower bound of `trace` in marks ordered by trace ordinal.
   marks.lowerBound(int64(trace), proc (mark: PickMark; key: int64): int = cmp(mark.trace, key))
 
@@ -461,9 +471,11 @@ func basisOf*(b: FirstBreaks): uint64 =
   for trace in b.key.killed: result.mix(uint64(trace))
 
 func staleOf*(mark: PickMark; basis: uint64; live: float64): MarkStale =
-  ## Compares the picker basis first and then the live file-time pick. Pass NaN when
-  ## the trace has no live pick.
-  if mark.basis != basis:
+  ## A hand pick belongs to the trace's time axis. Agent marks compare the picker basis
+  ## and the live file-time pick. Pass NaN when the trace has no live pick.
+  if mark.source == psUser and mark.pickMs.isSome:
+    result = msCurrent
+  elif mark.basis != basis:
     result = msBasisChanged
   elif mark.algorithmMs != (if live.isNaN: none(float64) else: some(live)):
     result = msLivePickDiffers
@@ -503,18 +515,35 @@ func markWords*(mark: PickMark; stale: MarkStale; gathered: bool): string =
     result.addSep(", ", start)
     result.add staleWords(stale, gathered)
 
-func storeWords(t: MarkTarget): string =
+func storeWords(t: MarkTarget; manual = false): string =
+  let cannot = if manual: "a hand pick" else: "a verdict"
+  let wait = if manual: "try again when it is ready" else: "call wait and send it again"
   case t.storeState
   of ssReady:
     if t.store == NoStore:
       "the project's id cannot be read or its own records database is not active"
     else: ""
-  of ssOpening: "the project's records database is still opening: call wait and send it again"
-  of ssReadOnly: "the project's records database is read-only, so a verdict cannot be kept"
+  of ssOpening: "the project's records database is still opening: " & wait
+  of ssReadOnly: "the project's records database is read-only, so " & cannot & " cannot be kept"
   of ssUnavailable:
     "the project's records database could not be opened (" & t.storeWhy &
-      "), so a verdict cannot be kept"
-  of ssClosed: "the project's records database is not open: call wait and send it again"
+      "), so " & cannot & " cannot be kept"
+  of ssClosed: "the project's records database is not open: " & wait
+
+proc handWhy*(project: bool; store: StoreId; storeState: StoreState; storeWhy: string;
+    th: StoreThread; file: Session): string =
+  ## The plot's hand-pick availability message, or an empty string when available.
+  if not project:
+    result = "No project is open. Hand picks are kept in a project's records database."
+  else:
+    result = MarkTarget(store: store, storeState: storeState, storeWhy: storeWhy).storeWords(true)
+    if result.len == 0:
+      if not th.acceptsRequests():
+        result = "The records database's thread has stopped."
+      elif file.isNil:
+        result = "Show a seismic record to pick first breaks."
+      elif file.derived and not file.gathered:
+        result = "This is a correlated record. Show the traces as recorded to pick first breaks."
 
 const IdentifyingMarkWords* =
   "still being identified in the records database: call wait and send it again"
@@ -618,6 +647,58 @@ proc hand(p: var PickState; th: StoreThread; store: StoreId; content: ContentId;
     fileTrace: fileTrace)
   result = ""
 
+proc add*(batch: var HandBatch; trace: int; time: Option[float64]; madeAt: int64;
+    stamp: LookupItem) =
+  ## Append a hand pick in file time or a removal, with its source stamp.
+  if stamp notin batch.sources:
+    batch.sources.add stamp
+  if time.isSome:
+    batch.marks.add PickMark(trace: trace, source: psUser, pickMs: time, madeAt: madeAt)
+  else:
+    batch.removed.add trace
+
+proc keep*(p: var PickState; th: StoreThread; store: StoreId; content: ContentId;
+    batch: sink HandBatch; label: string): string =
+  ## Submits the user's changes for one content or returns the reason they could not be sent.
+  let count = batch.marks.len + batch.removed.len
+  let id = th.send(picksWriteRequest(store, content, batch.marks, batch.removed,
+    batch.sources))
+  if id == NoRequest:
+    result = "The records database's thread has stopped."
+  else:
+    p.handed.add HandedMark(id: id, label: label, content: content, fileTrace: -1, count: count)
+
+proc queueHand*(p: var PickState; path, label: string; batch: sink HandBatch) =
+  ## Holds a new file's hand picks until its content is confirmed.
+  template pending: untyped = p.pending.mgetOrPut(path, PendingFile())
+  pending.handLabel = label
+  pending.hand.add batch
+
+func holdsHand*(p: PickState; path: string): bool =
+  ## Whether hand picks on the file at `path` wait for its content.
+  if path in p.pending: result = p.pending[path].hand.len > 0
+
+func handTraceWhy*(file: Session; trace: int; traces: Slice[int]; time: Option[float64];
+    killed: bool): string =
+  ## Checks membership, kills and file-time sample limits for a hand pick or removal.
+  if trace notin traces:
+    result = "The trace is not in the record shown."
+  elif time.isSome:
+    if killed:
+      result = "The trace is killed."
+    else:
+      let span = file.sourceSpan(trace)
+      if not (time.get >= span.a and time.get <= span.b):
+        result = "The pick is outside the trace's samples."
+
+func skippedWords*(picks: openArray[HandPick]; skipped: int; why: string): string =
+  ## Says that `skipped` of a gesture's `picks` were left out and `why`. A gesture that only
+  ## removes says "not removed".
+  var kept = "removed"
+  for pick in picks:
+    if pick.fileMs.isSome: kept = "kept"
+  result = $skipped & " of " & $picks.len & " not " & kept & ". " & why
+
 proc verdict*(p: var PickState; th: StoreThread; cmd: Command; t: MarkTarget;
     madeAt: int64): string =
   ## Takes a verdict with the program's evidence at `madeAt` (Unix nanoseconds). Returns
@@ -636,29 +717,35 @@ proc verdict*(p: var PickState; th: StoreThread; cmd: Command; t: MarkTarget;
   else:
     result = p.hand(th, t.store, t.content, mark)
 
-proc notKept(log: var MessageLog; label, why: string) =
+proc notKept(log: var MessageLog; label, why: string; manual = false; count = 1) =
   var reason = why
   reason.removeSuffix('.')
-  log.add(sevWarning, "first breaks", "The pick verdict on " & label & " was not kept: " &
-    reason & ".")
+  let what = if not manual: "The pick verdict on " & label & " was"
+             elif count == 1: "1 hand-pick change on " & label & " was"
+             else: $count & " hand-pick changes on " & label & " were"
+  log.add(sevWarning, "first breaks", what & " not kept: " & reason & ".")
 
 proc dropPending*(p: var PickState; path, why: string; log: var MessageLog) =
-  ## Stop waiting for content at `path` and say why each verdict was lost.
+  ## Stop waiting for content at `path` and say why each pick change was lost.
   var file = PendingFile()
   discard p.pending.pop(path, file)
   for m in file.marks: log.notKept(m.label, why)
+  for batch in file.hand:
+    log.notKept(file.handLabel, why, true, batch.marks.len + batch.removed.len)
 
 proc dropPending*(p: var PickState; why: string; log: var MessageLog) =
-  ## Say why the verdicts waiting for content were lost and clear them.
+  ## Say why the pick changes waiting for content were lost and clear them.
   for file in p.pending.values:
     for m in file.marks: log.notKept(m.label, why)
+    for batch in file.hand:
+      log.notKept(file.handLabel, why, true, batch.marks.len + batch.removed.len)
   p.pending.clear()
 
 proc awaitContent*(p: var PickState; path, key: string; request: RequestId;
     log: var MessageLog) =
-  ## Associate the queued verdicts at `path` with their make, or report a make that could
+  ## Associate queued pick changes at `path` with their make, or report a make that could
   ## not be queued. `key` identifies the file group when a request is shared.
-  ## Call after accepting a verdict that needs a content.
+  ## Call after queuing verdicts, hand picks or removals for a new file.
   if request == NoRequest:
     p.dropPending(path, "the records database's thread has stopped", log)
   else:
@@ -671,19 +758,24 @@ func makingPaths*(p: PickState; request: RequestId; key: string): seq[string] =
 
 proc made*(p: var PickState; path: string; th: StoreThread; store: StoreId;
     content: ContentId; log: var MessageLog) =
-  ## Hand off the verdicts at `path` after their make binds that file to `content`.
+  ## Send the queued pick changes at `path` after their make binds that file to `content`.
   var file = PendingFile()
   discard p.pending.pop(path, file)
   for m in file.marks:
     let why = p.hand(th, store, content, m)
     if why.len > 0: log.notKept(m.label, why)
+  for batch in file.hand.mitems:
+    let count = batch.marks.len + batch.removed.len
+    let why = p.keep(th, store, content, move(batch), file.handLabel)
+    if why.len > 0: log.notKept(file.handLabel, why, true, count)
 
 proc restart*(p: var PickState; log: var MessageLog) =
-  ## Report waiting verdicts and unconfirmed writes when the database changes.
+  ## Report waiting pick changes and unconfirmed writes when the database changes.
   ## Ignore later replies to the old database's writes.
   p.dropPending("the records database changed", log)
   for h in p.handed:
-    log.add(sevWarning, "first breaks", "The pick verdict on " & h.label &
+    let what = if h.count > 0: "The hand-pick change on " else: "The pick verdict on "
+    log.add(sevWarning, "first breaks", what & h.label &
       " may not have been kept before the records database changed.")
   p.handed.setLen(0)
   p.reads.clear()
@@ -692,14 +784,15 @@ proc restart*(p: var PickState; log: var MessageLog) =
   p.readStore = NoStore
 
 proc written*(p: var PickState; ans: Answer; log: var MessageLog): bool =
-  ## Takes the answer of a verdict's write: true when `ans` is one still out. A failed write
+  ## Handles a verdict or hand-pick write answer. Returns true for a pending write. Failure
   ## is said in Messages. A kept mark refreshes the read of its content when shown, which
   ## is `pmReading` until that read answers; its rows stay.
   var i = 0
   while i < p.handed.len and p.handed[i].id != ans.request: inc i
   if i == p.handed.len: return false
   if ans.kind != akOk:
-    log.notKept(p.handed[i].label, ans.why)
+    let h {.cursor.} = p.handed[i]
+    log.notKept(h.label, ans.why, h.count > 0, h.count)
   elif ans.store == p.readStore and int64(p.handed[i].content) in p.reads:
     let content = int64(p.handed[i].content)
     p.refresh(content)
@@ -708,7 +801,7 @@ proc written*(p: var PickState; ans: Answer; log: var MessageLog): bool =
   true
 
 func writesInFlight*(p: PickState): bool {.inline.} =
-  ## Whether a verdict already handed to the database is waiting for its write answer.
+  ## Whether a verdict, hand pick or removal still awaits a database write answer.
   p.handed.len > 0
 
 func waitsOn*(p: PickState; content: ContentId; fileTrace: int): bool =
@@ -717,10 +810,12 @@ func waitsOn*(p: PickState; content: ContentId; fileTrace: int): bool =
     if h.content == content and h.fileTrace == fileTrace: return true
 
 func writesOut*(p: PickState): seq[string] =
-  ## What `wait` names of the verdicts waiting for content or a write answer.
+  ## Verdicts, hand picks and removals awaiting content or a write answer, as listed by `wait`.
   for file in p.pending.values:
     for m in file.marks:
-      result.add m.label &
-        ": its pick verdict is waiting for the file's content"
+      result.add m.label & ": its pick verdict is waiting for the file's content"
+    if file.hand.len > 0:
+      result.add file.handLabel & ": its hand picks are waiting for the file's content"
   for h in p.handed:
-    result.add h.label & ": its pick verdict's write"
+    let what = if h.count > 0: "hand pick" else: "pick verdict"
+    result.add h.label & ": its " & what & "'s write"

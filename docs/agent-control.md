@@ -1076,6 +1076,9 @@ and the position check's `positionError` is the raw file's.
 
 Each trace's `marks` cell is an array of stored first-break judgments and overrides from
 the project's records database. It has at most one object per `source` (`user` or `agent`).
+A `user` mark with a `pickMs` is a hand pick from the Seismic plot. Only the user can make,
+move or remove it. The user's time stays current when picker settings or the model change.
+An agent's verdict on the same trace still judges the program's pick.
 Each object gives `verdict`, the override `pickMs`, `reason`, `judgedPickMs`, `judgedModelMs`,
 `residualMs`, `madeAt` (Unix nanoseconds) and `stale`. Times in ms are in file time, and
 missing numbers are null. The ordinary pick columns continue to show the program's live
@@ -1651,6 +1654,7 @@ The table says, for each kind, its class and whether it is offered today.
 | `sensor` | keep | yes |
 | `own position` | look | yes |
 | `pick verdict` | keep | yes |
+| `hand pick` | never | no |
 | `receiver gather` | change | yes |
 | `cmp gather` | change | yes |
 | `import shot log` | keep | yes |

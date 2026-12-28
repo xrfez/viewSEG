@@ -383,6 +383,8 @@ type
       ## panel shows, or its own pick (an override), with the reason; the program adds its
       ## own numbers. Kept in the project's records database; a second verdict on the trace
       ## replaces the first
+    ckHandPick = "hand pick"
+      ## Keep or remove the user's first-break picks on the traces a panel shows.
     ckReceiverGather = "receiver gather"
       ## collect one receiver station's trace from every listed seismic file into one record
       ## held in memory, for looking at; read-only, nothing is written, on a job
@@ -462,6 +464,10 @@ type
       ## list a folder's vibrator signature files and judge every one against the project's
       ## vibrator QC configuration, as the Vibrator QC window's Run button does
 
+  HandPick* = object         ## A pick on a survey-wide trace of the displayed record.
+    trace*: int              ## Survey-wide trace id.
+    fileMs*: Option[float64] ## Time on the source trace, or none to remove the pick.
+
   Command* = object
     ## A user intent: the only way the UI changes the state.
     origin*: CommandOrigin
@@ -506,6 +512,9 @@ type
     of ckReorderJob:
       reordered*: JobId ## the job's id
       position*: int ## 0 runs next
+    of ckHandPick:
+      pickPanel*: PanelId ## Panel showing the traces.
+      handPicks*: seq[HandPick] ## A gesture's picks or removals.
     of ckGather, ckView, ckDisplay, ckHeader, ckSort, ckReverseAll, ckBack, ckShowFile,
         ckShowTrace, ckEdit, ckUndoEdit, ckRedoEdit, ckClearEdits, ckExportEdits, ckImportEdits,
         ckFilter, ckRetry, ckStopReading, ckPrepare, ckProcessing, ckDisplayPreset, ckOwnFilter,

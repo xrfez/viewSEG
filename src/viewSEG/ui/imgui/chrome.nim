@@ -163,6 +163,27 @@ proc iconButton*(icon, text, shortcut: string; size: float32; t: Theme;
   tooltip(tip, shortcut, t, addr marks, tipMark)
   clicked
 
+proc wordButton*(text: string; size: float32; t: Theme; marks: var Marks; markName: string;
+    selected = false; enabled = true; tipText = ""): bool =
+  ## A button `size` high showing the word `text`, for a row of icon buttons: it has a push
+  ## button's frame, and the icon buttons' fill and outline while `selected`. One that is not
+  ## `enabled` is drawn dim and does not click, and its tooltip still shows. Marked `markName`.
+  let style = igGetStyle()
+  let pos = igGetCursorScreenPos()
+  let ts = igCalcTextSize(text.cstring, nil, false, -1)
+  let width = round(ts.x + 2 * style.FramePadding.x)
+  let dl = igGetWindowDrawList()
+  ImDrawList_AddRectFilled(dl, pos, ImVec2_c(x: pos.x + width, y: pos.y + size),
+    igGetColorU32_Col(ImGui_Col_Button.cint, 1), style.FrameRounding, 0)
+  if not enabled: igBeginDisabled(true)
+  result = toolButton("##" & text, size, selected, t, width)[0]
+  if not enabled: igEndDisabled()
+  marks.mark(markName)
+  ImDrawList_AddText_Vec2(dl, ImVec2_c(x: round(pos.x + (width - ts.x) / 2),
+    y: round(pos.y + (size - ts.y) / 2)),
+    u32(t.roles[if enabled: rlText else: rlTextDim]), text.cstring, nil)
+  tooltip(tipText, "", t, addr marks, markName & " tip")
+
 type
   ControlLine* = object
     ## A control line with the Freeze pin reserved at the right of its first row.

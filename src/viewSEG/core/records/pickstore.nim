@@ -49,8 +49,10 @@ proc bindNumber(st: Statement; i: int; value: Option[float64]) =
 proc number(st: Statement; i: int): Option[float64] =
   if st.columnIsNull(i): none(float64) else: some(st.columnFloat(i))
 
-proc writePicks*(db: Database; id: ContentId; marks: seq[PickMark]): int64 {.discardable.} =
-  ## Replaces only the supplied trace/source pairs, in order, in one transaction.
+proc writePicks*(db: Database; id: ContentId; marks: seq[PickMark];
+    removeUser: seq[int64] = @[]): int64 {.discardable.} =
+  ## Removes the user's rows at `removeUser` and replaces the supplied trace/source pairs
+  ## in order, in one transaction.
   ## Advances the last sighting to the newest mark if later than the recorded
   ## sighting. Returns the committed change number.
   ## Each row needs a pick or verdict. Verdicts and agent picks require a reason,
@@ -72,6 +74,14 @@ proc writePicks*(db: Database; id: ContentId; marks: seq[PickMark]): int64 {.dis
       raise newException(StoreError, "missing content " & $id & " for pick marks")
     let traces = content.columnInt(0)
     discard content.step()
+    if removeUser.len > 0:
+      let del = db.prepare(
+        "DELETE FROM pick_mark WHERE content_id=? AND trace=? AND source='user'")
+      for trace in removeUser:
+        del.reset()
+        del.bindInt(1, int64(id))
+        del.bindInt(2, trace)
+        discard del.step()
     let st = db.prepare("""INSERT OR REPLACE INTO pick_mark
       (content_id, trace, source, pick_ms, verdict, reason, snr, residual_ms, polarity,
        algorithm_ms, model_ms, basis, made_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)""")

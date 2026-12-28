@@ -11,6 +11,7 @@ import imguin/cimgui
 from parseSEG import TraceKeys, kind
 import ../../core/[editmarks, receivergather, seismicdocs, state, tracerules]
 import ../../view/[editwait, maplayers, theme]
+import tracestrip
 import auxmarkmenu, stationmovemenu, explainmenu, fittext, icons, marks, paneloutput, rulemenu,
   plotfilters, plotgear, plotviews, references, shortcutkeys, style
 
@@ -202,8 +203,25 @@ func receiverGatherCommand(st: AppState; under: int; keys: Option[TraceKeys]): C
     result.gatherFamily = sensor.family
 
 
+func removeHandPicks*(st: AppState; k, under: int): Command =
+  ## Removes the user's picks on the trace `under` the pointer or, when it is selected, on
+  ## the selected traces of the record shown. Holds no trace when `under` is not in that record.
+  template p: untyped = st.panels[k]
+  result = Command(kind: ckHandPick, pickPanel: p.id)
+  let i = st.shownFile(k)
+  if i >= 0:
+    let base = st.sessions[i].base
+    let gather = p.layers[0].source.gather
+    if gather in 0 ..< st.sessions[i].gathers.len:
+      let traces = st.sessions[i].gathers[gather].traces
+      if under - base in traces:
+        if under in st.selection.selected:
+          for trace in base + traces.a .. base + traces.b:
+            if trace in st.selection.selected: result.handPicks.add HandPick(trace: trace)
+        else: result.handPicks.add HandPick(trace: under)
+
 proc drawTraceMenu(mu: var TraceMenusUi; st: AppState; k: int; marks: var Marks;
-    res: var PanelOutput) =
+    res: var PanelOutput; strip: var TraceStripUi) =
   ## The plot's right-click menu: functions on the data only. Its first
   ## line says what the trace operations act on, then three or four short
   ## groups: that trace's edits; Analyse (New plot, with the FFT first,
@@ -217,6 +235,19 @@ proc drawTraceMenu(mu: var TraceMenusUi; st: AppState; k: int; marks: var Marks;
   igSeparator()
   let under = mu.menuUnder
   let caps = p.caps
+  if caps.breaks:
+    let why = st.handPickWhy(k)
+    if igMenuItem_Bool("Pick first breaks by hand", "B", strip.picking, why.len == 0):
+      strip.togglePicking(p, res.commands)
+    marks.mark("plot.menu.hand pick")
+    if why.len > 0: tipAlways(why)
+    let removal = st.removeHandPicks(k, under)
+    let n = removal.handPicks.len
+    let label = if n > 1: "Remove my picks (" & $n & " traces)" else: "Remove my pick"
+    if igMenuItem_Bool(label.cstring, nil, false, n > 0 and why.len == 0):
+      res.commands.add removal
+    marks.mark("plot.menu.remove hand pick")
+    if why.len > 0: tipAlways(why)
   # The file's own edits: what a click gives or takes away. A project rule's edit is not
   # undone from the row; its submenu does that.
   let has = st.traceFileEdits(under)
@@ -610,11 +641,11 @@ proc openOn*(mu: var TraceMenusUi; st: AppState; k, under: int; pick: Pick;
   if under >= 0: commands.add Command(kind: ckOwnPosition, ownTrace: under)
 
 proc drawPopups*(mu: var TraceMenusUi; st: AppState; k: int; t: Theme; open: bool;
-    marks: var Marks; res: var PanelOutput) =
+    marks: var Marks; res: var PanelOutput; strip: var TraceStripUi) =
   ## Draws the menus, popovers and dialogs of the panel `k` for this frame, after the plot.
   ## `open` opens the plot's menu (it was asked for by a right click this frame).
   if open: igOpenPopup_Str(menuId, 0)
-  mu.drawTraceMenu(st, k, marks, res)
+  mu.drawTraceMenu(st, k, marks, res, strip)
   if mu.markAsk:
     mu.markAsk = false
     igOpenPopup_Str(markMenuId, 0)

@@ -52,15 +52,15 @@ import ../records/[storeprotocol, storethread]
 from ../records/travelnames import isProjectId
 from ../crashlogs import writeDiagnostic
 from ../records/queries import `==`, confirmedOf, ContentId, ContentRow, ewConflict, ewGone,
-  ewWritten, kcApart, Lookup, nsOf, OpenStamp, parseRecordKey, partValue, RecordKeyKind,
-  sfDuplicate, timeOfNs, toEditLists, treatOf
+  ewWritten, kcApart, Lookup, LookupItem, nsOf, Stamp, OpenStamp, parseRecordKey, partValue,
+  RecordKeyKind, sfDuplicate, timeOfNs, toEditLists, treatOf
 import ../app/[dbfind, gatheredits, gathersources, jobcountpoll, jobcounttabs, listsync, mapcounts,
   mapfold, pickstate, recordspage, rulechanges, shottable]
 from ../app/surveystate import waitingForHeldStore
 from ../app/vibchoices import setRoles
 from ../reads/files import boundPath, canonical, checkingWords, editsAt, editsWaitWords,
-  importRunning, keyOf, pendingParts, pickMarksStore, pickReadTarget, recordsAccess, recordsOn,
-      recordsWanted, rememberedAt,
+  cachedEffective, editsOf, importRunning, keyOf, pendingParts, pickMarksStore, pickReadTarget,
+  recordsAccess, recordsOn, recordsWanted, rememberedAt,
   shownTraces, shownTreat, showsOpen, storeFor, tableAccess, traceRules, unwritten
 from ../reads/settings import keeps, stores
 from ../reads/helpers import plural, utcWords
@@ -331,7 +331,7 @@ proc makeContent(state: var AppState; r: Remembered) =
 
 proc makeContent*(state: var AppState; i: int) =
   ## Queues the creation of a new content for the file at `remembered[i]` on its first
-  ## kept edit, choice or pick verdict. The transaction includes any kept edits. The files
+  ## kept edit, choice or pick mark. The transaction includes any kept edits. The files
   ## that share its edits are bound to it once it is made
   ## (`takeMade`). A file of unknown full hash is created without using its size and quick
   ## hash to match another content.
@@ -648,7 +648,7 @@ proc forgetFiles*(state: var AppState; cmd: Command) =
   ## database along with any pick marks. The log names each entry and its kept marks.
   ## Forgetting an open file clears its trace edits and
   ## history while its active treat-as choice stays. Its content is made again at its next
-  ## kept edit or pick verdict.
+  ## kept edit or pick mark.
   if not keeps(cmd.origin):
     state.ignore(cmd, "what is remembered about files is the user's: an agent cannot remove it")
     return
@@ -1539,6 +1539,7 @@ type
     fileTrace: int = -1
     remembered: int = -1
     content: ContentId
+    stamp: Stamp
     standing: FileStanding = fsSession
     problem: SourceProblem
     why: string
@@ -1554,6 +1555,8 @@ func openMarkSource(state: AppState; r: int): MarkSource =
         inc rememberedVisits
     let file {.cursor.} = state.remembered[r]
     result.content = file.content
+    result.stamp = Stamp(size: file.identity.size, quick: file.identity.quick,
+      modified: nsOf(file.modified))
     result.standing =
       if file.verifying: fsIdentifying
       else:
@@ -1621,6 +1624,8 @@ func sourceMarkTarget(state: AppState; gather: Session; trace: int): MarkSource 
   let look {.cursor.} = looks[f]
   result = state.sourceMarks(look)
   result.path = look.path
+  result.stamp = Stamp(size: look.identity.size, quick: look.identity.quick,
+    modified: nsOf(look.modified))
   result.fileTrace = ft
   let name = look.path.extractFilename
   case result.problem
@@ -1670,6 +1675,79 @@ proc pickVerdict*(state: var AppState; cmd: Command) =
       state.makeContent(r)
       state.verdicts.awaitContent(path, state.keyOf(path), state.remembered[r].making,
         state.log)
+
+proc handPickWhy*(state: AppState; k: int): string =
+  ## Why panel index `k` cannot keep hand picks, or empty when it can.
+  let i = if k < 0: -1 else: state.shownTraces(k)[0]
+  let file = if i < 0: nil else: state.sessions[i]
+  handWhy(state.inProject, state.tableAccess.store, state.recordsState, state.recordsWhy,
+    state.records, file)
+
+func handSource(state: AppState; file: Session; trace: int): MarkSource =
+  if file.gathered:
+    result = state.sourceMarkTarget(file, file.base + trace)
+    if result.problem == spUnknown:
+      result.why = "Open " & result.path.extractFilename & " and try again."
+  else:
+    result = state.openMarkSource(state.rememberedAt(file.path))
+    (result.path, result.fileTrace) = (file.path, trace)
+
+proc handPick*(state: var AppState; cmd: Command) =
+  ## Keeps or removes the user's picks, using the content and trace of each source file.
+  let k = state.findPanel(cmd.pickPanel)
+  let why = if cmd.origin != coWindow: "Only the user can make or remove hand picks."
+            else: state.handPickWhy(k)
+  if why.len > 0:
+    state.ignore(cmd, why)
+  else:
+    let (i, traces) = state.shownTraces(k)
+    let file = state.sessions[i]
+    let at = nsOf(getTime())
+    var batches: OrderedTable[int64, HandBatch]
+    var newFile: HandBatch
+    var newSource: MarkSource
+    var newCount, skipped = 0
+    var firstWhy = ""
+    for pick in cmd.handPicks:
+      let trace = if pick.trace < file.base: -1 else: pick.trace - file.base
+      let dead = state.cachedEffective(k).killed.binarySearch(trace) >= 0 or
+        state.editsOf(k).has(teKilled, trace)
+      var reason = file.handTraceWhy(trace, traces, pick.fileMs, dead)
+      if reason.len == 0:
+        let source = state.handSource(file, trace)
+        reason = source.why
+        if reason.len == 0:
+          let stamp = LookupItem(path: source.path, stamp: source.stamp)
+          case source.standing
+          of fsConfirmed:
+            batches.mgetOrPut(int64(source.content), HandBatch()).add(
+              source.fileTrace, pick.fileMs, at, stamp)
+          of fsNew:
+            if pick.fileMs.isSome or state.verdicts.holdsHand(source.path): # else none to remove
+              if file.gathered:
+                reason = source.path.extractFilename & " is not yet kept in the records database."
+              else:
+                newSource = source
+                newFile.add(source.fileTrace, pick.fileMs, at, stamp)
+                inc newCount
+          of fsIdentifying:
+            reason = source.path.extractFilename & " is still being identified. Try again."
+          of fsSession:
+            reason = "The trace's source is unavailable in the records database."
+      if reason.len > 0:
+        inc skipped
+        if firstWhy.len == 0: firstWhy = reason
+    if newCount > 0:
+      let (path, r) = (newSource.path, newSource.remembered)
+      state.verdicts.queueHand(path, file.name, newFile)
+      state.makeContent(r)
+      state.verdicts.awaitContent(path, state.keyOf(path), state.remembered[r].making, state.log)
+    for content, batch in batches.mpairs:
+      let failed = state.verdicts.keep(state.records, state.tableAccess.store,
+        ContentId(content), move(batch), file.name)
+      if failed.len > 0: state.ignore(cmd, failed)
+    if skipped > 0:
+      state.ignore(cmd, cmd.handPicks.skippedWords(skipped, firstWhy))
 
 proc shownPickMarks*(state: AppState; panel: int): PickMarks =
   ## Marks of the shown record or gather, or why they cannot be read. Ready gather
@@ -1800,7 +1878,7 @@ proc handOverRecords*(state: var AppState; wait: Duration;
   ## all retries share one deadline (`HandOverWait` for a project switch). Process store
   ## replies as usual, including merges and retries. Keep other mail in `heldMail` for
   ## the next `drainInbox`. Poll the inbox on the UI thread, sleeping 1 ms when empty.
-  ## Wait for handed verdict writes too. When the project changes, report verdicts still
+  ## Wait for pick writes too. When the project changes, report pick changes still
   ## waiting for a file's content.
   if projectChanging: state.verdicts.dropPending("the project changed", state.log)
   state.takeStagedPickWrites()
@@ -1848,7 +1926,7 @@ proc rebindRecords(state: var AppState) =
 proc adoptRecords*(state: var AppState; dropOldJoins: DropOldJoins; force = false) =
   ## Switch to `recordsWanted` if it differs from the open database. Hand pending edits
   ## to the old store before closing it, then rebind open files to the new store.
-  ## Stop tracking pending pick verdicts even when no edit had to wait for a reply. While
+  ## Stop tracking pending pick changes even when no edit had to wait for a reply. While
   ## the choice of a database from a missing folder is pending, leave the store closed.
   ## After an import, `force` reopens even the same path and skips the hand-over because
   ## the import already closed or replaced the file.
