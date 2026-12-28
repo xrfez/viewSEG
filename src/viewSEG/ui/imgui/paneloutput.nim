@@ -34,7 +34,7 @@ type
     kind*: ViewAskKind
     value*: float64 ## the scale typed
 
-proc tip*(text: string; dim = Rgba(); submenuOpen = false): bool {.discardable.} =
+proc tipDrawn*(text: string; dim = Rgba(); submenuOpen = false): bool =
   ## The last item's tooltip. A line that starts "Shortcut: " is drawn in
   ## `dim` when that colour is set. None while `submenuOpen`: the tooltip would be
   ## drawn over the item's open submenu. Returns true when the tooltip is drawn.
@@ -53,6 +53,12 @@ proc tip*(text: string; dim = Rgba(); submenuOpen = false): bool {.discardable.}
       if shade: igPopStyleColor(1)
     igPopTextWrapPos()
     igEndTooltip()
+
+proc tip*(text: string; dim = Rgba(); submenuOpen = false) {.inline.} =
+  ## The last item's tooltip. A line that starts "Shortcut: " is drawn in
+  ## `dim` when that colour is set. None while `submenuOpen`: the tooltip would be
+  ## drawn over the item's open submenu.
+  discard tipDrawn(text, dim, submenuOpen)
 
 proc tipAlways*(text: string) =
   ## A tooltip that shows on a disabled item too.

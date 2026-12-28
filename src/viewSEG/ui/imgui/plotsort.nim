@@ -14,7 +14,7 @@
 import std/[math, options, strutils]
 import imguin/cimgui
 from explainmenu import TipWidth
-from paneloutput import tip
+from paneloutput import tip, tipDrawn
 import ../../core/[seismicdocs, state, vendorfieldlist]
 import ../../view/[strip, theme, vendorfieldmenu]
 import chrome, icons, style
@@ -73,8 +73,7 @@ proc drawSortCombo*(p: Panel; s: Settings; marks: var Marks; cmds: var seq[Comma
           if pick.opensCustom: result = true
     igEndCombo()
   marks.mark("plot.sort")
-  # a last expression of type bool would become the result, over the one set above
-  discard tip(sortTip(order))
+  tip(sortTip(order))
 
 proc openSortKeys*(ks: var SortKeysUi; p: Panel; s: Settings) =
   ## Opens the popover at the mouse with the order in use when it is the
@@ -105,7 +104,7 @@ proc pickVendor(st: AppState; p: Panel; keys: openArray[SortKey]; marks: var Mar
     if k.field == hfVendor: lines.add vendorRef(k.name)
   let open = igBeginMenu(seismicWords(soSortVendor).label.cstring, true)
   marks.mark(prefix & "vendor")
-  if tip(seismicWords(soSortVendor).explain, submenuOpen = open):
+  if tipDrawn(seismicWords(soSortVendor).explain, submenuOpen = open):
     marks.mark(prefix & "vendor tip")
   if open:
     # a click would close the popover with the menu (a menu window has its own item flags)
