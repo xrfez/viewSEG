@@ -160,10 +160,11 @@ carries a warning sign.
   (against the recorded reference) or the one the project keeps for the stored reference now
   (typed in any Vibrator window on it, a SEG-Y one's too) and the options the file opens with (Reopen with options,
   for one file or for every file of its kind in the listing).
-- **Limits on a sweep.** With a project open, changing or clearing a QC limit in a `.dat`,
-  `.vib` or converter SEG-Y window updates the project's profile, creating it when needed.
-  When **Reset options** changes a limit, the built-in value goes to the project too. Open
-  Vibrator windows take the new limits, including frozen windows. **View > Grids > Vibrator QC**
+- **Limits on a sweep.** With a project open, changing or clearing a QC limit, or changing the
+  QC window, in a `.dat`, `.vib` or converter SEG-Y window updates the project's profile,
+  creating it when needed. **Reset options** there gives the project all the built-in limits
+  and the built-in QC window, also when the window had them already. Other open Vibrator windows
+  keep the limits they have until you edit them there. **View > Grids > Vibrator QC**
   uses the profile's limits, statistics window and harmonics for both SEG-Y-only and mixed
   folders. A new converter SEG-Y window opens with your remembered settings. Its folder
   row says "Judged with the project's QC profile limits; a window on this file opens with its
@@ -224,8 +225,8 @@ it is (`.dat` and `.vib` files included). The made signal's weights and its own 
 with every file whichever choice was made. When a converter's window makes
 the project's first profile, the profile takes that window's limits, statistics window and
 harmonics as it shows them. The 100 % force of the recorded ground force and the drive level
-stay with the user's settings. Later edits to the limits, judge, masses or made signal's 100 %
-force update those fields in the profile. When the profile keeps 100 % forces for more
+stay with the user's settings. Later edits to the limits, QC window, judge, masses or made signal's
+100 % force update those fields in the profile. When the profile keeps 100 % forces for more
 than one vibrator and the ground force is made, one line in the window, and one above the folder
 QC's rows, says that the made signal uses that one set for every vibrator.
 

@@ -618,10 +618,10 @@ proc drawJobWeightsGroup(st: AppState; w: AnalysisWindow; name: string; box: flo
 
 proc drawWheel(ui: var VibSettingsUi; st: AppState; w: AnalysisWindow; name: string;
     planeAt: int; kind: SignatureKind; forceNote: string; box: float32; at: ImVec2_c;
-    t: Theme; marks: var Marks; p: var AnalysisParams; changed: var bool;
+    t: Theme; marks: var Marks; p: var AnalysisParams; changed, reset: var bool;
     res: var PlotWindowsOutput) =
   ## The settings wheel's popover, right-aligned under the wheel: headed groups, and only
-  ## those that apply to the file shown.
+  ## those that apply to the file shown. Sets `reset` when Reset options was pressed.
   placePopover(at.x - ui.wheelSize.x, at.y, ui.wheelSize)
   if not igBeginPopup("##wheel", 0): return
   ui.wheelSize = igGetWindowSize()
@@ -637,20 +637,20 @@ proc drawWheel(ui: var VibSettingsUi; st: AppState; w: AnalysisWindow; name: str
   if w.view.hasOptions:
     if igSmallButton((ResetLabel & "##reset").cstring):
       p = w.builtin(p, kind != sgNone)
-      changed = true
+      (changed, reset) = (true, true)
     marks.mark(name & ".reset")
     tip(ResetTip)
   igEndPopup()
 
 proc drawVibratorSettings*(ui: var VibSettingsUi; st: AppState; w: AnalysisWindow; name: string;
-    box: float32; t: Theme; marks: var Marks; p: var AnalysisParams; frozen, changed: var bool;
-    res: var PlotWindowsOutput) =
+    box: float32; t: Theme; marks: var Marks; p: var AnalysisParams;
+    frozen, changed, reset: var bool; res: var PlotWindowsOutput) =
   ## A vibrator signature's controls: one strip under the verdict (Roles, Limits..., Details,
   ## the settings wheel and Freeze at the right). Roles opens the roles
   ## table (the one place to reverse a polarity), the wheel the settings, in headed groups for
   ## the file shown, Limits... the limits of the verdict and the window they are judged in.
   ## What is set here is kept as the project's vibrator QC profile as it is set; with
-  ## no project open it holds for the session.
+  ## no project open it holds for the session. Sets `reset` when Reset options was pressed.
   let planeAt = st.findPlot(w.id)
   let forceNote = st.vibForceNote(planeAt)
   let kind = st.vibSignature(planeAt)
@@ -696,7 +696,8 @@ proc drawVibratorSettings*(ui: var VibSettingsUi; st: AppState; w: AnalysisWindo
     ui.rolesAsk.del w.id
     igOpenPopup_Str("##roles", 0)
   ui.drawRolesPopover(st, w, name, planeAt, forceNote, rolesAt, t, marks, p, changed)
-  ui.drawWheel(st, w, name, planeAt, kind, forceNote, box, wheelAt, t, marks, p, changed, res)
+  ui.drawWheel(st, w, name, planeAt, kind, forceNote, box, wheelAt, t, marks, p, changed, reset,
+    res)
   placePopover(limitsAt.x, limitsAt.y, ui.limitsSize)
   var typed = 0.0
   if igBeginPopup("##limits", 0):

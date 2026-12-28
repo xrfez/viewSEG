@@ -102,6 +102,7 @@ proc drawSettings(ui: var PlotWindowsUi; st: AppState; w: AnalysisWindow; name: 
   var p = w.params
   var frozen = w.frozen
   var changed = false
+  var reset = false
   let box = round(igCalcTextSize("00000.0", nil, false, -1).x + 2 * igGetStyle().FramePadding.x)
   var typed = 0.0
   template label(text: string) =
@@ -135,7 +136,7 @@ proc drawSettings(ui: var PlotWindowsUi; st: AppState; w: AnalysisWindow; name: 
   let mapW = round(igCalcTextSize("Red-white-blue", nil, false, -1).x +
     igGetFrameHeight() + 2 * igGetStyle().FramePadding.x)
   if w.view == avVibrator:
-    ui.vib.drawVibratorSettings(st, w, name, box, t, marks, p, frozen, changed, res)
+    ui.vib.drawVibratorSettings(st, w, name, box, t, marks, p, frozen, changed, reset, res)
   else:
     let line = beginControlLine()
     case w.view
@@ -236,7 +237,7 @@ proc drawSettings(ui: var PlotWindowsUi; st: AppState; w: AnalysisWindow; name: 
       changed = true
   if changed:
     res.commands.add Command(kind: ckPlotDisplay, plot: w.id, plotParams: p,
-      plotFrozen: frozen)
+      plotFrozen: frozen, resetOptions: reset)
 
 proc axisBox(dl: ptr ImDrawList; text: string; across: bool; at: float32; pos,
     area: ImVec2_c; t: Theme): tuple[lo, hi: ImVec2_c] =

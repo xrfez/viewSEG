@@ -710,8 +710,10 @@ before that copy is in place leaves the earlier one. Nothing else writes that co
    document, as read, until one is set from a sweep, which writes the one-value form only,
    the target force typed (the drive level), the reference's archive id, the top typed for that
   reference and the name of the file the Vibrator window was showing (`fromFile`, a
-  label only). A limit edit in a `.dat`, `.vib` or converter SEG-Y window creates or updates
-  the profile. Open Vibrator windows and the next folder QC run take the project's limits.
+  label only). A limit or QC window edited in a `.dat`, `.vib` or converter SEG-Y window
+  creates or updates the profile, and folder QC judges with it. Other open Vibrator windows
+  keep their own limits. **Reset options** in such a window puts all the built-in limits and
+  the built-in QC window into the profile.
   Pending profile change messages are cleared when the project is closed or switched.
   A document without it has no profile, so a project made earlier opens unchanged.
   Fields unknown to this version are kept and written back. The job's vibrator weights

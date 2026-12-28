@@ -46,6 +46,8 @@
 ## 1920 to 742 pixels at height 720 aborts when the file list is clipped.
 ## With converter limits left out of the profile update, typing 9 in Limits...
 ## on the SEG-Y sweep changes the window but leaves the project at 40.
+## With Reset options sent as any other edit, "Reset options again, where the window has
+## nothing to move" never ends: the project keeps its peak phase limit of 31.
 ##
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24"`.
 
@@ -1029,6 +1031,13 @@ proc main*() =
     step("Reset options keeps the built-in limit for the project", proc (f: FrameInfo) =
       f.click(f.markOf(f.plotMark("reset")).centre), proc (f: FrameInfo): bool =
       f.core.project.doc.vibProfile.limits.avgPhaseDeg == QcLimits().avgPhaseDeg)
+    step("Reset options again, where the window has nothing to move", proc (f: FrameInfo) =
+      doAssert sameLimits(f.core.plots[0].params.qc, QcLimits())
+      var profile = f.core.project.doc.vibProfile
+      profile.limits.peakPhaseDeg = 31
+      f.apply Command(kind: ckVibProfile, vibProfile: profile)
+      f.click(f.markOf(f.plotMark("reset")).centre), proc (f: FrameInfo): bool =
+      sameLimits(f.core.project.doc.vibProfile.limits, QcLimits()))
 
     var at = 0
     var started = false

@@ -1468,6 +1468,9 @@ right of that line's first row. A change works it out again.
     Temporary choices on other layouts last until the level drops below change or the
     project closes.
     The masses, harmonics, limits, QC window and **Details** are remembered plot options.
+    With a project open, limits and a QC window set on a sweep (a `.dat`, a `.vib` or a
+    converter's SEG-Y) are kept in the project too. Folder QC judges with them, and other open
+    windows keep their own.
     The **100 % force =** and target are remembered in user settings for SEG-Y windows.
     On a converter's SEG-Y, setting, typing or clearing the 100 % force of GF from M and B
     updates the project and all its converter windows, including frozen ones. Folder QC
