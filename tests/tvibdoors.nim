@@ -59,7 +59,8 @@
 import std/[assertions, json, math, options, os, sequtils, strutils]
 import viewSEG/core/app/plotbook
 from viewSEG/core/jobs import holdsLeft
-import viewSEG/core/[layouts, log, persist, plotoptions, project, settings, state, vibprofile]
+import viewSEG/core/[compare, layouts, log, persist, plotoptions, project, settings, state,
+    vibprofile]
 from viewSEG/core/vibdocs import shownHundredValue
 from viewSEG/remote/tools import Frontend, stateReport
 import utils/[fixtures, sigfiles, steps, vibfiles, waiting]
@@ -142,7 +143,7 @@ func calibration(p: AnalysisParams): AnalysisParams =
 proc checkLayout(st: AppState; name: string) =
   var book: PlotBookState
   var log = initMessageLog()
-  doAssert book.update(st.spectra, st.plots, log)
+  doAssert book.update(st.spectra, st.plots, none(CompareOptions), log)
   var problems: seq[string] = @[]
   let layout = readLayout(layoutDocument(Layout(plots: book.book)), "layout.nif", problems)
   let back = book.restore(layout.plots, startup = true).plots[0]
