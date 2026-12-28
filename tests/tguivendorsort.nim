@@ -8,6 +8,8 @@
 ## Seen to fail: with the picked name not added as a key (`drawSortKeys` dropping it), "the key
 ## is in the popover did not happen"; with the menu items closing the popover (the item flag
 ## `AutoClosePopups` left on), the same step failed, the popover gone with the first click.
+## With the Vendor entry's tooltip drawn over its open submenu, "a tooltip was drawn over the
+## Vendor entry's open submenu".
 ##
 ## `VIEWSEG_SCREENSHOTS=<dir>` saves vendorsort-menu.png (the submenu open) there.
 ##
@@ -120,6 +122,15 @@ proc main*() =
           doAssert f.markOf("plot.sort keys.add.vendor " & name).size.x > 0,
             name & " is not listed"
         f.save("vendorsort-menu.png"))
+    # the Vendor entry's tooltip is not drawn over the submenu it has opened
+    var vendorTip = false
+    var frames = 0
+    step("point at Vendor until its tooltip delay passes", noop, proc (f: FrameInfo): bool =
+      inc frames
+      vendorTip = vendorTip or f.markNames("plot.sort keys.add.vendor tip").len > 0
+      result = frames > 90
+      if result:
+        f.save("tip-sort-vendor.png"))
     click("plot.sort keys.add.vendor counter")
     step("the key is in the popover", noop, proc (f: FrameInfo): bool =
       f.markOf("plot.sort keys.direction 2").size.x > 0)
@@ -133,6 +144,7 @@ proc main*() =
           $f.panel.layers[0].order)
     runSteps(path, steps, fx.dir,
       @[VendorFolder(dir: maps, origin: voProgram)])
+    doAssert not vendorTip, "a tooltip was drawn over the Vendor entry's open submenu"
     echo "tguivendorsort: ok"
 
 when isMainModule:

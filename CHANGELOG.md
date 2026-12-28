@@ -16,6 +16,9 @@ Messages at it.
 An entry that opens a submenu no longer shows its tooltip over that submenu, in the menu bar
 and in the plot's menus; a greyed entry and one without a submenu keep theirs.
 
+An entry that opens a submenu no longer shows its tooltip over that submenu, in the menu bar,
+in the plot's menus and in the sort popover; a greyed entry and one without a submenu keep theirs.
+
 Projects reopen their FFT windows at their saved positions and sizes, with their display
 choices. A frozen FFT fills when you open its file again.
 

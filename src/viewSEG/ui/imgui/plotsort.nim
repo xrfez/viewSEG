@@ -14,6 +14,7 @@
 import std/[math, options, strutils]
 import imguin/cimgui
 from explainmenu import TipWidth
+from paneloutput import tip
 import ../../core/[seismicdocs, state, vendorfieldlist]
 import ../../view/[strip, theme, vendorfieldmenu]
 import chrome, icons, style
@@ -25,13 +26,6 @@ type SortKeysUi* = object
   ## The keys being put together in the popover, until "Sort" sends them.
   draft*: seq[SortKey]
   open*: bool ## The popover was drawn on the last frame.
-
-proc tip(text: string) =
-  if igIsItemHovered(ImGui_HoveredFlags_ForTooltip.cint) and igBeginItemTooltip():
-    igPushTextWrapPos(igGetCursorPosX() + igGetFontSize() * TipWidth)
-    igTextUnformatted(text.cstring, nil)
-    igPopTextWrapPos()
-    igEndTooltip()
 
 proc send(p: Panel; order: seq[SortKey]; cmds: var seq[Command]) =
   cmds.add Command(kind: ckSort, panel: p.id, order: order)
@@ -79,7 +73,8 @@ proc drawSortCombo*(p: Panel; s: Settings; marks: var Marks; cmds: var seq[Comma
           if pick.opensCustom: result = true
     igEndCombo()
   marks.mark("plot.sort")
-  tip(sortTip(order))
+  # a last expression of type bool would become the result, over the one set above
+  discard tip(sortTip(order))
 
 proc openSortKeys*(ks: var SortKeysUi; p: Panel; s: Settings) =
   ## Opens the popover at the mouse with the order in use when it is the
@@ -110,7 +105,8 @@ proc pickVendor(st: AppState; p: Panel; keys: openArray[SortKey]; marks: var Mar
     if k.field == hfVendor: lines.add vendorRef(k.name)
   let open = igBeginMenu(seismicWords(soSortVendor).label.cstring, true)
   marks.mark(prefix & "vendor")
-  tip(seismicWords(soSortVendor).explain)
+  if tip(seismicWords(soSortVendor).explain, submenuOpen = open):
+    marks.mark(prefix & "vendor tip")
   if open:
     # a click would close the popover with the menu (a menu window has its own item flags)
     igPushItemFlag(ImGui_ItemFlags_AutoClosePopups.cint, inCombo)

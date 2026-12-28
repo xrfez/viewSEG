@@ -353,7 +353,9 @@ proc main*() =
     step("point at Database until its submenu and the tooltip delay pass", proc (f: FrameInfo) =
       f.moveMouse(f.markOf("menu.Database").centre), proc (f: FrameInfo): bool =
         databaseTip = databaseTip or f.markNames("menu.Database.tip:").len > 0
-        wait > 90 and f.markOf("menu.project.database.backup").size.x > 0)
+        result = wait > 90 and f.markOf("menu.project.database.backup").size.x > 0
+        let shots = getEnv("VIEWSEG_SCREENSHOTS")
+        if result and shots.len > 0: discard f.savePng(shots / "tip-database.png"))
     step("point at Window", proc (f: FrameInfo) =
       f.moveMouse(f.markOf("menu.Window").centre), proc (f: FrameInfo): bool =
         f.markOf("menu.Load").size.x > 0)

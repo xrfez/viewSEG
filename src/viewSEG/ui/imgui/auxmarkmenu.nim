@@ -49,9 +49,11 @@ func forceWords*(f: InForce; projectMarks: bool): string =
       "listen time, not correlated"
   else: "Not marked: this trace is cut to the listen time, not correlated"
 
-proc tip(text: string) =
-  if igIsItemHovered(ImGui_HoveredFlags_ForTooltip.cint or
+proc tip(text: string; submenuOpen = false): bool {.discardable.} =
+  # The tooltip would be drawn over the submenu the item has opened: none while it is open.
+  if not submenuOpen and igIsItemHovered(ImGui_HoveredFlags_ForTooltip.cint or
       ImGui_HoveredFlags_AllowWhenDisabled.cint) and igBeginItemTooltip():
+    result = true
     igPushTextWrapPos(igGetCursorPosX() + igGetFontSize() * TipWidth)
     igTextUnformatted(text.cstring, nil)
     igPopTextWrapPos()
@@ -83,7 +85,9 @@ proc drawAuxGroup*(ui: var AuxMarkUi; st: AppState; under, position: int; mouse:
   let open = igBeginMenu(title.cstring, true)
   marks.mark("plot.menu.aux")
   marks.mark("plot.menu.aux " & $position)
-  tip("Whether this auxiliary trace is correlated with the reference, and its shift")
+  if tip("Whether this auxiliary trace is correlated with the reference, and its shift",
+      submenuOpen = open):
+    marks.mark("plot.menu.aux.tip")
   if open:
     let line = forceWords(now, inProject.marked)
     igTextDisabled("%s", line.cstring)

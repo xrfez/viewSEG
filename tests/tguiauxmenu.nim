@@ -27,7 +27,8 @@
 ## With the correlation badges omitted from the edits row, the file badge and tooltip
 ## did not appear.
 ## With badge-only traces left out of right-click picking, clicking the correlation bar
-## opened the adjacent trace's edit menu.
+## opened the adjacent trace's edit menu. With the Correlate entry's tooltip drawn over its open
+## submenu, "a tooltip was drawn over the open Correlate auxiliary trace submenu".
 ##
 ## Needs a display: run under the tester, which gives each file its own.
 
@@ -126,7 +127,7 @@ proc main*() =
     var since = getMonoTime()
     var failed = ""
     var pos = 0 # the auxiliary position the menu showed
-    var shotOpen, shotDone, fileBadgeSeen = false
+    var shotOpen, shotDone, fileBadgeSeen, auxTip = false
     var again = false # the marking stages run a second time, with the project open
     let shots = getEnv("VIEWSEG_SCREENSHOTS")
     template mainPanel(f: FrameInfo): untyped = f.core.panels[f.core.findPanel(MainPanel)]
@@ -193,13 +194,17 @@ proc main*() =
             failed = "the menu says trace " & $pos & " over trace " & $(local + 1)
       of 4: # open the group
         if f.seen("plot.menu.aux.file"):
+          # the pointer rests on the entry: its tooltip is not drawn over the open submenu
+          auxTip = auxTip or f.has("plot.menu.aux.tip")
           if not f.has("plot.menu.aux.state " & Unmarked):
             failed = "the line says " & $f.markNames("plot.menu.aux.state")
           if shots.len > 0 and not shotOpen and wait > 8:
             createDir(shots)
             discard f.savePng(shots / "auxmenu-open.png")
             shotOpen = true
-          if shots.len == 0 or shotOpen: next()
+          if (shots.len == 0 or shotOpen) and wait > 90:
+            if shots.len > 0: discard f.savePng(shots / "tip-aux.png")
+            next()
         elif wait mod 6 == 3: f.click(f.markOf("plot.menu.aux").centre)
       of 5: # mark it in this file
         if f.entry.has: next()
@@ -357,6 +362,7 @@ proc main*() =
       indexCacheDir: some(fx.dir / "cache"), onFrame: onFrame))
     doAssert code == 0, "run() exit code " & $code
     doAssert failed.len == 0, failed
+    doAssert not auxTip, "a tooltip was drawn over the open Correlate auxiliary trace submenu"
     doAssert withAuxHint("the file has no seismic traces and no auxiliary trace is marked " &
       "for correlation.").endsWith(Hint), "the status line gives no hint"
     doAssert withAuxHint("another note") == "another note"

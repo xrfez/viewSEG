@@ -36,8 +36,8 @@ type
 
 proc tip*(text: string; dim = Rgba(); submenuOpen = false): bool {.discardable.} =
   ## The last item's tooltip. A line that starts "Shortcut: " is drawn in
-  ## `dim` when that colour is set. None while `submenuOpen`: the item's submenu
-  ## is drawn over it. Returns true when the tooltip is drawn.
+  ## `dim` when that colour is set. None while `submenuOpen`: the tooltip would be
+  ## drawn over the item's open submenu. Returns true when the tooltip is drawn.
   if not submenuOpen and igIsItemHovered(ImGui_HoveredFlags_ForTooltip.cint) and
       igBeginItemTooltip():
     result = true
