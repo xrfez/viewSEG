@@ -34,7 +34,8 @@ from ../reads/survey import chosenSignature, derivedShown, ended, importing, inc
   marksKey, originIndex, projectAuxMarks, stationMoves
 import base
 from panelviews import resample
-from plots import askAgain, askReopenedPlot, attachRestoredPlots, findPlot, plotsUse
+from fftwindows import askAgain
+from plots import askReopenedPlot, attachRestoredPlots, findPlot, plotsUse
 from survey as flowSurvey import checkRecords, loaded, loadSurvey, readPositions, startJoin
 
 privateAccess(AppState)

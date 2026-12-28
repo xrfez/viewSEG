@@ -28,7 +28,7 @@ from ../reads/survey import derivedFailed, originIndex, qcRelations, recordPanel
 from base import holdRef, ignore, refuseBelowKeep
 from geometry as flowGeometry import followUnits, unitSources
 from panelviews import refreshAround, resample
-from plots import ownOfTraces, reversedOf
+from fftwindows import ownOfTraces, reversedOf
 from survey as flowSurvey import derivedFor, placeOfSurvey, projectChanged
 
 privateAccess(AppState)

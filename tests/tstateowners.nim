@@ -209,8 +209,18 @@ const
     ("core/flows/project", "core/flows/panelviews"),
     ("core/flows/records", "core/flows/panelviews"),
     ("core/flows/files", "core/flows/panelviews"),
+    # first-break model changes can also refresh the windows around them
     ("core/flows/mapqc", "core/flows/panelviews"),
-    # the FFT and analysis windows call the shared writers below them (the log line of a
+    # the FFT windows call the shared writers below them
+    ("core/flows/fftwindows", "core/flows/base"),
+    # the analysis windows take a window's kills, reversals and own filters and the FFT
+    # windows' follow from them, and ask a restored one's spectrum
+    ("core/flows/plots", "core/flows/fftwindows"),
+    # a file opened again asks its FFT windows again; a picked model is made with the own
+    # filters and reversals of the traces
+    ("core/flows/files", "core/flows/fftwindows"),
+    ("core/flows/mapqc", "core/flows/fftwindows"),
+    # the analysis windows call the shared writers below them (the log line of a
     # refused command, an edit and the settings kept, the close of a file a following window
     # let go)
     ("core/flows/plots", "core/flows/base"),
@@ -237,8 +247,6 @@ const
     ("core/flows/files", "core/flows/plots"),
     # Opening a survey file loads it. A replacement can restore the survey join.
     ("core/flows/files", "core/flows/survey"),
-    # First-break model changes can refresh and resample a panel.
-    ("core/flows/mapqc", "core/flows/plots"),
     # Storing QC settings uses shared refusals and marks the project document changed.
     ("core/flows/mapqc", "core/flows/base"),
     ("core/flows/mapqc", "core/flows/survey"),
@@ -295,7 +303,7 @@ const
     ("core/flows/survey.nim", "endJoin", 98),
     ("core/flows/survey.nim", "takeJoinPlan", 60),
     ("core/flows/panelviews.nim", "requestView", 105),
-    ("core/flows/plots.nim", "openSpectrum", 70),
+    ("core/flows/fftwindows.nim", "openSpectrum", 70),
     ("core/flows/panelviews.nim", "refreshAround", 61),
     ("core/flows/plots.nim", "chosenReferenceFor", 64),
     ("core/flows/plots.nim", "askPlot", 121),

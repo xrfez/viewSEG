@@ -378,6 +378,8 @@ export panelviews.geophoneCounts, panelviews.geophoneRun, panelviews.geophoneSho
 # `MaxVibratorTraces`: the analysis windows' reads, their file reference and vibrator words,
 # a vibrator plot's roles and weights, whether a panel can open them and the files a
 # following window holds open.
+# The FFT windows. Nothing is passed on.
+import flows/fftwindows
 import flows/plots as flowPlots
 export flowPlots.plots, flowPlots.findPlot,
   flowPlots.selectedIn, flowPlots.traceNames, flowPlots.analysisQueued, flowPlots.plotsWaiting,

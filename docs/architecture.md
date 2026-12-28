@@ -333,12 +333,15 @@ reports physical unit conversions (`noteScales`). It holds or releases the FFT c
 (`stepTrace`), and finds a panel and an open file by id (`panel`, `session`). `core/state`
 imports it and passes on those two, the geophone words and the Float gain sample limit.
 
-`core/flows/plots.nim` holds the FFT windows and the analysis windows (New plot), above `base`,
+`core/flows/fftwindows.nim` holds the FFT windows, above `base`, which it imports. They are
+asked of the spectrum reader, opened, shown, followed, closed and answered (`openSpectrum` to
+`takeSpectrum`); the live one follows the main panel (`followLive`). `core/state` imports it
+and passes on none of its names.
+
+`core/flows/plots.nim` holds the analysis windows (New plot), above `base` and `fftwindows`,
 which it imports, and `survey`, whose `projectChanged` it calls when a vibrator plot's roles or
-weights kept in the project change.
-The FFT windows are asked of the spectrum reader, opened, shown, followed,
-closed and answered (`openSpectrum` to `takeSpectrum`); the live one follows the main panel
-(`followLive`). The analysis windows are read (`plots`, `findPlot`, `plotsWaiting`), with
+weights kept in the project change. It also restores a project's plot windows, FFT and analysis
+alike (`restoreProjectPlots`, `attachRestoredPlots`). The analysis windows are read (`plots`, `findPlot`, `plotsWaiting`), with
 their file reference and vibrator words (`hasFileReference`, `vibReferencePlace`,
 `vibRefWords`, `vibratorOf`, `vibProfileOf`); a window is opened, asked of the analysis
 reader, shown, answered and closed (`plotsCanOpen`, `openPlot`, `askPlot`, `showPlot`,
