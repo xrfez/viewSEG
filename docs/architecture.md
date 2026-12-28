@@ -3310,6 +3310,8 @@ type
                              # layers hidden; follows the survey
     compare: CompareState    # core/app/comparestate: the compare window's two slots,
                              # how B is aligned, the picture of both
+    lastTraces: LastTraces   # core/app/lasttraces: what identifies the traces selected
+                             # last, and where each plot's record has them
     recordsPage: RecordsPage # core/app/recordspage: File memory's look at the records
                              # database itself: what it holds, the compaction plan, the
                              # compaction under way

@@ -734,7 +734,7 @@ type
         ## bins or the curves drawn change; false lets it go to the pointer
       spectrumTraces*: seq[int]
         ## ckSpectrum: survey-wide ids of traces of the panel's file; none:
-        ## its selected traces there
+        ## the selected ones the panel shows, else the traces selected last
       spectrumShow*: SpectrumDisplay
         ## ckSpectrum, ckSpectrumDisplay: dB or linear, the frequency axis
         ## logarithmic, the whole trace or the plot's visible time, the raw
@@ -756,9 +756,12 @@ type
         ## ckOpenPlot: the panel whose file and filters it is of (1: the
         ## Seismic window)
       plotTraces*: seq[int]
-        ## ckOpenPlot: survey-wide ids of traces of the panel's file; none:
-        ## its selected traces there, else the trace under the pointer, else
-        ## (a spectrogram) the first shown trace neither killed nor dead
+        ## ckOpenPlot takes survey-wide trace ids of the panel's file. With none given,
+        ## it uses the selection in the record shown, then a hover in that record.
+        ## Spectrogram, envelope and cross-correlation take only the selection their panel
+        ## shows, in plot order, and try the traces selected last if neither source applies;
+        ## a spectrogram then takes the first shown trace neither killed nor dead.
+        ## Node orientation takes the panel's traces regardless of selection.
       plotParams*: AnalysisParams
         ## ckOpenPlot, ckPlotDisplay: its settings (frame length and overlap,
         ## the phase's dB threshold, the lags, ...). A cross-correlation uses

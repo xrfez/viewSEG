@@ -12,7 +12,8 @@ import appstate
 import app/[browsedrop, cmpgathers, comparestate, crsstate, dbfind, defaultproject,
   gatheredits,
   gathersources,
-  jobcountpoll, jobcountsstate, layoutreads, leaveask, listsync, mapcounts, mapfold, messagefile,
+  jobcountpoll, jobcountsstate, lasttraces, layoutreads, leaveask, listsync, mapcounts, mapfold,
+  messagefile,
   namedfiles, newprojectattempt,
   pickstate, plotbook, projectdbs, recordspage, refindexask, relaunch, reportruns,
   shotimport, shottable, surveydoor, surveydraft, surveypreview, surveystate]
@@ -53,6 +54,7 @@ refuseWalk(BrowseDrop)
 refuseWalk(NamedFiles)
 refuseWalk(NewProjectAttempt)
 refuseWalk(CompareState)
+refuseWalk(LastTraces)
 refuseWalk(PlotBookState)
 refuseWalk(CmpGathers)
 refuseWalk(CrsState)

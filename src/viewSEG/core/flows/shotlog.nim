@@ -13,8 +13,8 @@ from ../reads/project import headerNamesOf, headerTooLong
 from ../reads/panels import fileQueryOf, followStamp, pointerQuery, seismicTrace, shotTableListed,
   shotTableMap, shotTableView, shotTraceKey, shownGather, signatureQueryOf, tableMap
 from ../shotfollow import ShotQuery, ShotMatch
-from base import busyJobCounts, holdGeometry, holdRef, ignore, refuseBelowKeep, refuseLook,
-  show
+from base import busyJobCounts, holdGeometry, holdRef, ignore, keepSelected, refuseBelowKeep,
+  refuseLook, show
 from files import showReplacing
 from project import dropShotLogs, stopShotTraces
 from records import pinHeld
@@ -201,6 +201,7 @@ proc applyShotTraces*(state: var AppState) =
     state.selection.select(found, smAdd)
     if state.shownGather(k) == state.stShown: state.showShotTraces(k, found)
   elif why.len > 0: state.log.add(sevInfo, "Shot log", why)
+  state.keepSelected()
 
 proc selectShotRows*(state: var AppState; wanted: seq[int]; traces: bool;
     mode = smReplace; others = false) =

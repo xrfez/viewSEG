@@ -473,7 +473,7 @@ proc handleKeys(mu: var MapUi; st: AppState; after: var MapView; view: MapView; 
       if mu.drag.kind == mdMeasure: mu.ruler.endRulerLine()
       mu.drag = MapDrag()
     elif mu.ruler.shown: mu.ruler.endRulerLine()
-    elif st.selection.anySelected or st.selection.points.len > 0:
+    elif st.selection.anySelected or st.selection.points.len > 0 or st.lastTracesKept > 0:
       res.commands.add Command(kind: ckClearSelection)
 
 proc drawScaleBar(mu: var MapUi; view: MapView; pos, size: ImVec2_c; fb: float32;

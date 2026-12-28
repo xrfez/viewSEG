@@ -593,6 +593,7 @@ proc stepTrace*(state: var AppState; cmd: Command) =
     return
   let trace = s.base + p.shown[to]
   state.selection.select([trace], smReplace)
+  state.keepSelected()
   # The plot keeps it in view: scrolled by as little as it takes.
   var v = p.view
   let width = v.traces.hi - v.traces.lo

@@ -1,4 +1,6 @@
 ## Without the B row's availability checks, B was offered under Automatic or on a signature file.
+## Closing before the envelope answered dropped its first pick and left no reference row
+## for a trace with a closed file. Wait for both windows before checking those rows.
 ## Holding the previous gone count in the frontend hook while relisting a returned file
 ## failed "the gone count did not follow the File memory listing".
 ## Restoring "Open a removal confirmation in File memory" failed the confirmation reason check.
@@ -3150,7 +3152,8 @@ proc main*() =
         doAssert row["available"].getBool and not row.hasKey("whyNot"), $row
         doAssert row["label"].getStr == "Use this record's recorded reference", $row
 
-      doAssert st.settle(st.plots[0].result.problem == NoReferenceChosen)
+      doAssert st.settle(st.plots[0].result.problem == NoReferenceChosen and
+        not st.plots[1].waiting)
       st.apply Command(kind: ckClose, file: st.sessions[0].id)
       doAssert st.sessions.len == 0 and st.plots.len == 2
       for w in st.plots:

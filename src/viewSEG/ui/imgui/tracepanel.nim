@@ -94,7 +94,7 @@
 ## "Hide killed traces", a setting). New plot > FFT (`F`) opens the
 ## amplitude spectrum of the same traces (`ckSpectrum`, `spectrumwindow`).
 
-import std/[algorithm, math, options, os, strutils, tables]
+import std/[algorithm, math, options, os, sequtils, sets, strutils, tables]
 import imguin/cimgui
 from parseSEG import TraceKeys, kind
 import ../../core/[components, editmarks, explain, geometry, openchoice, state,
@@ -151,6 +151,8 @@ type
     selected: seq[bool] ## scratch: a tile's selected rows
     markerKey: (int, seq[uint64], int) ## what `markerAt` was found for: revision, tiles, base
     markerAt: seq[int] ## the positions of the selected traces the tiles hold, sorted
+    lastKey: (int, seq[uint64]) ## what `lastAt` was found for: `lastTracesAsked`, tiles
+    lastAt: seq[int] ## the positions of the traces selected last the tiles hold, sorted
     lit: seq[bool] ## scratch: a tile's rows the map's pointer lights up
     hovering: bool ## the selection's hover was set by this plot
     gpuError: string ## why it cannot draw; "" when it can
@@ -451,16 +453,37 @@ proc selectedPositions(tp: var TracePanelUi; tiles: openArray[Tile]; base: int;
       tp.markerAt.setLen n
   tp.markerAt
 
-proc drawSelectionMarkers(tp: var TracePanelUi; tiles: openArray[Tile]; base: int;
-    sel: Selection; view: Viewport; layout: PanelLayout; m: Turn; plotPos, plotSize: ImVec2_c;
-    flagSpace: float32; t: Theme; marks: var Marks) =
-  ## A marker above (time down) or left of (time across) each selected trace,
+proc lastPositions(tp: var TracePanelUi; tiles: openArray[Tile]; st: AppState;
+    k: int): seq[int] =
+  ## The positions of the traces selected last that the tiles hold, as the record
+  ## `panels[k]` shows has them (`lastTracesHere`), ascending, each once; found again only
+  ## when an answer or the tiles change.
+  var ids = newSeq[uint64](tiles.len)
+  for i in 0..<tiles.len: ids[i] = tiles[i].id
+  let key = (st.lastTracesAsked, ids)
+  if key != tp.lastKey:
+    tp.lastKey = key
+    tp.lastAt.setLen 0
+    let found = st.lastTracesHere(k).traces.toHashSet
+    if found.len > 0:
+      for t in tiles:
+        let r = t.request
+        for row, trace in t.traces:
+          if row < r.count and trace in found: tp.lastAt.add r.position(row)
+      tp.lastAt.sort()
+      tp.lastAt = tp.lastAt.deduplicate(isSorted = true)
+  tp.lastAt
+
+proc drawTraceMarkers(at: openArray[int]; last: bool; view: Viewport; layout: PanelLayout;
+    m: Turn; plotPos, plotSize: ImVec2_c; flagSpace: float32; t: Theme; marks: var Marks) =
+  ## A marker above (time down) or left of (time across) each trace at the positions `at`,
   ## in the selection colour, on the strip the display header's values stand
   ## in: a small triangle for a lone trace, a bar for traces so close that
   ## their markers meet. One draw list entry per run, never per trace beyond
-  ## what is visible. `flagSpace` is what the flag row takes between that strip
-  ## and the plot, 0 without a row.
-  let at = tp.selectedPositions(tiles, base, sel)
+  ## what is visible. The selected traces' markers are filled ("plot.selection marker");
+  ## with `last`, those of the traces selected last, which the windows that follow are of
+  ## while the record has no selection of its own, are outlines ("plot.last marker").
+  ## `flagSpace` is what the flag row takes between that strip and the plot, 0 without a row.
   if at.len == 0: return
   let dl = igGetWindowDrawList()
   let ta = m.along[axTraces]
@@ -472,6 +495,7 @@ proc drawSelectionMarkers(tp: var TracePanelUi; tiles: openArray[Tile]; base: in
   # The markers stand against the plot, or against the flag row: a flag mark would hide them.
   let edge = plotPos.along(ba) - flagSpace
   let (e0, e1) = (edge - MarkerSize, edge)
+  let kind = if last: "last" else: "selection"
   var runs: seq[(float32, float32)] # the screen extent of each run along the traces
   var runLo, runHi = -1'f32
   for p in at:
@@ -487,13 +511,19 @@ proc drawSelectionMarkers(tp: var TracePanelUi; tiles: openArray[Tile]; base: in
     let (a, b) = (clamp(lo - 3, t0 - 3, t1 + 3), clamp(hi + 3, t0 - 3, t1 + 3))
     if hi - lo < 1: # a lone trace: a triangle pointing at it
       let c = (a + b) / 2
-      ImDrawList_AddTriangleFilled(dl, vec(ta, c - 3.5, e0), vec(ta, c + 3.5, e0),
-        vec(ta, c, e1), colour)
+      if last:
+        ImDrawList_AddTriangle(dl, vec(ta, c - 3.5, e0), vec(ta, c + 3.5, e0),
+          vec(ta, c, e1), colour, 1)
+      else:
+        ImDrawList_AddTriangleFilled(dl, vec(ta, c - 3.5, e0), vec(ta, c + 3.5, e0),
+          vec(ta, c, e1), colour)
+    elif last:
+      ImDrawList_AddRect(dl, vec(ta, a, e0 + 2), vec(ta, b, e1), colour, 0, 1, 0)
     else:
       ImDrawList_AddRectFilled(dl, vec(ta, a, e0 + 2), vec(ta, b, e1), colour, 0, 0)
-    marks.markRect("plot.selection marker " & $(i + 1), vec(ta, a, e0), vec(ta, b, e1))
+    marks.markRect("plot." & kind & " marker " & $(i + 1), vec(ta, a, e0), vec(ta, b, e1))
   if runs.len > 0:
-    marks.markRect("plot.selection markers", vec(ta, t0, e0), vec(ta, t1, e1))
+    marks.markRect("plot." & kind & " markers", vec(ta, t0, e0), vec(ta, t1, e1))
 
 var
   axisEnds: TimeEnds # the time axis's end labels this frame, read by `axisLabel`
@@ -1353,8 +1383,10 @@ proc drawPlot(tp: var TracePanelUi; st: AppState; k: int; t: Theme; fonts: Fonts
     let stride = if p.pending.isEmpty: 1 else: p.pending.stride
     tp.drawHeader(tiles, fields, stride, view, p.layout, turn, bands, headerTop, pos, size, t,
       marks)
-    tp.drawSelectionMarkers(tiles, base, st.selection, view, p.layout, turn, pos, size, flagSpace,
-      t, marks)
+    drawTraceMarkers(tp.selectedPositions(tiles, base, st.selection), false, view, p.layout,
+      turn, pos, size, flagSpace, t, marks)
+    drawTraceMarkers(tp.lastPositions(tiles, st, k), true, view, p.layout, turn, pos, size,
+      flagSpace, t, marks)
     # What stands over the traces by the panel's order is not drawn while a sort is on its
     # way: the order comes before its first tile, and until then the picture is the old one's.
     let sorting = st.sorting(k)
@@ -1451,7 +1483,8 @@ proc drawPlot(tp: var TracePanelUi; st: AppState; k: int; t: Theme; fonts: Fonts
     of bePage: (if tp.burst(gsPage): remember = true)
     of beWheel: (if tp.burst(gsBarWheel): remember = true)
     tp.handleKeys(after, view, plot, turn, limNow, hovered, p,
-      st.selection.anySelected, recordOf(st, p), shownSignature(st, p) and p.caps.stepsRecords,
+      st.selection.anySelected or st.lastTracesKept > 0, recordOf(st, p),
+      shownSignature(st, p) and p.caps.stepsRecords,
       remember, res)
     if p.caps.filters and st.chosenReference.len > 0 and not igGetIO_Nil().WantTextInput and
         plotPressed("plot.correlate", hovered):

@@ -29,6 +29,10 @@
 ## Rows past the shot table's end choose nothing. Seen to fail: with the rows not
 ## checked against the table's length, "rows out of range left traces or points
 ## selected".
+##
+## A row chosen without its traces leaves the traces selected last alone. Seen to fail: with
+## every choice of rows writing them, "a row clicked in the grid forgot the traces selected
+## last".
 
 import std/[algorithm, monotimes, options, os, strutils, times]
 import parseSEG
@@ -274,6 +278,20 @@ proc main*() =
       st.apply Command(kind: ckSelectShotRows, shotRows: @[3], shotTraces: true)
       doAssert st.settle(st.jobs.active.len == 0 and st.tracesNow == @[3]), "only the second " &
         "shot's traces: " & $st.tracesNow
+      # they are the traces selected last: those the map of traces brought, and those of a
+      # row chosen once it is there
+      doAssert st.lastTracesKept == 1, "the traces the map of traces brought were not kept: " &
+        $st.lastTracesKept
+      st.apply Command(kind: ckSelectShotRows, shotRows: @[2, 3], shotTraces: true)
+      doAssert st.selection.selectedCount == 2 and st.lastTracesKept == 2,
+        "the traces of the rows chosen were not kept: " & $st.lastTracesKept
+      # a row clicked in the grid chooses no traces: with the file they were in closed, those
+      # selected last are still looked for
+      st.apply Command(kind: ckClose, file: st.sessions[0].id)
+      doAssert st.settle(st.sessions.len == 0 and st.jobs.active.len == 0)
+      st.apply Command(kind: ckSelectShotRows, shotRows: @[1], shotTraces: false)
+      doAssert st.shotRowsChosen.rows == @[1] and st.lastTracesKept == 2,
+        "a row clicked in the grid forgot the traces selected last: " & $st.lastTracesKept
 
     block a_row_clicked_in_the_grid_meanwhile:
       var st = initAppState()

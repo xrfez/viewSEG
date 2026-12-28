@@ -266,6 +266,7 @@ proc showTrace*(state: var AppState; k: int; i: int; trace: int; record = -1) =
     if state.shownFile(k) != i: state.showReplacing(k, s.id, g)
     elif state.panels[k].layers[0].source.gather != g: state.show(state.panels[k].id, s.id, g)
     state.selection.select([s.base + trace], smReplace)
+    state.keepSelected()
 
 proc showListedShot*(state: var AppState; cmd: Command): bool
   ## `ckShowPoints` on a survey source no open file's trace was recorded at:

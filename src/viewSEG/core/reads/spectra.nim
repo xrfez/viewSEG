@@ -1,11 +1,9 @@
-## Spectrum windows, the filters a plot shows, the traces a following spectrum
-## is of and how they are spread over it, and the edit keys a spectrum is asked
-## again for. Writers stay in `core/state`.
+## Spectrum windows, the filters a plot shows, how traces are spread over a spectrum,
+## and the edits that require a new spectrum.
 
-import std/importutils
-import std/[algorithm, math]
+import std/[importutils, math]
 import parseSEG
-import ../[edits, panels, processing, selection, session, spectra, spectrumreader, viewport]
+import ../[edits, panels, processing, session, spectra, spectrumreader]
 import ../appstate
 
 privateAccess(AppState)
@@ -115,35 +113,6 @@ func spread*(list: var seq[int]; samples: int) =
     var kept = newSeq[int]()
     for j in evenly(list.len, most): kept.add list[j]
     list = kept
-
-func liveTraces*(state: AppState; k, i: int): (seq[int], SpectrumOf, int) =
-  ## What a spectrum that follows the plot is of: the selected traces of the
-  ## record `panels[k]` shows (`sessions[i]`), else the traces in its view;
-  ## at most what a spectrum takes (`spectrumTraces`), spread evenly;
-  ## indices in the file, ascending; and how many were chosen. A selection
-  ## in another record is not this record's.
-  template p: untyped = state.panels[k]
-  let s = state.sessions[i]
-  var list: seq[int]
-  var chosen = soNothing
-  if state.selection.anySelected:
-    var order: seq[int] = @[]
-    if p.shown.len > 0: order = p.shown
-    elif p.layers.len > 0:
-      let g = p.layers[0].source.gather
-      if g in 0 ..< s.gathers.len:
-        for t in s.gathers[g].traces: order.add t
-    for t in order:
-      if s.base + t in state.selection.selected: list.add t
-    if list.len > 0: chosen = soSelection
-  if list.len == 0 and p.laidOut and p.shown.len == p.layout.traces:
-    let vis = visiblePositions(p.layout, p.view)
-    for pos in vis: list.add p.shown[pos]
-    if list.len > 0: chosen = soVisible
-  list.sort()
-  let count = list.len
-  list.spread(p.layout.samples)
-  (list, chosen, count)
 
 func sameFollow*(a, b: LiveKey): bool =
   ## Whether two follow keys are the same request. A window whose time is

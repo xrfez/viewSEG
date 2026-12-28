@@ -278,7 +278,8 @@ func spectrogramText(f: ExplainFacts): string =
       (if known(f.floorDb): ", " & num(f.floorDb) & " dB the lowest colour" else: "") & ").",
       "One cell is one frame and one frequency bin."),
     part("Computed from", f.what("The chosen traces, averaged when several are selected. " &
-      "With no selection or trace under the pointer, the first shown trace that is neither " &
+      "With no selection or trace under the pointer, the traces selected last are used where " &
+      "the record has them; else the first shown trace that is neither " &
       "killed nor marked dead is used. If all are killed or dead, the first shown trace is used."),
       (if f.count > 1: "Several traces are combined as their power average (RMS)." else: ""),
       "Each trace's mean is removed first.",

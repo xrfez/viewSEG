@@ -600,6 +600,13 @@ proc main*() =
       doAssert st.spectra[1].traces.len == 1 and st.spectra[1].traces != @[t] and
         st.spectra[1].traces[0] in st.selection.selected, "the agent's step: " &
         $st.spectra[1].traces
+      block: # what the windows follow into the next record, as an agent reads it
+        let seen = parseJson(parseJson(st.stateReport(fe,
+          """{"parts": ["selection", "panels"]}"""))["content"][0]["text"].getStr)
+        doAssert seen["selection"]["last"].getInt == 1, $seen["selection"]
+        # none is looked for in the record they were selected in
+        doAssert seen["panels"][0]["lastTraces"]["traces"].len == 0 and
+          seen["panels"][0]["lastTraces"]["missing"].getStr == "", $seen["panels"][0]
       st.agent(%*{"kind": "close spectrum", "spectrum": st.spectra[1].id})
       doAssert st.spectra.len == 1
       var applied = false

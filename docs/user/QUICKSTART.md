@@ -1172,7 +1172,7 @@ when no map applies to the file.
 | Select a trace | click it | |
 | Add a trace to the selection, or take it out | Ctrl + click | |
 | Select every trace from the one clicked last to this one | Shift + click | |
-| Cancel a drag, else clear the selection | | Esc |
+| Cancel a drag, else clear the selection and the traces the windows stay on | | Esc |
 | Kill or restore the trace under the pointer (the selection, if it is in it) | right-click: Kill / Restore | `K` |
 | Reverse its polarity, or put it back | right-click: Reverse polarity | `R` |
 | Its amplitude spectrum (the selection's, averaged, if it is in it) in a window of its own | right-click: New plot > FFT | `F` |
@@ -1413,6 +1413,20 @@ the one clicked last to this one, in the order shown; Esc clears the selection. 
 traces have a marker above them and a tinted column in the theme's accent colour (another of
 its colours where the accent is too close to the traces); the trace itself keeps its ink, and only
 its line, where it is a line and not a dense band, takes the colour. Nothing is read again for any of this.
+
+**The windows stay on the traces selected last.** A selection belongs to its record, and
+`K`, `R`, `E` and the trace menu act on it there alone. When you show another record or
+file, the Spectrogram, envelope, cross-correlation and FFT windows and the Spectrum panel
+stay on the same traces: the same receiver station where the record has stations, else the
+same channel; an auxiliary trace its auxiliary channel; in a receiver gather the same shot
+and component.
+The windows search the whole record, so you can select a trace in Aux and follow it in a
+window opened from Seismic. An outlined marker identifies each visible match. A window
+says which trace a record lacks
+("station 1 112 is not in this record") and comes back to it in a record that has it. A new
+click selects anew, and
+Esc clears them, also when nothing is selected in the record shown. The details are in
+[the plot window's page](../plot-window.md#the-traces-selected-last).
 
 **Gain.** The drop-down in the strip shows the gain, and its settings are in the same
 list. The first row is a checkbox, **Let viewSEG choose**, ticked at first: AGC or no
@@ -2835,7 +2849,8 @@ sits above the amplitude curve. When the FFT uses part of the trace, two lines m
 Open as many
 as you like and dock them anywhere. Unless **Freeze** is on, a window follows the Seismic
 plot: it shows the traces it was opened on until the plot changes, then the selection in
-the record on show, or the traces in view when nothing is selected, and a new record or
+the record on show, else the traces selected last where the record has them, else the
+traces in view, and a new record or
 file. Freeze keeps those traces and that file; the title names them ("Frozen · trace 12 ·
 FFID 1 · shots.sgy"). Unfreezing follows at once.
 Each kind of graph window remembers the options you set in it, and a new window of that kind
@@ -2898,8 +2913,9 @@ was left out (killed, dead, unreadable).
 **View > Windows > Spectrum** is the same, docked and live (a tab beside the map at first): the
 spectrum of the selection in the record on show, or of the traces in view when nothing
 is selected, over the time it shows, updated as you pan, zoom, select, change record or
-file, or move a filter's slider. A selection left in another record does not keep it
-there. The line is three groups: the scale (**dB**, **Linear**, **Log
+file, or move a filter's slider. With nothing selected in the record on show it stays on
+the traces selected last where the record has them, and says which one the record lacks.
+The line is three groups: the scale (**dB**, **Linear**, **Log
 frequency**), the curves (**Raw**, **Processed**, **Response**) and **Visible
 time**; groups wrap whole. The **Freeze** pin, at the right of the first row, keeps the
 traces and the file it shows; the line under the controls names them. Unfreezing follows

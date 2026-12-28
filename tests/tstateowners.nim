@@ -283,8 +283,8 @@ const
     ("takeWatched", 62),
     ("namePattern", 81), ("outputText", 78),
     ("outputBinary", 78),
-    ("applyCommand", 281),
-    ("drainInbox", 250)]
+    ("applyCommand", 284),
+    ("drainInbox", 251)]
   ## The same for the files `include`d into it: (file below src/viewSEG, name, length).
   IncludedLong: array[0, (string, string, int)] = []
   ## The same for the modules of core/flows/: (file below src/viewSEG, name, length).
@@ -301,21 +301,21 @@ const
     ("core/flows/geometry.nim", "underlayCommand", 99),
     ("core/flows/geometry.nim", "takeUnderlay", 64),
     ("core/flows/base.nim", "show", 82),
-    ("core/flows/base.nim", "closeSession", 107),
+    ("core/flows/base.nim", "closeSession", 101),
     ("core/flows/survey.nim", "takeSurvey", 115),
     ("core/flows/survey.nim", "finishImport", 75),
     ("core/flows/survey.nim", "startJoin", 100),
     ("core/flows/survey.nim", "endJoin", 98),
     ("core/flows/survey.nim", "takeJoinPlan", 60),
     ("core/flows/panelviews.nim", "requestView", 105),
-    ("core/flows/fftwindows.nim", "openSpectrum", 70),
+    ("core/flows/fftwindows.nim", "openSpectrum", 71),
     ("core/flows/panelviews.nim", "refreshAround", 61),
     ("core/flows/plots.nim", "chosenReferenceFor", 64),
     ("core/flows/plots.nim", "askPlot", 121),
-    ("core/flows/plots.nim", "openPlot", 132),
+    ("core/flows/plots.nim", "openPlot", 140),
     ("core/flows/plots.nim", "showPlot", 152),
-    ("core/flows/plots.nim", "repick", 85),
-    ("core/flows/panelviews.nim", "stepTrace", 63),
+    ("core/flows/plots.nim", "repick", 96),
+    ("core/flows/panelviews.nim", "stepTrace", 64),
     ("core/flows/files.nim", "startCorrelate", 66),
     ("core/flows/files.nim", "takeCorrelate", 61),
     ("core/flows/files.nim", "carryOver", 69),

@@ -12,6 +12,9 @@ where they were recorded.
   and find the missing traces the acquisition template calls for. Follow a
   trace from the record to its station, then export folder QC counts for the
   daily report. [Missing traces and templates](docs/user/QUICKSTART.md#missing-traces)
+- **Follow a trace across records.** Analysis windows look for the selected
+  seismic and auxiliary traces throughout each record and name the traces they show.
+  [The traces selected last](docs/plot-window.md#the-traces-selected-last)
 - **Check first-break picks.** Compare picks with the model fitted to the components shown
   and with nearby traces. See when an earlier onset makes a pick doubtful.
   [First-break overlay](docs/plot-window.md#first-break-overlay)

@@ -1,3 +1,4 @@
+## Naming the requested trace before the reply put trace 7 over trace 6's samples.
 ## Spectra in `core` (`core/spectra`, `core/spectrumreader`, `ckSpectrum`,
 ## `ckSpectrumDisplay`, `ckCloseSpectrum`, `ckSpectrumPanel`), without a
 ## window, on `spectrumSegy` (channels 1 to 8 a sine on bin 100 in white
@@ -622,9 +623,10 @@ proc main*() =
       step(1, st.spectra[w].id)
       doAssert st.spectra[w].traces == @[base + 6] and selectedNow == @[base + 6],
         "the FFT window did not move to the next trace: " & $st.spectra[w].traces
-      doAssert ": trace 7 ·" in st.spectra[w].title, st.spectra[w].title
+      doAssert ": trace 6 ·" in st.spectra[w].title, st.spectra[w].title
       doAssert st.answered(w) and st.settle(st.spectra[w].spectrum.asked == 1 and
         st.spectra[w].spectrum.raw.peakBin == SpectrumSineBin)
+      doAssert ": trace 7 ·" in st.spectra[w].title, st.spectra[w].title
       # Frozen, it keeps its trace, and Alt + arrows in it step the plot's
       # selection, from the selection: never stuck on its own trace + 1.
       # (Seen to fail stepping from the window's trace, as before: the

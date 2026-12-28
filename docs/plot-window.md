@@ -1222,10 +1222,12 @@ does not.
 - **View > Analysis**, on the traces selected in the Seismic window (only the six
   plot rows are greyed while no file is shown; the submenu stays enabled, and Compare
   two traces still runs). With no trace selected or under the pointer, a Spectrogram
-  opens on the first shown trace that is neither killed nor marked dead, or the first
-  shown trace if all are killed or dead. Other views that need a selection ask for one;
+  opens on the traces selected last where the record has them
+  ([The traces selected last](#the-traces-selected-last)), else on the first shown trace
+  that is neither killed nor marked dead, or the first shown trace if all are killed or dead. Other views that need a selection ask for one;
 - **the plot's right-click menu > New plot**, on the trace under the pointer, or on the
-  selection when that trace is in it.
+  selection when that trace is in it. If you select a seismic trace and an auxiliary
+  trace, **New plot > Spectrogram** or **New plot > FFT** on either one averages both.
 
 Each view is a window of its own that docks, titled by what it shows ("Spectrogram 2:
 3 traces · FFID 1 · shots.sgy"). If it is detached, click **Put back into the main
@@ -1246,10 +1248,12 @@ one's is left out too, and counted "at another interval", as a spectrum window d
 trace with no sample interval of its own takes its file's, and is left out when it has
 none. A soft fill and a thin outline around the **Freeze** pin and label show when it is on. Unless
 **Freeze** is on (the pin at the right of the first row of controls), a window
-follows the plot it was opened from, as the Spectrum panel does: the selection in
-the record on show. With no selection, the spectrogram and envelope follow the first
-shown trace that is neither killed nor marked dead, or the first shown if all are.
-An f-k uses the seismic traces, and a vibrator signature uses the recorded reference and the
+follows the Seismic plot it was opened from, as the Spectrum panel does: the selection in
+the record on show. With no selection there, a Spectrogram, an envelope and a
+cross-correlation take the traces selected last where the record has them
+([The traces selected last](#the-traces-selected-last)). Else the spectrogram and envelope
+follow the first shown trace that is neither killed nor marked dead, or the first shown if all are,
+an f-k uses the seismic traces, and a vibrator signature uses the recorded reference and the
 next channels. A new record, a sort, a kill or a restore, the plot's
 filters, a reversal, reverse-all and another file opened in the plot all work it out again. A file that cannot feed
 the view (a vibrator signature of a record with no recorded reference, or no aux reference on a seismic record) leaves the window open and says
@@ -1701,6 +1705,53 @@ its shortcut shown there.
 
 ### The plot
 
+#### The traces selected last
+
+A selection belongs to the record it was made in: `K`, `R`, `E`, the trace menu and an
+agent's edit read it there and nowhere else. Beside it viewSEG remembers what identifies
+the traces selected last, at most 4096, so that the windows that follow stay on them when
+you show another record or file: the Spectrogram, envelope and cross-correlation windows,
+the FFT windows and the live Spectrum panel. An f-k keeps taking the record, a vibrator
+signature keeps choosing by role and Compare keeps its two traces.
+
+A trace is the same by its receiver station (line, point, index and component) where the
+record has stations and the trace selected had one, else by its channel, channel set and
+scan type. An auxiliary trace is the same by its auxiliary channel, and in a receiver
+gather a trace is the same by its shot (line, point and index) and its component. Two
+files of different surveys with the same station numbers count as the same station.
+
+Each window searches the whole record, first in the order its plot shows, then in file
+order for the other traces. The first match wins. A window opened from Seismic can follow
+a trace selected in Aux. A hidden trace still matches, even with its component switched
+off. Only visible matches get a marker. The window counts killed and dead traces as left
+out. When a window follows a selection, it takes the selected traces its plot shows,
+in plot order. An envelope takes the first of them. An auxiliary trace selected with
+seismic ones joins them in the records that follow.
+A selection of more than 4096 traces is not remembered: the windows show the next record as
+with nothing selected. Nothing found is written back: each record is asked for the traces
+you selected, whatever the records between had.
+
+While none of the traces it shows is selected, the plot marks those traces with an outlined
+marker, where a selected trace has a filled one. A trace the record lacks is named at the
+start of the window's line ("station 1 112 is not in this record: ", "station 1 101 and 2
+more are not in this record: "; a channel the record has in another scan type only is named
+with its scan type), and the window shows what it shows with nothing selected. The words go
+when a record has the trace again.
+
+Every way of selecting writes them: a click, Ctrl + click, Shift + click, a box, Alt + arrow,
+points on the map, a shot with its traces, Select unmatched, show trace and an agent's
+`select`. A window opened on the trace under the pointer (New plot, `F`) writes nothing: at
+the next record it goes to the traces selected last. A new Spectrogram, envelope,
+cross-correlation or FFT window, with none of its plot's traces selected and no trace under
+the pointer, does what a window opened before does; a new f-k or Vibrator window with
+nothing selected in the record on show asks for a click. A file closed or read again, or a
+row clicked in the shot log's grid, writes nothing. Esc clears them, also when nothing is selected in the
+record shown. A trace selected while a job writes its file's keys (a survey import, a
+station move) is not remembered. If you change records during that work, the search
+waits until the job finishes. If you close the file before the new
+traces are ready, the window keeps its last result and the names of the traces it
+shows, even with Freeze on.
+
 | Input | Action |
 |---|---|
 | Move the mouse | **Hover:** the trace under the cursor is drawn in the hover colour, its source and receiver light up on the map (see [Linking the plot and the map](#linking-the-plot-and-the-map)), and the status bar reads it out; where the trace has no place on the map, the status bar says why |
@@ -1740,7 +1791,7 @@ its shortcut shown there.
 | `H` | Show the trace's headers |
 | `M` | Select the trace's station on the map, with the station's traces: its receiver (in a receiver gather, its source); over a selected trace, those of the selection |
 | Ctrl + Z, Ctrl + Shift + Z or Ctrl + Y | Undo or redo by focus ([Everywhere](#everywhere)) |
-| Esc | Cancel, innermost first: the drag in progress, else the ruler, else the selection |
+| Esc | Cancel, innermost first: the drag in progress, else the ruler, else the selection and the traces selected last |
 
 ### The map
 
@@ -2502,10 +2553,11 @@ in it, in a window of its own: titled by what it shows ("FFT: trace 12 · FFID 1
 shots.sgy" on `samples/land/shots.sgy` record 1, "FFT 2: 12 traces · ..."), floating beside the middle of the main window the
 first time, dockable anywhere like every window. Several can be open. Unless **Freeze**
 is on, a window follows the Seismic plot it was opened from, as a New plot window does:
-it shows the traces it was opened on until the plot changes, then the selection in the
-record on show, or the traces in view when nothing is selected, and a new record or a
-new file. It follows the plot's filters, its Aux toggle too, as they change (shown raw
-or not alike: both curves are drawn), and the kills of its traces (a killed trace left
+it shows the traces it was opened on until the plot changes. In each record or file it
+then takes the selected traces the plot shows, then matches for the
+[traces selected last](#the-traces-selected-last), then the traces in view. It follows
+the plot's filters, its Aux toggle too, as they change (both curves are drawn whether
+or not the plot shows the raw traces), and the kills of its traces (a killed trace left
 out, a restored one taken back), computed again from the samples at hand, so the file
 is not read again when those samples are already held. A reversed polarity changes no
 amplitude, so a reversal changes nothing in the window.
@@ -2544,7 +2596,9 @@ and the updating indicator clears.
 **The live Spectrum panel** (View > Windows > Spectrum; a tab behind the map in the first
 layout) shows the same for what the Seismic window shows: the selected traces of the
 record on show when there are some, else the traces in view, over the visible time (or
-the whole trace). A selection left in another record does not keep it there. It follows
+the whole trace). With nothing selected in the record on show it is of the traces selected
+last where the record has them, and its line names one the record lacks
+([The traces selected last](#the-traces-selected-last)). It follows
 the plot as you pan, zoom, select, step to another record or file, kill a trace or change
 a filter, asking again only when what it is of changed; an answer older than the one
 shown is dropped, and while a pan goes on each newer answer is shown as it comes. The

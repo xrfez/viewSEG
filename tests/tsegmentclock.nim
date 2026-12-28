@@ -52,7 +52,7 @@ import viewSEG/core/[correlateview, cutfile, cutgather, cutgatherjobs, edits, fi
   filesystem, inbox, jobs, log, openchoice, outputbatch, outputjobs, ownstarts, panels,
   recordingkind, reader, recordingprobe, reportside, segmentclock, session, shotlog, state,
   vendormaps]
-from viewSEG/core/reads/spectra import liveTraces
+from viewSEG/core/flows/fftwindows import liveTraces
 from viewSEG/core/unknownstart import takeStarts
 from utils/kindfiles import spec, writeSpecs, writeSegySpecs, writeMultiplexed
 from utils/reopenfiles import writeSeg2

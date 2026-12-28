@@ -91,6 +91,13 @@ The File and Folder tabs of Trace quality open on stations with problems. The bu
 the problem and total counts, and **All** brings back the complete list in one click. A clean
 result says how many stations were measured. The station CSV header records the text filter.
 
+The windows that follow the plot stay on the traces selected last when you show another
+record or file: the Spectrogram, envelope, cross-correlation and FFT windows and the
+Spectrum panel take the same receiver station, or the same channel where a record has no
+stations, and say which trace a record lacks. The plot marks those traces with an outlined
+marker. The selection itself stays in its record, and `K`, `R`, `E` and the trace menu act
+as before. Esc clears them, also when nothing is selected in the record shown.
+
 If a Start time sort cannot read a trace header, the plot keeps its previous order and
 Messages gives the read error. The sort can be tried again. Output reports the error
 for that file and removes the partial file. Traces without a start time still sort last.

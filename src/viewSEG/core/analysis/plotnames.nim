@@ -78,6 +78,10 @@ type
     pickSession*: int = -1 ## the plot's file when the traces were last chosen
     pickGather*: int = -1 ## and the record
     pickSelected*: int = -1 ## the selection's revision then
+    pickLast*: int = -1 ## and that of the traces selected last (`LastTraces`)
+    missingSelection*: string
+      ## which of the traces selected last the record followed lacks, as `headLine` says
+      ## it; "" for none, or when the record has a selection of its own
     pickOrder*: uint64 ## the plot's sort generation then
     pickSource*: uint64 ## the record's generation then
     pickShown*: int = -1 ## how many traces the plot had laid out then
@@ -153,7 +157,7 @@ func reverseLine*(w: AnalysisWindow): string =
       if r == fileTrace: on[i] = true
   reverseShownWords(w.first, on, w.allReversed)
 
-func label*(w: AnalysisWindow): string =
+func pickLabel(w: AnalysisWindow): string =
   ## What a window is of, in words: "trace 12 · FFID 151 · shot.sgd".
   let count = if w.restore == srNone: w.traces.len else: w.chosenCount
   if count == 0:
@@ -163,8 +167,14 @@ func label*(w: AnalysisWindow): string =
   if w.record.len > 0: result.add " · " & w.record
   if w.file.len > 0: result.add " · " & w.file
 
+func label*(w: AnalysisWindow): string =
+  ## Name the answer still on screen until the next pick arrives.
+  if w.result.pick.label.len > 0: w.result.pick.label
+  else: w.pickLabel
+
 func headLine*(w: AnalysisWindow): string =
-  ## The line `w` draws above its warning and its note: what it is of, then, " · "
+  ## The line `w` draws above its warning and its note: which of the traces selected last
+  ## its record lacks ("station 1 112 is not in this record: "), what it is of, then, " · "
   ## between, what was done to its traces and which were left out. A trace's own filter
   ## (said not to be applied against a reference), reversals, time shifts, the plot's
   ## filters with the traces they passed by, that the low end the plot restores is not
@@ -174,6 +184,7 @@ func headLine*(w: AnalysisWindow): string =
   ## of these.
   let r = w.result
   result = if w.frozen: "Frozen · " & w.label else: w.label
+  if w.missingSelection.len > 0: result = w.missingSelection & ": " & result
   # against a reference (one actually used) nothing is filtered: the filters' words are not
   # shown, and a trace's own filter is said not to be applied (Explain says so too)
   let rawWindow = w.view in {avCorrelation, avVibrator} or

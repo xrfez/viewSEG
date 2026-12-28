@@ -21,8 +21,8 @@ from ../filesystem import fs, now
 from ../inbox import UnreadCause
 from ../reader import silentFor
 from ../tiles import Tile
-import ../app/[cmpgathers, comparestate, jobcountsstate, reportruns, shotimport, shottable,
-  surveygrids,
+import ../app/[cmpgathers, comparestate, jobcountsstate, lasttraces, reportruns, shotimport,
+  shottable, surveygrids,
   surveystate]
 from ../shotselect import ShotRows, rowsAtPoint
 import ../appstate
@@ -186,6 +186,21 @@ func auxIndex*(state: AppState): int =
   result = -1
   for i, p in state.panels:
     if p.role == prAux: return i
+
+func lastTracesHere*(state: AppState; k: int): Found =
+  ## Where the record `panels[k]` shows has the traces selected last, those the plot shows
+  ## in its order, then those it does not show, and which of them the record lacks, as
+  ## worked out by `followLast`. Both are empty while a trace the plot shows is selected
+  ## or a job has exclusive access to the file's keys.
+  state.lastTraces.found(k)
+
+func lastTracesAsked*(state: AppState): int {.inline.} =
+  ## Bumped whenever an answer of `lastTracesHere` may have changed.
+  state.lastTraces.asked
+
+func lastTracesKept*(state: AppState): int {.inline.} =
+  ## How many traces selected last are looked for in the record shown; 0 after Esc.
+  state.lastTraces.len
 
 func sessions*(state: AppState): lent seq[Session] {.inline.} =
   ## The open files, in the order they were opened.

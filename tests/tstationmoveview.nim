@@ -42,6 +42,9 @@
 ## finds the job cancelled; with a join kept whether or not its file is open, "the read of a
 ## closed file goes on"; without the handover to the view, no "Station moves applied to".
 
+## Without the exclusive job checks, selecting read keys during a move and changing
+## gather found a trace during a join. Caching the empty answer lost it after the join.
+
 import std/[assertions, options, os, sequtils, strutils]
 import parseSEG
 import viewSEG/core/[jobs, session, stationmoves]
@@ -255,6 +258,10 @@ proc lettingGo(fx: Fixtures; change: string) =
   for path in paths:
     doAssert st.jobs.held(path) == 0, "a reader holds " & path.escape & " while keys change"
     doAssert st.jobs.exclusivePending(path), "a reader could take hold of " & path.escape
+  # a trace selected now is not looked for in the next record: its keys are half written
+  st.apply Command(kind: ckSelect, traces: @[st.raw.base + t], mode: smReplace)
+  doAssert st.lastTracesKept == 0, "keys a job is writing were read for the traces selected last"
+  st.apply Command(kind: ckClearSelection)
   case change
   of "Correlate off": st.correlate(false)
   of "another record": st.apply Command(kind: ckGather, panel: MainPanel, gather: 1)
@@ -489,6 +496,9 @@ proc joinLettingGo(fx: Fixtures) =
   st.correlated(true)
   let move = moveOf(st.raw.filePtr[].traceKeys(t), Metres)
   let path = st.view.path
+  let k = st.findPanel(MainPanel)
+  st.apply Command(kind: ckSelect, traces: @[st.view.base + 4], mode: smReplace)
+  doAssert st.lastTracesKept == 1
   holdStep(Matching)
   st.apply move
   let started = waitUntil((discard st.drainInbox(); inStep(Matching).len == 1))
@@ -501,8 +511,16 @@ proc joinLettingGo(fx: Fixtures) =
   st.apply Command(kind: ckGather, panel: MainPanel, gather: 1)
   doAssert st.jobs.held(path) == 0
   doAssert "is busy" notin st.said, st.said
+  let during = st.lastTracesHere(k)
   releaseStep(Matching)
+  doAssert during.traces.len == 0 and during.missing.len == 0, "searched during join"
+  # Ask again before a layout or the join's reply can change the panel's stamp.
+  doAssert waitUntil(not st.jobs.exclusivePending(path))
+  st.apply Command(kind: ckHover, trace: -1)
+  let expected = @[st.view.gathers[1].traces.a + 4]
+  doAssert st.lastTracesHere(k).traces == expected, "no search after join"
   doAssert st.settle(st.onShow.isCorrelatedView and st.quiet and not st.importing), st.said
+  doAssert st.lastTracesHere(k).traces == expected, "lost the match after layout"
   doAssert "is busy" notin st.said, st.said
   st.showsMove(t, was, Metres, "by a join")
   st.does move.forgotten

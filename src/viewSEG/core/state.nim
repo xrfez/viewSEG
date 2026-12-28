@@ -133,6 +133,7 @@ import command
 import app/agentoptions
 import app/[browsedrop, namedfiles]
 import app/comparestate
+from app/lasttraces import clear
 import app/[leaveask, newprojectattempt]
 import app/jobcountsstate
 import app/[reopenchoices, reportruns, shottable]
@@ -175,7 +176,7 @@ from reads/panels import breakOffsetUnit, breakUnitFromSurvey, fileHasAuxiliary,
   surveyMatchable, wantsTemplate, breaksIndex, slowDrive, viewOfPanel,
   sameView, shownBreaks, windowTitle
 from reads/linking import pointsOfTrace, stepsText
-from reads/spectra import axisT0Of, editsStamp, filtersText, liveTraces, ownKeyOf,
+from reads/spectra import axisT0Of, editsStamp, filtersText, ownKeyOf,
   sameFollow, spanOf, spectraUse, spectrumFilters, shiftsOfTraces,
   spectrumAsked, shownKinds, filterReach
 from reads/survey import addFolderRefusal, aroundBuilt, auxMarkWords, breakFilterRevision,
@@ -286,6 +287,7 @@ export readPanels.log, readPanels.selection, readPanels.jobCounts, readPanels.fo
   readPanels.findSpectrum, readPanels.spectrumSamplesHeld, readPanels.spectraWaiting,
   readPanels.cachedTraceColumns, readPanels.inspection, readPanels.hoverNote, readPanels.tilesTaken,
   readPanels.panels, readPanels.auxOpen, readPanels.auxIndex, readPanels.sessions, readPanels.jobs,
+  readPanels.lastTracesHere, readPanels.lastTracesAsked, readPanels.lastTracesKept,
   readPanels.fileList, readPanels.survey, readPanels.map, readPanels.surveyLoading,
   readPanels.notices, readPanels.project, readPanels.surveyMissingGrids, readPanels.projectSurvey,
   readPanels.projectSurveyLoading, readPanels.keptJoin,
@@ -1471,6 +1473,7 @@ proc selectUnmatched(state: var AppState; cmd: Command) =
   var ids = newSeqOfCap[int](state.survey.joins[j].plan.unmatched.len)
   for t in state.survey.joins[j].plan.unmatched: ids.add s.base + t
   state.selection.select(ids, smReplace)
+  state.keepSelected()
   let k = state.findPanel(MainPanel)
   let (shown, gather) = state.shownTraces(k)
   var onShow = 0
@@ -2351,6 +2354,7 @@ proc apply*(state: var AppState; cmd: Command) =
     state.relink()
     state.followHidden()
     state.followAux()
+    state.followLast()
     state.followInspect()
     let followed = state.filesHeldByFollow()
     state.followSpectrum()
@@ -3516,8 +3520,9 @@ proc applyCmdSelect(state: var AppState; cmd: Command) =
   if known.len < asked.len:
     state.ignore(cmd, plural(asked.len - known.len, "trace") & " of " &
       $asked.len & " are in no open file")
-  if known.len > 0 or cmd.mode == smReplace:
+  if known.len > 0 or (asked.len == 0 and cmd.mode == smReplace):
     state.selection.select(known, cmd.mode)
+    state.keepSelected()
 
 proc applyCmdSelectPoints(state: var AppState; cmd: Command) =
   # A range: the points along the line from the one clicked last.
@@ -3567,8 +3572,8 @@ proc applyCmdSelectPoints(state: var AppState; cmd: Command) =
         let added = plain.len > 0 and plain[0].key in state.selection.pointKeys
         state.selection.select(traces, if added: smAdd else: smRemove)
     if shotLogId >= 0:
-      state.selectShotRows(shotRows, traces = true, mode = cmd.pointMode,
-        others = plain.len > 0)
+      state.selectShotRows(shotRows, traces = true, mode = cmd.pointMode, others = plain.len > 0)
+    state.keepSelected()
     if cmd.pointMode == smRange and state.survey.layers.find(anchor.layer) >= 0:
       state.selection.pointAnchor = anchor # Keep the range anchored to the last click.
     if cmd.jump and traces.len > 0 and shotLogId < 0: state.showPoints(cmd)
@@ -3822,6 +3827,7 @@ proc applyCommand(state: var AppState; cmd: Command) =
   of ckSelect: state.applyCmdSelect(cmd)
   of ckClearSelection:
     state.selection.clear()
+    state.lastTraces.clear()
   of ckLoadSurvey:
     if cmd.paths.len == 0: state.ignore(cmd, "no file was named")
     for given in cmd.paths:
@@ -3839,7 +3845,9 @@ proc applyCommand(state: var AppState; cmd: Command) =
     let why = state.map.takeLayer(cmd.mapLayer, cmd.shown, cmd.mapScale)
     if why.len > 0: state.ignore(cmd, why)
   of ckSelectPoints: state.applyCmdSelectPoints(cmd)
-  of ckSelectShotRows: state.selectShotRows(cmd.shotRows, cmd.shotTraces)
+  of ckSelectShotRows:
+    state.selectShotRows(cmd.shotRows, cmd.shotTraces)
+    if cmd.shotTraces: state.keepSelected() # else a row was chosen, no trace
   of ckHoverPoints: state.applyCmdHoverPoints(cmd)
   of ckShowPoints:
     state.showPoints(cmd)
@@ -4260,6 +4268,7 @@ proc drainInbox*(state: var AppState): bool =
   state.relink()
   state.followHidden()
   state.followAux()
+  state.followLast()
   state.followGeophone()
   state.followInspect()
   let followed = state.filesHeldByFollow()

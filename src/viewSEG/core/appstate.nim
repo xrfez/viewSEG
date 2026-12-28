@@ -21,7 +21,8 @@ import command
 from app/reopenchoices import ReopenChoice
 import app/[browsedrop, cmpgathers, comparestate, crsstate, dbfind, defaultproject,
   gatheredits,
-  gathersources, jobcountpoll, jobcountsstate, layoutreads, leaveask, listsync, mapcounts, mapfold,
+  gathersources, jobcountpoll, jobcountsstate, lasttraces, layoutreads, leaveask, listsync,
+  mapcounts, mapfold,
   messagefile, namedfiles, newprojectattempt, pickstate, plotbook, plotchoices,
   projectdbs, recordspage, refindexask, relaunch, reportruns, shotimport, shottable, surveygrids,
   rulechanges, surveydoor, surveydraft, surveypreview, surveystate, vibchoices]
@@ -718,6 +719,7 @@ type
     refIndexAsk: RefIndexAsk
       ## a window's stores and generates in flight, and the last refused for its index
     compare: CompareState
+    lastTraces: LastTraces # core/app/lasttraces: the traces selected last, for the next record
     recordsPage: RecordsPage # core/app/recordspage: File memory's look at the database itself
     projectDbs: ProjectDbs # core/app/projectdbs: this computer's project databases, for their window
     dbFind: DbFind # core/app/dbfind: a folder renamed or moved, offered its database again

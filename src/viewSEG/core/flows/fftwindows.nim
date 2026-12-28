@@ -9,9 +9,11 @@ import std/[algorithm, importutils, math, sequtils, sets, tables, times]
 import parseSEG
 import ../[appstate, command, edits, firstbreaks, inbox, jobs, log, panels, pathlist, selection,
   session, settings, spectra, spectrumreader, stationmoves, tiles, tracerules]
+from ../viewport import visiblePositions
+from ../app/lasttraces import revision
 from ../reads/files import editsAt, recordText, traceKilled, traceRules
-from ../reads/panels import findSpectrum
-from ../reads/spectra import axisT0Of, editsStamp, filtersText, liveTraces, ownKeyOf, sameFollow,
+from ../reads/panels import findSpectrum, lastTracesHere, lastTracesKept
+from ../reads/spectra import axisT0Of, editsStamp, filtersText, ownKeyOf, sameFollow,
   shiftsOfTraces, spanOf, spectrumFilters, spread
 import base
 
@@ -155,6 +157,31 @@ func killedNow(state: AppState; sw: SpectrumWindow): KilledNow =
         revision: state.editsStamp(e))
 
 
+func liveTraces*(state: AppState; k, i: int): (seq[int], SpectrumOf, int) =
+  ## What a spectrum that follows the plot is of: the selected traces of the
+  ## record `panels[k]` shows (`sessions[i]`), else the traces selected last where that
+  ## record has them (`followLast`), else the traces in its view;
+  ## at most what a spectrum takes (`spectrumTraces`), spread evenly;
+  ## indices in the file, ascending; and how many were chosen. A selection
+  ## in another record is not this record's.
+  template p: untyped = state.panels[k]
+  var list: seq[int] = @[]
+  var chosen = soNothing
+  if state.selection.anySelected:
+    list = state.selectedHere(i, state.gatherOrder(k, i))
+    if list.len > 0: chosen = soSelection
+  if list.len == 0:
+    list = state.lastTracesHere(k).traces
+    if list.len > 0: chosen = soSelection
+  if list.len == 0 and p.laidOut and p.shown.len == p.layout.traces:
+    let vis = visiblePositions(p.layout, p.view)
+    for pos in vis: list.add p.shown[pos]
+    if list.len > 0: chosen = soVisible
+  list.sort()
+  let count = list.len
+  list.spread(p.layout.samples)
+  result = (list, chosen, count)
+
 proc followLive(state: var AppState) =
   ## The live panel, while on screen and not frozen, asked again when what
   ## it is of changed (the traces in view or selected, the record, the
@@ -167,6 +194,10 @@ proc followLive(state: var AppState) =
   if not live.shown or live.frozen: return
   let k = state.findPanel(MainPanel)
   let i = if k >= 0: state.shownFile(k) else: -1
+  let missing = if i >= 0: state.lastTracesHere(k).missing else: ""
+  if missing != live.missingSelection:
+    live.missingSelection = missing
+    inc live.revision
   var key = LiveKey(session: NoSession)
   var chosen = soNothing
   var count = 0
@@ -182,6 +213,7 @@ proc followLive(state: var AppState) =
     key.killed = state.killedOf(i, e, key.traces)
     key.own = ownKeyOf(e, key.traces, state.rulesRevision)
   if sameFollow(key, state.liveKey): return
+  let moved = key.session != state.liveKey.session or key.traces != state.liveKey.traces
   state.liveKey = key
   if key.traces.len == 0:
     # Nothing to show: what is shown goes, and an answer on its way is dropped.
@@ -197,6 +229,7 @@ proc followLive(state: var AppState) =
     return
   let s = state.sessions[i]
   if state.askSpectrum(0, i, key.traces, key.window, key.processing):
+    if moved: live.since = live.asked
     live.chosen = chosen
     live.file = s.name
     live.record = s.recordText(key.traces[0])
@@ -215,9 +248,10 @@ proc stampSpectrum(state: var AppState; w, k, i: int)
 
 proc openSpectrum*(state: var AppState; cmd: Command) =
   ## `ckSpectrum`: a new FFT window of `cmd.spectrumTraces` (else the
-  ## selected traces) of the panel's file. With traces to show, a snapshot
-  ## is asked for at once. With none named and none selected, the window
-  ## opens empty and waits for a selection; nothing is asked.
+  ## selected traces the panel shows) of the panel's file. With traces to show, a
+  ## snapshot is asked for at once. With none named and none selected, the window
+  ## opens empty and waits for a selection, or, while traces selected last are looked
+  ## for, picks as a window opened before does (`repickSpectrum`).
   let k = state.findPanel(if cmd.spectrumOf == NoPanel: MainPanel else: cmd.spectrumOf)
   let i = if k >= 0: state.shownFile(k) else: -1
   if k < 0:
@@ -233,8 +267,7 @@ proc openSpectrum*(state: var AppState; cmd: Command) =
   var ids = cmd.spectrumTraces
   var chosen = soTrace
   if ids.len == 0:
-    for t in state.selection.selected:
-      if t in s: ids.add t
+    for t in state.selectedHere(i, state.gatherOrder(k, i)): ids.add t + s.base
     chosen = soSelection
   var traces: seq[int]
   var outside = 0
@@ -253,7 +286,8 @@ proc openSpectrum*(state: var AppState; cmd: Command) =
       visibleMs: p.view.timeMs, axisT0Ms: state.axisT0Of(k), processing: spectrumFilters(p),
       since: state.spectrumGen + 1)
     state.spectra[^1].filters = filtersText(state.spectra[^1].processing)
-    state.stampSpectrum(state.spectra.high, k, i)
+    # unstamped while traces selected last are looked for: `followSpectra` picks at once
+    if state.lastTracesKept == 0: state.stampSpectrum(state.spectra.high, k, i)
     state.change(cmd.origin, x):
       x.spectrum.window = cmd.spectrumShow
     return
@@ -355,9 +389,8 @@ proc closeSpectrum*(state: var AppState; cmd: Command) =
 
 
 proc takeSpectrum*(state: var AppState; m: sink Msg) =
-  ## A spectrum for a window still open, newer than the one it shows (an
-  ## older one is stale: dropped); while the live panel follows a pan, each
-  ## answer is a request behind, and showing it beats waiting.
+  ## Take the spectrum and trace identity together. While the live panel follows a pan,
+  ## show an answer a request behind if it belongs to the same traces.
   let w = state.findSpectrum(m.spectrum.id)
   if w >= 0 and m.spectrum.gen > state.spectra[w].spectrum.gen and
       m.spectrum.gen >= state.spectra[w].since and m.spectrum.gen <= state.spectra[w].asked:
@@ -365,6 +398,7 @@ proc takeSpectrum*(state: var AppState; m: sink Msg) =
     sw.waiting = m.spectrum.gen < sw.asked
     let words = m.spectrum.filters
     sw.spectrum = move m.spectrum
+    sw.spectrum.pick = sw.currentPick
     if words.len > 0: sw.filters = words
     inc sw.revision
 
@@ -379,6 +413,7 @@ proc stampSpectrum(state: var AppState; w, k, i: int) =
   sw.pickSession = int(s.id)
   sw.pickGather = if p.layers.len > 0: p.layers[0].source.gather else: -1
   sw.pickSelected = state.selection.selectedRevision
+  sw.pickLast = state.lastTraces.revision
   sw.pickOrder = p.orderGen
   sw.pickSource = p.sourceGen
   sw.pickShown = p.shown.len
@@ -391,7 +426,8 @@ func spectrumMoved(state: AppState; w, k, i: int): bool =
   template p: untyped = state.panels[k]
   let gather = if p.layers.len > 0: p.layers[0].source.gather else: -1
   sw.pickSession != int(state.sessions[i].id) or sw.pickGather != gather or
-    sw.pickSelected != state.selection.selectedRevision or sw.pickOrder != p.orderGen or
+    sw.pickSelected != state.selection.selectedRevision or
+    sw.pickLast != state.lastTraces.revision or sw.pickOrder != p.orderGen or
     sw.pickSource != p.sourceGen or sw.pickShown != p.shown.len
 
 proc blockSpectrum(state: var AppState; w, i: int; problem: string) =
@@ -460,10 +496,15 @@ proc followSpectrumFilters(state: var AppState; w, k: int) =
 
 proc repickSpectrum(state: var AppState; w, k, i: int): bool =
   ## Chooses FFT window `spectra[w]`'s traces again from the plot (the
-  ## selection in the record, else the traces in view) and asks; true when
+  ## selection in the record, else the traces selected last where the record has them, else
+  ## the traces in view) and asks, and takes the sentence on those the record lacks; true when
   ## that replaced the filter follow. A record with nothing to show is said,
   ## and the window stays open.
   let (fileTraces, chosen, count) = state.liveTraces(k, i)
+  let missing = state.lastTracesHere(k).missing
+  if missing != state.spectra[w].missingSelection:
+    state.spectra[w].missingSelection = missing
+    inc state.spectra[w].revision
   if fileTraces.len == 0:
     state.stampSpectrum(w, k, i)
     state.blockSpectrum(w, i, "the plot shows no trace")
@@ -499,6 +540,7 @@ proc repickSpectrum(state: var AppState; w, k, i: int): bool =
     sw.visibleMs = Span(lo: window[0], hi: window[1])
     sw.axisT0Ms = state.axisT0Of(k)
   if state.askAgain(w):
+    sw.since = sw.asked
     state.stampSpectrum(w, k, i)
     return true
   sw.processing = kept
@@ -516,7 +558,8 @@ proc followSpectra*(state: var AppState) =
   ## After every change: each FFT window not frozen follows the Seismic plot
   ## it was opened from, by the same pick as a New plot window. Opened on
   ## chosen traces, it keeps those until that pick changes. Then the
-  ## selection in the record on show wins; with none, the traces in view.
+  ## selection in the current record wins, followed by matches for the traces selected
+  ## last, then the traces in view.
   ## Frozen, it keeps the traces and the file it had. While the plot shows no
   ## file, only a window with no curves is emptied and says so.
   for w in 0 ..< state.spectra.len:

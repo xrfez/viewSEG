@@ -364,6 +364,11 @@ proc panelJson(state: AppState; k: int; fe: Frontend; limit: int; rules: TraceRu
     var file = %*{"id": int(s.id), "firstTrace": s.base}
     file.noteSession(s)
     result["file"] = file
+    if state.lastTracesKept > 0:
+      # what the windows that follow are of while this record has no selection of its own
+      let found = state.lastTracesHere(k)
+      result["lastTraces"] = %*{"traces": clipped(found.traces.mapIt(it + s.base), limit),
+        "missing": found.missing}
   if p.layers.len > 0:
     let layer = p.layers[0]
     if layer.source.kind == lsRecord:
@@ -1380,7 +1385,8 @@ proc reportOf(state: AppState; fe: Frontend; arguments: string; counts: JsonNode
     for t in state.selection.selected: selected.add t
     selected.sort()
     r["selection"] = %*{"hover": state.selection.hover, "anchor": state.selection.anchor,
-      "count": selected.len, "selected": clipped(selected, limit)}
+      "count": selected.len, "selected": clipped(selected, limit),
+      "last": state.lastTracesKept}
   if "jobs" in wanted:
     var jobs = newJArray()
     for job in state.jobs.list:

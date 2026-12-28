@@ -30,12 +30,12 @@ import ../[agentlevels, analysis, analysisreader, appstate, command, coordreport
   edits, filelist, filesystem, firstbreaks, inbox, jobs, join, log, panels, pathlist, project,
   references, selection, session, settings, signatures, spectra, spectrumreader, stationmoves,
   traceids, tracerules, vibjudge, vibprofile, watch]
-import ../app/[comparestate, messagefile, plotbook, surveystate, vibchoices]
+import ../app/[comparestate, lasttraces, messagefile, plotbook, surveystate, vibchoices]
 from ../analysis/plotnames import MaxPlotTraces
 from ../plotoptions import applied
 from ../reads/files import checkingWords, chosenReference, editsAt, editsChecking, gatherOf,
-  pilotOfRecord, recordText, reversedOwnOrRule, samePath, traceRules
-from ../reads/panels import joinedOf
+  pilotOfRecord, recordText, reversedOwnOrRule, samePath, shownTraces, traceRules
+from ../reads/panels import joinedOf, lastTracesHere, lastTracesKept
 from ../reads/settings import hasVibProfileInEffect, keeps, vibProfileInEffect
 from ../reads/spectra import editsStamp, filtersText, ownKeyOf, pilotKeyOf, sameFollow,
   shiftsOfTraces, spectraUse, spectrumFilters
@@ -780,6 +780,11 @@ proc askReopenedPlot*(state: var AppState; w: int) =
   state.plots[w].since = state.plotGen + 1
   state.plots[w].waiting = true
 
+const FollowsLast = {avSpectrogram, avEnvelope, avCorrelation}
+  ## the views that, with none of the traces their plot shows selected, take the traces selected
+  ## last (`lasttraces`) where the record has them. A vibrator signature chooses by role and
+  ## an f-k takes the record (D853).
+
 proc stampPick(state: var AppState; w, k, i: int; byPlot = false) =
   ## Remembers what chose window `plots[w]`'s traces, so a later change of
   ## the selection, the record, the file or the sort asks again. `byPlot`: the
@@ -791,6 +796,7 @@ proc stampPick(state: var AppState; w, k, i: int; byPlot = false) =
   pw.pickSession = int(s.id)
   pw.pickGather = if p.layers.len > 0: p.layers[0].source.gather else: -1
   pw.pickSelected = state.selection.selectedRevision
+  pw.pickLast = state.lastTraces.revision
   pw.pickOrder = p.orderGen
   pw.pickSource = p.sourceGen
   pw.pickShown = p.shown.len
@@ -803,7 +809,9 @@ func pickChanged(state: AppState; w, k, i: int): bool =
   template p: untyped = state.panels[k]
   let gather = if p.layers.len > 0: p.layers[0].source.gather else: -1
   pw.pickSession != int(state.sessions[i].id) or pw.pickGather != gather or
-    pw.pickSelected != state.selection.selectedRevision or pw.pickOrder != p.orderGen or
+    pw.pickSelected != state.selection.selectedRevision or
+    (pw.view in FollowsLast and pw.pickLast != state.lastTraces.revision) or
+    pw.pickOrder != p.orderGen or
     pw.pickSource != p.sourceGen or pw.pickShown != p.shown.len or
     (pw.pickEdits >= 0 and
       pw.pickEdits != state.editsStamp(state.editsAt(state.sessions[i].path)))
@@ -811,18 +819,6 @@ func pickChanged(state: AppState; w, k, i: int): bool =
 func orderKnown(p: Panel): bool =
   ## Whether the reader has said which traces `p` shows, and in which order.
   p.laidOut and p.shown.len == p.layout.traces
-
-proc gatherOrder(state: AppState; k, i: int): seq[int] =
-  ## File indices of the gather `panels[k]` shows, in the order shown once
-  ## the reader has said, else the gather's own order.
-  result = @[]
-  if state.panels[k].layers.len == 0: return
-  let s = state.sessions[i]
-  let g = state.panels[k].layers[0].source.gather
-  if g notin 0 ..< s.gathers.len: return
-  if state.panels[k].shown.len > 0: result = state.panels[k].shown
-  else:
-    for t in s.gathers[g].traces: result.add t
 
 proc defaultTrace(state: AppState; k, i: int): (seq[int], string) =
   ## Takes the first shown trace that is neither killed nor marked dead from cached
@@ -1246,7 +1242,7 @@ func settleOpeningForce(s: Session; params: var AnalysisParams) =
 proc openEmptyPlot(state: var AppState; cmd: Command; k, i: int) =
   ## A new analysis window with no trace to show (none is selected or under the
   ## pointer): it opens and says what to click, and follows the plot, so a
-  ## selection fills it without reopening it.
+  ## selection, or the traces selected last, fill it without reopening it.
   template p: untyped = state.panels[k]
   var params = cmd.plotParams
   if params == AnalysisParams():
@@ -1258,15 +1254,23 @@ proc openEmptyPlot(state: var AppState; cmd: Command; k, i: int) =
     since: state.plotGen + 1)
   state.plots[^1].filters = filtersText(state.plots[^1].processing)
   state.blockPlot(state.plots.high, i, awaitingWords(cmd.plotView), awaiting = true)
-  state.stampPick(state.plots.high, k, i)
+  # While traces selected last are looked for, a view that takes them is left unstamped:
+  # `followPlots` picks for it at once, as for a window opened before.
+  if cmd.plotView notin FollowsLast or state.lastTracesKept == 0:
+    state.stampPick(state.plots.high, k, i)
 
 proc openPlot*(state: var AppState; cmd: Command) =
-  ## `ckOpenPlot` uses `cmd.plotTraces`, the file's selection or the trace under the pointer.
-  ## Without a choice, a Spectrogram takes the first shown trace neither killed nor dead
-  ## (the first shown trace if all are). A window without traces awaits selection.
-  ## A Vibrator force change reports a missing trace before a missing target force.
-  ## Node orientation without named traces uses all shown traces in order.
-  ## An envelope keeps the first trace. A vibrator signature opened on one trace takes
+  ## `ckOpenPlot`: a new analysis window of `cmd.plotTraces` (else the
+  ## selected traces of the record on show, for a view in `FollowsLast` those its plot
+  ## shows in plot order, else the trace under the pointer in this record, else what
+  ## `repick` chooses for such a view while traces selected last are looked for).
+  ## Without any of these a Spectrogram takes the first shown trace neither killed nor
+  ## dead (the first shown trace if all are). With no traces named, node orientation
+  ## takes the traces the plot shows, in its order, whatever is selected. With nothing
+  ## to show, the window opens empty and says what to click, and a selection
+  ## fills it; otherwise the numbers are asked for at once. An envelope is of
+  ## the first trace. A Vibrator force change reports a missing trace before a missing
+  ## target force. A vibrator signature opened on one trace takes
   ## the record's coded traces when its first traces carry the vibrator codes. A `.vib`
   ## without ground force keeps the reference and the chosen set's accelerations. Outside a
   ## signature file, it adds traces after the first coded trace up to `MaxVibratorTraces`.
@@ -1288,19 +1292,26 @@ proc openPlot*(state: var AppState; cmd: Command) =
   if ids.len == 0 and cmd.plotView == avOrientation:
     # the traces the plot shows, in its order, whatever is selected
     for t in state.gatherOrder(k, i): ids.add t + s.base
-  if ids.len == 0:
+  if ids.len == 0 and cmd.plotView in FollowsLast:
+    for t in state.selectedHere(i, state.gatherOrder(k, i)): ids.add t + s.base
+  elif ids.len == 0:
+    # of the record on show: a selection left in another record is not this window's
+    let here = state.shownTraces(k)[1]
     for t in state.selection.selected:
-      if t in s: ids.add t
+      if t in s and t - s.base in here: ids.add t
     ids.sort()
-  if ids.len == 0 and state.selection.hover >= 0 and state.selection.hover in s:
-    ids.add state.selection.hover
+  let hover = state.selection.hover
+  if ids.len == 0 and hover in s and hover - s.base in state.shownTraces(k)[1]:
+    ids.add hover
   var traces: seq[int] = @[]
   var outside = 0
   for t in ids:
     if t in s: traces.add t - s.base
     else: inc outside
   traces = deduplicate(traces)
-  if ids.len == 0 and cmd.plotView == avSpectrogram: (traces, _) = state.defaultTrace(k, i)
+  if ids.len == 0 and cmd.plotView == avSpectrogram and state.lastTracesKept == 0:
+    # (with traces selected last to look for, `repick` chooses, as for a window opened before)
+    (traces, _) = state.defaultTrace(k, i)
   var problem = settingProblem(cmd.plotParams, cmd.plotView, s.isSignature)
   if problem.len == 0 and cmd.plotView == avVibrator:
     if ids.len == 0 and changesForce(AnalysisParams(), cmd.plotParams):
@@ -1701,7 +1712,7 @@ proc closePlot*(state: var AppState; cmd: Command) =
       if i >= 0: state.closeSession(i, quiet = true)
 
 proc takeAnalysis*(state: var AppState; m: sink Msg) =
-  ## Takes the numbers and reference together for a still open window showing an older answer.
+  ## Takes the numbers, trace identity and reference together for a window with an older answer.
   ## The first answer asked for after a deletion clears its notice, whatever reference it used.
   let w = state.findPlot(m.analysis.id)
   if w >= 0 and m.analysis.gen >= state.plots[w].since and
@@ -1709,6 +1720,7 @@ proc takeAnalysis*(state: var AppState; m: sink Msg) =
     template pw: untyped = state.plots[w]
     pw.waiting = m.analysis.gen < pw.asked
     pw.result = move m.analysis
+    pw.result.pick = pw.currentPick
     if pw.result.gen > pw.goneGen: pw.goneNote = ""
     inc pw.revision
     if pw.result.warning.len > 0 and pw.result.problem.len == 0 and pw.traces.len > 0:
@@ -1756,14 +1768,6 @@ proc firstSweep(state: AppState; k, i: int): int =
       if aux < 0: aux = t
       if f[].traceKeys(t).traceCode == SweepTraceCode: return t
   result = aux
-
-proc selectedHere(state: AppState; i: int; order: openArray[int]): seq[int] =
-  ## Selected traces of the record `order` lists, in that order.
-  result = @[]
-  if not state.selection.anySelected: return
-  let base = state.sessions[i].base
-  for t in order:
-    if base + t in state.selection.selected: result.add t
 
 proc noReferenceWords(s: Session): string =
   ## Which reference a record lacks: a signature file or a converter's SEG-Y has no recorded
@@ -1834,18 +1838,28 @@ proc followFilters(state: var AppState; w, k: int) =
     pw.editsSeen = state.editsStamp(e)
 
 proc repick(state: var AppState; w, k, i: int): bool =
-  ## Chooses window `plots[w]`'s traces again from the plot (the selection,
-  ## else what the view shows with none) and asks; true when that replaced
-  ## the filter follow. A record that cannot feed the view is said, and the
-  ## window stays open. A window that takes the plot's first trace keeps its
-  ## picture and waits until the panel says which traces it shows.
+  ## Choose the current selection, then the last matches for a view in `FollowsLast`,
+  ## then the view's defaults. Return true when this replaces the filter follow.
+  ## A window stays open and explains why a record cannot feed it. A window that
+  ## takes the plot's first trace keeps its picture and waits until the panel says
+  ## which traces it shows.
   let view = state.plots[w].view
   let order = state.gatherOrder(k, i)
   var seed = if view == avOrientation: newSeq[int]() else: state.selectedHere(i, order)
+  var missing = ""
+  if seed.len == 0 and view in FollowsLast:
+    # none of the traces the plot shows is selected: the traces selected last, where it has them
+    let found = state.lastTracesHere(k)
+    seed = found.traces
+    missing = found.missing
+  # neither selected here nor selected last: the view's own choice
   let byPlot = seed.len == 0
   if byPlot and view in {avEnvelope, avSpectrogram} and not state.panels[k].orderKnown:
     state.askReopenedPlot(w)
     return true
+  if missing != state.plots[w].missingSelection:
+    state.plots[w].missingSelection = missing
+    inc state.plots[w].revision
   var problem = ""
   if byPlot:
     (seed, problem) = state.defaultOf(view, k, i, order)
@@ -1902,6 +1916,7 @@ proc repick(state: var AppState; w, k, i: int): bool =
   pw.first = seed[0]
   pw.processing = pr
   if state.askPlot(w):
+    pw.since = pw.asked
     pw.filters = filtersText(pr)
     state.stampPick(w, k, i, byPlot)
     if pw.params != oldParams: inc pw.optionsRevision
@@ -1945,8 +1960,8 @@ proc followPlots*(state: var AppState) =
   ## After every change: each New plot window not frozen follows the Seismic
   ## plot it was opened from, by the spectrum windows' follow (`sameFollow`),
   ## and each FFT window does the same (`followSpectra`). The selection in
-  ## the record on show wins; with none, the view's own traces of that
-  ## record. A new file is followed. Frozen, a window keeps the traces and
+  ## the record on show wins. With none, views in `FollowsLast` try the traces selected
+  ## last before taking their defaults. Frozen, a window keeps the traces and
   ## the file it had. Filters and kills of the traces it shows are followed
   ## too, unless a repick already asked. A file followed away from is closed
   ## by the caller (`releaseFollowed`), once both have followed.

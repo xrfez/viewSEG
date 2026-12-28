@@ -115,7 +115,7 @@ func spanInk*(t: Theme): Rgba =
 func timeText(sp: Spectrum): string =
   if sp.fromMs.isNaN: "" else: valueText(sp.fromMs) & " to " & valueText(sp.toMs) & " ms"
 
-func summaryText*(w: SpectrumWindow): string =
+func ofText(w: SpectrumWindow): string =
   ## What the spectrum is of, in a line: "12 traces averaged (2 killed
   ## left out) · 0 to 3998 ms · 2 ms, Nyquist 250 Hz"; while it is computed,
   ## or when there is none, why.
@@ -146,3 +146,13 @@ func summaryText*(w: SpectrumWindow): string =
         (if processed > raw: " (processed peak)" else: " (raw peak)")
     else: result.add " · every amplitude is 0"
   if w.waiting: result.add " · updating..."
+
+func summaryText*(w: SpectrumWindow): string =
+  ## The line under the window's controls: which of the traces selected last its record
+  ## lacks ("station 1 112 is not in this record: "), then what the spectrum is of ("12
+  ## traces averaged (2 killed left out) · 0 to 3998 ms · 2 ms, Nyquist 250 Hz") or, while
+  ## it is computed or when there is none, why.
+  let what = w.ofText
+  if w.missingSelection.len == 0: what
+  elif what.len == 0: w.missingSelection
+  else: w.missingSelection & ": " & what

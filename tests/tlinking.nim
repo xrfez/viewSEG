@@ -146,6 +146,8 @@ proc main*() =
         near(st.positionOf(stations[0]).x, rcvX(7)), $stations
       st.apply Command(kind: ckSelectPoints, points: stations, pointMode: smReplace)
       doAssert st.selection.points == stations and st.selection.selected.len == Shots
+      doAssert st.lastTracesKept == Shots, "the traces of the map's points were not kept as " &
+        "selected last: " & $st.lastTracesKept
 
   block stationsOnly:
     # A record whose headers name stations, but give no coordinates, with

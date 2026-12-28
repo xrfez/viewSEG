@@ -6,6 +6,7 @@ import std/[math, strutils]
 from ../numbertext import toFloatGuarded
 import processSEG/vibroseis/vibqc
 import ../colourmaps
+from ../spectra import WindowPick
 import ../matchpeak
 import ../phaseshow
 import ../sigjudge
@@ -235,6 +236,8 @@ type
 
   AnalysisResult* = object
     ## An answer for an analysis window.
+    pick*: WindowPick
+      ## Source of the answer, set when the window takes it.
     gen*: uint64
     id*: int
     view*: AnalysisView

@@ -523,6 +523,8 @@ proc main*() =
       # Select unmatched traces: line 101's.
       st.apply Command(kind: ckSelectUnmatched, unmatchedOf: st.sessions[0].id)
       doAssert st.selection.selected.len == SegdChannels
+      doAssert st.lastTracesKept == SegdChannels, "the unmatched traces were not kept as " &
+        "selected last: " & $st.lastTracesKept
       for t in SegdChannels + 1 .. 2 * SegdChannels:
         doAssert st.sessions[0].base + t in st.selection.selected
       doAssert "12 unmatched traces of stations-only.sgd selected, 12 in the record shown" in

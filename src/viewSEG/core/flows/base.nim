@@ -24,18 +24,21 @@
 ## `change` and `commitKept` are templates: they expand in the module that calls them, which
 ## needs `privateAccess(AppState)` of its own.
 
-import std/[importutils, monotimes, options, os, sequtils, sets, strutils, tables, times]
+import std/[algorithm, importutils, monotimes, options, os, sequtils, sets, strutils, tables,
+  times]
+from parseSEG import gkReceiver
 from parseSEG/survey/join import SurveyGeometry
 import ../[agentlevels, appstate, closer, command, diskio, edits, filelist, filememory, identity,
   inbox, jobs, log, mapstate, panels, pathlist, persist, reader, selection, session, settings,
   settingsnif, analysis, analysisreader, filejobs, inspector, references, spectrumreader,
   survey, watch]
+from ../spectra import SpectrumWindow, WindowPick, label
 from ../stationmoves import ReceiverBase
 from ../vibjudge import RecordedRefWords
 import ../records/[storeprotocol, storethread]
 from ../records/queries import ContentId, ContentRow, apartKey, okApart, readLists, recordKey,
   timeOfNs, toEditLists
-import ../app/[gatheredits, gathersources, jobcountsstate, surveystate]
+import ../app/[gatheredits, gathersources, jobcountsstate, lasttraces, surveystate]
 from ../reads/project import liveBreakModel, liveProcessing
 from ../reads/files import editsAt, hiddenOf, keyOf, seismicAt, storeFor, templateTraces
 from ../reads/panels import auxIndex, fileHasAuxiliary, joinedOf
@@ -595,6 +598,83 @@ proc supersedeReturn(state: var AppState; panel: PanelId; path: string) =
     if o.returns and o.panel == panel and o.path != path and not o.unwanted:
       dropOpen(state.jobs, o)
 
+proc keepSelected*(state: var AppState) =
+  ## The user or an agent has selected: what identifies the selected traces (none of them
+  ## when more than `MaxKept` are selected) is kept for the windows that follow the plot
+  ## into another record (`lasttraces`). Only a command that selects calls this, never a
+  ## file that closes or comes back and never a record shown: the identities outlive their
+  ## file, and nothing found in a record is written here. The keys are the index's, in
+  ## memory. A file whose keys a job is writing gives none (they are half old, half new):
+  ## such a trace is not looked for in the next record.
+  # more than a window takes: none, for a part of them would be another choice of traces
+  var traces = if state.selection.selectedCount > MaxKept: @[]
+               else: toSeq(state.selection.selected)
+  traces.sort()
+  var ids = newSeqOfCap[TraceIdentity](traces.len)
+  var span = 0 .. -1
+  var source: Session = nil
+  for t in traces:
+    if t notin span:
+      source = nil
+      let at = state.findTrace(t)
+      if at >= 0:
+        let s = state.sessions[at]
+        span = s.traceIds
+        if not state.jobs.exclusivePending(s.path): source = s
+    if not source.isNil:
+      ids.addIdentity(source.filePtr[], t - source.base)
+  state.lastTraces.keep(ids)
+
+proc gatherOrder*(state: AppState; k, i: int): seq[int] =
+  ## File indices of the gather `panels[k]` shows, in the order shown once
+  ## the reader has said, else the gather's own order.
+  result = @[]
+  if state.panels[k].layers.len == 0: return
+  let s = state.sessions[i]
+  let g = state.panels[k].layers[0].source.gather
+  if g notin 0 ..< s.gathers.len: return
+  if state.panels[k].shown.len > 0: result = state.panels[k].shown
+  else:
+    for t in s.gathers[g].traces: result.add t
+
+proc selectedHere*(state: AppState; i: int; order: openArray[int]): seq[int] =
+  ## Selected traces of the record `order` lists, in that order.
+  result = @[]
+  if not state.selection.anySelected: return
+  let base = state.sessions[i].base
+  for t in order:
+    if base + t in state.selection.selected: result.add t
+
+func lastIn(state: AppState; k, i: int): Found =
+  ## Where the record panel `k` shows has the traces selected last: looked for in the whole
+  ## record, and only when none of the traces the plot shows is selected (what a window
+  ## that follows asks first). A panel with no record gives none found and none lacking.
+  result = (traces: @[], missing: "")
+  if i >= 0 and state.lastTraces.len > 0:
+    let order = state.gatherOrder(k, i)
+    if order.len > 0 and state.selectedHere(i, order).len == 0:
+      let s = state.sessions[i]
+      let receiver = if s.gathered: not s.isCmpGather else: state.panels[k].kind == gkReceiver
+      result = state.lastTraces.findIn(s.filePtr[],
+        s.gathers[state.panels[k].layers[0].source.gather].traces, order, receiver)
+
+proc followLast*(state: var AppState) =
+  ## After every change, before the windows follow: where each plot's record has the traces
+  ## selected last is worked out again when the record, its order, the selection or the
+  ## traces looked for changed, and not otherwise. The windows that follow, the plot's light
+  ## marks and an agent's state read that answer (`lastTracesHere`). While a job writes
+  ## the keys, stamp the empty answer as having no file so the search resumes afterwards.
+  for k in 0..<state.panels.len:
+    template p: untyped = state.panels[k]
+    var i = state.shownFile(k)
+    if i >= 0 and state.lastTraces.len > 0:
+      if state.jobs.exclusivePending(state.sessions[i].path): i = -1
+    let stamp = initRecordStamp(int(p.id), (if i >= 0: int(state.sessions[i].id) else: -1),
+      (if p.layers.len > 0: p.layers[0].source.gather else: -1), p.shown.len,
+      state.selection.selectedRevision, p.orderGen, p.sourceGen)
+    if not state.lastTraces.answered(k, stamp):
+      state.lastTraces.answer(k, stamp, state.lastIn(k, i))
+
 proc show*(state: var AppState; panel: PanelId; file: SessionId; gather: int) =
   ## Points layer 0 of `panel` at `gather` of `file`. A later record of the
   ## same file keeps the filter, including which components are off. Another file
@@ -754,6 +834,33 @@ proc watchOpen*(state: var AppState; again = "") =
     if r.path notin paths: paths.add r.path
   if paths.len > 0 or not state.watch.isNil: state.folderWatch.watchOpen(paths, again)
 
+func currentPick*(w: SpectrumWindow | AnalysisWindow): WindowPick =
+  ## Keep the trace identity with the numbers, before another pick can replace it.
+  result = WindowPick(file: w.file, path: w.path, record: w.record, traces: w.traces,
+    first: w.first, missingSelection: w.missingSelection, label: w.label)
+  when w is SpectrumWindow:
+    result.chosen = w.chosen
+    result.chosenCount = w.chosenCount
+
+proc dropPick[W: SpectrumWindow | AnalysisWindow](w: var W; since: uint64) =
+  ## The file closed before the reply. Discard the request and any reply already posted.
+  w.since = since
+  w.waiting = false
+  when w is SpectrumWindow:
+    template pick: untyped = w.spectrum.pick
+  else:
+    template pick: untyped = w.result.pick
+  w.file = pick.file
+  w.path = pick.path
+  w.record = pick.record
+  w.first = pick.first
+  w.traces = pick.traces
+  w.missingSelection = pick.missingSelection
+  when w is SpectrumWindow:
+    w.chosen = pick.chosen
+    w.chosenCount = pick.chosenCount
+  inc w.revision
+
 proc closeSession*(state: var AppState; i: int; quiet = false; keepLayers = false) =
   ## Takes open file `i` out of every view and asks the jobs that use it to cancel.
   ## A move's job or a join that works for a file still open stays: another file of those keys
@@ -764,7 +871,7 @@ proc closeSession*(state: var AppState; i: int; quiet = false; keepLayers = fals
   ## if that close was explicit (`quiet` is false), no open or prepare job is in flight
   ## for the path, and no open or prepared session holds it. With `keepLayers`, panels
   ## keep their display, order and view for the reopened file. They show nothing
-  ## meanwhile. FFT windows keep their displayed spectra and recorded traces.
+  ## meanwhile. FFT and analysis windows keep the last answer and the traces it names.
   let tookMoves = state.keyHolder(state.sessions[i]) == state.sessions[i].id
   var s = move state.sessions[i]
   state.sessions.delete(i)
@@ -819,23 +926,17 @@ proc closeSession*(state: var AppState; i: int; quiet = false; keepLayers = fals
         pw.since = state.plotGen
         inc pw.revision
       if pw.waiting:
-        pw.waiting = false
-        # A window that already has numbers keeps them (a frozen one, as a
-        # frozen spectrum window does). One still waiting for its first
-        # answer says why.
+        pw.dropPick(state.plotGen + 1)
         if pw.result.gen == 0:
           pw.result.problem = "its file was closed"
-        inc pw.revision
   for k in 0 ..< state.spectra.len:
     template sw: untyped = state.spectra[k]
     if sw.traces.len > 0 and sw.traces[0] in s:
       if not state.spectrumReader.isNil: state.spectrumReader.cancel(sw.id)
-      sw.since = state.spectrumGen + 1
       if sw.waiting:
-        sw.waiting = false
+        sw.dropPick(state.spectrumGen + 1)
         if sw.spectrum.raw.len == 0:
           sw.spectrum.problem = "its file was closed"
-        inc sw.revision
   let joined = state.joinedOf(s.id)
   if joined >= 0: state.survey.joins.delete(joined)
   let positions = state.survey.layers.findTraces(s.id)

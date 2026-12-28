@@ -95,6 +95,20 @@ type
     soSelection = "selection"    ## the selected traces
     soVisible = "visible traces" ## the traces the plot shows
 
+  WindowPick* = object
+    ## The source of an FFT or analysis answer, kept while another pick is being read.
+    file*, path*, record*, missingSelection*: string
+    traces*: seq[int]
+      ## Survey-wide ids in the order requested.
+    first*: int
+      ## File index of the first trace.
+    chosen*: SpectrumOf
+      ## How the FFT traces were chosen.
+    chosenCount*: int
+      ## Count before spreading an FFT over a large selection.
+    label*: string
+      ## The trace, record and file named over the curves.
+
   FftTrace* = object
     ## The first trace used by an FFT window, with its recorded samples.
     session*: int
@@ -105,6 +119,8 @@ type
   Spectrum* = object
     ## An answer: the averaged amplitude spectra of the traces asked about.
     gen*: uint64            ## the request's
+    pick*: WindowPick
+      ## Source of the answer, set when the window takes it.
     id*: int                ## the window's
     trace*: FftTrace        ## FFT window only; empty when no trace went into its spectrum
     binHz*: float64         ## the bins' spacing; bin k is at k·binHz, the last at Nyquist
@@ -167,8 +183,8 @@ type
   SpectrumWindow* = object
     ## A spectrum window: an FFT window opened from the plot's menu, or the
     ## live panel (`id` 0). Not frozen, it follows the Seismic plot it was
-    ## opened from, as a New plot window does: the selection in the record
-    ## on show, or the traces in view with none, and the record, the file
+    ## opened from. It takes the selection the plot shows, then matches for the
+    ## traces selected last, then the traces in view. It follows the record, the file
     ## and the filters. An FFT window opened on chosen traces keeps those
     ## until the plot changes (`heldOpen`). Frozen, it keeps the traces and
     ## the file it had.
@@ -222,6 +238,10 @@ type
     pickSession*: int = -1 ## the plot's file when the traces were last chosen
     pickGather*: int = -1 ## and the record
     pickSelected*: int = -1 ## the selection's revision then
+    pickLast*: int = -1 ## and that of the traces selected last (`LastTraces`)
+    missingSelection*: string
+      ## which of the traces selected last the record followed lacks, as `summaryText`
+      ## says it; "" for none, or when the record has a selection of its own
     pickOrder*: uint64 ## the plot's sort generation then
     pickSource*: uint64 ## the record's generation then
     pickShown*: int = -1 ## how many traces the plot had laid out then
@@ -242,7 +262,7 @@ const
   MaxSpectrumPadding* = 8
     ## a spectrum's FFT is at most this many times the window's next power of two
 
-func label*(w: SpectrumWindow): string =
+func pickLabel(w: SpectrumWindow): string =
   ## What a window shows, in words: "trace 12 · FFID 151 · shot.sgd",
   ## "24 traces · FFID 151 · shot.sgd"; "nothing" when it shows nothing.
   let count = if w.restore == srNone: w.traces.len else: w.chosenCount
@@ -254,6 +274,11 @@ func label*(w: SpectrumWindow): string =
            else: $count & " traces"
   if w.record.len > 0: result.add " · " & w.record
   if w.file.len > 0: result.add " · " & w.file
+
+func label*(w: SpectrumWindow): string =
+  ## Name the answer still on screen until the next pick arrives.
+  if w.spectrum.pick.label.len > 0: w.spectrum.pick.label
+  else: w.pickLabel
 
 func title*(w: SpectrumWindow): string =
   ## A window's title, named for what it shows: "FFT: trace 12 · ...",
