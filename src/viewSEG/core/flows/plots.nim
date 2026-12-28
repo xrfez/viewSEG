@@ -1355,7 +1355,8 @@ proc vibRefWords*(state: AppState; w: AnalysisWindow): string =
 proc askPlot*(state: var AppState; w: int): bool =
   ## Requests the filtered traces for `plots[w]`. The reference check uses the
   ## first usable cached interval among traces the reader would keep. Returns
-  ## false when the file is closed or an exclusive job prevents a reader's hold.
+  ## false when the file is closed or an exclusive job prevents a reader's hold; the window
+  ## then still names the sweep, and holds the force of the owner, it had before the call.
   template pw: untyped = state.plots[w]
   let i = state.findTrace(if pw.traces.len > 0: pw.traces[0] else: -1)
   if i < 0: return false
@@ -1372,7 +1373,6 @@ proc askPlot*(state: var AppState; w: int): bool =
   var a = AnalysisAsk(id: pw.id, view: pw.view, params: pw.params, file: s.filePtr,
     correlated: s.correlatedView, path: s.path, size: s.size, traces: traces, names: labels,
     processing: pw.processing)
-  pw.sweep = identityOf(s.signature)
   a.converterOrder = pw.view == avVibrator and state.vibConverter(pw)
   a.aux = not s.holdsRecordedReference
   if s.isSignature:
@@ -1397,6 +1397,7 @@ proc askPlot*(state: var AppState; w: int): bool =
     if pw.view == avCorrelation or state.chosenReference.len > 0 or pw.params.fileReference:
       blocked = state.chosenReferenceFor(w, s, dtMs, edits, a)
     if pw.view == avCorrelation and blocked.problem.len > 0:
+      pw.sweep = identityOf(s.signature)
       state.showCorrelationProblem(w, blocked.problem, blocked.name)
       return true
     if pw.view == avEnvelope:
@@ -1444,6 +1445,8 @@ proc askPlot*(state: var AppState; w: int): bool =
     a.extraNote = (if a.extraNote.len > 0: a.extraNote & "; " else: "") &
       "roles taken from the trace identification codes"
   if not state.jobs.hold(s.path): return false
+  pw.sweep = identityOf(s.signature)
+  if pw.view == avVibrator: pw.forces = if s.isSignature: foSignature else: foUser
   # frozen: the kills it was frozen with; else the plot's now
   a.killed = killed.sorted()
   if not frozenSnapshot:
@@ -1693,17 +1696,13 @@ proc askRestoredPlot(state: var AppState; w, i: int; traces: seq[int]): bool =
   template pw: untyped = state.plots[w]
   let s = state.sessions[i]
   let params = pw.params
-  let forces = pw.forces
   pw.traces = traces.mapIt(it + s.base)
   if pw.view == avVibrator:
-    pw.params.accelSet = asB
-    if s.signature.kind == sgVib:
-      pw.params.accelSet = state.plotBook.book.keptSet(pw.id).get(asB)
+    if s.signature.kind != sgVib: pw.params.accelSet = asB
     if s.isSignature:
       let profile = state.vibProfileInEffect
       pw.params.seedHundred(profile)
       pw.params.targetPct = if state.hasVibProfileInEffect: profile.targetPct else: NaN
-      pw.forces = foSignature
     pw.params.roles = state.rolesOf(s, traces, pw.params.roles, s.name, pw.params.accelSet)
   result = state.askPlot(w)
   if result:
@@ -1711,7 +1710,6 @@ proc askRestoredPlot(state: var AppState; w, i: int; traces: seq[int]): bool =
   else:
     pw.traces.setLen 0
     pw.params = params
-    pw.forces = forces
 
 proc vibWindowFile(state: AppState; w: int): int =
   ## The index of the open file window `plots[w]` is of; -1 when none.
@@ -2030,7 +2028,6 @@ proc openPlot*(state: var AppState; cmd: Command) =
     if s.isSignature and cmd.plotParams.forceHundredPct.isNaN:
       # A remembered number must never hide the file's own 100 % force.
       (w.params.forceHundredPct, w.params.forceHundredUnit) = (NaN, "")
-    if s.isSignature: w.forces = foSignature
     if s.isSignature and cmd.plotParams.targetPct == AnalysisParams().targetPct:
       # so is the drive level: a signature file's window opens with none typed (the box
       # empty), unless the command gives one other than the built-in 100
@@ -2326,6 +2323,12 @@ proc blockPlot(state: var AppState; w, i: int; problem: string; awaiting = false
     return
   pw.waiting = false
   pw.traces.setLen 0
+  if i >= 0 and pw.view == avVibrator and pw.forces == foUser:
+    if state.sessions[i].isSignature:
+      # named for a sweep it holds the sweep's force and drive, none yet, not the user's
+      pw.forces = foSignature
+      (pw.params.targetPct, pw.params.forceHundredPct, pw.params.forceHundredUnit) =
+        (NaN, NaN, "")
   pw.file = name
   pw.path = ""
   pw.record = ""
@@ -2541,15 +2544,13 @@ proc repick(state: var AppState; w, k, i: int): bool =
   let oldRecord = pw.record
   let oldRoles = pw.params.roles
   let oldTyped = (pw.params.targetPct, pw.params.forceHundredPct, pw.params.forceHundredUnit)
-  let oldForces = pw.forces
   let oldAt = if oldTraces.len > 0: state.findTrace(oldTraces[0]) else: -1
   pw.file = s.name
   pw.record = s.recordText(seed[0])
   pw.traces = ids
   if view == avVibrator:
     pw.params.roles = state.rolesOf(s, seed, oldRoles, s.name, pw.params.accelSet)
-    if s.isSignature != (oldForces == foSignature) or (s.isSignature and oldAt < 0):
-      pw.forces = if s.isSignature: foSignature else: foUser
+    if s.isSignature != (pw.forces == foSignature) or (s.isSignature and oldAt < 0):
       # A returning sweep has no live values yet. Seed it just like a change of file kind.
       let kind = state.settings.plotOptions.vibrator
       pw.params.forceHundredPct = if s.isSignature: NaN else: kind.forceHundredPct
@@ -2585,7 +2586,6 @@ proc repick(state: var AppState; w, k, i: int): bool =
   pw.record = oldRecord
   pw.params.roles = oldRoles
   (pw.params.targetPct, pw.params.forceHundredPct, pw.params.forceHundredUnit) = oldTyped
-  pw.forces = oldForces
   false
 
 proc filesHeldByFollow*(state: AppState): seq[SessionId] =

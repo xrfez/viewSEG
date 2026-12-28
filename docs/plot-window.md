@@ -1121,7 +1121,9 @@ the sweep and the project's vibrator QC profile when the file opens.
 When you change an option, the next window of that kind opens with the set of options
 you just used. This also works in an empty window. A signature file's 100 % force and
 drive stay separate from your SEG-Y settings, even after you close the file or use
-**Reset options** in its empty window.
+**Reset options** in its empty window. A window opened on a signature file with no trace
+selected is that file's from the start: its force and drive boxes are empty, and what you
+type there is replaced by the sweep's and the project's values when a trace is shown.
 
 A pick on a correlated view or a gather comes back following, as does a pick that is too
 large to save. Messages names each window that will come back following.

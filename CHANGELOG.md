@@ -35,7 +35,8 @@ f-k and node orientation windows at their saved positions and sizes, with their 
 a correlation's or an envelope's own reference and a vibrator signature's accelerometer set.
 A frozen window fills when you open its file again. Each SEG-Y window keeps its own
 100 % force and drive level, including an unset force. Closing a signature file and
-changing a plot option no longer copies the sweep's force and drive into your settings.
+changing a plot option no longer copies the sweep's force and drive into your settings,
+and a force typed into a signature file's window that shows no trace yet stays out of them.
 Starting with `--reset-windows` discards the saved windows and gives the count in Messages.
 
 The **Compare two traces** toolbar button opens or closes the Compare window and lights up

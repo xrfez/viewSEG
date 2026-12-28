@@ -1,6 +1,6 @@
 ## Descriptions of the project's plot windows in layout.nif.
 
-import std/[math, options, os, sequtils]
+import std/[math, options, os]
 import ../[analysis, log, nif, plotoptions, processing, settingsnif, spectra, viewport]
 from ../analysis/plotnames import MaxPlotTraces
 from ../panels import MainPanel
@@ -254,7 +254,6 @@ proc readEntry(n: NifNode; name: string; kind: KeptPlotKind; id: int;
       if setting.isTree("view"): view = readView(setting)
   if kind == kpFft or view.isSome:
     window.view = view.get(avSpectrogram)
-    var hasDrive = false
     for i in 1..<n.kids.len:
       let setting = n.kids[i]
       if setting.isTree("frozen"):
@@ -263,7 +262,6 @@ proc readEntry(n: NifNode; name: string; kind: KeptPlotKind; id: int;
         window.display = readSpectrumDisplay(setting, name, problems)
       elif kind == kpAnalysis and setting.isTree("options"):
         window.options = readPlotOptions(setting, name, window.view, problems)
-        hasDrive = setting.kids.anyIt(it.isTree("targetPct"))
       elif window.view in {avCorrelation, avEnvelope} and setting.isTree("fileReference") and
           setting.identText in ["true", "false"]:
         window.fileReference = setting.identText == "true"
@@ -277,8 +275,6 @@ proc readEntry(n: NifNode; name: string; kind: KeptPlotKind; id: int;
         problems.say(name, setting, "Unknown " & PlotNames[ord(kind)] & " window setting; skipped.")
     if window.forces == foSignature:
       (window.options.vibrator.forceHundredPct, window.options.vibrator.targetPct) = (NaN, NaN)
-    elif window.view == avVibrator and not hasDrive:
-      window.options.vibrator.targetPct = NaN
     result = some(window)
   else:
     problems.say(name, n, "An analysis window needs a known view; skipped.")
@@ -458,11 +454,6 @@ proc restore*(state: var PlotBookState; book: sink PlotBook; startup: bool):
           params: params, forces: window.forces, frozen: frozen, restore: restore, path: f.path,
           file: file, record: f.record, first: first, chosenCount: count, processing: f.processing,
           result: AnalysisResult(view: window.view, problem: problem, awaiting: not frozen))
-
-func keptSet*(book: PlotBook; id: int): Option[AccelSet] =
-  ## The accelerometer set in the entry of analysis window `id`, if it has one.
-  let i = book.entry(kpAnalysis, id)
-  if i >= 0: result = book.windows[i].accelSet
 
 func resolveTraces*(book: PlotBook; kind: KeptPlotKind; id, traceCount: int): seq[int] =
   ## The kept file indices in window order, or empty if a run exceeds the file's bounds.

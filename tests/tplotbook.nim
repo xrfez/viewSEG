@@ -141,20 +141,20 @@ proc main*() =
     var plots = state.restore(layout.plots, startup = true).plots
     doAssert plots.mapIt(it.params.fileReference) == @[true, false, false, false, false, false]
     doAssert plots.mapIt(it.params.accelSet) == @[asB, asA, asB, asB, asB, asB]
-    doAssert [2, 3, 4].mapIt(state.book.keptSet(it)) == [some(asA), none(AccelSet), none(AccelSet)]
     doAssert plots[1..3].mapIt(it.params.forceHundredPct.isNaN) == @[true, false, true]
     doAssert plots[2].params.forceHundredPct == 4000 and plots[2].params.targetPct == 65
     var log = initMessageLog()
     let spectra = @[SpectrumWindow(id: LiveSpectrum)]
     doAssert not state.update(spectra, plots, log), "a restore changed the project's entries"
-    doAssert plots[1].params.targetPct.isNaN, "a missing drive was filled"
+    doAssert plots[1].params.targetPct == 100, "an entry without a drive lost the built-in one"
     plots[1].forces = foSignature
     doAssert state.update(spectra, plots, log), "a change of owner alone was lost"
     plots[2].forces = foSignature
     doAssert state.update(spectra, plots, log), "a followed sweep did not change the entry"
     let saved = layoutDocument(Layout(plots: state.book))
     doAssert saved.count("(forces signature)") == 2, "wrong number of signature owners"
-    doAssert "4000" notin saved and "(targetPct" notin saved, "a sweep saved its force"
+    doAssert "4000" notin saved and saved.count("(targetPct") == 1,
+      "a sweep saved its force or drive, or the user's window lost its drive"
     doAssert "(accelSet B)" in saved, "a sweep lost set B"
     var again: seq[string] = @[]
     var second: PlotBookState

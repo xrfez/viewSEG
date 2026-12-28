@@ -454,7 +454,7 @@ proc drawForceGroup(w: AnalysisWindow; name: string; planeAt: int; box: float32;
   label(vibSettingWords(vsTargetForce).label)
   # (a signature file's window: empty until typed, and emptied by clearing it; the limits
   # then take 100)
-  let sigTarget = forceNote.len > 0
+  let sigTarget = forceNote.len > 0 or w.forces == foSignature
   if limitBox("##targetpct", p.targetPct, box, typed):
     if TargetPctRange.allows(typed):
       if typed != p.targetPct: (p.targetPct, changed) = (typed, true)

@@ -57,8 +57,10 @@ proc answered(st: AppState): bool =
   st.plots.allIt(not it.waiting and it.result.gen > 0)
 
 proc show(st: var AppState; path: string) =
+  ## Shows `path` and waits for that file, not for any file: a follow needs it on show.
   st.apply Command(kind: ckShowFile, panel: MainPanel, path: path)
-  doAssert st.settle(st.panel(MainPanel).laidOut and st.shownFile(st.findPanel(MainPanel)) >= 0)
+  doAssert st.settle((let i = st.shownFile(st.findPanel(MainPanel));
+    st.panel(MainPanel).laidOut and i >= 0 and st.sessions[i].path == path))
 
 func user(st: AppState): VibratorOptions {.inline.} = st.settings.plotOptions.vibrator
 
