@@ -29,7 +29,7 @@
 ## windows. Missing traces, Trace quality, Vibrator QC and Output, the first time
 ## each is opened, dock as a tab beside the Seismic window.
 
-import std/[options, strutils]
+import std/[math, options, strutils, tables]
 import sdl3_nim
 import imguin/cimgui
 import ../../core/[geometry, screens]
@@ -44,12 +44,17 @@ type
     awVibFolder = "vibfolder", awOutput = "output", awShotLog = "shotlog",
     awRules = "rules"
 
+  ScaledPlacement = object
+    points, fitted: Rect # both relative to the main viewport, in points and pixels respectively
+
   WindowsUi* = object
     ## The windows' state between frames.
     hidden*: set[AppWindow] =
       {awAux, awMissing, awQuality, awVibFolder, awOutput, awShotLog, awRules}
       ## not drawn (the same set as `ClosedAtStart`)
     front: set[AppWindow]   ## brought forward when next drawn
+    scaled: Table[ImGuiID, ScaledPlacement]
+    refit: bool             # the next frame sees the work area left by the rescaled bars
     unknown: set[AppWindow] ## the layout arranged last does not name them
     placeAux: bool = true
       # dock the Aux window to the right the next time it is shown with no dock
@@ -553,6 +558,101 @@ proc floatingWindows(): seq[(ptr ImGuiWindow, string)] =
         for (w, _) in result:
           if w == top: known = true
         if not known: result.add (top, titleText($win.Name))
+
+proc frameWindows(count: ptr cint; moving: ptr ptr ImGuiWindow): ptr UncheckedArray[ptr ImGuiWindow]
+    {.cdecl, importc.}
+
+func areaOf(main: ptr ImGuiViewport): Rect =
+  Rect(pos: vec2(main.WorkPos.x, main.WorkPos.y), size: vec2(main.WorkSize.x, main.WorkSize.y))
+
+func scaledPos(points: Vec2; main: ptr ImGuiViewport; scale: float32): Vec2 =
+  vec2(main.Pos.x + round(points.x * scale), main.Pos.y + round(points.y * scale))
+
+proc fitModalSize(data: ptr ImGuiSizeCallbackData) {.cdecl.} =
+  let kept = cast[ptr ScaledPlacement](data.UserData)
+  let main = igGetMainViewport()
+  let natural = Rect(pos: scaledPos(kept.points.pos, main, main.DpiScale),
+    size: vec2(data.DesiredSize.x, data.DesiredSize.y))
+  let fitted = natural.fitOnto(main.areaOf)
+  igSetWindowPos_WindowPtr(igGetCurrentWindowRead(),
+    ImVec2_c(x: fitted.pos.x, y: fitted.pos.y), ImGui_Cond_Always.cint)
+  data.DesiredSize = ImVec2_c(x: fitted.size.x, y: fitted.size.y)
+  kept.fitted = Rect(pos: vec2(fitted.pos.x - main.Pos.x, fitted.pos.y - main.Pos.y),
+    size: fitted.size)
+
+proc fitScaledModal*(win: ptr ImGuiWindow; flags: cint) =
+  ## Keeps an inside auto-sized modal in the work area as its contents reflow after a
+  ## scale change, until it is moved or closed. Call just before beginning the modal.
+  let handler = cast[ptr SettingsHandler](igFindSettingsHandler("viewSEG"))
+  if handler == nil or (flags and ImGui_WindowFlags_AlwaysAutoResize.cint) == 0: return
+  let ui = cast[ptr WindowsUi](handler.userData)
+  ui.scaled.withValue(win.ID, kept):
+    let main = igGetMainViewport()
+    let pos = vec2(win.Pos.x - main.Pos.x, win.Pos.y - main.Pos.y)
+    if ui.refit:
+      let size = kept.fitted.size
+      igSetNextWindowSize(ImVec2_c(x: size.x, y: size.y), ImGui_Cond_Always.cint)
+    elif win.WasActive and pos == kept.fitted.pos:
+      let zero = ImVec2_c(x: 0, y: 0)
+      igSetNextWindowSizeConstraints(zero, main.WorkSize, fitModalSize, kept)
+    else:
+      ui.scaled.del(win.ID)
+
+proc beginFrame*(ui: var WindowsUi; scale: float32) =
+  ## Starts the ImGui frame and fits its own floating windows when its scale changes.
+  ## Call after the backends' NewFrame calls and before drawing the UI.
+  let main = igGetMainViewport()
+  let previous = main.DpiScale
+  let changing = previous > 0 and scale != previous
+  if not changing and not ui.refit:
+    igNewFrame()
+    return
+  ui.refit = changing
+
+  var scaling: seq[(ptr ImGuiWindow, ScaledPlacement)] = @[]
+  var edited: Table[ImGuiID, ScaledPlacement]
+  for (win, _) in floatingWindows():
+    if win.Viewport == cast[ptr ImGuiViewportP](main):
+      let pos = vec2(win.Pos.x - main.Pos.x, win.Pos.y - main.Pos.y)
+      let size = vec2(win.SizeFull.x, win.SizeFull.y)
+      var kept = ui.scaled.getOrDefault(win.ID)
+      if not changing and (pos != kept.fitted.pos or size != kept.fitted.size):
+        ui.scaled.withValue(win.ID, previousPlacement):
+          edited[win.ID] = previousPlacement[]
+        continue
+      if pos != kept.fitted.pos:
+        kept.points.pos = vec2(pos.x / previous, pos.y / previous)
+      if size != kept.fitted.size:
+        kept.points.size = vec2(size.x / previous, size.y / previous)
+      scaling.add (win, kept)
+  ui.scaled = move(edited)
+  # floatingWindows serializes the layout, which clears any pending settings save.
+  igMarkIniSettingsDirty_Nil()
+
+  igNewFrame()
+  let work = main.areaOf
+  var count: cint
+  var moving: ptr ImGuiWindow
+  discard frameWindows(addr count, addr moving)
+  for (win, saved) in scaling:
+    var kept = saved
+    let target = Rect(pos: scaledPos(kept.points.pos, main, scale),
+      size: vec2(round(kept.points.size.x * scale), round(kept.points.size.y * scale)))
+    let fitted = target.fitOnto(work)
+    let size = ImVec2_c(x: fitted.size.x, y: fitted.size.y)
+    igSetWindowSize_WindowPtr(win, size, ImGui_Cond_Always.cint)
+    if moving != nil and moving.RootWindowDockTree == win:
+      # ImGui measures its grip from the initial click. Reset it for the fitted position.
+      let delta = igGetMouseDragDelta(ImGui_MouseButton_Left.cint, 0)
+      let pos = win.Pos
+      win.Pos = ImVec2_c(x: fitted.pos.x - delta.x, y: fitted.pos.y - delta.y)
+      igStartMouseMovingWindow(moving)
+      win.Pos = pos
+    igSetWindowPos_WindowPtr(win, ImVec2_c(x: fitted.pos.x, y: fitted.pos.y),
+      ImGui_Cond_Always.cint)
+    kept.fitted = Rect(pos: vec2(fitted.pos.x - main.Pos.x, fitted.pos.y - main.Pos.y),
+      size: fitted.size)
+    ui.scaled[win.ID] = kept
 
 proc bringAllInto*(area: Rect): seq[string] =
   ## Fits movable floating windows and modal dialogs wholly into `area`, shrinking them to

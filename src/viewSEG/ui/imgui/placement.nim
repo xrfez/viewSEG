@@ -7,6 +7,7 @@
 
 import std/[math, tables]
 import imguin/cimgui
+from ./windows import fitScaledModal
 
 const Step = 28'f32 ## the cascade's step, in points at 100 %
 
@@ -58,6 +59,7 @@ proc beginModal*(id: string; flags: cint = 0): tuple[shown, dismissed: bool] =
   if wasOpen:
     let win = igFindWindowByName(id.cstring)
     if win != nil:
+      fitScaledModal(win, flags)
       let top = igGetTopMostPopupModal()
       if top == win:
         let owner = win.NavRootFocusScopeId

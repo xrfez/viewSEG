@@ -9,6 +9,11 @@
 ## viewport DPI handoff ImGui shrinks an FFT the desktop moved. Dropping the original
 ## rectangle lets fitting change an FFT's place after the scale goes back to 100 %.
 ## A panel first floated during settling needs a native snapshot at the old scale.
+## Without fitting inside windows during the scale change, the floating Map detaches.
+## Without refitting after the bars rescale, Map keeps its temporary rectangle.
+## Refitting a panel the user moved in the meantime undoes that move.
+## Replacing the saved pixels with the fitted rectangle changes Map and Seismic on return.
+## Keeping the old drag grip lets Map detach. Without fitting during auto-sizing, About detaches.
 ## The Xvfb run also catches an unfitted FFT, a resize with a held button, and a stranded Map.
 ##
 ## Seen to fail in the short runs, each with one thing taken out:
@@ -25,8 +30,8 @@
 
 import std/assertions
 when defined(linux):
-  import std/[atomics, importutils, math, monotimes, net, options, os, osproc, posix, strutils,
-    times]
+  import std/[atomics, importutils, math, monotimes, net, options, os, osproc, posix, strtabs,
+    strutils, times]
   import imguin/cimgui
   import sdl3_nim
   import viewSEG/core/[geometry, screens, settings, settingsnif, state]
@@ -518,6 +523,7 @@ when defined(linux):
       what: string
       percent: int
       act: proc (f: FrameInfo)
+      check: proc (f: FrameInfo; first: bool)
       expected: seq[Expected]
 
   proc windowNamed(f: FrameInfo; id: string): ptr SDL_Window =
@@ -573,6 +579,7 @@ when defined(linux):
       elif not done:
         if int(f.scale * 100 + 0.5) == (if settings.silent: 100 else: said):
           inc ready
+          if steps[at].check != nil: steps[at].check(f, ready == 1)
           if said == 160 and ready == 6: # the requests have arrived
             for (id, _) in steps[at].expected:
               f.place(id, f.windowNamed(id).pixels.wholePoints(1.6))
@@ -674,6 +681,180 @@ when defined(linux):
       opts.windowSize = (800, 480)
       fx.sceneRun(Desk(initial: 100), opts, steps)
 
+  proc checkInside() =
+    let main = rect(0, 0, 1000, 700)
+    let map = rect(200, 200, 320, 240)
+    let plot = rect(83, 101, 601, 369)
+    let edge = rect(750, 450, 250, 220)
+    let outside = rect(1060, 150, 260, 200)
+    let moved = rect(270, 170, 575, 390)
+    let dragged = rect(500, 350, 320, 240)
+    let grip = vec2(765, 360)
+    proc inside(expected: seq[Expected]): proc (f: FrameInfo; first: bool) =
+      result = proc (f: FrameInfo; first: bool) =
+        for (id, r) in expected:
+          let panel = f.windowPlace(id)
+          doAssert panel.shown and not panel.docked and not panel.apart,
+            id & " left the main window at " & $f.scale
+          let wanted = r.fitOnto(f.workArea())
+          doAssert panel.rect == wanted, id & " at " & $f.scale & " has " & $panel.rect &
+            ", expected " & $wanted
+
+    let staysMoved = inside(@[("map", moved)])
+    proc moveMapAtScale(f: FrameInfo; first: bool) =
+      if first:
+        f.float("map", moved)
+        f.float("files", rect(1030, 200, 250, 220))
+      else:
+        staysMoved(f, first)
+        doAssert f.windowPlace("files").apart, "Files was moved back inside during the refit"
+
+    proc arrange(f: FrameInfo) =
+      f.float("map", map)
+      f.float("plot", plot)
+      f.float("files", edge)
+
+    proc hold(f: FrameInfo) =
+      doAssert SDL_WarpMouseGlobal(1500, 900)
+      windowFor(igGetMainViewport()).holdButton(true)
+
+    proc pointAtMap(f: FrameInfo) =
+      let native = windowFor(igGetMainViewport())
+      native.holdButton(false)
+      doAssert SDL_RaiseWindow(native)
+      f.float("map", dragged)
+      f.moveMouse(grip)
+
+    proc pressMap(f: FrameInfo) =
+      windowFor(igGetMainViewport()).holdButton(true)
+      ImGuiIO_AddMouseButtonEvent(igGetIO_Nil(), ImGui_MouseButton_Left.cint, true)
+
+    proc dragMap(f: FrameInfo) =
+      doAssert igIsMouseDown_Nil(ImGui_MouseButton_Left.cint), "the drag button was released"
+      let window = igFindWindowByName("###map")
+      igStartMouseMovingWindow(window)
+      doAssert igGetActiveID() == window.MoveId, "Map could not start moving"
+
+    proc releaseMap(f: FrameInfo) =
+      windowFor(igGetMainViewport()).holdButton(false)
+      ImGuiIO_AddMouseButtonEvent(igGetIO_Nil(), ImGui_MouseButton_Left.cint, false)
+
+    proc mapIsDragging(f: FrameInfo; first: bool) =
+      doAssert igGetActiveID() == igFindWindowByName("###map").MoveId,
+        "the scale changed without an active drag"
+      doAssert not f.windowPlace("map").apart, "Map detached during the drag"
+
+    withFixtures fx:
+      var opts = fx.plainOptions("inside")
+      opts.windowSize = (1000, 700)
+      let original = inside(@[("map", map), ("plot", plot), ("files", edge)])
+      fx.sceneRun(Desk(initial: 100), opts, @[
+        Step(what: "place the main window", percent: 100, expected: @[("main", main)],
+          act: proc (f: FrameInfo) = f.place("main", main)),
+        Step(what: "float Map, Files and Seismic", percent: 100, act: arrange),
+        Step(what: "detach Headers", percent: 100, expected: @[("headers", outside)],
+          act: proc (f: FrameInfo) = f.float("headers", outside)),
+        Step(what: "check the original inside rectangles", percent: 100, act: hold,
+          check: original),
+        Step(what: "fit at 200 %", percent: 200, expected: @[("headers", outside)],
+          check: inside(@[
+          ("map", rect(400, 400, 640, 480)), ("plot", rect(166, 202, 1202, 738)),
+          ("files", rect(1500, 900, 500, 440))])),
+        Step(what: "restore at 100 %", percent: 100, check: original),
+        Step(what: "fit at 125 %", percent: 125, check: inside(@[
+          ("map", rect(250, 250, 400, 300)), ("plot", rect(104, 126, 751, 461)),
+          ("files", rect(938, 563, 313, 275))])),
+        Step(what: "restore after 125 %", percent: 100, check: original),
+        Step(what: "fit at 160 %", percent: 160, check: inside(@[
+          ("map", rect(320, 320, 512, 384)), ("plot", rect(133, 162, 962, 590)),
+          ("files", rect(1200, 720, 400, 352))])),
+        Step(what: "restore after fractional scales", percent: 100, check: original),
+        Step(what: "move and resize Map at 200 %", percent: 200,
+          check: moveMapAtScale),
+        Step(what: "restore with Map's new place and size", percent: 100,
+          check: inside(@[("map", rect(135, 85, 288, 195)), ("plot", plot)])),
+        Step(what: "put the pointer on Map's title bar", percent: 100, act: pointAtMap),
+        Step(what: "press Map", percent: 100, act: pressMap),
+        Step(what: "fit Map during a drag", percent: 200, act: dragMap, check: mapIsDragging),
+        Step(what: "release Map", percent: 100, act: releaseMap,
+          check: inside(@[("map", dragged)])),
+        Step(what: "fit with the native main window enlarged", percent: 200,
+          expected: @[("main", rect(0, 0, 1920, 1080))],
+          check: inside(@[("map", rect(1000, 700, 640, 480))])),
+        Step(what: "restore with the native main window", percent: 100,
+          expected: @[("main", main)], check: inside(@[("map", dragged)]))])
+
+  proc checkInsideFullscreen(openbox: string) =
+    withFixtures fx:
+      let ready = fx.dir / "wm-ready"
+      var env = newStringTable()
+      for k, v in envPairs(): env[k] = v
+      env["XDG_CACHE_HOME"] = fx.dir / "wm-cache"
+      env["XDG_CONFIG_HOME"] = fx.dir / "wm-config"
+      env["XDG_DATA_HOME"] = fx.dir / "wm-data"
+      env["XDG_STATE_HOME"] = fx.dir / "wm-state"
+      let wm = startProcess(openbox, args = ["--sm-disable", "--startup",
+        "touch " & quoteShell(ready)], env = env, options = {poParentStreams})
+      defer:
+        wm.terminate()
+        discard wm.waitForExit()
+        wm.close()
+      let deadline = getMonoTime() + initDuration(seconds = 5)
+      while not fileExists(ready) and getMonoTime() < deadline: sleep(5)
+      doAssert fileExists(ready), "openbox did not start"
+
+      var opts = fx.plainOptions("inside-fullscreen")
+      opts.windowSize = (1000, 700)
+      let full = rect(0, 0, 1920, 1080)
+      var about: Rect
+      proc fullscreen(f: FrameInfo) =
+        doAssert SDL_SetWindowFullscreen(windowFor(igGetMainViewport()), true)
+      proc maximize(f: FrameInfo) =
+        let native = windowFor(igGetMainViewport())
+        doAssert SDL_SetWindowFullscreen(native, false)
+        doAssert SDL_MaximizeWindow(native)
+      proc placeAbout(f: FrameInfo) =
+        let dialog = f.windowPlace("about")
+        doAssert f.modalOpen() and not dialog.apart, "About did not open inside"
+        about = Rect(pos: vec2(1900 - dialog.rect.size.x, 160), size: dialog.rect.size)
+        doAssert f.moveFloatingWindow("About viewSEG", about.pos.x, about.pos.y)
+      proc dialogInside(f: FrameInfo; first: bool) =
+        let dialog = f.windowPlace("about")
+        let vp = igGetMainViewport()
+        let work = Rect(pos: vec2(vp.WorkPos.x, vp.WorkPos.y),
+          size: vec2(vp.WorkSize.x, vp.WorkSize.y))
+        doAssert f.modalOpen() and not dialog.apart,
+          "About detached at " & $f.scale & " (first " & $first & ") with " & $dialog.rect &
+          " in " & $work & ", from " & $about
+        doAssert dialog.rect == dialog.rect.fitOnto(work),
+          "About did not fit the work area (first " & $first & "): " & $dialog.rect &
+          " in " & $work
+        if f.scale == 1 and first:
+          doAssert dialog.rect == about, "About did not return to its original geometry"
+      proc dialogMaximized(f: FrameInfo; first: bool) =
+        let flags = SDL_GetWindowFlags(windowFor(igGetMainViewport()))
+        doAssert (flags and SDL_WINDOW_MAXIMIZED) != 0, "the main window was not maximized"
+        dialogInside(f, first)
+      proc moveAboutOutside(f: FrameInfo) =
+        doAssert f.moveFloatingWindow("About viewSEG", 1840, 180)
+      proc dialogOutside(f: FrameInfo; first: bool) =
+        doAssert f.windowPlace("about").apart, "About could not be moved outside at one scale"
+      fx.sceneRun(Desk(initial: 100), opts, @[
+        Step(what: "enter fullscreen", percent: 100, expected: @[("main", full)], act: fullscreen),
+        Step(what: "open Help", percent: 100,
+          act: proc (f: FrameInfo) = f.clickMenu("menu.Help")),
+        Step(what: "open About", percent: 100,
+          act: proc (f: FrameInfo) = f.clickMenu("menu.About viewSEG")),
+        Step(what: "place About near the right edge", percent: 100, act: placeAbout),
+        Step(what: "fit About at 200 %", percent: 200, expected: @[("main", full)],
+          check: dialogInside),
+        Step(what: "restore About at 100 %", percent: 100, expected: @[("main", full)],
+          check: dialogInside),
+        Step(what: "leave fullscreen into maximized", percent: 100, act: maximize),
+        Step(what: "fit About while maximized", percent: 200, check: dialogMaximized),
+        Step(what: "move About outside at 200 %", percent: 200, act: moveAboutOutside,
+          check: dialogOutside)])
+
   proc checkUserMoves() =
     ## What the user does to a window between two changes counts, also a move to 0,0 and one
     ## back onto the place the program had asked for.
@@ -749,6 +930,9 @@ proc main*() =
     putEnv("SDL_VIDEO_DRIVER", "x11")
     delEnv("SDL_VIDEO_X11_SCALING_FACTOR")
     putEnv("GDK_SCALE", "1")
+    checkInside()
+    let openbox = findExe("openbox")
+    if openbox.len > 0: checkInsideFullscreen(openbox)
     checkStarts()
     for lateMs in [300, 2000]: checkDefaultStart(lateMs)
     checkDefaultStart(300, WindowPlacement(x: 6000, y: 4000, width: 900, height: 500))

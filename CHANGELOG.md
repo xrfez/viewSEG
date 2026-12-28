@@ -26,6 +26,9 @@ Floating windows keep their size and placement in points across a live scale
 change. Windows already resized or repositioned by the desktop keep that geometry.
 Windows with a saved place open at their saved size however late the desktop tells its
 scale, and windows that do not fit after a change no longer cover each other exactly.
+Windows floating inside the main window fit into its work area at the new scale and
+return to their previous place and size when you switch back, unless you moved or
+resized them.
 
 The first open of a previously indexed file can take longer after this update while its
 index is rebuilt.

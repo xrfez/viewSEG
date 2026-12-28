@@ -50,12 +50,19 @@ and a window the desktop moves away again afterwards is left there.
 Hyprland's own maximize button may put a window that was dragged to another screen back
 on the first one.
 
-Under Xwayland, when a screen's scale changes, floating windows keep their size and
-place in points relative to that screen. Windows the desktop has already moved or
-resized keep the desktop's geometry, as do maximized and full-screen windows. A
-resize requested by viewSEG fits the window into its screen's usable area and waits
-while the window is hidden or minimized, or while a mouse button is held. A scale that
-changes and changes back in that time changes nothing. Windows that would be brought in
+When the main window's display scale changes, floating windows inside it move to fit
+its work area. A window shrinks only if it is larger than the available area. Back
+at the old scale, each window returns to its previous place and size unless you
+moved or resized it. When the main window resizes, the panels docked beside the
+plot keep their sizes in pixels.
+
+Under Xwayland, when a screen's scale changes, detached windows and a floating main
+window keep their size and place in points relative to that screen. Windows the
+desktop has already moved or resized keep the desktop's geometry, as do maximized
+and full-screen windows. A resize requested by viewSEG fits the window into its
+screen's usable area and waits while the window is hidden or minimized, or while a
+mouse button is held. A scale that changes and changes back in that time changes
+nothing. Windows that would be brought in
 onto the same spot stand a title bar's height apart, each next one further down and
 right, as far as there is room; back at the old scale each has its own place again,
 also where the desktop rounded what viewSEG asked for to a whole point. A window you

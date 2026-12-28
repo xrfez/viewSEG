@@ -1151,7 +1151,7 @@ proc runWindow(opts: RunOptions; start: SessionStart): int =
       ImGui_ImplSDL3_NewFrame()
       updateMonitorScales()
       keepDetachedViewports()
-      igNewFrame()
+      ui.windows.beginFrame(windowScale(window))
       # Restore live number edits for every box (off by default since Dear ImGui 1.92.9).
       igPushItemFlag(ImGui_ItemFlags_LiveEditOnInputScalar.cint, true)
       let actions = ui.drawUi()
