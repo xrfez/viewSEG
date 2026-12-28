@@ -7,6 +7,7 @@ from ../panels import MainPanel
 const
   PlotsBytes = 256 * 1024
   MaxTraceRuns = 256
+  ChosenNames: array[SpectrumOf, string] = ["nothing", "trace", "selection", "visible"]
 
 type
   FrozenFft = object
@@ -14,6 +15,7 @@ type
     runs: seq[Slice[int]]
     time: Span
     axisT0: Option[float64]
+    chosen: SpectrumOf
     processing: Processing
 
   KeptFft = object
@@ -66,6 +68,10 @@ proc writeFft(w: var NifWriter; fft: KeptFft) =
     w.open("record")
     w.add f.record
     w.close()
+    if f.chosen != soNothing:
+      w.open("chosen")
+      w.ident ChosenNames[f.chosen]
+      w.close()
     w.open("traces")
     for run in f.runs:
       w.add int64(run.a)
@@ -92,6 +98,12 @@ proc say(problems: var seq[string]; name: string; n: NifNode; text: string) =
   if problems.len < WordedProblems: problems.add name & " line " & $n.line & ": " & text
   else: problems.add ""
 
+func readChosen(n: NifNode): SpectrumOf =
+  if n.kids.len == 1:
+    if n.kids[0].kind == nkIdent:
+      for choice, name in ChosenNames:
+        if n.kids[0].text == name: return choice
+
 func atomText(n: NifNode): string =
   if n.kids.len == 1:
     if n.kids[0].kind == nkString: result = n.kids[0].text
@@ -105,14 +117,16 @@ func number(n: NifNode): float64 =
 func readRuns(n: NifNode): seq[Slice[int]] =
   if n.kids.len in 2..MaxTraceRuns * 2 and n.kids.len mod 2 == 0:
     var count = 0
+    var last = -1'i64
     for i in countup(0, n.kids.high, 2):
       let a = n.kids[i]
       let b = n.kids[i + 1]
       if a.kind == nkInt and b.kind == nkInt:
         if a.intVal >= 0 and b.intVal >= a.intVal and b.intVal < int64(high(int)):
-          if b.intVal - a.intVal < MaxSpectrumTraces - count:
+          if a.intVal > last and b.intVal - a.intVal < MaxSpectrumTraces - count:
             result.add(int(a.intVal)..int(b.intVal))
             count += int(b.intVal - a.intVal) + 1
+            last = b.intVal
           else:
             return @[]
         else:
@@ -127,6 +141,7 @@ proc readFrozen(n: NifNode; name: string; problems: var seq[string]): FrozenFft 
       case c.tag
       of "file": result.path = c.atomText
       of "record": result.record = c.atomText
+      of "chosen": result.chosen = readChosen(c)
       of "traces": result.runs = readRuns(c)
       of "ms":
         if c.kids.len in 2..3:
@@ -201,7 +216,7 @@ func keptFrozen(w: SpectrumWindow; old: PlotBook): FrozenFft =
     let i = old.entry(w.id)
     if i >= 0: result = old.ffts[i].frozen
   elif w.path.usablePath and w.traces.len > 0:
-    result = FrozenFft(path: w.path, record: w.record, processing: w.processing)
+    result = FrozenFft(path: w.path, record: w.record, chosen: w.chosen, processing: w.processing)
     if w.visibleMs.lo.finite and w.visibleMs.hi.finite and w.visibleMs.hi > w.visibleMs.lo:
       result.time = w.visibleMs
       if w.axisT0Ms.finite: result.axisT0 = some(w.axisT0Ms)
@@ -267,6 +282,7 @@ proc restore*(state: var PlotBookState; book: sink PlotBook; startup: bool):
         w.record = f.record
         w.first = f.runs[0].a
         for run in f.runs: w.chosenCount += run.b - run.a + 1
+        w.chosen = f.chosen
         w.visibleMs = f.time
         w.axisT0Ms = f.axisT0.get(NaN)
         w.processing = f.processing
@@ -299,7 +315,7 @@ proc update*(state: var PlotBookState; spectra: seq[SpectrumWindow]; log: var Me
       template w: untyped = spectra[i]
       state.stamps.add FftStamp(id: w.id, display: w.display,
         frozen: w.frozen, freezes: w.freezeApplies)
-      if w.id in state.said:
+      if w.frozen and w.id in state.said:
         said.incl w.id
       elif w.frozen and not book.ffts[i - 1].frozen.hasFile:
         log.add(sevWarning, "spectrum", w.title &

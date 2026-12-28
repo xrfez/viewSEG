@@ -195,7 +195,7 @@ proc keepDefaultProjectIn*(state: var AppState; dir: string) =
 proc openStartupProject*(state: var AppState; project: Option[string]; by: CommandOrigin;
     paths: seq[string]; resetWindows = false) =
   ## Opens the startup project and then browses the supplied data.
-  ## With `resetWindows`, skips restoring the startup project's FFT windows.
+  ## With `resetWindows`, drops the startup project's saved FFT windows.
   assertUiThread()
   state.plotBook.skipStartupPlots(resetWindows)
   var request = StartRequest(project: project, by: by, reopenLast: state.settings.reopenProject,
@@ -791,7 +791,7 @@ proc applyCarry(state: var AppState; carry: SessionCarry) =
     state.projectChanged()
   inc p.revision
 
-proc takeProjectLayout(state: var AppState; news: var ProjectNews) =
+proc takeProjectLayout(state: var AppState; news: var ProjectNews; d: SwitchDisposition) =
   if news.layoutFound:
     if news.layout.len > 0:
       state.loaded = Layout(imgui: news.layout, windows: news.windows)
@@ -806,7 +806,8 @@ proc takeProjectLayout(state: var AppState; news: var ProjectNews) =
   else:
     state.takeWindows(WindowBook())
   state.layoutOnDisk = news.layoutFound
-  state.restoreFfts(move news.plots, news.startup.isSome)
+  if d != swFirstNew:
+    state.restoreFfts(move news.plots, news.startup.isSome)
 
 proc reportProject(state: var AppState; news: ProjectNews; carry: SessionCarry) =
   template p: untyped = state.project
@@ -863,7 +864,7 @@ proc adoptProject(state: var AppState; news: var ProjectNews; by: CommandOrigin;
     state.change(by, s):
       s.recentProjects.addRecent(dir, MaxRecent)
       s.lastProject = dir
-  state.takeProjectLayout(news)
+  state.takeProjectLayout(news, d)
   state.reportProject(news, carry)
   let first = state.checkProjectFolders()
   case d

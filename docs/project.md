@@ -1296,7 +1296,8 @@ leave these choices with the project.
 
 The project also keeps its open FFT windows in `layout.nif`. They return at their saved
 positions and sizes, with their display choices. The layout is saved about a second after
-changes settle and at quit. On startup `--reset-windows` starts without those FFT windows.
+changes settle and at quit. Starting with `--reset-windows` discards the saved FFT windows,
+including their frozen picks and filters. Messages gives the number discarded.
 Named layouts and exported layouts carry the arrangement of FFT windows. The project keeps
 which FFT windows are open. See [FFT windows](plot-window.md#spectra).
 

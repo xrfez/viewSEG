@@ -50,8 +50,8 @@ import ../[agentlevels, analysis, analysisreader, appstate, breaknorm, command, 
   spectrumreader, stationmoves, tiles, traceids, tracerules, vibjudge, vibprofile, watch, zoom]
 import ../app/[messagefile, plotbook, surveystate, vibchoices]
 from ../plotoptions import applied
-from ../reads/files import chosenReference, editsAt, editsChecking, effectiveKey, gatherOf,
-  hiddenOf, keyOf,
+from ../reads/files import checkingWords, chosenReference, editsAt, editsChecking, effectiveKey,
+  gatherOf, hiddenOf, keyOf,
   pilotOfRecord, recordText, reversedOwnOrRule, samePath, shownTraces, traceKilled, traceRules
 from ../reads/helpers import usable
 from ../reads/panels import findSpectrum, gatherKind, joinedOf, shownBreaks, slowDrive, viewOfPanel
@@ -658,14 +658,24 @@ proc restoreFfts*(state: var AppState; book: sink PlotBook; startup: bool) =
   ## Makes the new project's FFT windows before the frontend applies its arrangement.
   state.clearProjectFfts()
   var restored = state.plotBook.restore(book, startup)
+  let dropped = state.plotBook.book.len - restored.len
+  if dropped > 0:
+    state.log.add(sevInfo, "project", "--reset-windows dropped " & $dropped &
+      (if dropped == 1: " saved plot window." else: " saved plot windows."))
   for w in restored.mitems: w.since = state.spectrumGen + 1
   state.spectra.add restored
+
+proc restoreProblem(w: var SpectrumWindow; status: SpectrumRestore; problem: string) =
+  if w.restore != status or w.spectrum.problem != problem:
+    w.restore = status
+    w.spectrum.problem = problem
+    inc w.revision
 
 proc attachRestoredFft(state: var AppState; w, i: int) =
   template sw: untyped = state.spectra[w]
   let s = state.sessions[i]
   if state.editsChecking(s.path):
-    sw.restore = srBusy
+    sw.restoreProblem(srBusy, state.checkingWords(s.path))
     return
   let traces = state.plotBook.book.resolveTraces(sw.id, s.len)
   var matches = false
@@ -677,15 +687,14 @@ proc attachRestoredFft(state: var AppState; w, i: int) =
     if state.askSpectrum(w, i, traces, window, sw.processing):
       sw.restore = srNone
       sw.traces = traces.mapIt(it + s.base)
-      sw.chosen = if traces.len == 1: soTrace else: soSelection
+      if sw.chosen == soNothing:
+        sw.chosen = if traces.len == 1: soTrace else: soSelection
     else:
-      sw.restore = srBusy
+      sw.restoreProblem(srBusy, s.name & " is busy (a job needs it to itself)")
   else:
-    sw.restore = srChanged
     let trace = "trace " & $(sw.first + 1)
     let what = if sw.record.len > 0: sw.record & " was at " & trace else: trace
-    sw.spectrum.problem = sw.file & " has changed (" & what & "): not shown"
-    inc sw.revision
+    sw.restoreProblem(srChanged, sw.file & " has changed (" & what & "): not shown")
 
 proc attachRestoredFfts*(state: var AppState; i: int) =
   ## Asks each frozen FFT waiting for the registered file, with today's edits.
@@ -699,10 +708,15 @@ proc retryRestoredFfts*(state: var AppState) =
   for w in 1..<state.spectra.len:
     template sw: untyped = state.spectra[w]
     if sw.restore == srBusy:
+      var session = -1
       for i, s in state.sessions:
         if samePath(sw.path, s.path):
-          state.attachRestoredFft(w, i)
+          session = i
           break
+      if session >= 0:
+        state.attachRestoredFft(w, session)
+      else:
+        sw.restoreProblem(srWaiting, sw.file & " is not open.")
 
 proc followSpectrum*(state: var AppState) =
   ## After every change: the live panel follows what it is of

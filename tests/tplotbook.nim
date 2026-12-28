@@ -1,5 +1,7 @@
 ## Without reading the project's plots node, the FFT descriptions do not round-trip.
 ## Without the id, repeat, entry-count, byte and run checks, invalid descriptions are admitted.
+## Without ordered FFT runs, a saved pick can repeat or move backwards through its traces.
+## Without clearing the warning on unfreeze, the next unkeepable pick goes unreported.
 
 import std/[assertions, options, os, sequtils, strutils]
 import viewSEG/core/app/plotbook
@@ -81,6 +83,15 @@ proc main*() =
     doAssert big.imgui == "arrangement" and big.plots.len == 0, "oversized plots node was kept"
     doAssert notes.len == 1 and "over 256 KiB" in notes[0], $notes
 
+  block orderedRuns:
+    for runs in ["9 9 4 4", "4 9 9 11"]:
+      var problems: seq[string] = @[]
+      let layout = readLayout(document("(fft 1 (frozen " & file &
+        " (traces " & runs & ")))"), "layout.nif", problems)
+      var state: PlotBookState
+      let windows = state.restore(layout.plots, startup = false)
+      doAssert not windows[0].frozen, "unordered FFT trace runs were kept"
+
   block followingFallback:
     var state: PlotBookState
     var log = initMessageLog()
@@ -95,6 +106,11 @@ proc main*() =
     let saved = layoutDocument(Layout(plots: state.book))
     doAssert "(frozen" notin saved, "more than 256 runs were written"
     doAssert "(fft 1" in saved and "(scale linear)" in saved
+    windows[1].frozen = false
+    discard state.update(windows, log)
+    windows[1].frozen = true
+    discard state.update(windows, log)
+    doAssert log.len == 2, "a second freeze did not report that the pick cannot be kept"
 
   block writerBytes:
     var state: PlotBookState

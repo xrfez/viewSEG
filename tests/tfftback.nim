@@ -2,10 +2,15 @@
 ## Without checking the saved trace bounds or record name, a changed file feeds the frozen FFT.
 ## Without waiting for the file's edits, the restored FFT misses a remembered kill.
 ## Without the restored window's generation floor, it can accept a prior window's answer.
+## Without restoring the visible time or the choice of visible traces, the FFT range or title changes.
+## Without updating the waiting message, an open file still looks closed while its edits wait.
+## With restoration on the first New project, the open FFTs are lost.
+## Without the reset notice, the discarded FFTs disappear silently.
+## Without excluding derived sessions, an FFT tries to keep the correlated view's virtual path.
 
 import std/[assertions, monotimes, options, os, osproc, sequtils, strutils, times]
-import viewSEG/core/[layouts, project, state]
-import utils/[fixtures, waiting]
+import viewSEG/core/[layouts, project, references, state, viewport]
+import utils/[fixtures, steps, waiting]
 
 const Display = SpectrumDisplay(scale: ssLinear, time: stVisible, response: true)
 const Filters = Processing(dc: dcMean, aux: true)
@@ -61,6 +66,7 @@ proc main*() =
   if paramCount() == prefix.len + 3:
     exitAfterSave(paramStr(prefix.len + 1), paramStr(prefix.len + 2), paramStr(prefix.len + 3))
     return
+  installSteps()
   withFixtures fx:
     let config = fx.dir / "config"
     let project = fx.dir / "Project"
@@ -73,6 +79,7 @@ proc main*() =
     let wrongFile = wrongFolder / path.extractFilename
     copyFile(short, wrongFile)
     makeProject(config, other)
+    var savedTime: Span
     block firstRun:
       var st = start(config)
       defer: st.shutdown()
@@ -83,6 +90,9 @@ proc main*() =
       st.apply Command(kind: ckProcessing, panel: MainPanel, processing: Filters)
       st.apply Command(kind: ckSpectrum, spectrumTraces: @[0], spectrumShow: SpectrumDisplay(),
         origin: coAgent)
+      var view = st.panel(MainPanel).view
+      view.timeMs = Span(lo: 40, hi: 120)
+      st.apply Command(kind: ckView, panel: MainPanel, view: view)
       st.apply Command(kind: ckSpectrum, spectrumTraces: toSeq(11..39), spectrumShow: Display)
       st.apply Command(kind: ckSpectrumDisplay, spectrum: 2, spectrumShow: Display, frozen: true)
       doAssert st.settle(not st.editsChecking(path))
@@ -91,6 +101,10 @@ proc main*() =
       st.apply Command(kind: ckSpectrum, spectrumTraces: @[1], spectrumShow: SpectrumDisplay())
       st.apply Command(kind: ckCloseSpectrum, spectrum: 3)
       doAssert st.spectra.len == 3 and st.spectra[2].frozen
+      doAssert st.settle(st.spectra[2].spectrum.raw.len > 0 and not st.spectra[2].waiting)
+      let spectrum = st.spectra[2].spectrum
+      savedTime = Span(lo: spectrum.fromMs, hi: spectrum.toMs)
+      doAssert savedTime.lo > 0 and savedTime.hi < 255, "the test FFT uses the whole trace"
 
     let prior = readFile(layout)
     block restart:
@@ -117,6 +131,9 @@ proc main*() =
       doAssert base > 0 and st.spectra[2].traces == toSeq(base + 11..base + 39)
       doAssert st.spectra[2].asks == 1 and st.spectra[2].processing == Filters
       doAssert st.spectra[2].spectrum.killed == 1, "the restored FFT missed the remembered kill"
+      let spectrum = st.spectra[2].spectrum
+      doAssert Span(lo: spectrum.fromMs, hi: spectrum.toMs) == savedTime,
+        "the restored FFT uses a different time range"
 
       let named = fx.dir / "Named.nif"
       let exported = fx.dir / "Exported.nif"
@@ -168,6 +185,94 @@ proc main*() =
       changedSource(config, project, path, prior, recordChanged = false)
 
     changedSource(config, project, path, prior, recordChanged = true)
+
+    block checkingFile:
+      writeFile(layout, prior)
+      var st = start(config)
+      defer: st.shutdown()
+      st.openStartupProject(some(project), coWindow, @[])
+      doAssert st.settle(st.project.dir == project)
+      const phase = "reading its first and last bytes"
+      holdStep(phase)
+      try:
+        st.open(path)
+        doAssert st.settle(inStep(phase).len == 1 and st.spectra[2].restore == srBusy)
+        doAssert "is being checked" in st.spectra[2].spectrum.problem,
+          "the FFT says the file is closed while its edits are checked"
+        let before = st.spectra[2].revision
+        st.apply Command(kind: ckClose, file: st.sessions[0].id)
+        doAssert st.settle(st.sessions.len == 0)
+        doAssert st.spectra[2].restore == srWaiting and
+          st.spectra[2].spectrum.problem == path.extractFilename & " is not open." and
+          st.spectra[2].revision > before, "the FFT still says a closed file is being checked"
+      finally:
+        releaseStep(phase)
+
+    block reset:
+      writeFile(layout, prior)
+      block resetRun:
+        var st = start(config)
+        defer: st.shutdown()
+        st.openStartupProject(some(project), coWindow, @[], resetWindows = true)
+        doAssert st.settle(st.project.dir == project) and st.spectra.len == 1
+        doAssert toSeq(st.log.items).countIt("dropped 2 saved plot windows" in it.text) == 1,
+          "reset did not report the discarded FFT windows"
+      doAssert "(fft" notin readFile(layout), "reset kept the FFT windows on disk"
+
+    block firstNew:
+      let fresh = fx.dir / "First New"
+      var title: string
+      block creating:
+        var st = start(fx.dir / "first-config")
+        defer: st.shutdown()
+        st.open(path)
+        st.apply Command(kind: ckSpectrum, spectrumTraces: @[0])
+        st.apply Command(kind: ckSelect, traces: @[1], mode: smReplace)
+        st.apply Command(kind: ckClearSelection)
+        doAssert st.spectra[1].chosen == soVisible, "the FFT did not pick visible traces"
+        doAssert st.settle(st.spectra[1].spectrum.raw.len > 0 and not st.spectra[1].waiting)
+        st.apply Command(kind: ckSpectrumDisplay, spectrum: 1, frozen: true)
+        st.apply Command(kind: ckSpectrum, spectrumTraces: @[0])
+        title = st.spectra[1].title
+        st.apply Command(kind: ckNewProject, projectPath: fresh)
+        doAssert st.settle(st.project.dir == fresh)
+        doAssert st.sessions.len == 1 and st.spectra.len == 3,
+          "the first New project closed the open FFTs"
+      var st = start(config)
+      defer: st.shutdown()
+      st.openStartupProject(some(fresh), coWindow, @[])
+      doAssert st.settle(st.project.dir == fresh)
+      doAssert st.spectra.len == 3 and st.spectra[1].title == title,
+        "the frozen visible-traces FFT title changed at startup"
+      st.open(path)
+      doAssert st.settle(st.spectra[1].spectrum.raw.len > 0)
+      doAssert st.spectra[1].title == title, "the frozen visible-traces FFT title changed on attach"
+
+    block correlated:
+      writeFile(layout, prior)
+      block withCorrelation:
+        var st = start(config)
+        defer: st.shutdown()
+        st.openStartupProject(some(project), coWindow, @[], resetWindows = true)
+        doAssert st.settle(st.project.dir == project and st.referencesLoaded)
+        st.open(path)
+        st.apply Command(kind: ckStoreReference, refStore: StoredReference(name: "sweep",
+          trace: st.sessions[0].base, fromMs: 0, toMs: 80))
+        doAssert st.settle(st.references.entries.anyIt(it.name == "sweep"))
+        st.apply Command(kind: ckSelectReference,
+          refId: st.references.entries.filterIt(it.name == "sweep")[0].id)
+        st.apply Command(kind: ckCorrelate, panel: MainPanel, correlate: true)
+        let panel = st.findPanel(MainPanel)
+        doAssert st.settle(st.shownFile(panel) >= 0 and st.sessions[st.shownFile(panel)].derived)
+        st.apply Command(kind: ckSpectrum, spectrumTraces: @[st.sessions[st.shownFile(panel)].base])
+        st.apply Command(kind: ckSpectrumDisplay, spectrum: 1, frozen: true)
+        doAssert st.spectra[1].path.len == 0, "the correlated FFT retained a virtual path"
+        doAssert toSeq(st.log.items).countIt("cannot be kept frozen" in it.text) == 1
+      var st = start(config)
+      defer: st.shutdown()
+      st.openStartupProject(some(project), coWindow, @[])
+      doAssert st.settle(st.project.dir == project)
+      doAssert st.spectra.len == 2 and not st.spectra[1].frozen
 
     block namedAtStartup:
       writeFile(layout, prior)
