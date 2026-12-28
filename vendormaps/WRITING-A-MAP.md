@@ -214,6 +214,35 @@ vendor layout is never cached.
 - A value stored times a divisor is read only: `applySurvey` and `writeGeometry` give such a
   name no slot (reported in the log) rather than write a whole number where a multiple belongs.
 
+## Dead traces: the trace edit codes of a manufacturer
+The trace edit code of a SEG-D trace header (byte 12) is 0 for a live trace, 1 or 2 for a
+zeroed one, and 3 or more for what the recording system means by it. A map may say which of
+those codes mean a dead trace, in the files its `match` holds for:
+```
+(vendormap "acme-dead" (version 1)
+  (match (format segd) (rev 3.0) (manufacturer 99))
+  (deadTraceEdit 3))
+```
+- `(deadTraceEdit N ...)`: one or more codes from 3 to 255. 0, 1, 2 and anything above 255
+  are refused with their line, by the loader and by `parseSEG vendormap check`.
+- The clause stands beside `(match)` and needs no target.
+- Of the maps that apply, the most specific one with the clause counts (`deadTraceEdits`; the
+  one loaded first when two are equally specific). Codes of two maps are not joined.
+- It applies where the file is opened: `OpenOptions.vendors` (`openSeismic`,
+  `openSeismicBytes`) and `buildIndex(..., vendors)`. The registry is asked once for each
+  SEG-D record; its answer stays in the record (`SegdRecord.deadTraceEdits`), where
+  `segdStatus` reads it, so the index's keys and keys read again agree (`tsDead`).
+- An auxiliary channel stays `tsAuxiliary`, whatever its trace edit code.
+- Conversions to SEG-Y and SEG-2 take the maps in their options (`ConvertOptions.vendors`,
+  `Seg2ConvertOptions.vendors`; `convertFile` hands `ConvertOptions.vendors` to both targets when
+  it has maps). The output carries its own standard's code for a dead trace
+  and needs no map. A SEG-D to SEG-D conversion copies the code as it is.
+- An index cache holds the codes its keys were read under. It is used by an open whose maps
+  give every record the same codes, and by no other.
+- `deadByVendorMap(f, trace)` tells a trace that is dead by a map from one that is dead by the
+  standard's codes. `deadTraceEdits(registry, record)` gives the codes a registry has for a
+  record: where they differ from the record's own, the file was read under other maps.
+
 ## File format sketch (NIF, `.nif27` header)
 ```
 (.nif27)

@@ -316,13 +316,16 @@ choose the folder again.
   dead. Survey positions and moved receivers are not written: the headers are the recording's.
   The samples are written as 32-bit floats whatever the recording's sample format, and Messages
   names a format that is not 32-bit float. A recording the writer cannot copy (several records,
-  multiplexed data, Rev 3 extended recording mode, or Rev 3 traces that state their own shot's
-  time) and any SEG-Y recording or SEG-Y output build their headers from the options and the
-  log instead, as Rev 3 for SEG-D; for a SEG-D recording, Messages gives the reason and the
-  Format entry reads "SEG-D Rev 3". A Rev 3 trace states its own shot when it has a Timestamp
+  multiplexed data, Rev 3 extended recording mode, Rev 3 relative time, or Rev 3 traces that
+  state their own shot's time) and any SEG-Y recording or SEG-Y output build their headers
+  from the options and the log instead, as Rev 3 for SEG-D. For a SEG-D recording, the Format
+  entry reads "SEG-D Rev 3" and the result gives the reason, including when slicing a folder.
+  A Rev 3 trace states its own shot when it has a Timestamp
   and an Additional Source Info block and its channel set starts at 0: the slice cannot give
   such a trace its shot's time without rewriting what the recorder said of the source. The
   Format entry goes by the first trace of each channel set, the slice by every trace it reads.
+  For a Rev 3 record that uses relative time, the slice builds absolute-time headers from the
+  shot log when it can place the samples on that clock, for example using vendor start times.
   A shot the writer refuses is left out and named in Messages; the others are written.
 
 When a vendor header map names each trace's start time (see `vendormaps/README.md`), the slice

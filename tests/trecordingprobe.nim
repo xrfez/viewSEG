@@ -378,12 +378,12 @@ proc main*() =
     writeMultiplexed(path)
     var copies = 0
     for kind, f in walkDir(getTempDir()):
-      if f.extractFilename.startsWith("parseseg_demux_"): inc copies
+      if f.extractFilename.startsWith("parseseg_demux."): inc copies
     let got = kindOfFile(path, VendorRegistry())
     doAssert got == KindProbe(outcome: poMultiplexed), "mux: " & $got
     var after = 0
     for kind, f in walkDir(getTempDir()):
-      if f.extractFilename.startsWith("parseseg_demux_"): inc after
+      if f.extractFilename.startsWith("parseseg_demux."): inc after
     doAssert after == copies, "a demultiplexed copy was made"
 
   removeDir(dir)

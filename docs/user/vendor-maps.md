@@ -131,8 +131,13 @@ of a module elsewhere in the record (`when` and `group`), and fields can be read
 (a 4-bit flag, one BCD digit). `WRITING-A-MAP.md` in a `vendormaps` folder describes each.
 
 Of the maps that come with a release, `mfr50-rev21.nif` is for SEG-D Rev 2.1 files of
-manufacturer code 50 and `mfr50-rev3.nif` for Rev 3.0 files of the same code; each is chosen by
-itself from the file's revision and code.
+manufacturer code 50 and `mfr50-rev3.nif` for Rev 3.0 files of the same code. For matching
+little-endian SEG-Y Rev 0 files, `mfr50-segy-rev0.nif` shows the unit serial number, gain, tilt,
+GPS lock and first sample time in the trace's Vendor section in Headers.
+
+A SEG-D map can list the recorder's own dead-trace codes. The shipped `mfr50-rev3.nif` marks
+seismic traces with edit code 3 as dead. Add files to the job again to refresh counts stored
+before this update.
 
 ## Messages
 

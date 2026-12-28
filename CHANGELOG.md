@@ -24,6 +24,24 @@ change. Windows already resized or repositioned by the desktop keep that geometr
 Windows with a saved place open at their saved size however late the desktop tells its
 scale, and windows that do not fit after a change no longer cover each other exactly.
 
+The first open of a previously indexed file can take longer after this update while its
+index is rebuilt.
+
+Two multiplexed SEG-D files can open at once. Each gets its own temporary copy.
+
+Headers shows the sensor serial, gain, tilt, GPS lock and first sample time for matching
+little-endian SEG-Y Rev 0 files. When a shipped SEG-D vendor map lists a recorder's edit
+code as dead, those traces count as dead in Records, Trace quality, the map, slices and
+Output. Add files to the job again to refresh earlier job counts.
+
+Survey geometry warns when receiver positions supplied by SEG P1 and SPS disagree.
+viewSEG currently imports SEG P1 points as sources.
+
+A SEG-D slice whose source uses Rev 3 relative time writes headers from the slice's keys
+when the recording supplies a usable clock. The result explains why it rebuilt the headers.
+The import report also gives the count when traces were matched by record number and
+channel through the relation file.
+
 The Reference archive opens where you left it, fitted into the main window each time you
 open it: a first open after a start no longer reaches past the window's right or bottom edge.
 

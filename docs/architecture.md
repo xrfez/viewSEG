@@ -2223,14 +2223,11 @@ changed while it was opened) opens all the same. The folder is kept under a budg
 (4 GiB by default): after a save, the caches used longest ago are deleted; reading a
 cache marks it used.
 
-**Multiplexed SEG-D is opened one file at a time.** parseSEG reads such a file from a
-temporary demultiplexed copy, and two threads that open one at the same moment can give
-their copies the same name. `core/seismicopen` is the only module that calls parseSEG's
-`openSeismic` (`tests/tdemuxopen` checks). It reads the format code of the first General
-Header, and opens a multiplexed file, or one whose code it cannot tell, under one lock of the
-process. Other files take no lock. A cancel is seen while an open waits for the lock. In a file
-whose first record is not multiplexed and a later one is, parseSEG is refused the copy and
-the file is opened again under the lock.
+**Multiplexed SEG-D files can open concurrently.** parseSEG creates a distinct temporary
+demultiplexed copy for each open and deletes it when the file closes.
+`core/seismicopen` is the only module that calls parseSEG's `openSeismic`
+(`tests/tdemuxopen` checks). It runs on a worker and refuses database files before passing
+the path to parseSEG.
 
 **ORC across threads.** ORC keeps a per-thread list of objects that may be in a cycle, and
 marks each listed object with its place in that list. An object listed by one thread and

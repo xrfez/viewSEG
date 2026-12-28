@@ -303,6 +303,9 @@ func cutLines(res: CutResult; opts: CutOptions): seq[string] =
   result.add "Sliced " & plural(res.shotsWritten, "shot", "shots") & " into " & standard &
     " records of " & plural(res.components, "trace", "traces") & ", " &
     plural(res.samples, "sample", "samples") & " each."
+  if res.fallbackWhy.len > 0:
+    result[0].add " The headers were built from the options, not carried from the source: " &
+      res.fallbackWhy & "."
   if res.correlatedWith.len > 0:
     result.add "Each record was correlated with the sweep '" & res.correlatedWith &
       "' (" & $res.sweepSamples & " samples) and holds the listen time only, as a write of " &
@@ -343,9 +346,6 @@ func cutLines(res: CutResult; opts: CutOptions): seq[string] =
       result.add "A SEG-D Rev 2 record has no place for the source's coordinates; they are " &
         "left out."
   else:
-    if res.fallbackWhy.len > 0:
-      result.add "The headers were built from the options, not carried from the source: " &
-        res.fallbackWhy & "."
     result.add fillLines(res.fills, res.fillOutput)
     if res.unitNote.len > 0: result.add res.unitNote
     result.add res.headerNotes

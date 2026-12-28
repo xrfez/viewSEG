@@ -44,8 +44,11 @@
 ## Comparing fingerprints sorted, so load order was ignored, a quiet reload after renaming
 ## a.nif to z.nif said nothing and a loud one omitted the layout reminder; copying b.nif
 ## into an earlier folder lost only the reminder in both modes.
+## Without the shipped SEG-Y Rev 0 map, "the shipped map did not decode the sensor".
+## Without the SEG-D Rev 3 map's deadTraceEdit clause, "recorder edit code 3 stayed live".
 import std/[assertions, os, sequtils, strutils]
 import parseSEG
+from parseSEG/model/traceindex import traceEntry
 import viewSEG/core/[receivergather, state, vendormaps]
 import viewSEG/remote/tools
 import utils/[fixtures, waiting]
@@ -608,6 +611,40 @@ proc main*() =
                   named = named or f.name == "sensorSerial"
         doAssert named, name & " has no sensorSerial field in a trace-level target"
 
+    block shippedSegyRev0SensorHeaders:
+      const Trace = 3600
+      var bytes = newString(Trace + 240 + 4)
+      let text = "C 1 LINE AND POINT NUMBERS ARE X 100 IN TRACE HEADERS\nC 2 Little Endian"
+      for i, c in text: bytes[i] = c
+      for (at, value) in [(3216, 0xD0), (3217, 7), (3220, 1), (3224, 5),
+          (Trace + 114, 1), (Trace + 116, 0xD0), (Trace + 117, 7),
+          (Trace + 120, 24), (Trace + 178, 0x93), (Trace + 179, 0x13),
+          (Trace + 196, 0x34), (Trace + 197, 0x12), (Trace + 201, 2),
+          (Trace + 212, 100), (Trace + 230, 42)]:
+        bytes[at] = char(value)
+      let path = fx.dir / "sensor.sgy"
+      writeFile(path, bytes)
+      let repo = currentSourcePath().parentDir.parentDir / "vendormaps"
+      var st = initAppState()
+      defer: st.shutdown()
+      st.setVendorFolders(@[VendorFolder(dir: repo, origin: voProgram)])
+      doAssert st.settle(st.vendorGen == 1)
+      st.apply Command(kind: ckShowFile, panel: MainPanel, path: path)
+      doAssert st.settle(st.sessions.len == 1 and st.panel(MainPanel).laidOut)
+      st.apply Command(kind: ckSelect, traces: @[st.sessions[0].base], mode: smReplace)
+      st.apply Command(kind: ckInspect, inspect: {ipTraceHeaders})
+      doAssert st.settle(st.inspection.answer.traces.len == 1 and
+        st.inspection.answer.traces[0].rows.len > 0), "the sensor trace's headers were not read"
+      let blocks = st.inspection.answer.traces[0].vendor.blocks
+      doAssert blocks.len == 1, "the shipped map did not decode the sensor"
+      let b = blocks[0]
+      doAssert b.map == "mfr50-segy-rev0"
+      doAssert b.fieldOf("sensorSerial") == "4660"
+      doAssert b.fieldOf("preampGain") == "24"
+      doAssert b.fieldOf("gpsTimeLock") == "2"
+      doAssert abs(parseFloat(b.fieldOf("sensorTilt")) - 5.7295779513) < 1e-9
+      doAssert b.fieldOf("firstSampleTime") == "42"
+
     block shippedMapsOfCode50ChosenByRevision:
       let repo = currentSourcePath().parentDir.parentDir / "vendormaps"
       let load = loadVendorFolders([VendorFolder(dir: repo, origin: voProgram)])
@@ -618,6 +655,25 @@ proc main*() =
         for m in load.registry.maps:
           if m.name.startsWith("mfr") and m.applies(ctx): chosen.add m.name
         doAssert chosen == @[name], $(major, minor, chosen)
+
+    block shippedSegdMapCountsDeadTraces:
+      let path = fx.vendorTraceSegd(50)
+      var file = openSeismic(path)
+      let offset = int(file.traceEntry(0).offset)
+      file.close()
+      var bytes = readFile(path)
+      bytes[offset + 11] = char(3) # Trace Header byte 12 is the edit code.
+      writeFile(path, bytes)
+      let repo = currentSourcePath().parentDir.parentDir / "vendormaps"
+      var st = initAppState()
+      defer: st.shutdown()
+      st.setVendorFolders(@[VendorFolder(dir: repo, origin: voProgram)])
+      doAssert st.settle(st.vendorGen == 1)
+      st.apply Command(kind: ckShowFile, panel: MainPanel, path: path)
+      doAssert st.settle(st.sessions.len == 1 and st.panel(MainPanel).laidOut)
+      let keys = st.sessions[0].file.index.keys
+      doAssert keys[0].status == tsDead, "recorder edit code 3 stayed live"
+      doAssert keys[1].status == tsLive, "an unedited trace was counted as dead"
 
     block shippedMapFindsModulesByTheirBytes:
       # the code-9 map in the repository, on generated Rev 2.0 records: modules found by their bytes, not by

@@ -1,28 +1,15 @@
-## Seismic files opened at the same moment through the program's own open
-## (`core/seismicopen`). parseSEG's copies of two multiplexed SEG-D files can get one name on
-## two threads, and one file then reads the other's samples: those opens take turns, all others
-## go on at once.
-##
-## Seen to fail, each guard of `core/seismicopen` removed alone:
-## - the turn itself: `filesOpenedAtOnceKeepTheirSamples` ("of 400 opens 12 read the other
-##   file's samples and 3 failed"), and `onlyMultiplexedFilesWait` ("waited [false, false,
-##   false]");
-## - the copy refused out of turn (`refused.demuxDir`): "waited [true, true, false]";
-## - the turn given up in a `finally`: "a cancelled open kept the turn";
-## - the cancel looked for while waiting: "waited [false, false, false]", when the open
-##   that holds the turn gives up after `HoldMs`;
-## - an open's own `IOError` raised again: "a file cut while it was opened";
-## - an unreadable head left to the open: "no head";
-## - the worker assertion: "expected raising 'AssertionDefect'";
-## - in `mayBeMultiplexed`, the label ("8015"), no bytes ("a file that could not be read"), the
-##   standard asked for ("read as SEG-2"), a short header ("a header cut short") and a table of
-##   contents ("a table of contents").
+## Multiplexed SEG-D files can be opened together through `core/seismicopen`,
+## including behind a storage unit label and after a demultiplexed record.
+## With the old open lock restored, `multiplexedFilesOpenTogether` failed because
+## the second multiplexed file had to wait.
+## Without `fs.refuseDbFile`, "a database file was opened". Without the worker guard,
+## "expected raising 'AssertionDefect'".
 ## With `openSeismic` called in `core/references`, `oneModuleOpensFiles` names that file.
 
 import std/[assertions, atomics, locks, monotimes, os, sequtils, strutils, times]
 import parseSEG
 from parseSEG/segd/demux import demultiplexSegd
-import viewSEG/core/[filejobs, filesystem, seismicopen, session, threads]
+import viewSEG/core/[filejobs, seismicopen, session, threads]
 import utils/[fixtures, reopenfiles]
 
 const
@@ -79,7 +66,6 @@ proc samplesOf(file: SeismicFile): seq[float32] =
     for i in 0 ..< rows.shape[1]: result.add float32(rows[row, i])
 
 proc openInStep(race: ptr Race) {.thread.} =
-  # The library's counter is each thread's own: opens in step make the same names.
   {.cast(gcsafe).}:
     let me = race.names.fetchAdd(1)
     for i in 0 ..< OpensEach:
@@ -176,7 +162,7 @@ proc main*() =
   block filesOpenedAtOnceKeepTheirSamples:
     runRace(mux)
 
-  block onlyMultiplexedFilesWait:
+  block multiplexedFilesOpenTogether:
     let segy = fx.oneTraceSegy()
     let labelled = fx.dir / "labelled.sgd"
     let label = head(15, label = true)
@@ -186,33 +172,29 @@ proc main*() =
     # The first header of this one does not tell: its second record is multiplexed.
     let mixed = fx.dir / "mixed.sgd"
     writeFile(mixed, readFile(plain) & readFile(mux[1]))
-    doAssert opensAtOnce(labelled)
-    var f = openSeismicFile(mixed)
-    doAssert f.demuxPath.len > 0 and f.len == 8, "not read from a demultiplexed copy"
-    f.close()
     var h = Holder(path: mux[0])
     var t: Thread[ptr Holder]
     createThread(t, holdOpen, addr h)
-    while not h.inside.load: sleep 1
-    let
-      others = opensAtOnce(plain) and opensAtOnce(segy)
-      waits = [not opensAtOnce(mux[1]), not opensAtOnce(labelled), not opensAtOnce(mixed)]
-    h.letGo.store true
-    joinThread t
-    doAssert others, "a file that is not multiplexed waited"
-    doAssert waits == [true, true, true], "multiplexed, behind a label, in a later record: " &
-      "waited " & $waits
-    doAssert h.opened.load
-    doAssert opensAtOnce(mux[1]), "a cancelled wait or the open before it kept the turn"
+    defer:
+      h.letGo.store true
+      joinThread(t)
+    let deadline = getMonoTime() + initDuration(milliseconds = HoldMs)
+    while not h.inside.load and getMonoTime() < deadline: sleep(1)
+    doAssert h.inside.load, "the first open did not reach progress"
+    doAssert opensAtOnce(mux[1]), "the second multiplexed file had to wait"
+    doAssert opensAtOnce(labelled), "the multiplexed file behind a label had to wait"
+    var f = openSeismicFile(mixed, progress = refuseWait)
+    defer: f.close()
+    doAssert f.demuxPath.len > 0 and f.len == 8, "the later record was not demultiplexed"
+    doAssert opensAtOnce(plain) and opensAtOnce(segy), "a non-multiplexed file had to wait"
+    doAssert not h.opened.load, "the first open finished before the second"
 
-  block aCancelAndAFailureLetGo:
+  block cancellationAndCopyFailure:
     doAssertRaises SegCancelledError:
       discard openSeismicFile(mux[0],
         progress = proc (done, total: int64): bool {.gcsafe, raises: [].} = false)
-    doAssert opensAtOnce(mux[1]), "a cancelled open kept the turn"
     doAssertRaises IOError:
       discard openSeismicFile(mux[0], opts = OpenOptions(demuxDir: fx.dir / "missing"))
-    doAssert opensAtOnce(mux[1]), "a failed open kept the turn"
 
   block theFirstFailureIsTheAnswer:
     when not defined(windows): # (a mapped file cannot be cut there)
@@ -229,12 +211,6 @@ proc main*() =
         error = e.msg
       doAssert "cut short" in error, "a file cut while it was opened: \"" & error & "\""
 
-  block aHeadThatCannotBeReadIsLeftToTheOpen:
-    setFsHook proc (op: FsOp; path: string) {.nimcall, gcsafe, raises: [OSError].} =
-      if op == foRead and path.endsWith("plain.sgd"): raise newException(OSError, "no head")
-    defer: setFsHook nil
-    doAssert opensAtOnce(plain)
-
   block aDatabaseFileIsRefused:
     let db = fx.dir / "records.vsdb"
     writeFile(db, readFile(plain))
@@ -248,22 +224,6 @@ proc main*() =
       markUiThread()
       defer: markWorkerThread()
       doAssertRaises AssertionDefect: discard openSeismicFile(plain)
-
-  block theFirstHeaderTells:
-    for code in [15, 22, 24, 36, 38, 42, 44, 48, 58]:
-      doAssert mayBeMultiplexed(head(code), skSegd), $code
-      doAssert mayBeMultiplexed(head(code, label = true)), $code & " behind a label"
-      doAssert not mayBeMultiplexed(head(8000 + code), skSegd), $(8000 + code)
-      doAssert not mayBeMultiplexed(head(8000 + code, label = true)), $(8000 + code)
-    doAssert mayBeMultiplexed(head(15)), "not detected"
-    doAssert mayBeMultiplexed([]), "a file that could not be read"
-    doAssert not mayBeMultiplexed([], skSeg2), "read as SEG-2"
-    doAssert mayBeMultiplexed(head(8058, label = true)[0 ..< 140]), "a header cut short"
-    doAssert mayBeMultiplexed(head(1234), skSegd), "an unknown format"
-    doAssert not mayBeMultiplexed(head(15), skSegy), "read as SEG-Y"
-    var toc = newSeq[byte](512)
-    for i, c in TocIdentifier: toc[i] = byte(c)
-    doAssert not mayBeMultiplexed(toc), "a table of contents"
 
   block oneModuleOpensFiles:
     doAssert libraryOpens("f = open_seismic p\n`openSeismic`(p); parseSEG.convertFile(a, b)") ==

@@ -22,6 +22,9 @@
 ## 648"; asking also in a channel set that starts later than 0, "later: the facts give 0".
 ## With the drive not asked before those headers are read: "an output was begun" by a slice,
 ## and "the facts were read from a dead drive".
+## Without the relative-time refusal, checkRelativeTime reported "The writer refused every
+## shot". Without the facts check, "relative time was offered carried headers".
+## Without the check for a fallback reason, a carried slice reported a fallback.
 ## With the unread mark of the vendor blocks not asked, `checkUnreadCarry` saw no error.
 ## With the first timing word, or the sample skew, left as the source's: "first sample of
 ## trace 0 reads 1000 us late".
@@ -487,7 +490,7 @@ proc get64(b: openArray[byte]; at: int): int64 =
 
 proc makeRev3(path: string; comps: int; csUs = 0'i64; place = false; secondSetUs = -1'i64;
     componentNumbers = false; shotUs = 0'i64; infoType = 0x20'u8; wordMs = 0.0;
-    skew = 0'u8) =
+    skew = 0'u8; relative = false; differentShots = false) =
   ## Rev 3.0, one record, a trace per segment and component with a Timestamp block (0x42) and
   ## a vendor block (0xB0) holding the segment's start in GPS microseconds; the channel set
   ## starts `csUs` after the record's time zero. With `place`, each trace has a vibrator
@@ -497,7 +500,9 @@ proc makeRev3(path: string; comps: int; csUs = 0'i64; place = false; secondSetUs
   ## trace's number is its component's, so the keys alone tell the receivers apart. With
   ## `shotUs`, every trace states that shot's time (UTC microseconds) in an Additional Source
   ## Info block of type `infoType` after its Timestamp and vendor blocks. `wordMs` and
-  ## `skew` are every trace's first timing word and sample skew.
+  ## `skew` are every trace's first timing word and sample skew. With `relative`,
+  ## only the vendor block supplies absolute time. With `differentShots`, the source
+  ## time differs by segment.
   let sets = if secondSetUs >= 0: 2 else: 1
   let extensions = 3 + (if place: 4 else: 0) + (if shotUs != 0: 1 else: 0)
   let fmt = sd8058
@@ -510,7 +515,9 @@ proc makeRev3(path: string; comps: int; csUs = 0'i64; place = false; secondSetUs
   let endUs = int32(DtUs * (SegLen - 1))
   r.gh2Rev3 = SegdGeneralHeader2Rev3(extFileNumber: 7, revisionMajor: 3,
     extRecordLength: uint32(endUs), blockType: 2)
-  r.gh3 = SegdGeneralHeader3(timeZero: utcUsToGpsUs(sampleUs(0)) - csUs, blockType: 3)
+  let timeZero = if relative: 0'i64 else: utcUsToGpsUs(sampleUs(0)) - csUs
+  r.gh3 = SegdGeneralHeader3(timeZero: timeZero, relativeTimeMode: uint8(relative),
+    blockType: 3)
   r.extended = newSeq[byte](32)
   for i in 0 ..< 32: r.extended[i] = byte(90 + i)
   r.scanTypes = @[SegdScanType(layout: slRev3)]
@@ -539,14 +546,15 @@ proc makeRev3(path: string; comps: int; csUs = 0'i64; place = false; secondSetUs
         sensorType: uint8(2 + c), blockType: 0x40)
       let start = utcUsToGpsUs(sampleUs(seg * SegLen))
       var ts = blockOf(0x42)
-      ts.put64(0, start)
+      ts.put64(0, if relative: int64(seg * SegLen) * DtUs else: start)
       var vendor = blockOf(0xB0)
       vendor.put64(0, start)
       for i in 8 .. 30: vendor[i] = byte(31 * all.len + 3 * i + 1)
       t.extensions = ts & vendor
       if shotUs != 0:
         var info = blockOf(infoType)
-        info.put64(0, utcUsToGpsUs(shotUs))
+        let sourceUs = if differentShots: shotUs + int64(seg * SegLen) * DtUs else: shotUs
+        info.put64(0, utcUsToGpsUs(sourceUs))
         t.extensions.add info
       if place:
         t.extensions = blockOf(0x15) & blockOf(0x50) & blockOf(0x51) & blockOf(0x52) &
@@ -665,6 +673,7 @@ proc checkRev2Time(dir: string; jobs: Jobs; csUs = 0'i64) =
   let dest = dir / "out" / ("t2cs" & $csUs & ".sgd")
   let got = runCut(jobs, src, path, dest, sh, initCutOptions(LengthMs, StartMs))
   doAssert got.st == jsDone and got.res.carried, got.error & got.res.reason
+  doAssert "The headers were built" notin got.res.lines[0], "a carried slice reported a fallback"
   doAssert "start of -20.0 ms" in got.res.lines.join("|"), got.res.lines.join("|")
   var g = openSeismic(dest, keys = true)
   defer: g.close()
@@ -891,7 +900,7 @@ proc checkOwnShot(dir: string; jobs: Jobs; fromKeys, mapped: bool; infoType: uin
   let path = folder / "in" / "own.sgd"
   if fromKeys: makeFromKeys(path)
   else: makeRev3(path, 1, componentNumbers = true, shotUs = sampleUs(0) - 500_000,
-    infoType = infoType)
+    infoType = infoType, differentShots = true)
   let opts = initCutOptions(LengthMs, StartMs, standard = standard)
   if way == byFolder:
     var text = ""
@@ -919,6 +928,44 @@ proc checkOwnShot(dir: string; jobs: Jobs; fromKeys, mapped: bool; infoType: uin
       "carried from the source: the recording's traces state their own shot's time" in said),
       name & ": " & said
     checkOwnShotOutput(dest, name & standardExt(standard))
+
+proc checkRelativeTime(dir: string; jobs: Jobs; way: OwnShotWay) =
+  base = BaseUs
+  discard publishMaps(dir, [Rev3Map])
+  let folder = dir / "rec" / ("relative-" & $way)
+  createDir(folder / "in")
+  createDir(folder / "out")
+  let path = folder / "in" / "relative.sgd"
+  makeRev3(path, 1, componentNumbers = true, relative = true)
+  let opts = initCutOptions(LengthMs, StartMs)
+  if way == byFolder:
+    var text = ""
+    for i in 0..<3: text.add $Files[i] & "," & $shotUs(i) & "\n"
+    var m = initShotLogMap()
+    m.hasHeader = false
+    m.roles = @[crFileNumber, crTime]
+    m.dateTimePattern = EpochMicros
+    var flight = jobs.startFolder(FolderPlan(folder: folder / "in",
+      destFolder: folder / "out", rows: shots(parseShotLog(text, m), m).rows, opts: opts,
+      cacheDir: dir / "cache", write: true), KnownFacts())
+    doAssert waitUntil(flight.over(jobs)), "the relative-time folder job did not finish"
+    let (res, _) = flight.take()
+    doAssert res.files.len == 1 and res.files[0].written and res.files[0].shotsWritten == 3,
+      $res.files & res.reason
+    doAssert "the record is in relative time" in res.files[0].line, res.files[0].line
+    checkOwnShotOutput(res.files[0].dest, $way)
+  else:
+    let dest = folder / "out" / "relative.sgd"
+    let got = runCutOpened(jobs, path, dest, shotsOf(true), opts, way == bySession)
+    doAssert got.st == jsDone, got.error & got.res.reason
+    doAssert got.res.shotsWritten == 3 and got.res.shotsRefused == 0 and not got.res.carried,
+      $got.res
+    let said = got.res.lines.join("|")
+    doAssert "the record is in relative time" in said, said
+    checkOwnShotOutput(dest, $way)
+  var file = openSeismic(path)
+  defer: file.close()
+  doAssert carryHeaderBytes(file, 1) == 0, "relative time was offered carried headers"
 
 proc checkOwnShotStop(dir: string) =
   ## Reading the headers for it asks `check`, so a cancel stops it.
@@ -1349,6 +1396,7 @@ proc main*() =
       checkOwnShot(dir, jobs, true, false, 0x20, way, standard)
       checkOwnShot(dir, jobs, false, false, 0x20, way, standard)
     checkOwnShot(dir, jobs, false, true, 0x1A, bySession, standard)
+  for way in OwnShotWay: checkRelativeTime(dir, jobs, way)
   checkOwnShotStop(dir)
   checkOwnShotFacts(dir, jobs)
   checkOwnShotDrive(dir, jobs)

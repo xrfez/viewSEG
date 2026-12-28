@@ -13,8 +13,8 @@
 ## (when a loaded map names it) and, where the revision has a place for them,
 ## the source's line and point.
 ##
-## `carryRefusal` says when the headers are built from keys instead, before a
-## writer is opened; `openCarry` opens the writer, and may still be refused.
+## `carryRefusal` checks whether the slice must build headers from keys before
+## `openCarry` tries to open the writer.
 
 import std/[algorithm, math, options, sets, strutils, tables]
 import parseSEG
@@ -167,7 +167,7 @@ proc carryRefusal*(file: SeismicFile; plan: SlicePlan; rows: CarryRows;
   ## "" when the cut can carry the source's headers: a SEG-D source whose
   ## slices all come from one record (a subset is made of the traces of one)
   ## that is not multiplexed (the writer takes no multiplexed template) nor in
-  ## Rev 3 extended recording mode; every receiver has a segment to take its
+  ## Rev 3 extended recording mode or relative time; every receiver has a segment to take its
   ## headers from; and no trace the plan needs states its own shot (the writer cannot
   ## give such a trace the slice's record time). Else the reason, as a clause.
   ##
@@ -183,12 +183,15 @@ proc carryRefusal*(file: SeismicFile; plan: SlicePlan; rows: CarryRows;
     if file.traceEntry(t).record != rec:
       return "the traces the shots read lie in more than one record of the recording"
   let head = file.index.segdRecords[int(rec)]
-  if head.layout == slRev3 and head.gh3.extendedRecordingMode == 1:
-    return "the record is in Rev 3 extended recording mode"
   if head.layout == slRev3:
-    for i, t in plan.tracesNeeded:
-      if check != nil and i mod CheckEvery == 0: check()
-      if statesOwnShot(file, t): return "the recording's traces state their own shot's time"
+    if head.gh3.extendedRecordingMode == 1:
+      result = "the record is in Rev 3 extended recording mode"
+    elif head.gh3.relativeTimeMode == 1:
+      result = "the record is in relative time"
+    else:
+      for i, t in plan.tracesNeeded:
+        if check != nil and i mod CheckEvery == 0: check()
+        if statesOwnShot(file, t): return "the recording's traces state their own shot's time"
 
 proc openCarry*(part: string; file: SeismicFile; reg: VendorRegistry;
     w: var SeismicWriter): string =
@@ -225,21 +228,23 @@ proc carryHeaderBytes*(file: SeismicFile; components: int): int64 =
   ## What one carried record of `components` traces holds besides its samples, worked out
   ## from the whole file before any shot is planned (the summary's size): the first record's
   ## header blocks and, per component, the header bytes of the first trace. 0 when the file
-  ## would not be carried (not SEG-D, several records, Rev 3 extended recording mode, traces
-  ## that state their own shot). Whether they do is read from the first trace of each
+  ## would not be carried (not SEG-D, several records, Rev 3 extended recording mode or
+  ## relative time, traces that state their own shot). The shot check reads the first trace of each
   ## channel set; `carryRefusal` reads every trace a cut needs.
   if file.kind != skSegd or file.len == 0: return 0
   let rec = file.traceEntry(0).record
   if file.traceEntry(file.len - 1).record != rec: return 0
   let head = file.index.segdRecords[int(rec)]
-  if head.layout == slRev3 and head.gh3.extendedRecordingMode == 1: return 0
+  result = head.headerBytes + int64(components) * int64(file.traceEntry(0).headerBytes)
   if head.layout == slRev3:
-    var seen = initHashSet[(int, int)]()
-    for t in 0 ..< file.len:
-      let e = file.traceEntry(t)
-      if not seen.containsOrIncl((int(e.scanType), e.channelSetIndex)) and
-          statesOwnShot(file, t): return 0
-  head.headerBytes + int64(components) * int64(file.traceEntry(0).headerBytes)
+    if head.gh3.extendedRecordingMode == 1 or head.gh3.relativeTimeMode == 1:
+      result = 0
+    else:
+      var seen = initHashSet[(int, int)]()
+      for t in 0 ..< file.len:
+        let e = file.traceEntry(t)
+        if not seen.containsOrIncl((int(e.scanType), e.channelSetIndex)) and
+            statesOwnShot(file, t): return 0
 
 func revisionWords*(file: SeismicFile; plan: SlicePlan): string =
   ## "Rev 2.1": the revision of the record the cut copies.

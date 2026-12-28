@@ -23,6 +23,13 @@ map, viewSEG shows the fields by name, like any standard header.
    a restart, and the files already open show the new decode. The start times of a continuous
    record are the exception: they are taken when a file is opened, so open it again.
 
+## Shipped sensor maps
+
+Manufacturer code 50 has maps for SEG-D Rev 2.1 and Rev 3.0. The Rev 3.0 map counts seismic
+traces with edit code 3 as dead. Add files to the job again to refresh earlier counts.
+Matching little-endian SEG-Y Rev 0 traces show their unit serial, gain, tilt, GPS lock and
+first sample time in the trace's Vendor section in Headers.
+
 ## The sensor serial
 
 A field a map names `sensorSerial` is taken as the serial number of the unit that recorded a
