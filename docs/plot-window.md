@@ -2608,7 +2608,8 @@ last where the record has them, and its line names one the record lacks
 ([The traces selected last](#the-traces-selected-last)). It follows
 the plot as you pan, zoom, select, step to another record or file, kill a trace or change
 a filter, asking again only when what it is of changed; an answer older than the one
-shown is dropped, and while a pan goes on each newer answer is shown as it comes. The
+shown is dropped, and while a pan goes on each newer answer is shown as it comes, named
+for the traces it is of. The
 **Freeze** pin, at the right of the first row, keeps the traces and the file it shows;
 the line under the controls names them. If the file closes while the panel is frozen, the
 last displayed spectrum stays and the updating indicator clears. Unfreezing follows at once. It

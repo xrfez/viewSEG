@@ -219,7 +219,6 @@ proc followLive(state: var AppState) =
     key.own = ownKeyOf(e, key.traces, state.rulesRevision)
   # the sentence is said with the answer asked for with it: one that changes alone asks too
   if sameFollow(key, state.liveKey) and missing == live.missingSelection: return
-  let moved = key.session != state.liveKey.session or key.traces != state.liveKey.traces
   state.liveKey = key
   if key.traces.len == 0:
     # Nothing to show: what is shown goes, and an answer on its way is dropped.
@@ -240,7 +239,6 @@ proc followLive(state: var AppState) =
   live.chosenCount = count
   live.missingSelection = missing
   if state.askSpectrum(0, i, key.traces, key.window, key.processing):
-    if moved: live.since = live.asked
     live.visibleMs = state.panels[k].view.timeMs
     live.axisT0Ms = state.axisT0Of(k)
   else:
@@ -395,8 +393,8 @@ proc closeSpectrum*(state: var AppState; cmd: Command) =
 
 proc takeSpectrum*(state: var AppState; m: sink Msg) =
   ## Take the spectrum with what it is of (`Spectrum.pick`, the request's own). While the
-  ## live panel follows a pan, show an answer a request behind if it belongs to the same
-  ## traces.
+  ## live panel follows a pan or a step, each answer newer than the one shown is taken as
+  ## it comes, a request or more behind, and named for its own traces.
   let w = state.findSpectrum(m.spectrum.id)
   if w >= 0 and m.spectrum.gen > state.spectra[w].spectrum.gen and
       m.spectrum.gen >= state.spectra[w].since and m.spectrum.gen <= state.spectra[w].asked:

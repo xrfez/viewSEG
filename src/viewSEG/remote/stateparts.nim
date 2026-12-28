@@ -721,9 +721,11 @@ proc plotJson(w: AnalysisWindow; fe: Frontend; units: UnitSystem; limit: int): J
       "xRange": rangeJson(axes.xLo, axes.xHi), "yRange": rangeJson(axes.yLo, axes.yHi),
       "zoomed": {"x": axes.xZoomed, "y": axes.yZoomed},
       "explain": explainPane(w, units, plots.len)}
+  # what the numbers are of (`r.pick`), never the traces `waiting` says are worked out
   result = %*{"id": w.id, "title": w.title, "view": $w.view, "frozen": w.frozen,
-    "params": toJson(w.params), "traces": clipped(w.traces, limit), "reference": w.reference,
-    "filters": w.filters, "waiting": w.waiting, "cursor": toJson(w.cursor),
+    "params": toJson(w.params), "traces": clipped(r.pick.traces, limit),
+    "reference": w.reference,
+    "filters": r.pick.filters, "waiting": w.waiting, "cursor": toJson(w.cursor),
     "cursorOn": w.cursorOn,
     "problem": r.problem, "note": r.note, "warning": r.warning, "measuredAgainst": r.against,
         "used": r.used, "leftOut": r.leftOut, "notNumber": r.notNumber, "zeroed": r.zeroed,
@@ -736,9 +738,9 @@ proc plotJson(w: AnalysisWindow; fe: Frontend; units: UnitSystem; limit: int): J
       for c in row: cells.add newJString(c)
       rows.add cells
     result["table"] = rows
-  if w.sweep.given:
+  if r.pick.sweep.given:
     # which sweep a signature file's window is of (null: the file does not give it)
-    let i = w.sweep
+    let i = r.pick.sweep
     func given(n: int64): JsonNode = (if n > 0: %n else: newJNull())
     result["sweep"] = %*{"triggerUtc": (if i.triggerNs == 0: newJNull()
       else: %timeText(i.triggerNs, (if i.fromStart: 0 else: 9))),
@@ -912,8 +914,9 @@ proc spectrumJson(w: SpectrumWindow; units: UnitSystem; limit: int): JsonNode =
                  "processed": sp.processed.atBin(k)}
   result = %*{"id": w.id, "title": w.title, "live": w.id == LiveSpectrum,
     "onScreen": (if w.id == LiveSpectrum: w.shown else: true), "frozen": w.frozen,
-    "display": toJson(w.display), "of": $w.chosen, "file": w.file, "record": w.record,
-    "traces": clipped(w.traces, limit), "traceCount": w.traces.len, "filters": w.filters,
+    "display": toJson(w.display), "of": $sp.pick.chosen, "file": sp.pick.file,
+    "record": sp.pick.record, "traces": clipped(sp.pick.traces, limit),
+    "traceCount": sp.pick.traces.len, "filters": sp.pick.filters,
     "waiting": w.waiting, "requests": w.asks,
     "spectrum": {"asked": sp.asked, "averaged": sp.averaged, "killed": sp.killed,
       "dead": sp.dead, "failed": sp.failed, "atOtherInterval": sp.atOtherInterval,

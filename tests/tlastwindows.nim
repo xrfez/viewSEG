@@ -8,6 +8,8 @@
 ## on open changed the first trace. Counting remembered traces for every view filled an
 ## empty f-k on Esc. Naming a pending pick or keeping it on close renamed the old curves.
 ## Without the generation limits a queued reply replaced the displayed answer.
+## With the live panel taking nothing asked before its traces moved (`followLive`), "the
+## live panel dropped a newer answer".
 ## Seen to fail: with the Spectrogram alone following (`FollowsLast`), "the envelope: wanted
 ## @[35]"; with an f-k following too, "the f-k left the record"; with the FFT windows and the
 ## live panel not reading the answer (`liveTraces`), "the FFT window: wanted @[35]"; with
@@ -370,15 +372,17 @@ proc closeDuringPick(freeze: bool) =
     doAssert plot.result.plots.len > 0 and fft.spectrum.trace.samples.len == 200
     # Deliver a reply from a skipped record, then one posted just before the close.
     # No inbox drain between the change of record and the close.
+    # The live panel takes that reply under its own name; the windows wait for their pick.
     template live: untyped = st.spectra[0]
-    let before = live.spectrum.gen
     st.apply Command(kind: ckGather, panel: MainPanel, gather: 2)
-    let skipped = Spectrum(id: live.id, gen: live.asked)
+    let skipped = Spectrum(id: live.id, gen: live.asked, pick: live.pickOf)
     let skippedFft = Spectrum(id: fft.id, gen: fft.asked)
     let skippedPlot = AnalysisResult(id: plot.id, view: plot.view, gen: plot.asked)
     st.apply Command(kind: ckGather, panel: MainPanel, gather: 1)
     st.takeSpectrum(Msg(kind: mkSpectrum, spectrum: skipped))
-    doAssert live.spectrum.gen == before, "live panel took the skipped record"
+    doAssert live.spectrum.gen == skipped.gen, "the live panel dropped a newer answer"
+    doAssert live.waiting and skipped.pick.record in live.label and
+      live.record notin live.label, "the live panel named the record awaited: " & live.label
     st.takeSpectrum(Msg(kind: mkSpectrum, spectrum: skippedFft))
     st.takeAnalysis(Msg(kind: mkAnalysis, analysis: skippedPlot))
     doAssert fft.spectrum.gen == samples, "FFT took the skipped record"

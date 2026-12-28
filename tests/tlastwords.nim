@@ -18,10 +18,14 @@
 ## window is not named for its trace"; with the reader not handing the pick back, "a new
 ## window lost its name with the answer"; with a window that says a problem itself not
 ## saying it again when the sentence alone changed (`blockPlot`, `blockSpectrum`), "Esc left
-## an empty window's sentence" and "Esc left an empty FFT window's sentence".
+## an empty window's sentence" and "Esc left an empty FFT window's sentence"; with an
+## agent's report reading the window's own traces, "an agent read the traces awaited" and
+## "an agent read the FFT's traces awaited"; with the sweep it reports read from the
+## window, "an agent read the sweep awaited".
 
-import std/[assertions, strutils]
+import std/[assertions, json, strutils]
 import viewSEG/core/[edits, panels, selection, state]
+import viewSEG/remote/tools
 import viewSEG/view/spectrumview
 import utils/[fixtures, lastrecords, sigfiles, waiting]
 
@@ -53,6 +57,11 @@ proc sweeps() =
     doAssert plot.title == title, "the title names the sweep awaited: " & plot.title
     doAssert plot.identityCopy == copy, "the title names the sweep awaited: " & plot.identityCopy
     doAssert plot.headLine == line & Working, plot.headLine
+    let seen = parseJson(parseJson(st.stateReport(Frontend(),
+      """{"parts": ["plots"]}"""))["content"][0]["text"].getStr)["plots"][0]
+    doAssert seen["sweep"]["copyLine"].getStr == copy and
+      "04:05:06.789" in seen["sweep"]["triggerUtc"].getStr,
+      "an agent read the sweep awaited: " & $seen["sweep"]
 
     st.apply Command(kind: ckClose, file: st.onShow.id)
     doAssert st.settle(st.jobs.active.len == 0)
@@ -91,6 +100,17 @@ proc reversedTrace() =
     doAssert plot.waiting and plot.traces == @[st.at(1, 2)] and plot.reversed.len == 0
     doAssert plot.headLine == line & Working, "the line of two records: " & plot.headLine
     doAssert plot.title == title and fft.title == fftTitle, plot.title & ", " & fft.title
+    block: # an agent reads the same: the traces, file, record and filters of the numbers
+      let seen = parseJson(parseJson(st.stateReport(Frontend(),
+        """{"parts": ["plots", "spectra"]}"""))["content"][0]["text"].getStr)
+      doAssert seen["plots"][0]["waiting"].getBool and seen["spectra"][1]["waiting"].getBool
+      doAssert seen["plots"][0]["traces"] == %[trace],
+        "an agent read the traces awaited: " & $seen["plots"][0]["traces"]
+      doAssert seen["spectra"][1]["traces"] == %[trace] and
+        seen["spectra"][1]["traceCount"].getInt == 1 and
+        seen["spectra"][1]["record"].getStr in fftTitle,
+        "an agent read the FFT's traces awaited: " & $seen["spectra"][1]["traces"] & ", " &
+          seen["spectra"][1]["record"].getStr
 
     st.apply Command(kind: ckClose, file: st.onShow.id)
     doAssert st.settle(st.jobs.active.len == 0)
