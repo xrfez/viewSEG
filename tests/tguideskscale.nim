@@ -4,6 +4,8 @@
 ## The compositor is as strict as libwayland-server: with a gap in the object numbers it
 ## refuses the start, "status bar scale stayed at 100 %, expected 200 %". The same when the
 ## socket is closed after the start's 100 ms: the runs that answer after 130 ms and 2 s.
+## With a waiting resize kept through a picked size (`pickSize` leaving `desktop.windows`),
+## "a picked size resized the windows".
 ## Without the native resize, the main window keeps its original pixels at 200 %.
 ## Without the pre-change sample a desktop resize is scaled a second time. Without the
 ## viewport DPI handoff ImGui shrinks an FFT the desktop moved. Dropping the original
@@ -923,6 +925,63 @@ when defined(linux):
       ("map", rect(1125, 125, 500, 375))])
     changesRun(steps)
 
+  proc pickedSizeRun() =
+    ## A size picked while a change of the desktop's scale waits for a held button: that
+    ## wait ends with it, and later changes of the desktop's scale resize nothing either.
+    withFixtures fx:
+      serveDesk(fx, Desk(initial: 100))
+      var
+        at = 0
+        since = getMonoTime()
+        main, outside: ptr SDL_Window
+        mainBefore, outsideBefore: Rect
+      proc next() =
+        inc at
+        since = getMonoTime()
+      proc onFrame(f: FrameInfo) =
+        let elapsed = (getMonoTime() - since).inMilliseconds
+        doAssert elapsed < 5000, "the picked size stuck at step " & $at & ", scale " & $f.scale
+        case at
+        of 0:
+          if f.index > 10:
+            igDockBuilderDockWindow("###Messages", 0)
+            next()
+        of 1:
+          if elapsed > 100:
+            moveOutside(igFindWindowByName("###Messages"), 1000, 100)
+            next()
+        of 2:
+          if elapsed > 300 and f.windowPlace("Messages").apart:
+            main = windowFor(igGetMainViewport())
+            outside = f.outsideWindow("Messages")
+            (mainBefore, outsideBefore) = (main.pixels, outside.pixels)
+            f.moveMouse(vec2(400, 300))
+            main.holdButton(true)
+            sayScale(200)
+            next()
+        of 3:
+          if f.scale == 2 and elapsed > 600:
+            f.apply(Command(kind: ckUiSize, uiSize: ui150))
+            next()
+        of 4:
+          if f.scale == 1.5 and elapsed > 300:
+            main.holdButton(false)
+            next()
+        of 5, 6, 7:
+          if elapsed > 700:
+            doAssert f.scale == 1.5, "a picked size followed the desktop to " & $f.scale
+            doAssert main.pixels == mainBefore and outside.pixels == outsideBefore,
+              "at step " & $at & " a picked size resized the windows: " & $main.pixels &
+              " and " & $outside.pixels & ", were " & $mainBefore & " and " & $outsideBefore
+            if at < 7: sayScale(if at == 5: 100 else: 200)
+            next()
+        else: f.stop()
+      let code = run(RunOptions(windowSize: (800, 600), theme: forceDark, onFrame: onFrame,
+        logDir: some(fx.dir / "logs"), indexCacheDir: some(fx.dir / "cache"),
+        userThemeDir: some(fx.dir / "no-user-themes"),
+        assetDirs: some(@[currentSourcePath().parentDir.parentDir / "assets"])))
+      doAssert code == 0 and at == 8, "the picked size run stopped at step " & $at
+
 proc main*() =
   when defined(linux):
     checkResizeRule()
@@ -941,6 +1000,7 @@ proc main*() =
     checkWholePoints()
     checkStack()
     desktopRun(200, false, lateOutput = true)
+    pickedSizeRun()
     desktopRun(100, true)
     desktopRun(200, false)
     desktopRun(200, false, lateMs = 130)

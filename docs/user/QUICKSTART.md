@@ -54,6 +54,14 @@ settles briefly before text and detached panels resize. An explicit
 `SDL_VIDEO_X11_SCALING_FACTOR` takes priority. If the compositor's scale is
 unavailable, viewSEG uses SDL's scale or keeps the last scale it saw for that screen.
 
+**Window > Size** sets how large text, icons and bars are. **Automatic**, the default,
+takes the desktop's size for each screen and says beside it the size of the main window's
+screen. **100 %** to **200 %** hold that size on every screen, whatever the desktop says,
+at once; windows keep their places and sizes, and only what is in them changes. The choice
+is kept on this computer with the theme, not in a project. A first window, one with no
+saved place, is sized for the chosen size. Physical plot scales (in millimetres) do not
+change with it.
+
 ### No graphics card, or an old driver (Windows)
 
 A message that viewSEG needs OpenGL 3.3 means that Windows offered viewSEG no OpenGL, or one

@@ -119,6 +119,7 @@ const NeedOf*: array[CommandKind, Need] = [
     ckOutputText: nKeep,
     ckOutputBinary: nKeep,
     ckTheme: nChange,
+    ckUiSize: nChange,
     ckIdleDraw: nChange,
     ckNewProject: nWrite,
     ckOpenProject: nKeep,

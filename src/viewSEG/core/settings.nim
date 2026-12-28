@@ -265,8 +265,19 @@ type
       ## a `.vib`: the accelerometer constant (the header's sensitivity turns it into a
       ## force factor, `scaleOf`); NaN: pound-counts
 
+  UiSize* = enum
+    ## Window > Size: how large text and icons are drawn.
+    uiAutomatic = "automatic" ## each screen's size as the desktop gives it
+    ui100 = "100"
+    ui125 = "125"
+    ui150 = "150"
+    ui175 = "175"
+    ui200 = "200"
+
   Settings* = object                              ## User preferences shared across projects.
     theme*: string                                ## the theme file's name; "" follows the system
+    uiSize*: UiSize
+      ## the size of text and icons; an older file that does not say loads as Automatic
     units*: UnitSystem
       ## how a plot shows a physical value (a mass, a force, a velocity);
       ## Metric, the default. An older file that does not say loads as Metric.
@@ -344,6 +355,9 @@ func calibration*(s: Settings; monitor: string): float64 =
   for c in s.calibrations:
     if c.monitor == monitor: return c.ppi
   NaN
+
+const UiSizePercents*: array[UiSize, int] = [0, 100, 125, 150, 175, 200]
+  ## The percentage each size stands for; 0: Automatic.
 
 func ppiFor*(s: Settings; monitor: string; displayScale: float64): float64 =
   ## The pixels per inch of `monitor`: its calibration, else

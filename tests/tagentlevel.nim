@@ -48,7 +48,8 @@ const
     ckRetry,
     ckStopReading, ckPrepare, ckOpenPair, ckInspect, ckSpectrum, ckSpectrumDisplay,
     ckCloseSpectrum, ckSpectrumPanel, ckAuxWindow, ckSpectrumCursor, ckStepTrace,
-    ckDisplayPreset, ckNamePattern, ckOutputText, ckOutputBinary, ckTheme, ckIdleDraw, ckOpenPlot,
+    ckDisplayPreset, ckNamePattern, ckOutputText, ckOutputBinary, ckTheme, ckUiSize, ckIdleDraw,
+    ckOpenPlot,
     ckPlotDisplay, ckPlotCursor, ckClosePlot, ckOpenProject, ckCloseProject,
     ckBackupDatabase, ckImportDatabase,
     ckProjectFolder, ckProjectCrs, ckVibProfile, ckQcLimits, ckVibWeights, ckShotLayout,
@@ -163,7 +164,7 @@ proc main*() =
       inc counts[NeedOf[k]]
     doAssert Looks * Keeps == {} and Looks * Writes == {} and Keeps * Writes == {}
     doAssert counts[nLook] == 10 and counts[nKeep] == 42 and counts[nWrite] == 6 and
-      counts[nNever] == 20 and counts[nChange] == 76, $counts
+      counts[nNever] == 20 and counts[nChange] == 77, $counts
     doAssert ckUnderlay notin Nevers and NeedOf[ckUnderlay] == nChange, "D246"
 
   block varyingKinds:

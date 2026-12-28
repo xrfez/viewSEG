@@ -11,10 +11,14 @@
 ##   for detached windows.
 ## - Style metrics (padding, spacing, scrollbar sizes) are global in ImGui: they
 ##   follow the main window's scale (`style.applyStyle`).
+##
+## A screen's scale is the desktop's, or the size picked under Window > Size
+## (`pickSize`), which holds on every screen (`contentScale`).
 
 import std/math
 import sdl3_nim
 import imguin/cimgui
+from ../../core/settings import UiSize, UiSizePercents
 when defined(linux):
   import std/[monotimes, options, os, strutils, tables, times]
   import ../../core/[geometry, screens]
@@ -66,6 +70,9 @@ when defined(linux):
 
   var desktop: DesktopScale
 
+var picked = uiAutomatic ## what Window > Size holds on every screen
+
+when defined(linux):
   func followsDesktop(driver, waylandDisplay: string; override: bool): bool =
     driver == "x11" and waylandDisplay.len > 0 and not override
 
@@ -195,18 +202,24 @@ proc desktopScaleEnabled*(): bool {.inline.} =
   when defined(linux):
     result = desktop.enabled
 
-proc displayContentScale*(display: SDL_DisplayID): float32 =
-  ## The effective content scale for a display, falling back to SDL.
-  result = SDL_GetDisplayContentScale(display)
+proc desktopContentScale(display: SDL_DisplayID; sdl: float32): float32 =
+  ## The desktop's own scale for `display`, where SDL says `sdl`.
+  result = sdl
   when defined(linux):
     if desktop.enabled:
-      result = desktopScale(display, result)
+      result = desktopScale(display, sdl)
+
+proc contentScale(display: SDL_DisplayID; sdl: float32): float32 =
+  ## The scale `display`'s content is drawn at: the picked size, else the desktop's.
+  if picked == uiAutomatic: desktopContentScale(display, sdl)
+  else: UiSizePercents[picked].float32 / 100
+
+proc displayContentScale*(display: SDL_DisplayID): float32 =
+  ## The effective content scale for a display: the picked size, else the desktop's.
+  contentScale(display, SDL_GetDisplayContentScale(display))
 
 proc windowDisplayScale(window: ptr SDL_Window): float32 =
-  result = SDL_GetWindowDisplayScale(window)
-  when defined(linux):
-    if desktop.enabled:
-      result = desktopScale(SDL_GetDisplayForWindow(window), result)
+  contentScale(SDL_GetDisplayForWindow(window), SDL_GetWindowDisplayScale(window))
 
 func uiScale*(displayScale, pixelDensity: float32): float32 =
   ## The scale of ImGui's units in a window: the display scale (what the user
@@ -256,6 +269,17 @@ proc primaryDisplayScale*(): float32 =
     $SDL_GetCurrentVideoDriver())
 
 var mainWindowId: SDL_WindowID
+
+proc automaticPercent*(): int =
+  ## The desktop's scale for the screen of the main window, in percent: what
+  ## Window > Size > Automatic gives there.
+  let window = SDL_GetWindowFromID(mainWindowId)
+  int(round(100 * desktopContentScale(SDL_GetDisplayForWindow(window),
+    SDL_GetWindowDisplayScale(window))))
+
+proc pickedSize*(): UiSize {.inline.} =
+  ## The size held on every screen (`pickSize`).
+  picked
 
 type
   MonitorInfo* = object
@@ -452,13 +476,32 @@ proc resizeDesktopWindows*(): bool =
           if r.send: result = true
       swap(desktop.windows, desktop.nextWindows)
 
+proc pickSize*(size: UiSize): bool =
+  ## Holds `size` on every screen from the next frame; whether that is new. Windows
+  ## keep their places and pixels: only what is in them changes. Call between frames,
+  ## also before the first window.
+  result = size != picked
+  if result:
+    picked = size
+    if not igGetCurrentContext().isNil:
+      # ImGui resizes the windows of a viewport whose scale it sees change.
+      let viewports = igGetPlatformIO_Nil().Viewports
+      let data = cast[ptr UncheckedArray[ptr ImGuiViewport]](viewports.Data)
+      for i in 0..<viewports.Size:
+        data[i].DpiScale = viewportScale(data[i])
+    when defined(linux):
+      # A resize still waiting for a change of the desktop's scale is not one of this size's.
+      desktop.windows.clear()
+
 proc monitorOf*(vp: ptr ImGuiViewport): MonitorInfo =
   ## The monitor viewport `vp` is on (the one holding most of it); a
   ## monitor named "display" at scale 1 when SDL cannot say.
   result = MonitorInfo(name: "display", displayScale: 1)
   let window = windowOf(vp)
   if window.isNil: return
-  let scale = windowDisplayScale(window)
+  # Millimetres on the screen do not grow with a picked size: the desktop's own scale.
+  let scale = desktopContentScale(SDL_GetDisplayForWindow(window),
+    SDL_GetWindowDisplayScale(window))
   if scale > 0: result.displayScale = scale
   let display = SDL_GetDisplayForWindow(window)
   if display == 0: return
@@ -487,15 +530,18 @@ proc installDpiScaling*(mainWindow: ptr SDL_Window; fromPoints: bool) =
 proc updateMonitorScales*() =
   ## Supplies DPI for viewports that do not have SDL windows yet. Call after
   ## the SDL backend refreshes its monitor list and before `igNewFrame`.
-  when defined(linux):
-    if desktop.enabled:
-      let monitors = igGetPlatformIO_Nil().Monitors
-      let data = cast[ptr UncheckedArray[ImGuiPlatformMonitor]](monitors.Data)
-      for i in 0..<monitors.Size:
-        # SDL stores the display's index in PlatformHandle, even when it skips a monitor.
-        let index = cast[int](data[i].PlatformHandle)
-        if index in 0..<desktop.displays.len:
-          let screen = desktop.screens[desktop.displays[index]]
-          let sdl = SDL_GetDisplayContentScale(screen.id)
-          let scale = effectiveScale(screen.sample, sdl, desktop.gdk)
-          data[i].DpiScale = if scale == sdl: sdl else: uiScale(scale, 1)
+  var count: cint
+  let ids = cast[ptr UncheckedArray[SDL_DisplayID]](SDL_GetDisplays(addr count))
+  if not ids.isNil:
+    defer: SDL_free(ids)
+    let pointBased = $SDL_GetCurrentVideoDriver() in ["wayland", "cocoa"]
+    let monitors = igGetPlatformIO_Nil().Monitors
+    let data = cast[ptr UncheckedArray[ImGuiPlatformMonitor]](monitors.Data)
+    for i in 0..<monitors.Size:
+      # SDL stores the display's index in PlatformHandle, even when it skips a monitor.
+      let index = cast[int](data[i].PlatformHandle)
+      if index in 0..<count:
+        let sdl = SDL_GetDisplayContentScale(ids[index])
+        let scale = contentScale(ids[index], sdl)
+        data[i].DpiScale = if scale == sdl: sdl
+                           else: uiScale(scale, if pointBased: sdl else: 1)

@@ -18,9 +18,11 @@
 ## theme and idle drawing, and controls the tray. Help lists the keyboard shortcuts (F1)
 ## and says what viewSEG is (About: its version and its libraries').
 
-import std/os
+import std/[options, os]
 import imguin/cimgui
 from explainmenu import TipWidth
+from dpi import automaticPercent, pickedSize
+from ../../core/settings import UiSize, UiSizePercents
 import ../../core/[analysis, layouts]
 import ../../core/shortcuts as shortcutTable
 import ../../view/[missingwords, outputwords, qualitywords, shotlogwords, vibfolderwords,
@@ -154,6 +156,8 @@ type
     actions*: set[MenuAction]
     pickedTheme*: bool        ## a theme was chosen under Window > Theme
     theme*: string            ## its file name, or "" for "Follow system"
+    pickedSize*: Option[UiSize]
+      ## a size was chosen under Window > Size
     themeMenu*: ThemeMenu     ## the submenu this frame: open, the entry the pointer rests on
     openRecent*: string       ## a recent file to open; "" for none
     browseRecent*: string     ## a recent folder to list; "" for none
@@ -624,6 +628,23 @@ proc drawWindowTicks(input: MenuInput; res: var MenuResult) =
       windowTick(w, input, res)
     igEndMenu()
 
+proc drawSizes(res: var MenuResult) =
+  ## Window > Size: Automatic with the desktop's size beside it, then the fixed sizes.
+  let open = markedMenu(IconSliders & "  Size", true)
+  marked[].mark("menu.Size")
+  tip("How large text and icons are, on every screen. The windows keep their places " &
+    "and sizes", submenuOpen = open)
+  if open:
+    let held = pickedSize()
+    for size, percent in UiSizePercents:
+      let text = if size == uiAutomatic: "Automatic (" & $automaticPercent() & " %)"
+                 else: $percent & " %"
+      if igMenuItem_Bool((text & "###size" & $percent).cstring, nil, size == held, true):
+        res.pickedSize = some(size)
+      marked[].mark("menu.size." & $percent)
+      marked[].mark("menu-label." & text)
+    igEndMenu()
+
 proc drawWindowMenu(input: MenuInput; res: var MenuResult; marks: var Marks) =
   ## Draws window placement, layouts, appearance and tray controls.
   item(maResetWindows, res)
@@ -636,6 +657,7 @@ proc drawWindowMenu(input: MenuInput; res: var MenuResult; marks: var Marks) =
     "wholly onto the screen the main window is on")
   drawLayouts(input, res)
   igSeparator()
+  drawSizes(res)
   let themeLabel = IconTheme & "  Theme"
   res.themeMenu = drawThemeMenu(input.themes, input.theme, input.follows,
     themeLabel, marks)

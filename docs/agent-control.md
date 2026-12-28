@@ -290,7 +290,7 @@ refused when no table part is named, and a non-zero `offset` when more than one 
   the date the window shows after “Known complete through”. Each entry gives its `date` and
   `gpsMinusUtc` in seconds, newest first.
 
-- `program`: The program's own folder and working folder (`program`: see "Paths" below; with the theme the settings name, `theme`, "" when it follows the system, the themes there are, `themes`, whether idle drawing is on (`idleDraw`), when the program `started` (ISO-8601 UTC with nine fractional digits, so starts within the same second can be distinguished: a new instance after a restart answers with a later time), and the `versions` of viewSEG, parseSEG, processSEG and Nim, and the build, the `author`, `email` and `copyright` line Help > About shows, and, when `program` is named in `parts`, `shortcuts`, the keyboard and mouse gestures Help lists, each with its `group`, `keys` and `what`; without `parts`, only their number, `shortcutCount`).
+- `program`: The program's own folder and working folder (`program`: see "Paths" below; with the theme the settings name, `theme`, "" when it follows the system, the themes there are, `themes`, whether idle drawing is on (`idleDraw`), the size picked under Window > Size (`uiSize`), when the program `started` (ISO-8601 UTC with nine fractional digits, so starts within the same second can be distinguished: a new instance after a restart answers with a later time), and the `versions` of viewSEG, parseSEG, processSEG and Nim, and the build, the `author`, `email` and `copyright` line Help > About shows, and, when `program` is named in `parts`, `shortcuts`, the keyboard and mouse gestures Help lists, each with its `group`, `keys` and `what`; without `parts`, only their number, `shortcutCount`).
 - `fileList.followLatest` is the current Follow the latest file setting in the File menu and
   the Files window.
 - `fileList.options` lists the Files window's controls in draw order, including the project
@@ -897,6 +897,7 @@ schema (in the tool list) gives every field and value; the most used:
 | `own position` | `ownTrace` (survey-wide id) | Reads, off the UI thread, the receiver position that trace's own header gives, as the file has it on disk; the Seismic window's menu asks for it before it offers "Move this station > To the position in this trace's headers". Changes nothing |
 | `compare window` | `compareOpen` (true when not given) | Opens or closes the compare window. `screenshot` `compare` is its picture |
 | `theme` | `theme` (a theme file's name, as Window > Theme lists them: `tokyo-night`, `catppuccin-latte`; `""` follows the system) | Draws the program in that theme, as Window > Theme does; for the session only. `state`'s `program` says the theme in effect (`theme`) and the themes there are (`themes`) |
+| `size` | `uiSize` (`"automatic"`, `"100"`, `"125"`, `"150"`, `"175"` or `"200"`; left out: stays as it is) | The size of text, icons and bars on every screen, as Window > Size sets it; `automatic` follows the desktop. Windows keep their places and sizes. Kept on this computer. `state`'s `program` says which is picked (`uiSize`) |
 | `idle draw` | `idleDraw` (left out: stays as it is) | true draws the windows a few times a second when nothing changes; false draws every refresh, as before. For the session only. Window > Draw less often when idle keeps the choice. `state`'s `program` says whether it is on (`idleDraw`) |
 | `clear edits`, `reverse all`, `back`, `map back`, `hover`, `clear selection`, `close`, `load survey`, `unload survey`, `cancel job`, ... | | As in the windows |
 
@@ -1559,6 +1560,7 @@ The table says, for each kind, its class and whether it is offered today.
 | `output text` | keep | yes |
 | `output binary` | keep | yes |
 | `theme` | change | yes |
+| `size` | change | yes |
 | `idle draw` | change | yes |
 | `new project` | write | no |
 | `open project` | keep | yes |

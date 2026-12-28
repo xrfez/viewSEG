@@ -278,7 +278,7 @@ const
     ("takeWatched", 62),
     ("namePattern", 81), ("outputText", 78),
     ("outputBinary", 78),
-    ("applyCommand", 280),
+    ("applyCommand", 281),
     ("drainInbox", 250)]
   ## The same for the files `include`d into it: (file below src/viewSEG, name, length).
   IncludedLong: array[0, (string, string, int)] = []

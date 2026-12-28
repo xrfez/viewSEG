@@ -1407,6 +1407,7 @@ proc reportOf(state: AppState; fe: Frontend; arguments: string; counts: JsonNode
     r["program"] = %*{"folder": getAppDir(), "workingFolder": working,
       "theme": state.settings.theme,
       "idleDraw": state.settings.idleDraw,
+      "uiSize": state.settings.uiSize,
       "agentLevel": agentLevelWord(state.agentLevel),
       "started": state.startedAt, "themes": state.themeNames, "versions": versions,
       "author": ProgramAuthor, "email": AuthorEmail, "copyright": CopyrightLine}

@@ -19,7 +19,7 @@ const
       "Agent control"]),
     ("Window", @["Reset the windows", "Bring all windows onto this screen",
       "Layouts", "Plot and map", "Side by side", "Wide plot", "Load",
-      "Save layout as...", "Import layout...", "Export layout...", "Theme", "Light / dark",
+      "Save layout as...", "Import layout...", "Export layout...", "Size", "Theme", "Light / dark",
       "Draw less often when idle", "Icon in the tray",
       "Minimize to the tray"]),
     ("Help", @["Keyboard shortcuts", "About viewSEG"])]
@@ -38,7 +38,7 @@ const
       "Compare two traces"])]
     ## Submenus with fixed entries in the open file.
   VariableSubmenus* = [("Project", "Recent projects"), ("Project", "Vendor map"),
-    ("Window", "Theme"), ("Window", "Load")]
+    ("Window", "Size"), ("Window", "Theme"), ("Window", "Load")]
     ## Submenus whose choices depend on the current lists.
   StationMenu* = @["Move this station", "To the position in this trace's headers",
     "To a position you type...", "Remove the move of this station"]

@@ -7,6 +7,7 @@
 ## (settings
 ##  (version 1)
 ##  (theme "everforest-dark")
+##  (size automatic)
 ##  (units metric)
 ##  (window (x 120) (y 80) (width 1280) (height 800) (maximized false))
 ##  (recentFiles "/data/shot1.sgd")
@@ -107,6 +108,8 @@ const
   BandNames: array[PassBand, string] = ["none", "lowCut", "highCut", "bandPass"]
   DcNames: array[DcRemoval, string] = ["none", "mean", "trend"]
   FillNames: array[WiggleFill, string] = ["positive", "negative"]
+  UiSizeNames: array[UiSize, string] = ["automatic", "percent100", "percent125", "percent150",
+    "percent175", "percent200"]
   ColourNames: array[PlotColours, string] = ["paper", "theme", "custom", "redPaper"]
   ColourMapNames: array[ColourMap, string] = ["grey", "redWhiteBlue", "viridis", "redBlack"]
   GainNames: array[DisplayGain, string] = ["auto", "none", "fixed", "normalized",
@@ -446,6 +449,7 @@ proc settingsDocument*(s: Settings): string =
   w.open("settings")
   w.value("version", SettingsVersion)
   w.value("theme", s.theme)
+  w.choice("size", UiSizeNames[s.uiSize])
   w.choice("units", UnitNames[s.units])
   w.choice("amplitudeIn", AmplitudeInNames[s.amplitudeIn])
   if s.window.width > 0 and s.window.height > 0:
@@ -1303,6 +1307,7 @@ proc readSettings*(doc: openArray[NifNode]; name: string; base: Settings;
       case c.tag
       of "version": r.integer(c, 1, high(int32), version)
       of "theme": r.text(c, result.theme, allowEmpty = true)
+      of "size": r.choice(c, UiSizeNames, result.uiSize)
       of "units": r.choice(c, UnitNames, result.units)
       of "amplitudeIn": r.choice(c, AmplitudeInNames, result.amplitudeIn)
       of "window": r.window(c, result.window)

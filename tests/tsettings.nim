@@ -64,7 +64,7 @@ func has(log: MessageLog; part: string; severity = sevInfo): bool =
 
 proc everyFieldSet(): Settings =
   ## Settings with every field away from its default.
-  result = Settings(theme: "everforest-light", idleDraw: false,
+  result = Settings(theme: "everforest-light", uiSize: ui175, idleDraw: false,
     window: WindowPlacement(x: -1200, y: 35, width: 1700, height: 950, maximized: true),
     recentFiles: @[r"C:\Data\shot (1).sgd", "/data/two.segy", "/données/trois.sgd"],
     recentFolders: @[r"\\server\share\line 7", "/data"],
@@ -661,6 +661,14 @@ proc main*() =
       for i, n in table:
         doAssert isNifIdent(n), n
         doAssert n notin table[0 ..< i], "twice: " & n
+
+  block anUnknownSizeIsAutomatic:
+    for damaged in ["percent300", "7", "(a b)", ""]:
+      var problems: seq[string]
+      let s = readSettings("(settings (version 1) (size " & damaged & "))", "settings.nif",
+          Settings(), problems)
+      doAssert s.uiSize == uiAutomatic, damaged & " gave " & $s.uiSize
+      doAssert problems.len == 1 and "size" in problems[0], damaged & " said " & $problems
 
   block missingKeepTheBase:
     let base = everyFieldSet()

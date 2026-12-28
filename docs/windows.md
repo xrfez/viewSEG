@@ -69,6 +69,11 @@ also where the desktop rounded what viewSEG asked for to a whole point. A window
 moved or resized in between keeps what you gave it. A window left off every screen is
 brought back into reach.
 
+A size picked under Window > Size takes the place of every screen's scale. It does not
+follow the desktop, so a change of the desktop's scale resizes none of viewSEG's windows
+while one is picked, and picking a size resizes none either: only text, icons, bars and
+hit areas change.
+
 The first scale a screen gets after the start is not a change, however late the desktop
 tells it: windows with a saved place keep their pixels. Only a main window without one,
 which opened at its default size, then takes the scale.

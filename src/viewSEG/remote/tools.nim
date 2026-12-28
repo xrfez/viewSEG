@@ -358,6 +358,7 @@ proc prefill(state: AppState; given: Command; c: var Command) =
   of ckCompareWindow: c.compareOpen = true
   of ckSubfolders: c.subfolders = true
   of ckIdleDraw: c.idleDraw = state.settings.idleDraw
+  of ckUiSize: c.uiSize = state.settings.uiSize
   of ckReportOptions:
     c.reportWindow = given.reportWindow
     case c.reportWindow

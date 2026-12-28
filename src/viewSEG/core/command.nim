@@ -261,6 +261,8 @@ type
       ## save a SEG-Y binary header set into the project, delete one by its
       ## name, or choose one (an empty name sets no binary header value)
     ckTheme = "theme" ## the theme the program is drawn in, as Window > Theme picks it
+    ckUiSize = "size"
+      ## the size of text and icons, as Window > Size picks it
     ckIdleDraw = "idle draw"
       ## draw a few times a second when nothing is changing, or every refresh.
       ## On by default. For this run only; Window > Draw less often when idle keeps it.
@@ -593,6 +595,8 @@ type
     of ckTheme: theme*: string
       ## the theme file's name, as Window > Theme lists them (`tokyo-night`,
       ## without `.toml`); "" follows the system (Everforest Dark or Light)
+    of ckUiSize: uiSize*: UiSize
+      ## `uiAutomatic` follows the desktop, else the size held on every screen
     of ckIdleDraw: idleDraw*: bool
       ## true draws a few times a second when idle; false draws every refresh
     of ckReopen:

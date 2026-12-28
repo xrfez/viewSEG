@@ -205,9 +205,12 @@ proc toggleTheme*(k: Look; core: var AppState) =
   core.chooseTheme(DefaultThemeNames[other])
 
 proc followMenu*(k: var Look; core: var AppState; menu: MenuResult) =
-  ## Takes what Window > Theme did this frame: a pick becomes the settings' theme
+  ## Takes what Window > Size and Window > Theme did this frame: a picked size is
+  ## kept in the settings. A picked theme becomes the settings' theme
   ## and is applied after the frame (`applyPicked`); an entry the pointer rests
   ## on is previewed after the frame (`followPreview`).
+  if menu.pickedSize.isSome:
+    core.apply Command(kind: ckUiSize, uiSize: menu.pickedSize.get)
   if menu.pickedTheme and menu.theme != k.selected:
     core.chooseTheme(menu.theme) # the settings' theme
     # Applied between frames (fonts and styles change), also when the

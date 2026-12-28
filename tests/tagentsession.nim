@@ -91,7 +91,8 @@ import utils/[fixtures, records, waiting]
 # at the quit (`lastProject`) is the agent's for the session, and its
 # `close project` takes it back.
 const Reached = {
-  "theme": "theme", "idleDraw": "idle draw", "agent.level": "", "pickerPlaces": "", "units": "",
+  "theme": "theme", "uiSize": "size", "idleDraw": "idle draw", "agent.level": "",
+  "pickerPlaces": "", "units": "",
   "amplitudeIn": "",
   "map.filters": "map filters", "missing.folder": "report options",
   "missing.subfolders": "report options", "missing.untold": "report options",
@@ -512,6 +513,7 @@ proc main*() =
       st.agent(%*{"kind": "display", "display": toJson(Everything)})
       st.agent(%*{"kind": "display preset", "presetAction": "save", "presetName": "The agent's"})
       st.agent(%*{"kind": "theme", "theme": "tokyo-night"})
+      st.agent(%*{"kind": "size", "uiSize": "150"})
       st.agent(%*{"kind": "idle draw", "idleDraw": false})
       doAssert st.livePresets.len == 1 and st.project.doc.displayPresets.len == 0
       st.agent(%*{"kind": "display header", "header": toJson(Header)})
@@ -1062,6 +1064,7 @@ proc main*() =
       st.apply Command(kind: ckDisplayPreset, panel: MainPanel, presetAction: paSave,
         presetName: "Mine")
       st.apply Command(kind: ckTheme, theme: "nord")
+      st.apply Command(kind: ckUiSize, uiSize: ui150)
       st.apply Command(kind: ckIdleDraw, idleDraw: false)
       st.apply Command(kind: ckHeader, panel: MainPanel, header: Header)
       st.apply Command(kind: ckAuxWindow, onScreen: true)

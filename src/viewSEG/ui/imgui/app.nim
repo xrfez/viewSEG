@@ -940,7 +940,8 @@ proc followDisplayScale(ui: var Ui; window: ptr SDL_Window; events: DisplayEvent
   if scaleProblem.len > 0:
     ui.say("Desktop scale: " & scaleProblem & ". Using the last known scale or SDL's scale.",
       mlWarning)
-  if events.scaleChanged or desktopScaleEnabled():
+  let sized = pickSize(ui.core.settings.uiSize)
+  if sized or events.scaleChanged or desktopScaleEnabled():
     let scale = windowScale(window)
     if events.scaleChanged or scale != ui.look.scale:
       refreshIcons() # the title bar's and taskbar's icons at the new size
@@ -984,6 +985,7 @@ proc runWindow(opts: RunOptions; start: SessionStart): int =
     leapNotes = installLeap(configDir)
   startDesktopScale()
   defer: stopDesktopScale()
+  discard pickSize(loaded.settings.uiSize) # before the first window is sized
   let place = if ssWindow in opts.simulate: MainPlace()
               else: createMainWindow(opts.windowSize, loaded.settings.window, opts.resetWindows,
                 hidden = opts.persist)

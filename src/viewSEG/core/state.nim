@@ -3744,6 +3744,7 @@ proc applyCommand(state: var AppState; cmd: Command) =
   of ckReopen: state.applyCmdReopen(cmd)
   of ckTheme: state.applyCmdTheme(cmd)
   of ckIdleDraw: state.applyCmdIdleDraw(cmd)
+  of ckUiSize: state.change(cmd.origin, s, (s.uiSize = cmd.uiSize))
   of ckNewProject: state.newProject(cmd)
   of ckOpenProject:
     if cmd.projectPath.len == 0: state.ignore(cmd, "no project was named")
