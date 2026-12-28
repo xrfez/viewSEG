@@ -1,6 +1,7 @@
 ## The Trace quality window: the traces of the stations measured, as a table of one
 ## row per station (line and point) with a count for each problem, under the figures
-## that sum it up. Three tabs: File, the file shown (computed when the window is drawn),
+## that sum it up. File and Folder open on problem rows, with a choice to show all.
+## Three tabs: File, the file shown (computed when the window is drawn),
 ## Folder, the files of a folder the user chooses, computed only when Run is pressed (its
 ## subfolders only when the box says so), and Database, the whole job from the stored
 ## counts (`jobcountpages`). The window closes with its button.
@@ -33,6 +34,7 @@ type
     taken*: ProtectedFiles            ## files the CSV must not replace
     withStats*, live*: bool
     database*: Option[DatabaseExport] ## the Database tab's rows instead of `rows`
+    filter: string
 
   Scan = object
     ## One tab's job and what it answered.
@@ -61,6 +63,7 @@ type
     sort: SortSpec[StationSortColumn]
     sortsReady, sortDirty: bool
     focus: FocusClicks
+    showAll: bool
     filter: array[2, array[128, char]] ## the box of each tab
     shown: array[2, seq[int]]
     shownKey: array[2, string]
@@ -326,7 +329,7 @@ proc consider(ui: var QualityUi; st: var AppState): FolderDisplay =
   if result != fdCurrent: st.closeJobCounts(jcQualityFolder)
 
 proc startExport*(ui: var QualityUi; st: AppState; path: string) =
-  ## Writes the CSV asked for when Export CSV... was clicked: the list shown then, and
+  ## Writes the CSV asked for when Export CSV... was clicked: all text-filter matches, and
   ## the statistics beside it when asked. Both files state the scan minimum and SNR result.
   ## `path` gains ".csv" when it has no extension.
   ## A file the scan read, one open in viewSEG, or one of the project's own (`exportTaken`)
@@ -354,7 +357,9 @@ proc startExport*(ui: var QualityUi; st: AppState; path: string) =
       raise newException(IOError, ExportIsData)
     let head = "# " & ask.side.stationNoun & " stations\n# Minimum SNR (dB)," &
       minimumText(ask.minSnrDb) & "\n# " & ask.totals.snrNote(ask.minSnrDb) & "\n"
-    writeCsv(dest, head & stationsCsv(ask.rows))
+    let scope = if ask.filter.isEmptyOrWhitespace: "all stations (no text filter)"
+      else: "all stations matching " & escape(ask.filter)
+    writeCsv(dest, head & "# Station rows: " & scope & "\n" & stationsCsv(ask.rows))
     if ask.withStats: writeCsv(beside, head & totalsCsv(ask.totals, ask.side, ask.minSnrDb)))
 
 proc pollExport(ui: var QualityUi; st: AppState) =
@@ -377,18 +382,41 @@ proc applySort(ui: var QualityUi) =
     sortStations(s.sink.result.receivers.stations, ui.sort)
     sortStations(s.sink.result.sources.stations, ui.sort)
 
-proc drawRows(ui: var QualityUi; report: ptr QualityReport; tab: int; key: string;
-    marks: var Marks) =
+proc drawStationFilter(ui: var QualityUi; tab, problems, total: int; marks: var Marks) =
+  let problemLabel = countLabel(WithProblem, problems)
+  if igRadioButton_Bool((problemLabel & "###problems").cstring, not ui.showAll):
+    ui.showAll = false
+  marks.mark("quality.mode " & problemLabel)
+  igSameLine(0, -1)
+  let allLabel = countLabel(AllStations, total)
+  if igRadioButton_Bool((allLabel & "###allstations").cstring, ui.showAll):
+    ui.showAll = true
+  marks.mark("quality.mode " & allLabel)
+  igSameLine(0, -1)
+  igSetNextItemWidth(-1)
+  discard igInputTextWithHint("##filterstations", (IconFilter & "  " & FilterStations).cstring,
+    cast[cstring](addr ui.filter[tab][0]), csize_t(ui.filter[tab].len), 0, nil, nil)
+  marks.mark("quality.filter")
+  tip(FilterStationsTip)
+
+proc drawRows(ui: var QualityUi; report: ptr QualityReport; tab: int; side: StationSide;
+    minSnrDb: Option[float64]; marks: var Marks) =
   let text = filterText(ui.filter[tab])
-  let next = key & "|" & text & "|" & sortText(ui.sort) & "|" & $report.stations.len
+  let next = $side & "|" & text & "|" & sortText(ui.sort) & "|" & $ui.showAll
   if next != ui.shownKey[tab]:
-    ui.shown[tab] = filterStations(report.stations, text)
+    ui.shown[tab] = filterStations(report.stations, text, problemsOnly = not ui.showAll)
     ui.shownKey[tab] = next
   let n = ui.shown[tab].len
   if n == 0:
-    let empty = if report.stations.len == 0: qualitywords.NoStations else: NoRows
-    igTextDisabled(empty.cstring)
+    let empty = if not ui.showAll and report.problemRows == 0:
+        noProblemsLine(report[], minSnrDb)
+      elif report.stations.len == 0: qualitywords.NoStations
+      else: NoRows
+    igPushTextWrapPos(0)
+    igTextUnformatted(empty.cstring, nil)
+    igPopTextWrapPos()
     marks.mark("quality.norows")
+    marks.mark("quality.norows " & empty)
     return
   var names: seq[string]
   var keys: seq[StationSortColumn]
@@ -556,7 +584,7 @@ proc drawScan(ui: var QualityUi; st: AppState; folderTab: bool; display: FolderD
     for i in filterStations(report.stations, text): rows.add report.stations[i]
     let taken = exportTaken(st, r.paths)
     ui.ask = ExportAsk(rows: rows, totals: report.totals, side: side, taken: taken,
-      minSnrDb: r.minSnrDb, withStats: ui.withStats, live: true)
+      minSnrDb: r.minSnrDb, withStats: ui.withStats, live: true, filter: text)
     out0.exportAsked = true
     out0.exportPath = (if folderTab and st.settings.quality.folder.len > 0:
       st.settings.quality.folder else: st.shownPath.parentDir) / SuggestedName
@@ -581,13 +609,9 @@ proc drawScan(ui: var QualityUi; st: AppState; folderTab: bool; display: FolderD
     igPopTextWrapPos()
     marks.mark("quality.unreadnote " & note)
   drawPopup("##unread", NoneUnread, "quality.unreadline ", unreadLines, marks)
-  if report.totals.traces > 0:
-    igSetNextItemWidth(-1)
-    discard igInputTextWithHint("##filterstations", (IconFilter & "  " & FilterStations).cstring,
-      cast[cstring](addr ui.filter[int(folderTab)][0]), csize_t(ui.filter[0].len), 0, nil, nil)
-    marks.mark("quality.filter")
-    tip(FilterStationsTip)
-    ui.drawRows(report, int(folderTab), (if folderTab: "folder" else: "file") & $side, marks)
+  let tab = int(folderTab)
+  ui.drawStationFilter(tab, report.problemRows, report.stations.len, marks)
+  ui.drawRows(report, tab, side, r.minSnrDb, marks)
 
 proc drawFolderControls(ui: var QualityUi; st: AppState; marks: var Marks;
     out0: var QualityOutput) =
@@ -630,7 +654,9 @@ proc drawFolderControls(ui: var QualityUi; st: AppState; marks: var Marks;
 
 proc closed*(ui: var QualityUi; st: var AppState) =
   ## The window is not open: it lets go of the previews whose scan is over. The tab still
-  ## holds the sink, not a second copy of the result; a scan still running goes on.
+  ## holds the sink, not a second copy of the result; a scan still running goes on. Resets the
+  ## station list to problems for the next open.
+  ui.showAll = false
   for consumer in [jcQuality, jcQualityFolder]:
     if st.jobCounts.previewStatus(consumer) in {psReady, psFailed}:
       st.closeJobCounts(consumer)

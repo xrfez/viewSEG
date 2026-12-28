@@ -46,12 +46,18 @@
 ## Without the SNR statistics, File lost the unchecked message. Omitting the check against
 ## the scan minimum left Folder without its warning on setting, changing or clearing it.
 ## Leaving the SNR comments out of either CSV lost the applied limit or the reason.
+## With the unfiltered station table, the File tab showed clean stations by default.
+## Removing the mode from the cache key kept All from showing clean stations. Removing the
+## clean result or its unmeasured counts lost the corresponding message. Removing the CSV
+## scope check described an empty filter as a match. Without the close reset, All stayed on.
 
 import support/viewmenu
 import std/[assertions, json, math, monotimes, options, os, strutils]
 import parseSEG
+from processSEG/qc/amplitude import AmplitudeParams
 import viewSEG/core/[geometry, jobs, noisearea, settings, state]
 from viewSEG/core/qualityreport import InputsChanged
+from viewSEG/core/reportdocs import QualityColumnNames
 import viewSEG/core/records/schema
 from viewSEG/core/stationmoves import len
 import viewSEG/core/store/db
@@ -150,6 +156,11 @@ proc main*() =
       (line: 10.0, point: 1.0, component: 1'u8, status: tsLive, samples: zeros(32)),
       (line: 10.0, point: 2.0, component: 1'u8, status: tsLive, samples: zeros(32)),
       (line: 10.0, point: 3.0, component: 1'u8, status: tsLive, samples: zeros(32))])
+    let clean = fx.dir / "clean.sgd"
+    seismicFile(clean, 1, @[
+      (line: 90.0, point: 1.0, component: 1'u8, status: tsLive, samples: wave()),
+      (line: 91.0, point: 1.0, component: 1'u8, status: tsLive, samples: wave()),
+      (line: 92.0, point: 1.0, component: 1'u8, status: tsLive, samples: wave())])
     block receiverGather:
       # (also written to the folder of receiver gathers and a continuous recording)
       var w = openSeismicWriter(both / "receiver.sgd", SegdOutputOptions(
@@ -174,6 +185,10 @@ proc main*() =
     createDir(fx.dir / "logs")
     let shots = currentSourcePath().parentDir.parentDir / ".scratch" / "shots"
     createDir(shots)
+    let pictures = getEnv("VIEWSEG_QUALITY_PICTURES")
+    proc picture(f: FrameInfo; name: string) =
+      if pictures.len > 0:
+        doAssert f.savePng(pictures / ("quality-" & name & ".png"))
 
     var asked: seq[DialogKind]
     var answer: seq[string]
@@ -259,7 +274,9 @@ proc main*() =
         doAssert not f.said("Trace quality in one.sgd is done"),
           "the File tab announced its own end"
         doAssert f.has("quality.station 40 1 1 0 1 1 2 1"), $f.markNames("quality.station ")
-        doAssert f.has("quality.station 90 1 2 0 0 0 - 0"), $f.markNames("quality.station ")
+        doAssert not f.has("quality.station 90 1 2 0 0 0 - 0"),
+          "File showed a clean station by default"
+        doAssert f.has("quality.mode With a problem (1)") and f.has("quality.mode All (3)")
         var headers: seq[string] = @[]
         for n in f.markNames("quality.header "): headers.add n[len("quality.header ") .. ^1]
         for h in ["Line", "Point", "Lacks component", "Traces", "Killed", "Bad", "Dead",
@@ -271,7 +288,80 @@ proc main*() =
         doAssert f.qualityJobs == @["Trace quality in one.sgd"], $f.qualityJobs
         doAssert f.has("quality.statsbox")
         doAssert f.savePng(shots / "quality-file.png"), "file shot was not written"
+        f.picture("problems-dark")
     step("the File tab: statistics and one row per station", showFile, fileStats)
+
+    proc showAll(f: FrameInfo) =
+      let all = f.markNames("quality.mode All (")
+      doAssert all.len == 1, $all
+      f.click(f.markOf(all[0]).centre)
+    proc showProblems(f: FrameInfo) =
+      let problems = f.markNames("quality.mode With a problem (")
+      doAssert problems.len == 1, $problems
+      f.click(f.markOf(problems[0]).centre)
+    step("All shows clean stations", showAll, proc (f: FrameInfo): bool =
+      doAssert f.has("quality.station 90 1 2 0 0 0 - 0"), "All must show clean stations"
+      f.picture("all-dark")
+      true)
+    if pictures.len > 0:
+      step("light theme with All", proc (f: FrameInfo) = f.chooseTheme("everforest-light"),
+        proc (f: FrameInfo): bool =
+        result = f.theme.mode == tmLight
+        if result: f.picture("all-light"))
+    step("With a problem hides clean stations again", showProblems, proc (f: FrameInfo): bool =
+      doAssert f.has("quality.station 40 1 1 0 1 1 2 1") and
+        not f.has("quality.station 90 1 2 0 0 0 - 0"), "With a problem must hide clean stations"
+      f.picture("problems-light")
+      true)
+    proc showClean(f: FrameInfo) =
+      f.apply Command(kind: ckShowFile, panel: MainPanel, path: clean, listFolder: false)
+    step("a fresh result with no problems shows its measured count", showClean,
+        proc (f: FrameInfo): bool =
+      result = f.has("quality.ready") and f.has("quality.counts 3 traces")
+      if result:
+        doAssert f.has("quality.norows 3 stations measured, none with a problem"),
+          $f.markNames("quality.norows ") & " " & $f.markNames("quality.mode ")
+        doAssert f.has("quality.mode With a problem (0)") and f.has("quality.mode All (3)")
+        doAssert f.markNames("quality.station ").len == 0 and
+          f.markNames("quality.header ").len == 0
+        f.picture("none-light"))
+    if pictures.len > 0:
+      step("dark theme with no problems", proc (f: FrameInfo) = f.chooseTheme("everforest-dark"),
+        proc (f: FrameInfo): bool =
+        result = f.theme.mode == tmDark
+        if result: f.picture("none-dark"))
+    proc setMinimum(f: FrameInfo) =
+      f.apply Command(kind: ckQcLimits, qcSetSnr: true, qcMinSnrDb: 6)
+    step("a limit reports stations with no SNR measurement", setMinimum, proc (f: FrameInfo): bool =
+      result = f.has("quality.stat SNR not measured")
+      if result:
+        doAssert f.has("quality.norows 3 stations measured, none with a problem " &
+          "(SNR not measured at 3 stations)"), $f.markNames("quality.norows "))
+    proc clearMinimum(f: FrameInfo) =
+      f.apply Command(kind: ckQcLimits, qcClearSnr: true)
+    step("clear the limit", clearMinimum, proc (f: FrameInfo): bool =
+      f.has("quality.norows 3 stations measured, none with a problem"))
+    proc tightenDc(f: FrameInfo) =
+      f.apply Command(kind: ckQcLimits, qcSetAmplitude: true,
+        qcAmplitude: AmplitudeParams(dcRatio: 0.001))
+    step("a tighter DC limit brings stations into the list", tightenDc,
+      proc (f: FrameInfo): bool =
+      f.has("quality.mode With a problem (3)") and f.has("quality.station 90 1 1 0 1 0 - 0"))
+    proc clearAmplitude(f: FrameInfo) =
+      f.apply Command(kind: ckQcLimits, qcClearAmplitude: true)
+    step("clearing the DC limit removes the problem", clearAmplitude,
+      proc (f: FrameInfo): bool = f.has("quality.norows 3 stations measured, none with a problem"))
+    proc killClean(f: FrameInfo) =
+      let shown = f.core.shownFile(f.core.findPanel(MainPanel))
+      doAssert shown >= 0 and f.core.sessions[shown].diskPath == clean
+      f.apply Command(kind: ckEdit, panel: MainPanel, edit: teKilled, on: true,
+        edited: @[f.core.sessions[shown].base])
+    step("a station with only killed traces is counted as unmeasured", killClean,
+      proc (f: FrameInfo): bool =
+      result = f.has("quality.stat Traces: 3, 1 killed, 2 measured")
+      if result:
+        doAssert f.has("quality.norows 2 stations measured, none with a problem, 1 not measured"),
+          $f.markNames("quality.norows "))
 
     proc folderTab(f: FrameInfo) = f.click(f.markOf("quality.tab Folder").centre)
     proc folderIdle(f: FrameInfo): bool =
@@ -326,7 +416,8 @@ proc main*() =
       if result:
         # station 40:1 is in both files: one row with the counts of both
         doAssert f.has("quality.station 40 1 2 0 2 2 2 2"), $f.markNames("quality.station ")
-        doAssert f.has("quality.station 100 1 2 0 0 0 - 0"), $f.markNames("quality.station ")
+        doAssert not f.has("quality.station 100 1 2 0 0 0 - 0"), $f.markNames("quality.station ")
+        doAssert f.has("quality.mode With a problem (1)") and f.has("quality.mode All (5)")
         doAssert f.has("quality.stat Receiver stations in the files: 5"),
           $f.markNames("quality.stat ")
         doAssert f.has("quality.stat 1 receiver station lacks a component in at least one file " &
@@ -353,12 +444,13 @@ proc main*() =
           csv[2] == "# Low SNR not checked. Set Minimum SNR (dB) " &
           "in Project > Project settings... > QC limits.",
           "SNR export comments"
-      doAssert totals[4].endsWith(",,,") and rows[4].endsWith(",,")
-      doAssert rows[3].startsWith("line,point,lacking components,files lacking,seen,killed,bad,"),
+      doAssert totals[4].endsWith(",,,") and rows[5].endsWith(",,")
+      doAssert rows[3] == "# Station rows: all stations (no text filter)", rows[3]
+      doAssert rows[4].startsWith("line,point,lacking components,files lacking,seen,killed,bad,"),
           rows[0]
-      doAssert rows[4].startsWith("40,1,2,2,2,0,2,"), rows[4]
-      doAssert rows[5].startsWith("90,1,,0,2,0,0,"), rows[5]
-      doAssert rows.len == 10 and rows[9] == "", $rows
+      doAssert rows[5].startsWith("40,1,2,2,2,0,2,"), rows[5]
+      doAssert rows[6].startsWith("90,1,,0,2,0,0,"), rows[6]
+      doAssert rows.len == 11 and rows[10] == "", $rows
       doAssert asked == @[dkExportQuality], "asked for " & $asked
       true
     step("Export CSV... writes the stations", exportCsv, exported)
@@ -391,9 +483,25 @@ proc main*() =
       if result:
         doAssert isDatabase(f.core.recordsFile), "the records database was replaced")
 
-    proc sortBad(f: FrameInfo) = f.click(f.markOf("quality.header Bad").centre)
-    proc sortedBad(f: FrameInfo): bool = f.has("quality.sort Bad")
-    step("a click on Bad sorts by Bad", sortBad, sortedBad)
+    proc sortColumn(name: string) =
+      let column = "quality.header " & name
+      step("sort problem rows by " & name, noop, proc (f: FrameInfo): bool =
+        result = f.has("quality.sort " & name)
+        if result:
+          doAssert f.markNames("quality.station ") == @["quality.station 40 1 2 0 2 2 2 2"]
+        elif wait mod 5 == 3:
+          doAssert wait < 50, name & " sort was not reached: " & $f.markNames("quality.header ")
+          let line = f.markOf("quality.header Line").centre
+          let filter = f.markOf("quality.filter")
+          let right = filter.pos.x + filter.size.x
+          let at = f.markOf(column).centre
+          if (at.x > line.x and at.x < right) or name == ColLine:
+            f.click(at)
+          else:
+            let inside = vec2(filter.centre.x, line.y + 30)
+            f.moveMouse(inside)
+            f.scrollWheel(inside, 0, sideways = 4))
+    for name in QualityColumnNames: sortColumn(name)
 
     var filterAt = vec2(0, 0)
     proc startFilter(f: FrameInfo) =
@@ -404,9 +512,27 @@ proc main*() =
       if wait == 5: f.pressMouse(filterAt, false)
       if wait == 7: f.typeText("100")
       if wait < 14: return false
-      result = f.has("quality.station 100 1 2 0 0 0 - 0") and
-        not f.has("quality.station 90 1 2 0 0 0 - 0")
-    step("the filter shows one station", startFilter, filtered)
+      f.has("quality.norows " & NoRows) and f.has("quality.mode With a problem (1)") and
+        f.has("quality.mode All (5)")
+    step("the text filter searches within problems", startFilter, filtered)
+    step("All applies the same text filter", showAll, proc (f: FrameInfo): bool =
+      result = wait >= 7
+      if result:
+        let rows = f.markNames("quality.station ")
+        doAssert rows == @["quality.station 100 1 2 0 0 0 - 0"], $rows)
+    let filteredCsv = fx.dir / "out" / "filtered.csv"
+    step("problems mode still exports stations matching the text filter", showProblems,
+      proc (f: FrameInfo): bool = f.has("quality.norows " & NoRows))
+    step("the station CSV names the text filter", exportTo("quality.export", filteredCsv),
+      proc (f: FrameInfo): bool =
+      result = fileExists(filteredCsv) and f.has("quality.exported " & Written)
+      if result:
+        let rows = readFile(filteredCsv).splitLines
+        doAssert rows[3] == "# Station rows: all stations matching \"100\"", $rows
+        doAssert rows[5].startsWith("100,1,") and rows.len == 7, $rows)
+    step("All stays on while looking at another result", showAll,
+      proc (f: FrameInfo): bool =
+      f.markNames("quality.station ") == @["quality.station 100 1 2 0 0 0 - 0"])
 
     proc fileTab(f: FrameInfo) =
       f.apply Command(kind: ckShowFile, panel: MainPanel, path: folder / "sub" / "two.sgd",
@@ -465,7 +591,18 @@ proc main*() =
       if not f.has("quality.counts 2 files, 10 traces") and wait mod 8 == 4:
         f.click(f.markOf("quality.tab Folder").centre)
       result = f.has("quality.counts 2 files, 10 traces")
+      if result:
+        doAssert f.has("quality.norows " & NoRows), "reopening must reset All to With a problem"
     step("hiding kept the Folder answer", backToFolder, folderKept)
+    proc clearFolderFilter(f: FrameInfo) =
+      f.click(f.markOf("quality.filter").centre)
+      f.pressKey(skEnd, true)
+      f.pressKey(skEnd, false)
+      f.pressKey(skBackspace, true, {smCtrl})
+      f.pressKey(skBackspace, false)
+    step("clearing the Folder filter shows its problem row", clearFolderFilter,
+      proc (f: FrameInfo): bool =
+      f.markNames("quality.station ") == @["quality.station 40 1 2 0 2 2 2 2"])
     step("hidden and back: the finished Folder preview was let go",
       proc (f: FrameInfo) = discard,
       proc (f: FrameInfo): bool =
@@ -552,6 +689,9 @@ proc main*() =
       result = f.markNames("quality.stat Source stations").len > 0
       if result:
         doAssert f.has("quality.counts 1 file, 3 traces"), $f.markNames("quality.counts ")
+        doAssert f.has("quality.mode With a problem (3)") and f.has("quality.mode All (3)"),
+          $f.markNames("quality.mode ")
+        doAssert f.markNames("quality.station ").len == 3, $f.markNames("quality.station ")
     step("the other side shows the receiver gather's sources", chooseSources, sourcesShown)
     step("set a minimum with the sources side selected", proc (f: FrameInfo) =
       f.apply(Command(kind: ckQcLimits, qcSetSnr: true, qcMinSnrDb: 6)),

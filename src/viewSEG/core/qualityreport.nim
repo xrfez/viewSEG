@@ -98,8 +98,12 @@ type
     snrTested*, lowSnr*: int ## Sums over all rows, including traces with no station.
 
   QualityReport* = object
+    ## Station rows and totals for one side of a scan.
     stations*: seq[StationRow]
     totals*: Totals
+    problemRows*: int           ## Rows with a finding, including the unknown row if it qualifies.
+    unmeasuredStations*: int    ## Named stations whose traces were all killed.
+    snrUnmeasuredStations*: int ## Named stations without any tested SNR.
 
   StationSortColumn* = enum
     ## A column of `StationRow`.
@@ -250,11 +254,18 @@ func pointText*(r: StationRow): string =
 func stationText(r: StationRow): string =
   lineText(r) & " " & pointText(r) & " " & componentList(r.lacking)
 
-func filterStations*(rows: openArray[StationRow]; filter: string): seq[int] =
+func stationHasProblem*(r: StationRow): bool {.inline.} =
+  ## Whether the row records a bad trace, a missing component, or a noisy, weak or low-SNR trace.
+  r.bad > 0 or r.lackFiles > 0 or r.noisy > 0 or r.weak > 0 or r.lowSnr > 0
+
+func filterStations*(rows: openArray[StationRow]; filter: string; problemsOnly = false): seq[int] =
   ## Indices of the rows whose line, point or lacking components hold every word of
-  ## `filter`, in any case. An empty filter, or one of only spaces, is every row.
+  ## `filter`, in any case. Empty or whitespace-only text matches every row. With
+  ## `problemsOnly`, only rows with a finding are searched.
+  result = @[]
   for i, r in rows:
-    if matchesAll(stationText(r), filter): result.add i
+    if not problemsOnly or r.stationHasProblem:
+      if matchesAll(stationText(r), filter): result.add i
 
 type
   StKey = object
@@ -466,16 +477,20 @@ proc tableOf(b: QualityBuild): QualityReport =
   var lacking, stations = 0
   for key in b.stOrder:
     let acc = b.stations[key]
-    result.stations.add StationRow(line: lineOf(key), point: pointOf(key),
+    let row = StationRow(line: lineOf(key), point: pointOf(key),
       components: acc.components, lacking: acc.lacking, lackFiles: acc.lackFiles,
       seen: acc.seen, killed: acc.killed, bad: acc.bad, counts: acc.counts,
       noisyTested: acc.noisyTested, noisy: acc.noisy, weakTested: acc.weakTested,
       weak: acc.weak, snrTested: acc.snrTested, lowSnr: acc.lowSnr)
+    result.stations.add row
+    inc result.problemRows, int(row.stationHasProblem)
     traces += acc.seen
     killed += acc.killed
     bad += acc.bad
     if key.known:
       inc stations
+      inc result.unmeasuredStations, int(acc.seen == acc.killed)
+      inc result.snrUnmeasuredStations, int(acc.snrTested == 0)
       if acc.bad > 0: inc badStations
       if acc.lackFiles > 0: inc lacking
     noisyTested += acc.noisyTested

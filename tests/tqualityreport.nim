@@ -12,6 +12,7 @@
 ## Sorting raw low counts tied the untested station with a measured zero.
 ## Omitting the SNR columns left both CSV headers short. Removing the unmeasured case
 ## gave a tested count where the report should say SNR not measured.
+## Leaving any one finding out of stationHasProblem missed it in problem_rows.
 
 import std/[assertions, math, options, strutils]
 import processSEG/qc/amplitude
@@ -33,6 +34,14 @@ proc stationAt(rows: openArray[StationRow]; line, point: float64): StationRow =
   doAssert false, "no station " & $line & ":" & $point
 
 proc main*() =
+  block problem_rows:
+    for row in [StationRow(bad: 1), StationRow(lackFiles: 1), StationRow(noisy: 1),
+        StationRow(weak: 1), StationRow(lowSnr: 1)]:
+      doAssert row.stationHasProblem, "a station finding was missed: " & $row
+    doAssert not StationRow(seen: 1, killed: 1).stationHasProblem
+    doAssert not StationRow(seen: 1).stationHasProblem, "unmeasured SNR alone is not a problem"
+    doAssert not StationRow(seen: 1, snrTested: 1).stationHasProblem
+
   block findings_drop_weak_and_noisy:
     doAssert findingsOf({afWeak, afNoisy, afDead}, false) == {qfAllZero}
     doAssert findingsOf({afClipped, afSpiky, afWeak}, false) == {qfClipped, qfSpiky}
@@ -182,6 +191,8 @@ proc main*() =
     doAssert unknown.isUnknown and unknown.seen == 3 and unknown.lineText == "unknown", $unknown
     doAssert report.totals.stations == 1 and report.totals.badStations == 0 and
       report.totals.traces == 4 and report.totals.bad == 3, $report.totals
+    doAssert report.problemRows == 1 and report.snrUnmeasuredStations == 1
+    doAssert filterStations(report.stations, "unknown", problemsOnly = true) == @[1]
     doAssert "Receiver stations with a bad trace: 0 of 1 (0%)" in
       statisticLines(report.totals, ssReceivers, false)
     doAssert stationsCsv(report.stations).splitLines[2].startsWith("unknown,,"),
@@ -237,6 +248,8 @@ proc main*() =
     let report = qualityReport(b)
     doAssert filterStations(report.stations, "") == @[0, 1]
     doAssert filterStations(report.stations, "   ") == @[0, 1]
+    doAssert filterStations(report.stations, "   ", problemsOnly = true) == @[0]
+    doAssert filterStations(report.stations, "11", problemsOnly = true).len == 0
     let hit = filterStations(report.stations, "10 1.5")
     doAssert hit.len == 1 and report.stations[hit[0]].point == 1.5
     doAssert filterStations(report.stations, "1.5 11").len == 0

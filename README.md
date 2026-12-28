@@ -15,6 +15,8 @@ where they were recorded.
 - **Check first-break picks.** Compare picks with the fitted model and nearby traces,
   and see when an earlier onset makes a pick doubtful.
   [First-break overlay](docs/plot-window.md#first-break-overlay)
+- **Find stations with trace problems.** Trace quality opens on problem stations, with the
+  complete list one click away. [Trace quality](docs/user/QUICKSTART.md#trace-quality)
 - **See why a sweep failed.** Compare phase, force, frequency and distortion
   against the planned sweep. Followed phase tracks full turns and shows gaps in the
   measurement. The verdict names findings such as a late start, a wrong frequency band

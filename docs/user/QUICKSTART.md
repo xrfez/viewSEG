@@ -682,8 +682,7 @@ A run is a background job with its progress bar and **Stop**.
 When Missing traces is running the same scan, **Stop** ends it for both.
 
 With shots in the shot table, the File and Folder tabs also say how many of the traces measured
-match the shot log and the survey (the **job subtotal**); the figures and the table are of
-every trace measured.
+match the shot log and the survey (the **job subtotal**). The figures cover the entire scan.
 
 **Database** shows the whole job from the counts stored in the project's database (until
 **Add job counts** on the File or Folder tab has written a file, the tab says **No
@@ -794,12 +793,24 @@ relation file, every trace is measured. Every column header has a tooltip that s
 counts.
 Nothing is looked up by a record number, and the table has no column for one.
 
-A box above the table narrows the rows by line, point or component; each tab keeps its own. Click a column header
-to sort by it (again for the other way; Shift-click adds a column). The sort's place is a
-small number after the header name. When a file or a trace could not be read, a line says
-how many; **Unread** opens that list, each with the reason.
+The File and Folder tables open on **With a problem**. A row qualifies if it has a bad trace
+(dead, all zero, constant, clipped, spiky, DC offset or not finite), a missing component, a
+noisy or weak trace, or a trace below the scan's minimum SNR. A killed trace alone does not
+qualify. Click **All** to see every row. Both buttons count rows before applying the text
+filter, including the **unknown** row when present. The choice stays while the window is open.
+When no row has a problem, a line gives the number of named stations measured and counts
+stations with only killed traces as not measured. When the scan used an SNR limit, the line
+also gives the number of named stations without an SNR measurement, if any.
 
-**Export CSV...** writes the table, only the rows the filter leaves in sight; its first line, a comment, names the stations (receiver or source). It does not write over a file the scan read or one open in viewSEG, nor over one of the project's own files: the records database and its copy in the project folder, a shot-log file or a survey file the project imported, the project document. The window says the CSV was not written, and the file is left as it was.
+A box beside the buttons narrows the chosen list by line, point or component. Each tab keeps its
+own text. Click a column header to sort by it and click it again to reverse the order.
+Shift-click adds a column. The sort's place is a small number after the header name. When a file
+or a trace could not be read, **Unread** shows how many and opens a list with each reason.
+
+**Export CSV...** writes every station row that matches the text filter, in the table's sort
+order. Its comments name the side (receiver or source) and the filter used. The window refuses
+to replace a file the scan read, a file open in viewSEG, or a project file. This includes the
+records database and its copy, imported shot-log and survey files, and the project document.
 **statistics in a second file** also writes the figures beside the one you save, with
 `-statistics` before the extension.
 

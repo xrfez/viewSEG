@@ -23,6 +23,10 @@ restart. Windows keep their places and sizes. The Window menu keeps the choice o
 computer. Agents can set it for the session with `size`. In a narrow window, **»**
 at the end of the menu bar opens the menus that do not fit.
 
+The File and Folder tabs of Trace quality open on stations with problems. The buttons show
+the problem and total counts, and **All** brings back the complete list in one click. A clean
+result says how many stations were measured. The station CSV header records the text filter.
+
 If a Start time sort cannot read a trace header, the plot keeps its previous order and
 Messages gives the read error. The sort can be tried again. Output reports the error
 for that file and removes the partial file. Traces without a start time still sort last.

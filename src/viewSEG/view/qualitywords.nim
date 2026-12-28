@@ -90,9 +90,21 @@ const
     "files. A trace with several findings is one bad trace."
   FilterStations* = rwQuality.optionLabel(roFilter)
   FilterStationsTip* = rwQuality.optionTip(roFilter)
+  WithProblem* = "With a problem"     ## Default station list.
+  AllStations* = "All"                ## Complete station list.
 
 func plural(n: int; one, many: string): string =
   $n & " " & (if n == 1: one else: many)
+
+func noProblemsLine*(report: QualityReport; minSnrDb: Option[float64]): string =
+  ## Counts named stations with and without measurements, including SNR when a limit was used.
+  let unmeasured = report.unmeasuredStations
+  let measured = report.totals.stations - unmeasured
+  result = plural(measured, "station", "stations") & " measured, none with a problem"
+  if unmeasured > 0: result.add ", " & $unmeasured & " not measured"
+  if minSnrDb.isSome and report.snrUnmeasuredStations > 0:
+    let stations = plural(report.snrUnmeasuredStations, "station", "stations")
+    result.add " (SNR not measured at " & stations & ")"
 
 func percentOf(n, whole: int): string =
   ## `n` of `whole` as a percentage, 0 for an empty whole.

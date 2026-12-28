@@ -147,7 +147,7 @@ func optionTip*(w: ReportWindow; o: ReportOption): string =
     "When the files hold both shot gathers and receiver gathers, the table lists one side" &
       " at a time: receiver stations, or source stations. Shown only then."
   of roExport:
-    "Writes the table as it is shown now, with your filter, to a CSV file you choose. A" &
+    "Writes the rows matching the text filter, in table order, to a CSV file you choose. A" &
       " file the scan read, or one that is open in viewSEG, is never replaced."
   of roStats:
     "Also write a file beside the one you save, with -statistics before the extension."
