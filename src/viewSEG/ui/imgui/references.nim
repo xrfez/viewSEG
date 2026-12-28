@@ -158,7 +158,7 @@ proc drawOverwrite(ui: var ReferencesUi; st: AppState; marks: var Marks): seq[Co
   centreModal(id)
   igSetNextWindowSizeConstraints(ImVec2_c(x: igGetFontSize() * 30, y: 0),
     ImVec2_c(x: igGetFontSize() * 40, y: 4000), nil, nil)
-  if not igBeginPopupModal(id.cstring, nil, ImGui_WindowFlags_AlwaysAutoResize.cint): return
+  if not beginModal(id, ImGui_WindowFlags_AlwaysAutoResize.cint).shown: return
   marks.markWindow("references.overwrite")
   let name = if ui.overwrite.kind == ckStoreReference: ui.overwrite.refStore.name.strip
              else: ui.overwrite.refGenerate.name.strip
@@ -179,7 +179,7 @@ proc drawOverwrite(ui: var ReferencesUi; st: AppState; marks: var Marks): seq[Co
       y: 0)): igCloseCurrentPopup()
   marks.mark("references.overwrite.cancel")
   tip(ReferenceWords[roOverwriteCancel].explain)
-  igEndPopup()
+  endModal()
 
 proc drawReferences*(ui: var ReferencesUi; title: string; st: AppState; t: Theme;
     marks: var Marks): ReferencesOutput =

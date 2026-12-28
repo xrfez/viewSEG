@@ -33,7 +33,7 @@ proc placeNext*(number: int; size: (float32, float32); scale: float32) =
 var framesOpen: Table[string, int] ## per modal: the frames it has been open
 
 proc centreModal*(id: string) =
-  ## Call just before `igBeginPopupModal(id)`: the confirmation or dialog opens
+  ## Call before `beginModal(id)`: the confirmation or dialog opens
   ## in the middle of the main window's work area, whichever window asked for
   ## it. An auto-sized window has no size in its first frames, so the middle is
   ## kept for the first few; after that the user may move it.
@@ -43,3 +43,35 @@ proc centreModal*(id: string) =
     let vp = igGetMainViewport()
     igSetNextWindowPos(ImVec2_c(x: vp.WorkPos.x + vp.WorkSize.x / 2,
       y: vp.WorkPos.y + vp.WorkSize.y / 2), ImGui_Cond_Always.cint, ImVec2_c(x: 0.5, y: 0.5))
+
+proc beginModal*(id: string; flags: cint = 0): tuple[shown, dismissed: bool] =
+  ## Begins a modal with a title-bar X. Call `endModal` when `shown` is true.
+  ## On X, Escape or a desktop close, `dismissed` is true and the popup is already closed.
+  let wasOpen = igIsPopupOpen_Str(id.cstring, 0)
+  var open = true
+  var deferredClose: ptr ImGuiViewport = nil
+  if wasOpen:
+    let win = igFindWindowByName(id.cstring)
+    if win != nil:
+      let top = igGetTopMostPopupModal()
+      if top == win:
+        let owner = win.NavRootFocusScopeId
+        let key = ImGui_Key_Escape.cint
+        if igTestShortcutRouting(key, owner):
+          open = not igIsKeyChordPressed_InputFlags(key, 0, owner)
+      elif top != nil:
+        if igIsWindowWithinBeginStackOf(top, win) and win.Viewport != nil:
+          # A desktop close applies to all the windows in its viewport by default.
+          let vp = addr win.Viewport.internal_ImGuiViewport
+          if vp.PlatformRequestClose:
+            deferredClose = vp
+            vp.PlatformRequestClose = false
+  result.shown = igBeginPopupModal(id.cstring, addr open, flags)
+  if deferredClose != nil: deferredClose.PlatformRequestClose = true
+  result.dismissed = wasOpen and not open
+
+proc endModal*() =
+  ## Ends the modal and routes the next Escape after its input fields and lists.
+  discard igSetShortcutRouting(ImGui_Key_Escape.cint, ImGui_InputFlags_RouteFocused.cint,
+    igGetCurrentFocusScope())
+  igEndPopup()

@@ -424,8 +424,7 @@ proc drawArchive*(ui: var ArchiveUi; title: string; st: AppState; t: Theme;
   centreModal(ConfirmId)
   igSetNextWindowSizeConstraints(ImVec2_c(x: igGetFontSize() * 26, y: 0),
     ImVec2_c(x: 4000, y: 4000), nil, nil)
-  let confirming = igBeginPopupModal(ConfirmId.cstring, nil,
-    ImGui_WindowFlags_AlwaysAutoResize.cint)
+  let confirming = beginModal(ConfirmId, ImGui_WindowFlags_AlwaysAutoResize.cint).shown
   ui.confirmWasOpen.handBack(confirming, title)
   if confirming:
     marks.markWindow("references.confirm")
@@ -443,4 +442,4 @@ proc drawArchive*(ui: var ArchiveUi; title: string; st: AppState; t: Theme;
     if igButton(ReferenceWords[roCancel].label.cstring, ImVec2_c(x: 0, y: 0)): igCloseCurrentPopup()
     marks.mark("references.confirm.cancel")
     tip(ReferenceWords[roCancel].explain)
-    igEndPopup()
+    endModal()

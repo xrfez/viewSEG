@@ -93,7 +93,9 @@ proc drawConfirm(ui: var MemoryUi; st: AppState; res: var MemoryOutput; marks: v
     ui.popup = false
   igSetNextWindowSize(ImVec2_c(x: igGetFontSize() * 30, y: 0), ImGui_Cond_Appearing.cint)
   centreModal(confirmId)
-  if igBeginPopupModal(confirmId.cstring, nil, ImGui_WindowFlags_AlwaysAutoResize.cint):
+  let modal = beginModal(confirmId, ImGui_WindowFlags_AlwaysAutoResize.cint)
+  var cancelled = modal.dismissed
+  if modal.shown:
     marks.markWindow("memory.confirm")
     let choices = MemoryChoices(confirmingForget: true)
     let n = ui.going.len
@@ -119,13 +121,13 @@ proc drawConfirm(ui: var MemoryUi; st: AppState; res: var MemoryOutput; marks: v
     tip(remove.explain)
     igSameLine(0, -1)
     let cancel = st.memoryDoc(moConfirmCancel, choices)
-    if igButton(cancel.label.cstring, ImVec2_c(x: 0, y: 0)) or
-        igIsKeyPressed_Bool(ImGui_Key_Escape, false):
-      ui.going.setLen 0
+    if igButton(cancel.label.cstring, ImVec2_c(x: 0, y: 0)):
+      cancelled = true
       igCloseCurrentPopup()
     marks.mark(cancel.id)
     tip(cancel.explain)
-    igEndPopup()
+    endModal()
+  if cancelled: ui.going.setLen 0
 
 proc drawCompact(ui: var MemoryUi; st: AppState; rows: openArray[MemoryRow];
     res: var MemoryOutput; marks: var Marks) =
@@ -136,7 +138,7 @@ proc drawCompact(ui: var MemoryUi; st: AppState; rows: openArray[MemoryRow];
     ui.compactPopup = false
   igSetNextWindowSize(ImVec2_c(x: igGetFontSize() * 32, y: 0), ImGui_Cond_Appearing.cint)
   centreModal(compactId)
-  if igBeginPopupModal(compactId.cstring, nil, ImGui_WindowFlags_AlwaysAutoResize.cint):
+  if beginModal(compactId, ImGui_WindowFlags_AlwaysAutoResize.cint).shown:
     marks.markWindow("memory.compact.confirm")
     let choices = MemoryChoices(confirmingCompact: true)
     let page = st.recordsPage
@@ -158,12 +160,11 @@ proc drawCompact(ui: var MemoryUi; st: AppState; rows: openArray[MemoryRow];
     if not go.available: marks.mark("memory.compact.go.disabled")
     igSameLine(0, -1)
     let cancel = st.memoryDoc(moCompactCancel, choices)
-    if igButton(cancel.label.cstring, ImVec2_c(x: 0, y: 0)) or
-        igIsKeyPressed_Bool(ImGui_Key_Escape, false):
+    if igButton(cancel.label.cstring, ImVec2_c(x: 0, y: 0)):
       igCloseCurrentPopup()
     marks.mark(cancel.id)
     tip(cancel.explain)
-    igEndPopup()
+    endModal()
 
 proc drawMemory*(ui: var MemoryUi; title: string; st: AppState; t: Theme;
     marks: var Marks): MemoryOutput =

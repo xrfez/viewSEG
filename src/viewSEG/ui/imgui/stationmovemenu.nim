@@ -161,7 +161,7 @@ proc drawStationMoveDialog*(ui: var StationMoveUi; st: AppState; marks: var Mark
   centreModal(DialogId)
   igSetNextWindowSizeConstraints(ImVec2_c(x: igGetFontSize() * 24, y: 0),
     ImVec2_c(x: igGetFontSize() * 34, y: 4000), nil, nil)
-  if not igBeginPopupModal(DialogId.cstring, nil, ImGui_WindowFlags_AlwaysAutoResize.cint):
+  if not beginModal(DialogId, ImGui_WindowFlags_AlwaysAutoResize.cint).shown:
     return
   marks.markWindow("stamove")
   let unit = st.stationMoveUnit.abbreviation
@@ -214,7 +214,7 @@ proc drawStationMoveDialog*(ui: var StationMoveUi; st: AppState; marks: var Mark
   marks.mark("stamove.move")
   tip(if ok: "Keep this position for the station" else: "X and Y are numbers")
   igSameLine(0, -1)
-  if igButton("Cancel", ImVec2_c(x: 0, y: 0)) or igIsKeyPressed_Bool(ImGui_Key_Escape, false):
+  if igButton("Cancel", ImVec2_c(x: 0, y: 0)):
     igCloseCurrentPopup()
   marks.mark("stamove.cancel")
-  igEndPopup()
+  endModal()

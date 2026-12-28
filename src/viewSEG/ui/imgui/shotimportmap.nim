@@ -138,9 +138,9 @@ proc refresh(ui: var ImportMapUi; log: ShotLog) =
 
 proc closeStale() =
   if igIsPopupOpen_Str(ImportMapId.cstring, 0):
-    if igBeginPopupModal(ImportMapId.cstring, nil, 0):
+    if beginModal(ImportMapId).shown:
       igCloseCurrentPopup()
-      igEndPopup()
+      endModal()
 
 proc drawImportMap*(ui: var ImportMapUi; offer: MapOffer; t: Theme; marks: var Marks):
     seq[Command] =
@@ -160,7 +160,12 @@ proc drawImportMap*(ui: var ImportMapUi; offer: MapOffer; t: Theme; marks: var M
   let vp = igGetMainViewport()
   igSetNextWindowSize(ImVec2_c(x: min(igGetFontSize() * 52, vp.WorkSize.x - 40),
     y: min(igGetFontSize() * 36, vp.WorkSize.y - 40)), ImGui_Cond_Appearing.cint)
-  if not igBeginPopupModal(ImportMapId.cstring, nil, 0): return
+  let modal = beginModal(ImportMapId)
+  var cancelled = modal.dismissed
+  defer:
+    if cancelled:
+      result.add Command(kind: ckImportShotLog, logDropMap: true, logReview: offer.review)
+  if not modal.shown: return
   marks.markWindow("shotlog.import")
   igTextWrapped("%s", ("Columns of " & offer.name & ". " & Intro).cstring)
   let log = offer.log
@@ -302,9 +307,8 @@ proc drawImportMap*(ui: var ImportMapUi; offer: MapOffer; t: Theme; marks: var M
   marks.mark("shotlog.apply")
   optionTip(coApply, marks, fault)
   igSameLine(0, -1)
-  if igButton(CancelButton.cstring, ImVec2_c(x: 0, y: 0)) or
-      igIsKeyPressed_Bool(ImGui_Key_Escape, false):
-    result.add Command(kind: ckImportShotLog, logDropMap: true, logReview: offer.review)
+  if igButton(CancelButton.cstring, ImVec2_c(x: 0, y: 0)):
+    cancelled = true
     igCloseCurrentPopup()
   marks.mark("shotlog.cancel")
   optionTip(coCancel, marks)
@@ -314,7 +318,7 @@ proc drawImportMap*(ui: var ImportMapUi; offer: MapOffer; t: Theme; marks: var M
     ui.touched = true
   marks.mark("shotlog.guess")
   optionTip(coGuess, marks)
-  igEndPopup()
+  endModal()
 
 const ShotQuestionId = "Import shot log###shotlog.question"
 
@@ -326,23 +330,23 @@ proc drawShotQuestion*(q: ShotQuestion; marks: var Marks): seq[Command] =
   if not igIsPopupOpen_Str(ShotQuestionId.cstring, 0):
     igOpenPopup_Str(ShotQuestionId.cstring, 0)
   centreModal(ShotQuestionId)
-  if igBeginPopupModal(ShotQuestionId.cstring, nil, ImGui_WindowFlags_AlwaysAutoResize.cint):
+  let modal = beginModal(ShotQuestionId, ImGui_WindowFlags_AlwaysAutoResize.cint)
+  var answer = if modal.dismissed: ord(siaCancel) else: -1
+  if modal.shown:
     marks.markWindow("shotlog.question")
     igTextWrapped("%s", importQuestion(q.name, q.missing).cstring)
     igSeparator()
-    var answer = -1
     if igButton("Remove", ImVec2_c(x: 0, y: 0)): answer = ord(siaRemove)
     marks.mark("shotlog.question.remove")
     igSameLine(0, -1)
     if igButton("Keep", ImVec2_c(x: 0, y: 0)): answer = ord(siaKeep)
     marks.mark("shotlog.question.keep")
     igSameLine(0, -1)
-    if igButton("Cancel", ImVec2_c(x: 0, y: 0)) or igIsKeyPressed_Bool(ImGui_Key_Escape,
-        false):
+    if igButton("Cancel", ImVec2_c(x: 0, y: 0)):
       answer = ord(siaCancel)
     marks.mark("shotlog.question.cancel")
-    if answer >= 0:
-      result.add Command(kind: ckAnswerShotImport, shotAsked: q.asked,
-        shotAnswer: ShotImportAnswer(answer))
-      igCloseCurrentPopup()
-    igEndPopup()
+    if answer >= 0: igCloseCurrentPopup()
+    endModal()
+  if answer >= 0:
+    result.add Command(kind: ckAnswerShotImport, shotAsked: q.asked,
+      shotAnswer: ShotImportAnswer(answer))

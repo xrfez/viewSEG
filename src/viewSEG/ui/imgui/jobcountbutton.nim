@@ -41,7 +41,7 @@ proc drawAddJobCounts*(st: AppState; marks: var Marks; prefix: string; folderTab
     igOpenPopup_Str(id.cstring, 0)
     openAsk[prefix] = false
   centreModal(id)
-  if igBeginPopupModal(id.cstring, nil, ImGui_WindowFlags_AlwaysAutoResize.cint):
+  if beginModal(id, ImGui_WindowFlags_AlwaysAutoResize.cint).shown:
     igTextUnformatted("Add the job counts of this selection?".cstring, nil)
     for side in switchWords(st.jobCounts.switchChoice):
       igTextUnformatted(side.cstring, nil)
@@ -54,10 +54,9 @@ proc drawAddJobCounts*(st: AppState; marks: var Marks; prefix: string; folderTab
     marks.mark(prefix & ".addjob.confirm")
     tip(if quality: qoAddConfirm.qualityTip else: moAddConfirm.missingTip)
     igSameLine(0, -1)
-    if igButton(qoAddCancel.qualityLabel.cstring, ImVec2_c(x: 0, y: 0)) or
-        igIsKeyPressed_Bool(ImGui_Key_Escape, false):
+    if igButton(qoAddCancel.qualityLabel.cstring, ImVec2_c(x: 0, y: 0)):
       igCloseCurrentPopup()
     igSetItemDefaultFocus()
     marks.mark(prefix & ".addjob.cancel")
     tip(if quality: qoAddCancel.qualityTip else: moAddCancel.missingTip)
-    igEndPopup()
+    endModal()

@@ -219,7 +219,7 @@ proc drawSaveLayout*(lay: var LayoutFlow; core: var AppState; marks: var Marks;
     igOpenPopup_Str(id, 0)
     lay.askLayoutName = false
   centreModal(id)
-  if igBeginPopupModal(id, nil, ImGui_WindowFlags_AlwaysAutoResize.cint):
+  if beginModal(id, ImGui_WindowFlags_AlwaysAutoResize.cint).shown:
     marks.markWindow("save layout")
     igTextUnformatted("A name for the arrangement on screen:", nil)
     if igIsWindowAppearing(): igSetKeyboardFocusHere(0)
@@ -246,9 +246,10 @@ proc drawSaveLayout*(lay: var LayoutFlow; core: var AppState; marks: var Marks;
     igEndDisabled()
     marks.mark("save layout.save")
     igSameLine(0, -1)
-    if igButton("Cancel", ImVec2_c(x: 0, y: 0)) or igIsKeyPressed_Bool(ImGui_Key_Escape, false):
+    if igButton("Cancel", ImVec2_c(x: 0, y: 0)):
       igCloseCurrentPopup()
-    igEndPopup()
+    marks.mark("save layout.cancel")
+    endModal()
 
 proc placement(window: ptr SDL_Window; core: AppState): WindowPlacement =
   ## Where the main window is now: its place and size, kept from before

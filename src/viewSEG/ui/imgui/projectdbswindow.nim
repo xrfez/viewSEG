@@ -99,7 +99,9 @@ proc drawConfirm(ui: var ProjectDbsUi; page: ProjectDbs; res: var ProjectDbsOutp
   centreModal(ConfirmId)
   igSetNextWindowSizeConstraints(ImVec2_c(x: igGetFontSize() * 28, y: 0),
     ImVec2_c(x: igGetFontSize() * 46, y: 4000), nil, nil)
-  if igBeginPopupModal(ConfirmId.cstring, nil, ImGui_WindowFlags_AlwaysAutoResize.cint):
+  let modal = beginModal(ConfirmId, ImGui_WindowFlags_AlwaysAutoResize.cint)
+  var cancelled = modal.dismissed
+  if modal.shown:
     marks.markWindow("projectdbs.confirm")
     let words = question(ui.askedName, ui.askedKey, ui.askedFolder, ui.askedSize)
     igTextWrapped("%s", words.cstring)
@@ -116,14 +118,14 @@ proc drawConfirm(ui: var ProjectDbsUi; page: ProjectDbs; res: var ProjectDbsOutp
     marks.mark("projectdbs.confirm.delete")
     tip(if why.len > 0: why else: "Delete this computer's copy. The project folder stays")
     igSameLine(0, -1)
-    if igButton("Cancel", ImVec2_c(x: 0, y: 0)) or igIsKeyPressed_Bool(ImGui_Key_Escape,
-        false):
-      ui.askedKey = ""
+    if igButton("Cancel", ImVec2_c(x: 0, y: 0)):
+      cancelled = true
       igCloseCurrentPopup()
     igSetItemDefaultFocus()
     marks.mark("projectdbs.confirm.cancel")
     tip("Keep the database (Escape)")
-    igEndPopup()
+    endModal()
+  if cancelled: ui.askedKey = ""
 
 proc drawProjectDbs*(ui: var ProjectDbsUi; title: string; st: AppState;
     marks: var Marks): ProjectDbsOutput =

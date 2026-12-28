@@ -21,6 +21,9 @@ crash file is no longer left empty when the program is ended while that message 
 The buttons above the Seismic plot have new symbols, one family of traces and bands that stay
 apart at small sizes: positive and negative fill no longer look alike.
 
+Dialog title-bar X buttons, Escape and desktop close requests now dismiss dialogs like Cancel
+or Close, including in their own desktop windows.
+
 Agent control no longer slows drawing down while no agent is calling. With a 65 MB record a
 frame took 10 to 12 ms longer for it.
 

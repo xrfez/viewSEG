@@ -40,8 +40,7 @@ proc drawClearJobCounts*(ui: var ClearJobCountsUi; st: AppState; marks: var Mark
   centreModal(ClearJobCountsId)
   igSetNextWindowSizeConstraints(ImVec2_c(x: igGetFontSize() * 26, y: 0),
     ImVec2_c(x: igGetFontSize() * 34, y: 4000), nil, nil)
-  let showing = igBeginPopupModal(ClearJobCountsId.cstring, nil,
-    ImGui_WindowFlags_AlwaysAutoResize.cint)
+  let showing = beginModal(ClearJobCountsId, ImGui_WindowFlags_AlwaysAutoResize.cint).shown
   if ui.origin.len > 0: ui.wasOpen.handBack(showing, ui.origin) else: ui.wasOpen = showing
   if showing:
     marks.markWindow("jobcounts.clear")
@@ -63,8 +62,7 @@ proc drawClearJobCounts*(ui: var ClearJobCountsUi; st: AppState; marks: var Mark
       igEndDisabled()
       marks.mark("jobcounts.clear.confirm")
       igSameLine(0, -1)
-      if igButton("Cancel", ImVec2_c(x: 0, y: 0)) or igIsKeyPressed_Bool(ImGui_Key_Escape,
-          false):
+      if igButton("Cancel", ImVec2_c(x: 0, y: 0)):
         igCloseCurrentPopup()
       marks.mark("jobcounts.clear.cancel")
-    igEndPopup()
+    endModal()

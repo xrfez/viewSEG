@@ -3,7 +3,7 @@
 ## driver it draws with, the compiler), for a bug report; Copy puts them on
 ## the clipboard. When the coordinate library is compiled in, the box also
 ## acknowledges that the EPSG dataset is owned by IOGP and used under its
-## Terms of Use. A modal popup: Escape or Close closes it.
+## Terms of Use. A modal popup with a Close button.
 
 import imguin/cimgui
 from explainmenu import TipWidth
@@ -46,8 +46,7 @@ proc drawAbout*(ui: var AboutUi; t: Theme; marks: var Marks) =
     igOpenPopup_Str(PopupId, 0)
     ui.ask = false
   centreModal(PopupId)
-  if not igBeginPopupModal(PopupId, nil,
-      ImGui_WindowFlags_AlwaysAutoResize.cint): return
+  if not beginModal(PopupId, ImGui_WindowFlags_AlwaysAutoResize.cint).shown: return
   marks.markWindow("about")
   igTextUnformatted(("viewSEG " & ViewSEGVersion).cstring, nil)
   igPushStyleColor_Vec4(ImGui_Col_Text.cint, vec4(t.roles[rlTextDim]))
@@ -110,8 +109,7 @@ proc drawAbout*(ui: var AboutUi; t: Theme; marks: var Marks) =
     igPopTextWrapPos()
     igEndTooltip()
   igSameLine(0, -1)
-  if igButton("Close", ImVec2_c(x: 0, y: 0)) or igIsKeyPressed_Bool(
-      ImGui_Key_Escape, false):
+  if igButton("Close", ImVec2_c(x: 0, y: 0)):
     igCloseCurrentPopup()
   marks.mark("about.close")
   if igIsItemHovered(ImGui_HoveredFlags_ForTooltip.cint) and igBeginItemTooltip():
@@ -119,4 +117,4 @@ proc drawAbout*(ui: var AboutUi; t: Theme; marks: var Marks) =
     igTextUnformatted("Close this box (Escape)", nil)
     igPopTextWrapPos()
     igEndTooltip()
-  igEndPopup()
+  endModal()

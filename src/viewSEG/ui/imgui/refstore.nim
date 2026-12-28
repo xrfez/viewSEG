@@ -4,7 +4,7 @@ import std/[math, strutils]
 import imguin/cimgui
 import ../../core/[refdocs, references, state]
 import ../../view/theme
-import marks, style
+import marks, placement, style
 import refoutput
 
 type
@@ -41,7 +41,7 @@ proc drawStore*(d: var StoreDialog; st: AppState; t: Theme; marks: var Marks): s
   let vp = igGetMainViewport() # centred on the main window, as it opens, never above it
   igSetNextWindowPos(ImVec2_c(x: vp.WorkPos.x + vp.WorkSize.x / 2,
     y: vp.WorkPos.y + vp.WorkSize.y / 2), ImGui_Cond_Appearing.cint, ImVec2_c(x: 0.5, y: 0.5))
-  let open = igBeginPopupModal(id.cstring, nil, ImGui_WindowFlags_AlwaysAutoResize.cint)
+  let open = beginModal(id, ImGui_WindowFlags_AlwaysAutoResize.cint).shown
   if d.wasOpen and not open:
     # The modal had the keys. Give them back to the plot, which this is drawn from.
     igSetWindowFocus_Nil()
@@ -135,4 +135,4 @@ proc drawStore*(d: var StoreDialog; st: AppState; t: Theme; marks: var Marks): s
       y: 0)): igCloseCurrentPopup()
   marks.mark("store.cancel")
   tip(ReferenceWords[roStoreCancel].explain)
-  igEndPopup()
+  endModal()

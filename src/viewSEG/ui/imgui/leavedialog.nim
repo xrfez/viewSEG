@@ -27,7 +27,9 @@ proc drawLeaveAsk*(asking: bool; work: openArray[string]; marks: var Marks): Lea
   centreModal(LeaveId)
   igSetNextWindowSizeConstraints(ImVec2_c(x: igGetFontSize() * 26, y: 0),
     ImVec2_c(x: igGetFontSize() * 34, y: 4000), nil, nil)
-  if igBeginPopupModal(LeaveId.cstring, nil, ImGui_WindowFlags_AlwaysAutoResize.cint):
+  let modal = beginModal(LeaveId, ImGui_WindowFlags_AlwaysAutoResize.cint)
+  var stay = modal.dismissed
+  if modal.shown:
     marks.markWindow("leave.ask")
     igTextWrapped("%s", LeaveWords.cstring)
     if work.len == 0: igTextWrapped("%s", LeaveDoneWords.cstring)
@@ -39,9 +41,9 @@ proc drawLeaveAsk*(asking: bool; work: openArray[string]; marks: var Marks): Lea
     if igButton(LeaveGoOnWords.cstring, ImVec2_c(x: 0, y: 0)): result = lcGoOn
     marks.mark("leave.ask.goon")
     igSameLine(0, -1)
-    if igButton(LeaveStayWords.cstring, ImVec2_c(x: 0, y: 0)) or
-        igIsKeyPressed_Bool(ImGui_Key_Escape, false):
-      result = lcStay
+    if igButton(LeaveStayWords.cstring, ImVec2_c(x: 0, y: 0)):
+      stay = true
     marks.mark("leave.ask.stay")
-    if result != lcNone: igCloseCurrentPopup()
-    igEndPopup()
+    if stay or result != lcNone: igCloseCurrentPopup()
+    endModal()
+  if stay: result = lcStay

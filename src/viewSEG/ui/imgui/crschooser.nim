@@ -16,7 +16,7 @@ import imguin/cimgui
 import ../../core/[crsdocs, crsrows, optiondocs, state, survey]
 import ../../core/app/gridfolderstate
 import ../../view/[crslist, gridwords, headwords, theme]
-import marks, style
+import marks, placement, style
 from explainmenu import TipWidth
 from outputwindow import fileUrl
 
@@ -170,10 +170,6 @@ proc pollGridFolders*(c: var CrsChooser; st: var AppState) =
     st.report(sevWarning, "grid folders", "Could not create the project grids folder. " &
       reply.refusal)
 
-proc close(c: var CrsChooser) =
-  c.shownFrame = 0
-  igCloseCurrentPopup()
-
 proc drawGrids(c: var CrsChooser; st: AppState; t: Theme; marks: var Marks; grids: OptionDoc) =
   let folders = st.gridFolders
   if not c.gridsRead or folders != c.gridPaths:
@@ -223,7 +219,7 @@ proc drawCrsChooser*(c: var CrsChooser; st: AppState; t: Theme;
   ## Draws the chooser while it is open. The result is the code of the system the user
   ## accepted this frame with OK, Use or a double-click, else "". `needCatalog` is set while
   ## the list is wanted and the caller has yet to ask for it.
-  ## `gridsOnly` switches to the grid view, which stays open until the user clicks Close.
+  ## `gridsOnly` switches to the grid view, whose button is Close.
   ## `heading`, when given, is said above the search: what the system is chosen for.
   ## `popupId`, when given, is this chooser's own popup, so that it is never drawn into
   ## another chooser's; the window mark is the part of that id after `###`.
@@ -237,7 +233,9 @@ proc drawCrsChooser*(c: var CrsChooser; st: AppState; t: Theme;
     vp.WorkSize.y / 2), ImGui_Cond_Appearing.cint, ImVec2_c(x: 0.5, y: 0.5))
   igSetNextWindowSize(ImVec2_c(x: min(igGetFontSize() * 52, vp.WorkSize.x - 40),
     y: min(igGetFontSize() * 36, vp.WorkSize.y - 40)), ImGui_Cond_Appearing.cint)
-  if not igBeginPopupModal(id.cstring, nil, 0): return
+  defer:
+    if not igIsPopupOpen_Str(id.cstring, 0): c.shownFrame = 0
+  if not beginModal(id).shown: return
   c.shownFrame = igGetFrameCount()
   marks.markWindow(id.popupWindowMark)
   let rows = crsDocs(st)
@@ -245,10 +243,10 @@ proc drawCrsChooser*(c: var CrsChooser; st: AppState; t: Theme;
   if c.gridsOnly:
     c.drawGrids(st, t, marks, rows[crsGrids])
     if igButton(rows[crsClose].label.cstring, ImVec2_c(x: igGetFontSize() * 6, y: 0)):
-      c.close()
+      igCloseCurrentPopup()
     marks.mark("crs.grids.close")
     tip(rows[crsClose].explain, "crs.grids.close", marks)
-    igEndPopup()
+    endModal()
     return
   let cat = st.crsCatalog
   if cat.status in {catIdle} or (cat.status == catUnavailable and cat.retry):
@@ -310,7 +308,7 @@ proc drawCrsChooser*(c: var CrsChooser; st: AppState; t: Theme;
           c.picked = r.code
           if igIsMouseDoubleClicked_Nil(0):
             result = r.code
-            c.close()
+            igCloseCurrentPopup()
         if k == 0: marks.mark("crs.row.first")
         tip(rows[crsResult].explain, $crsResult, marks)
         discard igTableNextColumn()
@@ -335,19 +333,19 @@ proc drawCrsChooser*(c: var CrsChooser; st: AppState; t: Theme;
   let proposed = c.drawProposals(marks, rows[crsUse])
   if proposed.len > 0:
     result = proposed
-    c.close()
+    igCloseCurrentPopup()
   c.drawGrids(st, t, marks, rows[crsGrids])
   igSeparator()
   igBeginDisabled(c.picked.len == 0)
   if igButton(rows[crsOk].label.cstring, ImVec2_c(x: igGetFontSize() * 6, y: 0)):
     result = c.picked
-    c.close()
+    igCloseCurrentPopup()
   igEndDisabled()
   marks.mark("crs.ok")
   tip(rows[crsOk].explain, "crs.ok", marks)
   igSameLine(0, -1)
   if igButton(rows[crsCancel].label.cstring, ImVec2_c(x: igGetFontSize() * 6, y: 0)):
-    c.close()
+    igCloseCurrentPopup()
   marks.mark("crs.cancel")
   tip(rows[crsCancel].explain, "crs.cancel", marks)
-  igEndPopup()
+  endModal()

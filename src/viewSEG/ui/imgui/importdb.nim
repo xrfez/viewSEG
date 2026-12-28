@@ -29,7 +29,7 @@ proc drawImportDb*(ui: var ImportDbUi; marks: var Marks): seq[Command] =
   centreModal(ImportDbId)
   igSetNextWindowSizeConstraints(ImVec2_c(x: igGetFontSize() * 28, y: 0),
     ImVec2_c(x: igGetFontSize() * 42, y: 4000), nil, nil)
-  if igBeginPopupModal(ImportDbId.cstring, nil, ImGui_WindowFlags_AlwaysAutoResize.cint):
+  if beginModal(ImportDbId, ImGui_WindowFlags_AlwaysAutoResize.cint).shown:
     marks.markWindow("records.import")
     igTextWrapped("%s", ui.question.cstring)
     igSeparator()
@@ -38,8 +38,8 @@ proc drawImportDb*(ui: var ImportDbUi; marks: var Marks): seq[Command] =
       igCloseCurrentPopup()
     marks.mark("records.import.confirm")
     igSameLine(0, -1)
-    if igButton("Cancel", ImVec2_c(x: 0, y: 0)) or igIsKeyPressed_Bool(ImGui_Key_Escape, false):
+    if igButton("Cancel", ImVec2_c(x: 0, y: 0)):
       igCloseCurrentPopup()
     igSetItemDefaultFocus()
     marks.mark("records.import.cancel")
-    igEndPopup()
+    endModal()

@@ -163,12 +163,10 @@ proc drawSignatureOptions(ui: var ReopenUi; t: Theme; marks: var Marks): seq[Com
   marks.mark("reopen.defaults")
   tip(reopenWords(roSignatureDefaults).explain)
   igSameLine(0, -1)
-  if igButton(reopenWords(roSignatureCancel).label.cstring, ImVec2_c(x: 0, y: 0)) or
-      igIsKeyPressed_Bool(ImGui_Key_Escape, false):
-    ui.path = ""
+  if igButton(reopenWords(roSignatureCancel).label.cstring, ImVec2_c(x: 0, y: 0)):
     igCloseCurrentPopup()
   marks.mark("reopen.cancel")
-  igEndPopup()
+  endModal()
 
 proc drawReopen*(ui: var ReopenUi; t: Theme; marks: var Marks): seq[Command] =
   ## The dialog, when asked for: Reopen gives the `ckReopen` to apply.
@@ -177,9 +175,9 @@ proc drawReopen*(ui: var ReopenUi; t: Theme; marks: var Marks): seq[Command] =
     ui.ask = false
   igSetNextWindowSize(ImVec2_c(x: igGetFontSize() * 36, y: 0), ImGui_Cond_Appearing.cint)
   centreModal(PopupId)
-  if not igBeginPopupModal(PopupId, nil, ImGui_WindowFlags_AlwaysAutoResize.cint):
-    ui.path = ""
-    return
+  defer:
+    if not igIsPopupOpen_Str(PopupId, 0): ui.path = ""
+  if not beginModal(PopupId, ImGui_WindowFlags_AlwaysAutoResize.cint).shown: return
   marks.markWindow("reopen")
   if ui.kind != sgNone:
     return ui.drawSignatureOptions(t, marks)
@@ -249,10 +247,8 @@ proc drawReopen*(ui: var ReopenUi; t: Theme; marks: var Marks): seq[Command] =
   marks.mark("reopen.defaults")
   tip(reopenWords(roDefaults).explain)
   igSameLine(0, -1)
-  if igButton(reopenWords(roCancel).label.cstring, ImVec2_c(x: 0, y: 0)) or igIsKeyPressed_Bool(
-      ImGui_Key_Escape, false):
-    ui.path = ""
+  if igButton(reopenWords(roCancel).label.cstring, ImVec2_c(x: 0, y: 0)):
     igCloseCurrentPopup()
   marks.mark("reopen.cancel")
   tip(reopenWords(roCancel).explain)
-  igEndPopup()
+  endModal()

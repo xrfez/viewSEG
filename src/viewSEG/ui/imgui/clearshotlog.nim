@@ -34,7 +34,7 @@ proc drawClearShotLog*(ui: var ClearShotLogUi; session: bool; marks: var Marks):
   centreModal(ClearShotLogId)
   igSetNextWindowSizeConstraints(ImVec2_c(x: igGetFontSize() * 26, y: 0),
     ImVec2_c(x: igGetFontSize() * 34, y: 4000), nil, nil)
-  if igBeginPopupModal(ClearShotLogId.cstring, nil, ImGui_WindowFlags_AlwaysAutoResize.cint):
+  if beginModal(ClearShotLogId, ImGui_WindowFlags_AlwaysAutoResize.cint).shown:
     marks.markWindow("shotlog.clear")
     let question = clearShotLogQuestion(session)
     igTextWrapped("%s", question.cstring)
@@ -44,8 +44,7 @@ proc drawClearShotLog*(ui: var ClearShotLogUi; session: bool; marks: var Marks):
       igCloseCurrentPopup()
     marks.mark("shotlog.clear.confirm")
     igSameLine(0, -1)
-    if igButton("Cancel", ImVec2_c(x: 0, y: 0)) or igIsKeyPressed_Bool(ImGui_Key_Escape,
-        false):
+    if igButton("Cancel", ImVec2_c(x: 0, y: 0)):
       igCloseCurrentPopup()
     marks.mark("shotlog.clear.cancel")
-    igEndPopup()
+    endModal()

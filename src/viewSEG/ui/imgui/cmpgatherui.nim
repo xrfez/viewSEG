@@ -5,7 +5,7 @@ import imguin/cimgui
 from processSEG/stack/binning import Binning, crosslines, inlines, location
 import ../../core/[components, filekinds, state, surveyunit]
 from ../../core/app/cmpgathers import CmpGatherSurvey
-import mapwindow, marks
+import mapwindow, marks, placement
 
 const
   Title = "CMP gather###cmp.gather"
@@ -95,9 +95,8 @@ proc draw*(ui: var CmpGatherUi; st: AppState; map: MapUi; marks: var Marks): Opt
       y: vp.WorkPos.y + vp.WorkSize.y / 2), ImGui_Cond_Always.cint, ImVec2_c(x: 0.5, y: 0.5))
     igSetNextWindowSize(ImVec2_c(x: width, y: 0), ImGui_Cond_Always.cint)
     let flags = ImGui_WindowFlags_AlwaysAutoResize.cint or ImGui_WindowFlags_NoMove.cint
-    if igBeginPopupModal(Title.cstring, nil, flags):
+    if beginModal(Title, flags).shown:
       marks.markWindow(Mark)
-      let escape = igIsKeyPressed_Bool(ImGui_Key_Escape, false)
       const description = "Collects the traces of the listed files whose midpoint lies in this " &
         "bin, sorted by offset."
       marks.line(Mark & ".description", description)
@@ -139,7 +138,7 @@ proc draw*(ui: var CmpGatherUi; st: AppState; map: MapUi; marks: var Marks): Opt
       igSameLine(0, -1)
       let cancel = igButton("Cancel", ImVec2_c())
       marks.mark(Mark & ".cancel")
-      if cancel or escape:
+      if cancel:
         igCloseCurrentPopup()
       elif ready and (gather or (not choosing and
           (igIsKeyPressed_Bool(ImGui_Key_Enter, false) or
@@ -147,4 +146,4 @@ proc draw*(ui: var CmpGatherUi; st: AppState; map: MapUi; marks: var Marks): Opt
         result = some(Command(kind: ckCmpGather, cmpInline: il.get, cmpCrossline: xl.get,
           cmpKind: Components[ui.component][0]))
         igCloseCurrentPopup()
-      igEndPopup()
+      endModal()

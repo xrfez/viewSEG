@@ -3235,6 +3235,8 @@ On Linux, detached windows stay separate when the main window covers them, even
 those pushed out when you shrank it.
 On Windows and macOS, a detached window returns inside when the main window fully covers it.
 Drag a window back by its viewSEG title bar and drop it loose or on a dock target.
+A dialog's title-bar X, desktop close request or Escape (when its input does not use it)
+acts like Cancel or Close.
 Use the **Window** menu to arrange panels.
 
 | Window menu | What it does |

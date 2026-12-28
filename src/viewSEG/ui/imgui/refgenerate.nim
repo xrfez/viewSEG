@@ -5,7 +5,7 @@ import std/[math, strutils]
 import imguin/cimgui
 import ../../core/[explain, gendocs, references, state]
 import ../../view/[curveplot, theme]
-import curveplot as curves, explainmenu, genpreview, marks, style
+import curveplot as curves, explainmenu, genpreview, marks, placement, style
 import refoutput
 
 type
@@ -426,7 +426,7 @@ proc drawGenerate*(ui: var GenerateUi; st: AppState; t: Theme; marks: var Marks)
     ImGui_Cond_FirstUseEver.cint)
   igSetNextWindowSizeConstraints(ImVec2_c(x: font * 36,
     y: if ui.genWide: font * 40 else: font * 64), ImVec2_c(x: 4000, y: 4000), nil, nil)
-  if not igBeginPopupModal(id.cstring, nil, 0): return
+  if not beginModal(id).shown: return
   marks.markWindow("generate")
   let footer = igGetFrameHeightWithSpacing()
   let wide = igGetContentRegionAvail().x >= font * WideDialog
@@ -619,7 +619,7 @@ proc drawGenerate*(ui: var GenerateUi; st: AppState; t: Theme; marks: var Marks)
   if igButton(cancel.label.cstring, ImVec2_c(x: 0, y: 0)): igCloseCurrentPopup()
   marks.mark("generate.cancel")
   tip(cancel.explain)
-  igEndPopup()
+  endModal()
 
 func generateExplain*(ui: GenerateUi): GenerateExplain {.inline.} =
   ## The dialog's preview explanations from the last frame.
