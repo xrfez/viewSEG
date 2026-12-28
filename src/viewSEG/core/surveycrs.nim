@@ -13,13 +13,15 @@
 ## H20 and H201 say degrees).
 ##
 ## `Placing` is the seam through which one survey file's points are put into
-## the project's system (`place`, `finish`). **For job threads only**, as
-## `core/coords` is; the library is reached through that module alone. A file that
-## gives latitude and longitude and is to be placed into a system is refused in a
+## the project's system (`place`, `finish`). The grid-aware `place` overloads
+## then put geographic positions on a survey measuring grid in metres.
+## **For job threads only**, as `core/coords` is. PROJ is reached through that module alone.
+## A file that gives latitude and longitude and is to be placed into a system is refused in a
 ## build with no coordinate library, even when the two systems are the same code.
 
 import std/[math, options, strutils]
 import parseSEG
+from processSEG/survey/measuregrid import GridDef, LonLat, initMeasureGrid, toGrid
 import surveyread
 from parseSEG/survey/cards import col, parseFortranFloat
 import crsnames, join, coords, coordreport
@@ -465,8 +467,60 @@ proc place*(p: var Placing; pf: var P1File) =
         recs[][i].easting = p.xs[k]
         recs[][i].northing = p.ys[k]
 
+iterator gridPoints(parts: var openArray[SpsFile]): var SpsPoint =
+  for part in parts.mitems:
+    for point in part.points.mitems:
+      yield point
+
+iterator gridPoints(file: var P1File; angles: bool): var P1Record =
+  for part in file.files.mitems:
+    for point in part.records.mitems:
+      if not angles or usable(point.longitude, point.latitude):
+        yield point
+
+template applyGrid(p: var Placing; grid: var Option[GridDef]; points: untyped) =
+  let target = if p.mode == pmPlacer: p.placer.targetLabel else: p.report.target
+  if target.geographic:
+    if grid.isNone:
+      var positions: seq[LonLat] = @[]
+      for point in points:
+        if usable(point.easting, point.northing):
+          positions.add LonLat(lon: point.easting, lat: point.northing)
+      if positions.len > 0:
+        grid = some(initSurveyGrid(p.fp.target.get, positions))
+    p.report.placedUnit = suMetres
+    if grid.isSome:
+      let g = initMeasureGrid(grid.get)
+      for point in points:
+        if usable(point.easting, point.northing):
+          let xy = toGrid(g, LonLat(lon: point.easting, lat: point.northing))
+          (point.easting, point.northing) = xy
+          if xy.x.isNaN:
+            inc p.report.failedOnGrid
+          elif abs(xy.x) > 180_000.0:
+            # At this easting the length distortion reaches about 400 ppm.
+            inc p.report.farFromMeridian
+
+proc place*(p: var Placing; parts: var openArray[SpsFile]; grid: var Option[GridDef]) =
+  ## Places SPS parts in the target system and onto `grid` in a geographic target.
+  ## Pass all parts of the first survey together so their positions can centre an
+  ## empty `grid`. Reuse the definition for later surveys in that target. Raises `CoordError`
+  ## if the transform or grid cannot be made. Points outside the grid become NaNs.
+  for part in parts.mitems:
+    p.place(part)
+  p.applyGrid(grid, gridPoints(parts))
+
+proc place*(p: var Placing; file: var P1File; grid: var Option[GridDef]) =
+  ## Places P1 records in the target system and onto `grid` in a geographic target.
+  ## An empty `grid` is centred on the placed positions across the file. Raises
+  ## `CoordError` if the transform or grid cannot be made. Points outside the grid
+  ## become NaNs in easting and northing.
+  p.place(file)
+  p.applyGrid(grid, gridPoints(file, p.fp.latLon))
+
 proc finish*(p: var Placing): CoordReport =
-  ## The report of every point placed so far. Raises `CoordError`.
+  ## Reports every point placed so far, in metres for measuring-grid placement.
+  ## Raises `CoordError`.
   if p.mode == pmPlacer:
     result = p.placer.finish()
     result.withoutCoordinates = p.report.withoutCoordinates
@@ -474,7 +528,12 @@ proc finish*(p: var Placing): CoordReport =
     result.sourceFromHeader = p.report.sourceFromHeader
   else:
     result = p.report
-  result.placedUnit = if p.fp.target.isSome: result.target.unit else: result.source.unit
+  result.placedUnit =
+    if p.report.placedUnit == suMetres: suMetres
+    elif p.fp.target.isSome: result.target.unit
+    else: result.source.unit
+  result.failedOnGrid = p.report.failedOnGrid
+  result.farFromMeridian = p.report.farFromMeridian
   let head = p.fp.headUnit.unit
   if head != suNotGiven and result.source.unit != suNotGiven and head != result.source.unit and
       not result.source.geographic and not p.fp.latLon:

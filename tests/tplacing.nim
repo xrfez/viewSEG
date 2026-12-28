@@ -22,11 +22,20 @@
 ## written coordinates. With the summary fallback forced, a written station
 ## name disappeared. Without the consumed-table check, another copy's empty
 ## table was taken again.
+## With the grid step omitted, geographic placement returned degrees. With grid reuse
+## disabled, the second file lost its far-point warning. Dropping the coordinate guards
+## admitted missing coordinates, changed the P1 centre or attempted to centre an empty grid.
+## Removing the 180 km limit warned about local points. Dropping either warning lost its
+## count, and dropping the ellipsoid refusal exposed a generic grid-definition error.
 
-import std/[importutils, math, options, streams, strutils]
+import std/[assertions, importutils, math, options, streams, strutils]
 import parseSEG
 import parseSEG/common/diagnostics
-import ../src/viewSEG/core/[coords, coordreport, join, surveycrs, surveyunit]
+from processSEG/qc/fold import FoldOptions, addFold, binned, initFoldMap, offsetClass
+from processSEG/qc/geometry import checkGeometry
+from processSEG/stack/binning import binOf, lineBinning
+import processSEG/survey/measuregrid
+import ../src/viewSEG/core/[coords, coordreport, join, mapview, surveycrs, surveyunit]
 
 proc onWorker(body: proc () {.nimcall.}) =
   var th: Thread[proc () {.nimcall.}]
@@ -390,7 +399,160 @@ proc unresolved() =
   doAssertRaises CoordError:
     discard newPlacing(FilePlace(source: src("EPSG:99999999"), target: tgt("EPSG:2278")))
 
+proc measuringGrid() =
+  block projectedSource:
+    let fp = FilePlace(source: src("EPSG:32614"), target: tgt("EPSG:4326"), name: "line.sps")
+    var grid = none(GridDef)
+    var parts = [spsPart(spsPoint("1", "1", 500_000.0, 3_540_000.0)),
+      spsPart(spsPoint("1", "2", 500_051.52, 3_540_000.0))]
+    var p = newPlacing(fp)
+    p.place(parts, grid)
+    let report = p.finish()
+    doAssert grid.isSome and report.placedUnit == suMetres, "Geographic survey needs grid metres"
+    doAssert report.target.id == "EPSG:4326" and report.points == 2, $report
+    let a = parts[0].points[0]
+    let b = parts[1].points[0]
+    let length = distance(MapPoint(x: a.easting, y: a.northing),
+      MapPoint(x: b.easting, y: b.northing))
+    doAssert near(length, 51.54, 0.001), "Map distance in metres: " & $length
+    let survey = JoinSurvey(coords: @[(name: fp.name, path: fp.name, report: report)])
+    doAssert resolved(JoinUnits(survey: suDegrees), survey, suNotGiven).survey == suMetres,
+      "Join must use grid metres"
+    var keys = initTraceKeys()
+    (keys.srcX, keys.srcY) = (a.easting, a.northing)
+    (keys.rcvX, keys.rcvY) = (b.easting, b.northing)
+    (keys.cmpX, keys.cmpY) = ((a.easting + b.easting) / 2.0, (a.northing + b.northing) / 2.0)
+    keys.offset = 51.54
+    let bins = lineBinning(a.easting, a.northing, 90.0, 10.0, 5)
+    doAssert bins.binOf(keys) == 3, "CMP belongs to the third metre interval"
+    let classes = FoldOptions(offsetBounds: @[0.0, 50.0, 60.0])
+    var fold = initFoldMap(bins, classes)
+    fold.addFold(rowsOf([keys], [0]))
+    doAssert fold.binned == 1 and classes.offsetClass(keys) == 1,
+      "Fold must count the CMP in the 50 to 60 m offset class"
+    let checked = checkGeometry(keys)
+    doAssert checked.flags == {} and near(checked.distance, 51.54, 0.001),
+      "Geometry check must compare the offset to the placed metre distance"
+    let firstWords = $coordWords(report, fp.name)
+    doAssert "180 km" notin firstWords and "could not be placed" notin firstWords,
+      "Local positions should produce no measuring-grid warnings"
+    var legacy = newPlacing(fp)
+    var aLegacy = spsPart(spsPoint("1", "1", 500_000.0, 3_540_000.0))
+    legacy.place(aLegacy)
+    doAssert near(aLegacy.points[0].easting, -99.0, 1e-12) and
+      legacy.finish().placedUnit == suDegrees,
+      "Ordinary placing still reports geographic degrees"
+    var far = [spsPart(spsPoint("1", "3", 700_000.0, 3_540_000.0))]
+    var next = newPlacing(fp)
+    next.place(far, grid)
+    doAssert "1 survey point lies" in $coordWords(next.finish(), fp.name),
+      "A transformed far point must be reported in the singular"
+
+  block acrossAntimeridian:
+    let fp = FilePlace(source: src("EPSG:4326"), target: tgt("EPSG:4326"), latLon: true,
+      name: "extent.p1")
+    var grid = none(GridDef)
+    var file = p1Of(p1Record("1", "1", 179.92, -32.04, NaN, NaN))
+    file.files.add p1Of(p1Record("1", "2", -179.92, -31.96, NaN, NaN)).files[0]
+    file.files[1].records.add p1Record("1", "3", NaN, NaN, 7.0, 8.0)
+    var p = newPlacing(fp)
+    p.place(file, grid)
+    let r = p.finish()
+    doAssert grid.get.origin == LonLat(lon: -180.0, lat: -32.0),
+      "Centre must use both logical files"
+    let west = file.files[0].records[0]
+    let east = file.files[1].records[0]
+    let missing = file.files[1].records[1]
+    doAssert west.easting < 0.0 and east.easting > 0.0 and east.easting < 8_000.0
+    doAssert west.northing < 0.0 and east.northing > 0.0 and west.longitude == 179.92
+    doAssert missing.easting == 7.0 and missing.northing == 8.0 and r.withoutCoordinates == 1,
+      "P1 record without input coordinates must be left alone"
+    doAssert r.placedUnit == suMetres
+
+    let established = grid.get
+    let g = initMeasureGrid(established)
+    let westFar = toLonLat(g, -181_000.0, 0.0)
+    let eastFar = toLonLat(g, 181_000.0, 0.0)
+    let eastNear = toLonLat(g, 179_000.0, 0.0)
+    let north = toLonLat(g, 0.0, 200_000.0)
+    var later = [
+      spsPart(spsPoint("2", "1", westFar.lon, westFar.lat),
+        spsPoint("2", "2", north.lon, north.lat)),
+      spsPart(spsPoint("2", "3", eastFar.lon, eastFar.lat),
+        spsPoint("2", "4", eastNear.lon, eastNear.lat), spsPoint("2", "5", -180.0, -90.0),
+        spsPoint("2", "6", NaN, 5.0))]
+    var q = newPlacing(fp)
+    q.place(later, grid)
+    let laterReport = q.finish()
+    doAssert grid.get.origin == established.origin, "Later file must keep the first grid"
+    doAssert near(later[0].points[0].easting, -181_000.0, 1e-6)
+    doAssert near(later[1].points[0].easting, 181_000.0, 1e-6)
+    doAssert near(later[0].points[1].northing, 200_000.0, 1e-6)
+    let words = coordWords(laterReport, "second.sps")
+    doAssert "positions are on the measuring grid in metres" in $words, $words
+    var farWarnings = 0
+    for (severity, message) in words:
+      if "180 km" in message:
+        doAssert severity == sevWarning and "2 survey points" in message, $words
+        inc farWarnings
+    doAssert farWarnings == 1, "One warning for both sides of the meridian: " & $words
+    doAssert laterReport.failedOnGrid == 1 and later[1].points[2].easting.isNaN,
+      "Position outside the grid domain must be counted and left off the map"
+    doAssert later[1].points[3].northing == 5.0 and laterReport.withoutCoordinates == 1,
+      "SPS point without both ordinates must be left alone"
+    doAssert "1 survey point could not be placed" in $words, $words
+
+    var assumed = newPlacing(FilePlace(target: fp.target, headDatum: "NAD27"))
+    var assumedParts = [spsPart(spsPoint("3", "1", 179.9, -32.0))]
+    assumed.place(assumedParts, grid)
+    let assumedWords = coordWords(assumed.finish(), "assumed.sps")
+    doAssert "placed on the measuring grid using the project's system" in
+      assumedWords[0][1], $assumedWords
+
+  block unchangedPlacement:
+    for target in [none(CrsDef), tgt("EPSG:2278")]:
+      let source = if target.isSome: src("EPSG:32140") else: src("EPSG:4326")
+      let x = if target.isSome: 600_000.0 else: 179.9
+      let y = if target.isSome: 4_000_000.0 else: -32.0
+      let fp = FilePlace(source: source, target: target, name: "unchanged.sps")
+      var base = spsPart(spsPoint("1", "1", x, y))
+      var parts = [base]
+      var legacy = newPlacing(fp)
+      legacy.place(base)
+      var optIn = newPlacing(fp)
+      var grid = none(GridDef)
+      optIn.place(parts, grid)
+      doAssert grid.isNone and optIn.finish() == legacy.finish(),
+        "Projected or absent project system must preserve the placement report"
+      let point = parts[0].points[0]
+      doAssert (point.easting.bits, point.northing.bits) ==
+        (base.points[0].easting.bits, base.points[0].northing.bits),
+        "Projected or absent project system must preserve the coordinate bits"
+
+proc gridEllipsoid() =
+  let def = CrsDef(code: "EPSG:4267")
+  let points = [LonLat(lon: -99.02, lat: 30.0), LonLat(lon: -98.98, lat: 30.0)]
+  let grid = initSurveyGrid(def, points)
+  doAssert near(grid.semiMajorAxis, 6_378_206.4, 1e-8), "NAD27 ellipsoid semi-major axis"
+  doAssert near(grid.inverseFlattening, 294.9786982138982, 1e-9), "NAD27 ellipsoid flattening"
+  try:
+    discard initSurveyGrid(CrsDef(code: "EPSG:5703"), points)
+    doAssert false, "A system without an ellipsoid must be refused"
+  except CoordError as e:
+    doAssert "no usable ellipsoid" in e.msg, e.msg
+
+proc emptyMeasuringGrid() =
+  let fp = FilePlace(source: src("EPSG:4326"), target: tgt("EPSG:4326"), name: "empty.sps")
+  var grid = none(GridDef)
+  var parts = [spsPart(spsPoint("1", "1", NaN, 0.0))]
+  var p = newPlacing(fp)
+  p.place(parts, grid)
+  doAssert grid.isNone and p.finish().placedUnit == suMetres, "Empty file cannot centre a grid"
+
 proc main*() =
+  onWorker(measuringGrid)
+  onWorker(gridEllipsoid)
+  onWorker(emptyMeasuringGrid)
   doAssert HaveCoords
   onWorker(chunks)
   onWorker(latLonP1)

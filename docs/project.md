@@ -995,6 +995,12 @@ its map positions are drawn in degrees. A held file that cannot be placed when t
 is reopened (a system set since, another computer) is refused alone: Messages names it once,
 the restore job fails with that reason, and the other files' layers come back.
 
+The survey placement API supports a measuring grid for geographic coordinate systems. The
+first survey on the grid sets its centre from the extents of the placed positions. The grid is
+a transverse Mercator in metres on the project's ellipsoid, with scale one at its meridian.
+The caller keeps its definition and passes it back for each later survey. The coordinate report
+counts positions more than 180 km east or west of the meridian in one warning per file.
+
 **When an original changes.** After open, a separate background job checks each
 original against its latest import. The Project window offers **Update from the
 original** for a changed file. Update merges its stations using its saved reading choices.

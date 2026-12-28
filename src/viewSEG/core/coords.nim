@@ -1,5 +1,5 @@
 ## The coordinate library's seam: the one module that imports nimProjStatic (PROJ
-## and the EPSG database, compiled in). No library type is exported from here.
+## and the EPSG database, compiled in). No PROJ type is exported from here.
 ##
 ## The library is in Linux builds made with gcc and in Windows builds made with zig
 ## (`nim winRelease`). A Linux build made with zig has none, because the library's
@@ -24,6 +24,7 @@
 ## coordinate library always links that SQLite too, once.
 
 import std/[options, strutils]
+from processSEG/survey/measuregrid import GridDef, LonLat
 import ./[coordreport, crsrows]
 
 const HaveCoords* = not defined(noCoords) and
@@ -44,6 +45,10 @@ const NoLibrary = "this build has no coordinate library"
 when HaveCoords:
   import std/[algorithm, math]
   import nimProjStatic
+  from nimProjStatic/private/abi import proj_destroy, proj_ellipsoid_get_parameters,
+    proj_get_ellipsoid
+  from nimProjStatic/private/core import ctxOf, handle, pj
+  from processSEG/survey/measuregrid import centredOn
   {.push warning[UnusedImport]: off.}
   import ./filesystem
   import ./store/db # not used here: it brings the SQLite the library runs on
@@ -132,6 +137,25 @@ when HaveCoords:
     translate:
       result = crsOf(context(), def).toWkt(multiline = false)
 
+  proc initSurveyGrid*(def: CrsDef; points: openArray[LonLat]): GridDef =
+    ## Centres a measuring grid on survey `points` in the geographic system `def`.
+    ## Raises `CoordError` if the system has no usable ellipsoid or the positions
+    ## cannot define a grid.
+    result = try:
+      let crs = crsOf(context(), def)
+      let ctx = crs.ctxOf.handle
+      let ellipsoid = proj_get_ellipsoid(ctx, crs.pj)
+      defer: proj_destroy(ellipsoid)
+      var axis, inverseFlattening: cdouble
+      if ellipsoid != nil and proj_ellipsoid_get_parameters(ctx, ellipsoid,
+          addr axis, nil, nil, addr inverseFlattening) != 0:
+        centredOn(points, axis, inverseFlattening)
+      else:
+        raise newException(CoordError, "The project's coordinate system has no usable ellipsoid.")
+    except ProjError, ValueError:
+      raise newException(CoordError, "The measuring grid could not be defined: " &
+        getCurrentExceptionMsg())
+
   proc sameCrs*(a, b: CrsDef): bool =
     ## Whether the library finds the two systems equivalent.
     translate:
@@ -204,6 +228,10 @@ when HaveCoords:
       else:
         result.t = newTransformer(a, b)
         result.made = true
+
+  func targetLabel*(p: Placer): CrsLabel {.inline, raises: [].} =
+    ## The target system's name and axis units.
+    p.report.target
 
   proc operationName(full: string): string =
     ## PROJ's name without its axis order and unit steps.
@@ -364,6 +392,10 @@ else:
     ## Raises `CoordError`: this build has no coordinate library.
     raise newException(CoordError, NoLibrary)
 
+  proc initSurveyGrid*(def: CrsDef; points: openArray[LonLat]): GridDef =
+    ## Raises `CoordError`: this build has no coordinate library.
+    raise newException(CoordError, NoLibrary)
+
   proc sameCrs*(a, b: CrsDef): bool =
     ## Raises `CoordError`: this build has no coordinate library.
     raise newException(CoordError, NoLibrary)
@@ -379,6 +411,10 @@ else:
   proc newPlacer*(src, dst: CrsDef; gridFolders: openArray[string] = []): Placer =
     ## Raises `CoordError`: this build has no coordinate library.
     raise newException(CoordError, NoLibrary)
+
+  func targetLabel*(p: Placer): CrsLabel {.inline, raises: [].} =
+    ## Returns an empty label in a build with no coordinate library.
+    CrsLabel()
 
   proc place*(p: var Placer; x, y: var openArray[float]; label: proc (i: int): string) =
     ## Raises `CoordError`: this build has no coordinate library.

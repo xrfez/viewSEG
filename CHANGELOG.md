@@ -16,6 +16,9 @@ leave fullscreen. If the desktop does not grant fullscreen, the window is ordina
 it has been shown for two seconds without a break, and a move is saved again; a quit
 before that keeps the saved place.
 
+Survey placement supports a caller-managed measuring grid in metres for geographic
+coordinate systems, using the project's ellipsoid and the first survey's extent.
+
 Under Xwayland, viewSEG follows the desktop's display scale for each screen,
 including fractional scales and changes while the program is open. A desktop that
 answers slowly at the start is followed as soon as it answers.
