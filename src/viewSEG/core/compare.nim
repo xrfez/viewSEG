@@ -7,7 +7,7 @@
 ## (`amplitudeInto`), decibels (`toDbInto`), a correlation coefficient
 ## (`crossCorrelateInto`), a sample shift (`timeShift`), a polarity flip
 ## (`reversePolarity`), an RMS (`traceStats`) and a scale (`scale`). The
-## phase picture is the one the live Spectrum panel draws (`phasepicture`).
+## phase pictures are those of `phasepicture`.
 ## Nothing here resamples. A shift is a whole number of samples, either
 ## sign: the samples move, the gap is zeros, and what moves off the end is
 ## left out. A typed time snaps to the nearest sample. A difference and a
@@ -368,7 +368,7 @@ proc applyAlign(b: var seq[float32]; a: openArray[float32]; dtMs: float64;
 proc phaseDiff(a, b: OneSpectrum; picture: PhasePicture): tuple[hz, ys, signed: seq[float64];
     delayMs: float64] =
   ## Phase of B minus phase of A, on A's bins, up to the bins both still
-  ## have. The picture and the amplitude floor are the live Spectrum panel's.
+  ## have. Below `PhaseFloorDb` it is left out.
   result.delayMs = NaN
   if a.hz.len == 0 or b.hz.len == 0: return
   let showA = shownAbove(a.amp, PhaseFloorDb)

@@ -1236,7 +1236,7 @@ selection when that trace is selected. Then:
 
 - **Reverse polarity** (`R`): the trace's samples turned 180 degrees out of phase, before
   its own filter, the strip's filters and the gain, so the picture, the gain, the status
-  bar's amplitude and every graph of that trace (a spectrum and its phase, a spectrogram,
+  bar's amplitude and every graph of that trace (a spectrum, a spectrogram,
   an envelope, a correlation, a vibrator signature, an f-k, the map's amplitude flags)
   see the reversed data. There is no box that leaves it out. A window that names a
   trace's own filter names the reversal the same way ("Trace 12: reversed"; of several,
@@ -2978,8 +2978,8 @@ The panels are stacked, so the signal and the phase can be read together:
 
 - Signal: both on one time axis. Difference (B − A) is off until you ask for it.
 - Amplitude spectrum: both curves, in dB.
-- Phase: B minus A against frequency, unwrapped by default, with the same pictures as
-  the live Spectrum panel (magnitude, signed, delay removed) and the same amplitude floor.
+- Phase: B minus A against frequency, unwrapped by default; the other pictures are
+  magnitude, signed and delay removed. Below an amplitude floor it is left out.
 - Cross-correlation of A with B: the curve, and a line with the peak value, its time
   shift in ms, and the polarity (same or reversed).
 

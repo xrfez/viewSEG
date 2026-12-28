@@ -925,8 +925,8 @@ is opened again (also after a restart: [Edits](#edits-to-traces)), and another f
 shown as it was left. It is not a setting. On the Seismic picture it runs processSEG's
 `polarityOp` first on every trace the window reads, before its gain, so the picture, the
 gain's statistics, the status bar's amplitude and Headers shown as displayed see the
-reversed data. The same reversal applies in every graph of the file: a spectrum and its
-phase, a spectrogram, an envelope and its instantaneous phase, a correlation (the
+reversed data. The same reversal applies in every graph of the file: a spectrum,
+a spectrogram, an envelope and its instantaneous phase, a correlation (the
 traces correlated; the chosen reference stays as stored), a vibrator
 signature, an f-k, and the live spectrum panel. A window that is not frozen asks again
 when reverse-all is set, cleared, undone or redone; a frozen one does not. With it on,
@@ -940,7 +940,7 @@ plot's menu), is an edit of the file's traces (see [Edits](#edits-to-traces)): t
 traces' samples are negated (processSEG's `reversePolarity` on their live samples, as
 `polarityOp` does) where the window's reader prepares them, before the pipeline and the
 gain. The same sign flip, before that trace's own filter and the plot's filters, is part
-of every graph of the trace: a spectrum and its phase, a spectrogram, an envelope and
+of every graph of the trace: a spectrum, a spectrogram, an envelope and
 its instantaneous phase, a correlation, a vibrator signature, an f-k, and the map's amplitude flags.
 No box turns it off. A window that names a trace's own filter names the reversal the
 same way ("Trace 12: reversed", "N traces are reversed").

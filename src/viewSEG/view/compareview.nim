@@ -58,7 +58,7 @@ func spectrumPlot*(p: ComparePicture; t: Theme): CurvePlot =
     result.note = "No spectrum."
 
 func phasePlot*(p: ComparePicture; t: Theme): CurvePlot =
-  ## Phase of B minus A, in the picture the live Spectrum panel uses.
+  ## Phase of B minus A, in the picture the options name.
   var ys = p.phase.ys
   let mag = p.phasePicture == ppMagnitude
   result = CurvePlot(xLabel: "Frequency (Hz)", xUnit: "Hz",
