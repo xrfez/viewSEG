@@ -14,13 +14,13 @@
 ##
 ## Seen to fail: with `newSource` reading the record at once whatever `templatePending` says
 ## (`if false and`), the plot never waited (`waited`) and laid out all 63 traces first.
-## Letting the second record's check finish before `settle` drained its answer made
-## `stopped` time out when it only accepted a check in progress.
+## With a cancelled check never counted as an answer (`endMapWork`), `stopped` failed with
+## "the plot waits for a stopped check".
 
-import std/os
 import parseSEG
 import viewSEG/core/[settingsnif, state]
-import utils/[fixtures, waiting]
+from viewSEG/core/jobs import setJobHook
+import utils/[fixtures, steps, waiting]
 
 proc plan(st: AppState): TemplateView = st.templateView(st.findPanel(MainPanel))
 
@@ -62,9 +62,7 @@ proc main*() =
       var loads = 0
       var waited = false
       var was = st.panel.laidOut
-      st.show first
-      for frame in 0 ..< 200:
-        discard st.drainInbox()
+      template note() =
         let p = st.panel
         waited = waited or p.templateWait
         if p.templateWait: doAssert st.plan.waiting and not p.laidOut
@@ -72,29 +70,43 @@ proc main*() =
           seen.add p.layout.traces
         if p.laidOut and not was: inc loads
         was = p.laidOut
-        if frame < 150 and not (p.laidOut and p.layout.traces == 30): sleep 5
+      st.show first
+      note()
+      let done = st.settle((note(); st.panel.laidOut and st.panel.layout.traces == 30 and
+        st.jobs.active.len == 0))
+      let rev = st.recordQc.revision
+      for frame in 0 ..< 200:
+        discard st.drainInbox()
+        note()
       doAssert waited
       for n in seen:
         doAssert n == 30, "a layout of " & $n & " traces was seen"
-      doAssert seen.len > 0 and loads == 1, "one read of the record: " & $loads
+      doAssert done, "the record was not laid out with its 30 traces"
+      doAssert loads == 1, "one read of the record: " & $loads
       doAssert st.jobs.active.len == 0 and not st.panel.templateWait
-      let rev = st.recordQc.revision
-      for frame in 0 ..< 200: discard st.drainInbox()
       doAssert st.recordQc.revision == rev, "the check is not made again"
-      doAssert st.jobs.active.len == 0
 
     block stopped:
-      let previous = st.recordQc.key.file
-      st.show second
-      doAssert st.settle(st.recordQc.key.file notin [NoSession, previous] and
-        (st.panel.templateWait or st.recordQc.job != NoJob or
-          (st.panel.laidOut and st.panel.layout.traces == 30)))
-      discard st.jobs.cancel(st.recordQc.job)
-      doAssert st.settle(st.panel.laidOut and not st.panel.templateWait and
+      # held in a step, the check is running when it is cancelled; it looks for a cancel
+      # after each part of the samples, which it reads for the clipped traces
+      const Step = "reading the record"
+      var s = st.settings
+      s.map.filters = {mfClipped}
+      st.apply Command(kind: ckSettings, settings: s)
+      doAssert st.settle(st.recordQc.hits[mfClipped].state == fsDone and
         st.jobs.active.len == 0)
+      installSteps()
+      defer: setJobHook(nil)
+      holdStep(Step)
+      st.show second
+      doAssert st.settle(st.recordQc.job != NoJob and st.recordQc.job in inStep(Step))
+      doAssert st.panel.templateWait
+      doAssert st.jobs.cancel(st.recordQc.job)
+      releaseStep(Step)
+      doAssert st.settle(st.panel.laidOut and not st.panel.templateWait and
+        st.jobs.active.len == 0), "the plot waits for a stopped check"
       let n = st.panel.layout.traces
-      doAssert (st.recordQc.hits[mfUnlisted].state == fsDone and n == 30) or
-        (st.recordQc.hits[mfUnlisted].state != fsDone and n == 63),
+      doAssert st.recordQc.hits[mfUnlisted].state == fsNotChecked and n == 63,
         "a stopped check shows every trace: " & $n
       let rev = st.recordQc.revision
       for frame in 0 ..< 200: discard st.drainInbox()
