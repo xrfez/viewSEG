@@ -11,7 +11,7 @@ from ../panels import MainPanel
 from ../projectjobs/dbtransfer import backupDatabaseWork, importDatabaseWork
 from ../reads/files import backupRunning, canonical, importRunning, recordsAccess, recordsOn,
   treatInForce
-from ../reads/panels import shotSpsWhy, shotTableView
+from ../reads/panels import shotSpsWhy, shotTableView, unitsInForce
 from ../records/travelnames import isProjectId
 from ../shotlogsps import ShotSpsResult
 from base import busyJobCounts, diskIo, holdRef, ignore
@@ -89,6 +89,7 @@ proc cutGatherCmd*(state: var AppState; cmd: Command;
   state.cutOutcome = ""
   state.cutPath = ""
   var opts = cmd.cutOptions
+  opts.units = state.unitsInForce
   opts.treatKind = state.treatInForce(s.path).kind # what the user forced for the file
   opts.logName = ShotTablePath
   state.cutJob = state.jobs.submit(cutGatherSpec(s.diskPath, dest),

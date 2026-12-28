@@ -1,3 +1,4 @@
+## Without the import units in Output, Copy omitted the mixed-unit sentence.
 ## File > Output... in the running frontend, headless: the item needs a listed
 ## folder or an open file. The window is a tab beside the Seismic window; a subfolder
 ## tick, None and All change the ticks; a destination inside the source is
@@ -54,6 +55,7 @@ import viewSEG/core/[edits, geometry, jobs, outputnamevalues, outputrevision, re
   sigtypes, state]
 import parseSEG/model/traceindex
 import viewSEG/remote/tools
+from imguin/cimgui import igGetClipboardText
 import viewSEG/ui/imgui/app
 from viewSEG/ui/imgui/windows import askClose
 import utils/[fixtures, waiting]
@@ -199,7 +201,8 @@ proc shownFileRun() =
     let gatherSource = fx.twoSetSegd()
     createDir(source)
     createDir(folder)
-    copyFile(fx.oneTraceSegy(), path)
+    let survey = fx.surveySps()
+    copyFile(fx.surveyShotSegy("shot.sgy", movedReceiver = 0), path)
     copyFile(path, other)
     copyFile(path, folder / "listed.sgy")
     let permissions = getFilePermissions(path)
@@ -215,6 +218,8 @@ proc shownFileRun() =
     var since = getMonoTime()
     var frames = 0
     var original: SessionId
+    var joining = false
+    var copied = false
     proc onFrame(f: FrameInfo) =
       let shown = f.core.shownFile(f.core.findPanel(MainPanel))
       var advance = false
@@ -227,7 +232,16 @@ proc shownFileRun() =
         if shown >= 0:
           doAssert f.core.fileList.folder.len == 0, "opening the source listed a folder"
           original = f.core.sessions[shown].id
-          advance = clickWhen(f, "menu.File")
+          if not joining:
+            joining = true
+            f.apply Command(kind: ckJoin, joinFile: original,
+              joinFiles: @[JoinFile(path: survey.s, kind: jkSps), JoinFile(path: survey.r,
+                kind: jkSps), JoinFile(path: survey.x, kind: jkSps)],
+              joinOptions: JoinOptions(coordinates: hcReplace),
+              joinUnits: JoinUnits(survey: suUsFeet, fileFromHeaders: true))
+          elif not f.core.importing:
+            doAssert f.core.joinReport.outcome == joJoined, $f.core.joinReport.words
+            advance = clickWhen(f, "menu.File")
       of 2:
         if f.markOf("menu.Output...").size.x > 0:
           doAssert f.markOf("menu.Output.disabled").size.x == 0,
@@ -249,8 +263,16 @@ proc shownFileRun() =
       of 5:
         if f.markOf("output.summary 1 0 0").size.x > 0:
           doAssert fileExists(dest / name), "the shown file was not written"
-          f.apply(Command(kind: ckOpen, paths: @[other]))
-          advance = true
+          if not copied:
+            if frames > 12 and f.reveal("output.copy"):
+              copied = clickWhen(f, "output.copy")
+              frames = 0
+          elif frames > 8:
+            let words = $igGetClipboardText()
+            doAssert "two units" in words and "US survey feet" in words,
+              "missing unit note " & words
+            f.apply(Command(kind: ckOpen, paths: @[other]))
+            advance = true
       of 6:
         if shown >= 0:
           if f.core.sessions[shown].path == other:

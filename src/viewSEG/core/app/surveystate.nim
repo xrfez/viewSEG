@@ -136,6 +136,8 @@ type
       ## the join under way (its geometry, too, destroyed after `jobs`)
     joins*: seq[Joined]
       ## the open files joined with survey files
+    mapUnits: JoinUnits
+      ## The completed map import's units, independent of the files it matched.
     joinReports*: JoinReports ## the last join to end, and the last direct import
     batchSurvey*: SurveyHolds
       ## the geometries each job given their addresses reads (`holdSurvey`, `holdGeometry`)
@@ -263,6 +265,29 @@ proc completesHeldImport*(joining: var Joining) {.inline.} =
 func joins*(survey: SurveyState): lent seq[Joined] {.inline.} =
   ## The open files joined with survey files, and how.
   survey.joins
+
+func mapUnits*(survey: SurveyState): JoinUnits {.inline.} =
+  ## The map survey's units as committed by its import.
+  survey.mapUnits
+
+proc setMapUnits*(survey: var SurveyState; units: JoinUnits) {.inline.} =
+  ## Takes the completed map survey's unit choices, or clears them on survey removal
+  ## and when a project, which keeps its own, opens.
+  survey.mapUnits = units
+
+proc dropUnusedMapUnits*(survey: var SurveyState) =
+  ## Clears the map survey's unit choices once no survey file is left on the map.
+  for layer in survey.layers.layers:
+    if layer.origin == loSurveyFile: return
+  survey.mapUnits = JoinUnits()
+
+proc finishJoining*(survey: var SurveyState; inProject: bool) =
+  ## Remembers the units of a survey imported onto the map outside a project.
+  template j: untyped = survey.joining
+  if not inProject and not (j.auto or j.carried) and j.files.len > 0 and
+      j.outcome in {joJoined, joNothing, joMapOnly}:
+    survey.mapUnits = j.units
+  survey.joining = Joining()
 
 func joinReport*(survey: SurveyState): lent JoinReport {.inline.} =
   ## How the last join ended (its `serial` goes up with each).

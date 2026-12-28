@@ -116,7 +116,7 @@ type
       ## take a name already used is a failure of that file, not an overwrite.
     project*: BatchProject
       ## The project's survey join and station moves for files opened here.
-      ## Not used with `options.writeSessionPositions` off.
+      ## Its grid unit also supplies a missing survey unit for SEG-Y output.
     pattern*: OutputPattern
       ## How each file is named. No parts: today's names, including a kept
       ## source extension when signature files would share one name.
@@ -810,6 +810,9 @@ proc runBatch(ctx: JobContext; ask: BatchAsk; access: RecordsAccess; openFiles: 
         taken[key] = item.relative
       outSink = OutputSink()
       var opts = writing.options
+      if opts.units.survey == suNotGiven and not writing.project.survey.isNil:
+        opts.units.survey = unitOf(writing.project.survey[].gridUnit)
+        opts.units.surveyFromHeaders = true
       if writing.correlate.on:
         if signature.isSignature or isSignature(kinds, i):
           itemLines.add SignatureUncorrelated

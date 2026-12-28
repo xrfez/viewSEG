@@ -261,6 +261,11 @@ choose the folder again.
   on in the next one, and a character of a name that the text header's character set cannot hold
   is written as "?" and counted in Messages. A SEG-D output that carries the recording's own
   headers is not changed by this.
+- **Coordinate units in SEG-Y.** The [measurement system](binary-header.md#measurement-system)
+  follows the recording's unit, or the survey's when the recording gives none. This also
+  applies when the shot log supplies X/Y. If those positions or the survey receivers use
+  a different unit from the recording, the code is 0 and the result names both units for
+  that file. A measurement system in the selected binary header set wins. No numbers change.
 - **The project's text header and binary header.** For a SEG-Y output, when the project has
   chosen a text header template and a binary header set (the Output window's), the window
   offers two boxes, "Use the project's text header template '...'" and "Use the project's

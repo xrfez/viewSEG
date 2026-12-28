@@ -32,7 +32,9 @@
 ##
 ## With no option on, samples are the source's decoded samples and headers
 ## use the writer's template (`like:`), with the SEG-Y text header supplied
-## by the generated default or the project's template. When a survey join or
+## by the generated default or the project's template. The binary measurement system
+## labels the coordinates without conversion unless a binary set supplies the value.
+## When a survey join or
 ## a station move changed those keys, every path writes the session's positions
 ## (`writeSessionPositions`, on unless the caller keeps the file's own).
 ## The note is written after the writer closes, and counts only traces that
@@ -71,10 +73,12 @@
 ## cannot be read (a file cut short while it is open, a drive that fails)
 ## fails the write in that job's words, and the part file is removed.
 
-import std/[algorithm, math, options, os, sets, strutils, tables, times]
+import std/[algorithm, math, options, os, sequtils, sets, strutils, tables, times]
 import parseSEG
 import parseSEG/model/traceindex
 import processSEG
+from ./join import JoinUnits
+import ./outputunit
 from ./partfile import claimPart, dropOurs
 from ./recordtime import moveStart
 from ./unknownstart import readHeaderKeys, prepareKeys
@@ -213,14 +217,14 @@ type
     writeSessionPositions*: bool = true
       ## A survey join or a station move is written into the headers, on every
       ## path. Off: the file's own positions are written, and the result says so.
+    units*: JoinUnits ## Survey and seismic units chosen at import.
     headerText*: Option[OutputText]
       ## For SEG-Y output. Set to render the project's chosen template for the file.
       ## None uses the default header with the source, applied trace edits,
       ## correlation reference, version and provenance for any survey positions stored.
     headerBinary*: Option[OutputBinary]
-      ## Set: the fields of this set are written into a SEG-Y file's binary
-      ## file header, and nothing else of it changes. None: the header
-      ## written today. SEG-D is not touched.
+      ## The set's fields override the SEG-Y binary header, including the
+      ## automatic measurement system. SEG-D is unaffected.
     correlation*: Option[OutputCorrelation]
       ## None: the samples written today. Set: correlate each trace with this
       ## reference, into the listen time. Correlated samples are IEEE float32
@@ -1148,6 +1152,13 @@ proc writeOutput*(ctx: JobContext; file: ptr SeismicFile; source, dest: string;
       let carryPositions = like and opts.writeSessionPositions and positions.any
       let ownPositions = not opts.writeSessionPositions and positions.any
       if like and ownPositions: lines.add PositionsNotWritten
+      var unit = WrittenUnit()
+      if not segdOut:
+        try:
+          unit = writtenUnit(file[], opts.units, opts.writeSessionPositions and positions.any)
+        except IOError:
+          abort(sink, dest, part, claimed, driveWords("") & ".", false)
+          raise
       proc keysToWrite(trace: int): TraceKeys =
         ## The keys of `trace` as an output built from the keys takes them.
         result = file[].traceKeys(trace)
@@ -1230,15 +1241,21 @@ proc writeOutput*(ctx: JobContext; file: ptr SeismicFile; source, dest: string;
       block writing:
         var w: SeismicWriter
         template openWriter() =
+          var fields = binOver
+          if like and not segdOut:
+            let original = file[].index.segy.binary.measurementSystem
+            let code = unit.code.get(original)
+            if code != original and not fields.anyIt(it.name == "binary.measurementSystem"):
+              fields.add headerOverride("binary.measurementSystem", int(code))
           if like:
             if correlating and segdOut:
               w = openSeismicWriter(part, file[], segdFormat = tf8058)
             elif correlating:
               w = openSeismicWriter(part, file[], segyFormat = st5, segyRevision = segyRev,
-                fullText = cards, binaryOverrides = binOver)
+                fullText = cards, binaryOverrides = fields)
             else:
               w = openSeismicWriter(part, like = file[], segyRevision = segyRev, fullText = cards,
-                binaryOverrides = binOver)
+                binaryOverrides = fields)
           elif segdOut:
             var count = int(file[].traceEntry(head).numSamples)
             if correlating: count = listen
@@ -1258,8 +1275,8 @@ proc writeOutput*(ctx: JobContext; file: ptr SeismicFile; source, dest: string;
             if not t0.isNaN: o.time = t0
             w = openSeismicWriter(part, o)
           else:
-            var o = SegyOutputOptions(traceSorting: 1, measurementSystem: 1,
-              fullText: cards, textEncoding: cardsEncoding, binaryOverrides: binOver)
+            var o = SegyOutputOptions(traceSorting: 1, measurementSystem: unit.code.get(1'i16),
+              fullText: cards, textEncoding: cardsEncoding, binaryOverrides: fields)
             if opts.revision.isSegy:
               o.revision = SegyRevision(major: opts.revision.major, minor: opts.revision.minor)
             w = openSeismicWriter(part, o)
@@ -1543,6 +1560,7 @@ proc writeOutput*(ctx: JobContext; file: ptr SeismicFile; source, dest: string;
           if batch.len > 0: flush(batch)
         if stopAsked(ctx): abort(sink, dest, part, claimed, "Cancelled.", true)
         let log = w.close()
+        if unit.note.len > 0: lines.add unit.note
         if not like and ownPositions:
           lines.add OwnPositionsWritten
         elif opts.writeSessionPositions and positions.any:

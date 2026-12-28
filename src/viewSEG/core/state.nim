@@ -309,7 +309,7 @@ export addFolderRefusal, aroundBuilt, breakFilterRevision, breakFilterWords, cle
 # outputwindow and remote/agenttables read it). Qualified: the bare name is also that of the
 # module `stationmoves`, which `export` would pass on whole.
 export readSurvey.stationMoves, readSurvey.crsLocked
-export readPanels.shownBreaks
+export readPanels.shownBreaks, readPanels.unitsInForce
 export readPanels.shownBreaksKept
 export readSurvey.surveyHead, readSurvey.unitChoices, readSurvey.crsCatalog,
   readSurvey.crsChoices, readSurvey.heads, readSurvey.underlays, readSurvey.keptUnderlays,
@@ -2111,7 +2111,7 @@ proc clearSurvey(state: var AppState; cmd: Command) =
         state.submitSurveyClear()
       inc p.revision
     let joined = state.survey.joins.len
-    # The map's survey files.
+    state.survey.setMapUnits(JoinUnits()) # The map's survey files and their units.
     var ids: seq[SurveyLayerId]
     for i in 0 ..< state.survey.layers.layers.len:
       if state.survey.layers.layers[i].origin == loSurveyFile: ids.add state.survey.layers.layers[i].id

@@ -58,6 +58,18 @@ project, the row is dim and its tooltip says so.
   `numTrailerRecords`, `sampleInterval`, `extSampleInterval`.
 - SEG-D files are not affected, and the result lines say nothing about a set for them.
 
+## Measurement system
+
+Output and Slice use the unit chosen for the seismic files in **Import survey**, then
+the recording's own headers, then the survey unit when the recording gives none.
+Bytes 3255–3256 hold 1 for metres, 2 for feet (including US survey feet) or 0 when
+the unit is unknown. For angular coordinates the writer keeps its usual value.
+
+If the survey positions written into the file use a different unit, the code is 0
+even in a SEG-Y copy. The result names both units. A value you enter for **Measurement
+system** takes precedence, including 0. Changing the label never converts coordinates,
+offsets or elevations.
+
 ## The fields
 
 | Field | Name in the project | Bytes | Holds |

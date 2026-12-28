@@ -685,6 +685,21 @@ func surveyPositionUnit*(state: AppState; s: Session = nil): SurveyUnit =
   else: state.positionUnit({suMetres..suDms})
 
 
+func unitsInForce*(state: AppState): JoinUnits =
+  ## The import's unit choices for all recordings, with the survey's unit after placement.
+  if state.inProject:
+    result = state.project.doc.units
+  else:
+    result = state.survey.mapUnits
+  for layer in state.survey.layers.layers:
+    if layer.origin == loSurveyFile and layer.placed.placedUnit != suNotGiven:
+      result.survey = layer.placed.placedUnit
+      result.surveyFromHeaders = false
+      break
+  if result.survey == suNotGiven:
+    result.survey = state.surveyPositionUnit
+    result.surveyFromHeaders = true
+
 func cmpUnit*(state: AppState): SurveyUnit =
   ## The project's coordinate unit for CMP offsets.
   result = if state.project.doc.crs.isSome: unitOfWord(state.project.doc.crs.get.unit)

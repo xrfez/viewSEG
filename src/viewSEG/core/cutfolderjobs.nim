@@ -79,7 +79,7 @@ type
     dest*: string            ## the file its slice is written to
     written*: bool
     reason*: string          ## why writing it failed
-    line*: string            ## the slice's own first sentence when it was written
+    line*: string            ## the slice's first sentence and any warning about units
     gaps*: string            ## its sentence about output samples that fall in gaps; "" when none
     shotsWritten*: int
 
@@ -296,6 +296,7 @@ proc sliceOne(ctx: JobContext; plan: FolderPlan; f: var FolderFile; shots: seq[S
       f.written = true
       f.shotsWritten = sink.result.shotsWritten
       f.line = if sink.result.lines.len > 0: sink.result.lines[0] else: "Sliced."
+      if sink.result.unitNote.len > 0: f.line.add " " & sink.result.unitNote
       for l in sink.result.lines:
         if "fall in gaps" in l: f.gaps = l
     except SegCancelledError:

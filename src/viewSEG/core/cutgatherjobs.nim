@@ -55,7 +55,8 @@ import processSEG
 import processSEG/continuous/slice
 import processSEG/core/[rows, workspace]
 import cutcarry, cutcorrelate, cutfile, cutfills, cutgather, cutheaders, cutpipe,
-    correlatejobs, filesystem, jobs, outputbinary, outputjobs, outputtext, recordingkind,
+    correlatejobs, filesystem, jobs, outputbinary, outputjobs, outputtext, outputunit,
+    recordingkind,
     references, segmentclock, shotlog, threads, vendormaps, writeest
 
 const
@@ -89,6 +90,7 @@ type
     provenanceIn*: string
       ## where the output says it was sliced, by which program, from which files ("the
       ## textual header"); "" when it does not
+    unitNote*: string ## The recording and survey positions use different units.
     headerNotes*: seq[string]
       ## what the project's text template and binary set did in the SEG-Y output, as sentences
     textReplaced*: int
@@ -345,6 +347,7 @@ func cutLines(res: CutResult; opts: CutOptions): seq[string] =
       result.add "The headers were built from the options, not carried from the source: " &
         res.fallbackWhy & "."
     result.add fillLines(res.fills, res.fillOutput)
+    if res.unitNote.len > 0: result.add res.unitNote
     result.add res.headerNotes
     if res.provenanceIn.len > 0:
       result.add "The " & res.provenanceIn.replace("the ", "") & " says the file was sliced by " &
@@ -855,6 +858,7 @@ proc cutGather*(ctx: JobContext; file: ptr SeismicFile; source, dest: string;
             written = asked.order
             res.order = opts.order
           else: res.orderUncoded = true
+      var surveyStored = false
       if carry:
         res.carried = true
         res.revision = revisionWords(file[], plan)
@@ -892,7 +896,13 @@ proc cutGather*(ctx: JobContext; file: ptr SeismicFile; source, dest: string;
           w = openSeismicWriter(part, SegdOutputOptions(sampleIntervalUs: intervalUs,
             numSamples: outSamples))
         of csSegy:
-          let opened = openKeysSegy(part, cards, cardsEncoding, provenance.lines, binOver)
+          surveyStored = sliceSurveyPositionsStored(file[], recording, plan, segmentTimes)
+          var unit = WrittenUnit()
+          readingSource:
+            unit = writtenUnit(file[], opts.units, surveyStored or anySourceXY)
+          res.unitNote = unit.note
+          let opened = openKeysSegy(part, cards, cardsEncoding, provenance.lines, binOver,
+            unit.code.get(1'i16))
           w = opened.w
           if opened.textWhy.len > 0: headerNotes.add sliceTextNotUsed(textName, opened.textWhy)
           if opened.binWhy.len > 0: headerNotes.add binaryNotUsed(binName, opened.binWhy)
@@ -1080,7 +1090,7 @@ proc cutGather*(ctx: JobContext; file: ptr SeismicFile; source, dest: string;
       let log = w.close()
       if opts.standard == csSegy and cards.len == 0:
         writeSurveyPositionsCard(part, teEbcdic, 0, provenance.lines.len, provenance.lines.len,
-          sliceSurveyPositionsStored(file[], recording, plan, segmentTimes))
+          surveyStored)
       res.bytesWritten = try: fs.getFileSize(part) except OSError: expected
       for i, o in plan.overlaps:
         case sliceReport.overlapCheck(i).status

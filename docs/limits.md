@@ -9,6 +9,9 @@
 - **Export a header file or patch.** For a spreadsheet, open **Headers > Trace
   table**, choose the fields and **The whole file**, then **Copy the table** and paste.
   [Headers](user/QUICKSTART.md#headers)
+- **Convert coordinates when writing SEG-Y.** Output and Slice leave the numbers as supplied.
+  The [measurement system](user/binary-header.md#measurement-system) cannot distinguish
+  international feet from US survey feet or describe two units in one file.
 - **Choose an output byte order, write SEG-2, or convert to SEG-D Rev 2.**
   Output offers SEG-Y Rev 0, 1, 2.0 and 2.1, and SEG-D Rev 3 for conversion.
   A SEG-Y copy keeps its source byte order.

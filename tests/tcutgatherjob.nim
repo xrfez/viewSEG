@@ -1,3 +1,5 @@
+## With a fixed metre label, a recording in feet sliced with a shot log in metres
+## said 1 instead of 0. Omitting the unit note hid the mismatch.
 ## The job that cuts a continuous recording into one record per shot and
 ## writes it to a real file. The recording is built here: two components, three
 ## source traces each of 3000 samples at 2 ms whose values are a ramp (a sample
@@ -32,7 +34,8 @@ import parseSEG/model/traceindex
 import processSEG
 import processSEG/continuous/slice
 import processSEG/core/[rows, workspace]
-import viewSEG/core/[cutgather, cutgatherjobs, filesystem, jobs, recordtime, shotlog, writeest]
+import viewSEG/core/[cutgather, cutgatherjobs, filesystem, jobs, join, recordtime, shotlog,
+  writeest]
 import utils/waiting
 
 const
@@ -455,6 +458,31 @@ proc main*() =
     doAssert got.res.expectedBytes > 0 and got.res.bytesWritten == getFileSize(dest)
     doAssert got.res.bytesWritten == got.res.expectedBytes,
       "written " & $got.res.bytesWritten & ", estimated " & $got.res.expectedBytes
+
+  block sliceUnits:
+    let rec = makeRecording(dir / "rec" / "feet.sgy", differ = false, xy = true)
+    var f = openSeismic(rec.path, keys = true)
+    defer: f.close()
+    var m = initShotLogMap()
+    m.hasHeader = false
+    m.roles = @[crFileNumber, crTime, crX, crY]
+    m.dateTimePattern = EpochMicros
+    let row = "1," & $(BaseUs + Offsets[0]) & ",900,2000"
+    let placed = shotsInTime(shots(parseShotLog(row, m), m).rows)
+    for (unit, xy, code) in [(suMetres, true, 0), (suUsFeet, true, 2), (suMetres, false, 2)]:
+      var o = initCutOptions(LengthMs, StartMs, standard = csSegy)
+      o.units = JoinUnits(survey: unit, file: suFeet)
+      let dest = outDir / (unit.unitWord & $xy & ".sgy")
+      let got = runCut(jobs, f, rec.path, dest, (if xy: placed else: shots), o)
+      doAssert got.st == jsDone, got.error & got.res.reason
+      var back = openSeismic(dest, keys = true)
+      defer: back.close()
+      doAssert back.index.segy.binary.measurementSystem == code, "slice code " & $code
+      doAssert "" notin got.res.lines, "empty slice note"
+      doAssert ("two units" in got.res.lines.join(" ")) == (code == 0), "slice unit warning"
+      if xy:
+        let k = back.traceKeys(0)
+        doAssert k.srcX == 900 and k.rcvX == 1000 and k.offset == 100, $k.offset
 
   block segy_size_equals_estimate:
     # SEG-Y output with and without source and receiver positions. Fails when

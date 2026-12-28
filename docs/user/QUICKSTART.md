@@ -943,6 +943,13 @@ own positions** is on. The notes say which positions were used. A file the surve
 cover is written with its own positions. The [default SEG-Y text header](text-header.md) adds
 `POSITIONS: from the project's survey` when at least one joined or moved position reaches a
 trace header.
+
+In SEG-Y, the [binary header](binary-header.md) states metres or feet without converting
+any numbers. If the recording and the survey positions written into it use different units,
+the file states no unit and the notes name both. Check the recording's unit in **Import
+survey** or tick **Keep the file's own positions**. A measurement system you enter in a
+binary header set takes precedence.
+
 The project's trace rules (a receiver's component killed, reversed, filtered or excluded
 from a record on or in all records) are written as the plot shows them, matched on the stations the survey
 join gives even when the file's own positions are written. While rules the boxes write are

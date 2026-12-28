@@ -1,3 +1,9 @@
+## With a fixed metre label, SEG-D in US survey feet wrote 1 instead of 2 and a
+## metre recording with US survey positions wrote 1 instead of 0. Omitting the
+## copy override kept a mixed file labelled in feet. Omitting the read marker bypassed
+## a failed drive. Labelling SEG-D too added an unwarranted unit warning.
+## Without the typed-value check, the mixed-unit code replaced the client's 1.
+## Without the batch grid unit or SEG-2 descriptor, the output lost its feet label.
 ## The like path writes survey-join and station-move positions into the output
 ## headers, and says so. The option off keeps the source headers and says the
 ## session's positions were not written. With nothing joined or moved, the
@@ -44,7 +50,7 @@ when not defined(windows):
 import parseSEG
 import parseSEG/model/traceindex
 import viewSEG/core/[edits, filememory, filesystem, jobs, join, outputbatch, outputjobs,
-  sigtypes, stationmoves]
+  outputbinary, sigtypes, stationmoves]
 when not defined(windows):
   import viewSEG/core/outputnames
 import viewSEG/core/records/storethread
@@ -290,7 +296,9 @@ proc runCases(fx: Fixtures; outDir: string) =
     var g = openSeismic(src, keys = true)
     doAssert g.applySurvey(survey, overwrite = true) > 0, "the stations file did not join"
     let dest = outDir / "joined.sgd"
-    let got = runWrite(g, src, dest, OutputOptions(format: ofSegd))
+    let got = runWrite(g, src, dest, OutputOptions(format: ofSegd,
+      units: JoinUnits(survey: suUsFeet, file: suMetres)))
+    doAssert not got.wrote.lines.says("two units"), "SEG-D acquired a unit warning"
     doAssert got.st == jsDone, got.error & " / " & got.wrote.reason
     doAssert hasCount(got.wrote.lines),
       "a value with no slot was not counted: " & $got.wrote.lines
@@ -501,6 +509,9 @@ proc refuseVirtualHeaderRead(op: FsOp; path: string) {.nimcall, gcsafe, raises: 
   if op == foHeaders and path.extractFilename == "virtual-source.seg2":
     raise newException(OSError, "header read reached the file system for an in-memory input")
 
+proc refuseUnitRead(op: FsOp; path: string) {.nimcall, gcsafe, raises: [OSError].} =
+  if op == foHeaders: raise newException(OSError, "unit header read")
+
 proc checkRelationOutput(dest: string; withReceiver = false; card = true) =
   var back = openSeismic(dest, keys = true)
   defer: back.close()
@@ -665,6 +676,7 @@ proc runJoinedConversionCases(outDir: string) =
     let src = inDir / "station-only.seg2"
     var descriptor = initSeg2File()
     descriptor.traceCount = 2
+    descriptor["UNITS"] = "FEET"
     var w = openSeg2Writer(src, descriptor)
     for channel in 1..2:
       var trace = Seg2Trace(formatCode: 4)
@@ -690,9 +702,149 @@ proc runJoinedConversionCases(outDir: string) =
     let got = runWrite(f, name, dest, opts)
     doAssert got.st == jsDone, got.wrote.reason
     checkRelationOutput(dest, card = false)
+    doAssert ord(readFile(dest)[3255]) == 2, "SEG-2 feet"
+
+type LandPoint = object
+  x, y, z: float64
+
+proc landFile(path: string; source: LandPoint; receivers: openArray[LandPoint]; unit: int16;
+    crs = ""; text: seq[string] = @[]) =
+  let segd = path.endsWith(".sgd")
+  var w =
+    if segd: openSeismicWriter(path, SegdOutputOptions(sampleIntervalUs: 2000, numSamples: 4,
+      crsText: crs))
+    else: openSeismicWriter(path, SegyOutputOptions(traceSorting: 1, measurementSystem: unit,
+      text: text))
+  for i, r in receivers:
+    var k = initTraceKeys()
+    (k.record, k.channel, k.time) = (1.0, float64(i + 1), 1_700_000_000.0)
+    (k.srcX, k.srcY, k.srcZ) = (source.x, source.y, source.z)
+    (k.rcvX, k.rcvY, k.rcvZ) = (r.x, r.y, r.z)
+    k.deriveGeometry(overwrite = true)
+    (k.t0Ms, k.intervalUs, k.status) = (0.0, 2000.0, tsLive)
+    if segd: w.writeTrace(k, @[1'f32, 2, 3, 4], channelType = sctSeismic)
+    else: w.writeTrace(k, @[1'f32, 2, 3, 4])
+  doAssert w.close().len == 0
+
+proc landSurvey(source: LandPoint; receivers: openArray[LandPoint]): SurveyGeometry =
+  result = initSurveyGeometry()
+  let last = FirstRcvPoint + float64(receivers.high)
+  var points = @[SpsPoint(kind: pkSource, line: SrcLine, point: FirstSrcPoint, index: 1,
+    easting: source.x, northing: source.y, elevation: source.z)]
+  for i, r in receivers:
+    points.add SpsPoint(kind: pkReceiver, line: RcvLine, point: FirstRcvPoint + float64(i),
+      index: 1, easting: r.x, northing: r.y, elevation: r.z)
+  result.addSps(SpsFile(points: points, relations: @[SpsRelation(fieldRecord: 1,
+    recordIncrement: 1, recordType: 'X', instrumentCode: '1', srcLine: SrcLine,
+    srcPoint: FirstSrcPoint, srcIndex: 1, fromChannel: 1, toChannel: receivers.len,
+    channelIncrement: 1, rcvLine: RcvLine, fromReceiver: FirstRcvPoint, toReceiver: last,
+    rcvIndex: 1)]))
+
+const
+  LandSource = LandPoint(x: 1_800_010, y: 600_000)
+  LandReceivers = [LandPoint(x: 1_801_000, y: 600_100), LandPoint(x: 1_801_110, y: 600_100)]
+  Foot = "((OGP:P1/11 CRS))\nHC,1,6,1,foot\n"
+  Feet = "((OGP:P1/11 CRS))\nHC,1,6,1,feet\n"
+  UsFoot = "((OGP:P1/11 CRS))\nHC,1,6,1,US survey foot\n"
+  Metre = "((OGP:P1/11 CRS))\nHC,1,6,1,metre\n"
+
+proc unitCases(dir: string) =
+  let input = dir / "unit-input"
+  createDir(input)
+  var survey = landSurvey(LandSource, LandReceivers)
+  var moved = LandReceivers
+  for r in moved.mitems: r.x += 10
+  var n = 0
+  proc check(crs: string; code: int16; surveyUnit: SurveyUnit; want: int;
+      mixed = false; file = suNotGiven; typed = ""; original = false; keep = false) =
+    inc n
+    let src = input / ($n & (if crs.len > 0: ".sgd" else: ".sgy"))
+    let dest = dir / ($n & ".sgy")
+    let plain = dir / ("plain" & $n & ".sgy")
+    let what = "unit row " & $n
+    landFile(src, LandPoint(x: 1_800_000, y: 600_000),
+      (if original: LandReceivers else: moved), code, crs)
+    var f = openSeismic(src, keys = true)
+    defer: f.close()
+    if surveyUnit != suNotGiven:
+      doAssert f.applySurvey(survey, overwrite = true) == 2, what
+    var opts = OutputOptions(format: ofSegy, writeSessionPositions: not keep,
+      units: JoinUnits(survey: surveyUnit, file: file, fileFromHeaders: file == suNotGiven))
+    if typed.len > 0:
+      opts.headerBinary = some(OutputBinary(name: "Client", entries:
+        @[BinaryEntry(field: "measurementSystem", value: typed)]))
+    let got = runWrite(f, src, dest, opts)
+    doAssert got.st == jsDone, what & got.wrote.reason & got.error
+    let a = readFile(dest)
+    var back = openSeismic(dest, keys = true)
+    defer: back.close()
+    let text = back.textHeader
+    doAssert "COORDINATE UNITS" notin text and "US survey feet" notin text, what & " extra card"
+    let actual = ord(a[3254]) * 256 + ord(a[3255])
+    doAssert actual == want, what & " code " & $actual
+    doAssert "" notin got.wrote.lines, "empty unit note"
+    doAssert got.wrote.lines.says("two units") == mixed, what & " unit warning"
+    if mixed:
+      doAssert got.wrote.lines.says($surveyUnit) and got.wrote.lines.says("Import survey"), what
+    if surveyUnit != suNotGiven and not keep:
+      let k = back.traceKeys(1)
+      doAssert near(k.srcX, LandSource.x) and near(k.rcvX, LandReceivers[1].x), what
+    opts.units = JoinUnits()
+    doAssert runWrite(f, src, plain, opts).st == jsDone
+    let b = readFile(plain)
+    doAssert a.toOpenArray(3600, a.high) == b.toOpenArray(3600, b.high), what & " trace bytes"
+    for i in 0..<3600:
+      if i notin [3254, 3255]:
+        doAssert a[i] == b[i], what & " header byte " & $(i + 1)
+
+  # CRS (empty for SEG-Y), binary code, survey, expected code, mixed and choices.
+  check(UsFoot, 0, suUsFeet, 2)
+  check(Metre, 0, suUsFeet, 0, mixed = true)
+  check("", 2, suUsFeet, 2)
+  check("", 2, suNotGiven, 2)
+  check("", 2, suMetres, 0, mixed = true)
+  check("", 1, suUsFeet, 0, mixed = true, original = true)
+  check("", 1, suUsFeet, 2, file = suUsFeet, original = true)
+  check("", 1, suMetres, 2, typed = "2")
+  check("", 2, suUsFeet, 0, file = suFeet, typed = "0")
+  check(Feet, 0, suUsFeet, 2)
+  check(Foot, 0, suUsFeet, 2)
+  check(UsFoot, 0, suNotGiven, 2)
+  check(Metre, 0, suMetres, 1)
+  check("", 0, suNotGiven, 0)
+  check("", 0, suUsFeet, 2)
+  check("", 2, suMetres, 2, keep = true)
+  check("", 2, suMetres, 1, mixed = true, typed = "1")
+  check(UsFoot, 0, suUsFeet, 0, typed = "0")
+  check("((OGP:P1/11 CRS))\nHC,1,6,1,degree\n", 0, suNotGiven, 1)
+
+  block clientCard:
+    let src = input / "client.sgy"
+    let dest = dir / "client.sgy"
+    const Card = "COORDINATE UNITS: METRES, GRID ZONE 17"
+    landFile(src, LandSource, moved, 1, text = @[Card])
+    var f = openSeismic(src, keys = true)
+    defer: f.close()
+    let got = runWrite(f, src, dest, OutputOptions(format: ofSegy))
+    doAssert got.st == jsDone, got.error
+    var back = openSeismic(dest)
+    defer: back.close()
+    doAssert Card in back.textHeader, "client card"
+    let correlated = dir / "correlated.sgy"
+    let opts = OutputOptions(format: ofSegy, units: JoinUnits(file: suFeet),
+      correlation: some(OutputCorrelation(reference: @[1'f32, -1], referenceDtMs: 2,
+        referenceName: "short")))
+    let written = runWrite(f, src, correlated, opts)
+    doAssert written.st == jsDone, written.error
+    doAssert ord(readFile(correlated)[3255]) == 2, "correlated file unit"
+    setFsHook(refuseUnitRead)
+    defer: setFsHook(nil)
+    let failed = runWrite(f, src, dir / "read.sgy", OutputOptions(format: ofSegy))
+    doAssert failed.st == jsFailed and "unit header read" in failed.wrote.reason,
+      "unmarked unit read"
 
 proc runBatchCases(fx: Fixtures; outDir: string) =
-  var survey = loadSurvey(fx.surveySps())
+  var survey = loadSurvey(fx.surveySpsIn("batch", "feet", "0.3048006096"))
   let inDir = outDir / "batch-in"
   createDir(inDir)
   let a = twoTimes(inDir, "a.sgy")
@@ -773,6 +925,8 @@ proc runBatchCases(fx: Fixtures; outDir: string) =
     alone(inDir / n, outDir / ("alone-" & n))
     sameBytes(dest, outDir / ("alone-" & n))
     let r = got.items[if n == "a.sgy": 0 else: 1]
+    doAssert says(r.lines, "US survey feet") and ord(readFile(dest)[3255]) == 0,
+      "batch survey unit"
     doAssert says(r.lines, BatchJoinedBoth), "no joined line: " & $r.lines
     doAssert not says(r.lines, BatchOwnPositions), $r.lines
   # The file the survey does not cover keeps its own positions, even with the move
@@ -840,6 +994,7 @@ proc main*() =
     withFixtures fx:
       runCases(fx, outDir)
       runBatchCases(fx, outDir)
+    unitCases(outDir)
     runJoinedConversionCases(outDir)
     when not defined(windows):
       runHeldKeepOwnCases(outDir)

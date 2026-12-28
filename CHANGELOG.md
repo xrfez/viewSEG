@@ -23,6 +23,10 @@ and in the plot's menus; a greyed entry and one without a submenu keep theirs.
 An entry that opens a submenu no longer shows its tooltip over that submenu, in the menu bar,
 in the plot's menus and in the sort popover; a greyed entry and one without a submenu keep theirs.
 
+Output and Slice now label SEG-Y coordinates in metres or feet without converting them.
+When recording and survey positions use different units, the file leaves the unit
+unstated and the result names both. An explicit binary header value still wins.
+
 Projects reopen their FFT windows at their saved positions and sizes, with their display
 choices. A frozen FFT fills when you open its file again.
 

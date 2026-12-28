@@ -591,7 +591,7 @@ proc finishImport*(state: var AppState) =
     heldAtJoin: j.held), replacesImport = j.fromHeldImport or not (j.auto or j.carried))
   if showKept and state.project.surveyJob == NoJob: state.reportUnread()
   state.reportSessionO(j)
-  state.survey.joining = Joining()
+  state.survey.finishJoining(state.inProject)
 
 proc omitUnread(state: var AppState; path, reason: string) =
   template j: untyped = state.survey.joining
@@ -608,6 +608,7 @@ proc dropFiles(state: var AppState; paths: seq[string]) =
       gone = true
   if not gone: return
   state.pruneDerived()
+  state.survey.dropUnusedMapUnits()
   state.followMap()
   if state.survey.checkKey != wasKey:
     for s in state.sessions:
@@ -1342,6 +1343,7 @@ proc applyCmdUnloadSurvey*(state: var AppState; cmd: Command) =
     state.surveyDraft.edit(state.survey.layers.layers[i].path, none(SpsChoices))
     discard state.survey.layers.remove(cmd.layer)
     state.pruneDerived()
+    state.survey.dropUnusedMapUnits()
     state.log.add(sevInfo, name, name & " was taken out of the survey.")
     if state.survey.checkKey != wasKey: # the records were checked against it
       for s in state.sessions:

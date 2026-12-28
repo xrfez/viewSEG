@@ -15,6 +15,7 @@
 ## bytes after the text header differ from the code before the change (`NoFactsHash`).
 ## Seen failing: a start three days before the file still written as a dead trace
 ## ("gap.len == 4"); a start in a gap between segments counted outside ("shotsWritten 1").
+## Forcing metres on a slice with no known unit failed "unknown measurement system".
 ## Counting a Timestamp on each trace gave "estimate 1648, written 1520".
 
 import std/[assertions, os, strutils, hashes]
@@ -368,14 +369,16 @@ proc check(dir: string; jobs: Jobs) =
     $o1.intField(0, "traceIdCode")
   doAssert o1.intField(0, "lowCutFreq") == 3
 
-  # --- a source with none of these facts: only the cards differ from the code before
+  # --- a source with none of these facts: only the cards and the unit may differ
   let bare = dir / "rec" / "c.sgd"
   makeSegd(bare, facts = false)
   let c = cut(jobs, bare, dir / "out" / "c.sgy", csSegy)
   let bytes = readFile(dir / "out" / "c.sgy")
-  doAssert bytes.len > 3200
-  let tail = bytes[3200 .. ^1]
-  echo "no-facts hash ", fnv(tail)
+  doAssert bytes.len >= 3256
+  var tail = bytes[3200 .. ^1]
+  doAssert tail[54] == '\0' and tail[55] == '\0', "unknown measurement system"
+  # Restore the old metre label for the checksum of all the other fields.
+  tail[55] = '\1'
   doAssert fnv(tail) == NoFactsHash, "bytes after the text header: " & $fnv(tail)
   let saidC = c.res.lines.join("|")
   doAssert "Filters and gain" notin saidC and "Not written" notin saidC, saidC

@@ -2,6 +2,7 @@
 ## lane waits for a job that does not answer).
 ##
 ## The survey import's units in `core`, without a window: what survey files'
+## Without the project, layer and placement reads, the seismic or survey unit was lost.
 ## headers say of their coordinates' unit, read as soon as a file is chosen,
 ## and the seismic file's unit following the survey's, so that the user
 ## enters a unit once at most (Project > Survey > Import survey):
@@ -62,9 +63,9 @@
 ## requested during a read misses the rewrite; accepting a retired reply erases the new head.
 ## Dropping the steady or stamp check queues unnecessary work; a path with no cache has no slot.
 
-import std/[assertions, importutils, monotimes, os, strutils, times]
+import std/[assertions, importutils, monotimes, options, os, strutils, times]
 import parseSEG
-import viewSEG/core/[coords, inbox, session, state]
+import viewSEG/core/[coords, crsdef, inbox, session, state]
 import viewSEG/view/maplayers
 import utils/[faultyfs, fixtures, waiting]
 
@@ -433,7 +434,8 @@ proc main*() =
       st.apply Command(kind: ckNewProject, projectPath: project)
       doAssert st.settle(st.inProject and st.jobs.active.len == 0), "project was not made"
       let files = @[JoinFile(path: sps.s, kind: jkSps)]
-      st.apply Command(kind: ckJoin, joinFile: NoSession, joinFiles: files)
+      st.apply Command(kind: ckJoin, joinFile: NoSession, joinFiles: files,
+        joinUnits: JoinUnits(surveyFromHeaders: true, file: suUsFeet))
       doAssert st.settle(st.project.doc.survey.len == 1 and st.jobs.active.len == 0),
         "the project did not hold the survey"
       st.apply Command(kind: ckSurveyUnits, unitsOf: files)
@@ -449,6 +451,34 @@ proc main*() =
       doAssert st.settle(st.inProject and st.project.doc.survey.len == 1 and
         st.jobs.active.len == 0), "the project did not reopen"
       doAssert st.heads[0].head.unit == suMetres, "reopening the project kept the old units"
+      doAssert st.unitsInForce.file == suUsFeet, "reopening the project lost the seismic unit"
+
+  block surveyUnitInForce:
+    withFixtures fx:
+      let sps = fx.surveySpsIn("survey", "feet", "")
+      block loadedNotImported:
+        var st = initAppState()
+        defer: discard st.shutdown()
+        st.apply Command(kind: ckLoadSurvey, paths: @[sps.s])
+        doAssert st.settle(st.survey.layers.len == 1 and st.jobs.active.len == 0)
+        doAssert st.unitsInForce == JoinUnits(survey: suFeet, surveyFromHeaders: true),
+          $st.unitsInForce
+      when not defined(windows): # nimProjStatic is built for Windows only with zig
+        block coordinateSystem:
+          var st = initAppState()
+          defer: discard st.shutdown()
+          st.apply Command(kind: ckProjectCrs, crsCode: "EPSG:2223") # in international feet
+          doAssert st.settle(st.mapCrs.isSome), "the system was not taken"
+          st.apply Command(kind: ckChooseCrs, crsChoice: CrsChoice(path: sps.s,
+            code: "EPSG:2223", byHand: true))
+          var chosen = CrsDef()
+          doAssert st.settle(st.crsChoices.chosenFor(sps.s, chosen)), "the choice was not taken"
+          st.apply Command(kind: ckJoin, joinFiles: @[JoinFile(path: sps.s, kind: jkSps)],
+            joinUnits: JoinUnits(surveyFromHeaders: true, fileFromHeaders: true))
+          doAssert st.settle(st.joinReport.serial > 0 and not st.importing), "it did not end"
+          doAssert st.survey.layers[0].placed.placedUnit == suFeet, st.joinReport.words.join(" ")
+          let units = st.unitsInForce
+          doAssert units.survey == suFeet and not units.surveyFromHeaders, $units
 
   block unitsOnTheMap:
     withFixtures fx:

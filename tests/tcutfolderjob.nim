@@ -1,3 +1,4 @@
+## Without the slice unit note in the file's line, the folder hid the mismatch.
 ## Slicing every recording of a folder: the job lists the folder, says for each file
 ## whether it can be sliced and what it spans, gives each file every shot whose record
 ## starts inside it, and writes one file for each recording that takes a shot, with the
@@ -21,7 +22,7 @@
 
 import std/[algorithm, assertions, atomics, monotimes, os, sequtils, strutils, tables, times]
 import parseSEG
-import viewSEG/core/[cutfolderjobs, cutgather, filesystem, jobs, recordingkind, shotlog]
+import viewSEG/core/[cutfolderjobs, cutgather, filesystem, jobs, join, recordingkind, shotlog]
 import viewSEG/view/cutfolderwords
 import utils/waiting
 
@@ -143,6 +144,24 @@ proc main*() =
   let jobs = initJobs()
   var plan = FolderPlan(folder: src, destFolder: outDir, rows: view.rows,
     opts: initCutOptions(1000.0), cacheDir: dir / "cache")
+
+  block folderUnits:
+    var ask = plan
+    ask.opts.standard = csSegy
+    ask.opts.units = JoinUnits(survey: suUsFeet, fileFromHeaders: true)
+    ask.write = true
+    ask.destFolder = dir / "unit-out"
+    createDir(ask.destFolder)
+    ask.rows[0].x = 100
+    ask.rows[0].y = 200
+    let got = run(jobs, ask)
+    doAssert got.res.countWritten == 2, outcomeWords(got.res)
+    for (name, code) in [("one.sgy", 0), ("two.segy", 1)]:
+      let item = got.res.fileOf(name)
+      doAssert ("two units" in item.line) == (code == 0), "folder unit warning " & name
+      var back = openSeismic(item.dest)
+      defer: back.close()
+      doAssert back.index.segy.binary.measurementSystem == code, name
 
   block a_check_says_what_would_be_written_and_writes_nothing:
     let got = run(jobs, plan)

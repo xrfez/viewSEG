@@ -316,6 +316,7 @@ proc folderPlan(ui: CutUi; st: AppState; opts: CutOptions; write: bool): FolderP
     opts: opts, cacheDir: st.indexCache, write: write, treats: st.forcedKinds,
     vendorGen: st.vendorGen)
   result.opts.logName = ShotTablePath
+  result.opts.units = st.unitsInForce
   for x in st.sessions: result.others.add x.diskPath
 
 proc stopCheck(ui: var CutUi; st: AppState) =

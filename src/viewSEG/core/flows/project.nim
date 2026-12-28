@@ -12,6 +12,7 @@ import ../app/[browsedrop, cmpgathers, crsstate, dbfind, jobcountsstate, lifecyc
   namedfiles, newprojectattempt, plotbook,
   shotimport, shottable,
   surveycount, surveydoor, surveydraft, surveystate, vibchoices]
+from ../join import JoinUnits
 from ../panels import NoPanel
 from ../reads/files import canonical, shownTraces
 from ../reads/survey import addFolderRefusal, originIndex, vendorFolders
@@ -854,6 +855,7 @@ proc adoptProject(state: var AppState; news: var ProjectNews; by: CommandOrigin;
     if not s.derived:
       wasMarks.add (s.diskPath, state.marksKeyOf(j))
   let carry = state.handOverSession(d, dropOldJoins)
+  state.survey.setMapUnits(JoinUnits())
   state.bindProject(news, by, dropOldJoins)
   state.applyCarry(carry)
   state.useArchive(referencesFolder(dir))

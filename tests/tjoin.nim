@@ -1,3 +1,5 @@
+## Without the map import's unit choices, its seismic unit was lost. Without cleanup,
+## the choice survived removal, a failed reimport or opening and closing a project.
 ## Keeping drafts on Unload or Clear left the old settings on a fresh row.
 ## Dropping choices from the window row lost the forced source below two header rows.
 ## The survey import in `core`, without a window (`ckJoin`, File > Import >
@@ -213,15 +215,52 @@ proc main*() =
     withFixtures fx:
       let survey = fx.surveySps()
       var st = initAppState()
-      st.apply Command(kind: ckJoin, joinFiles: sps(survey.s, survey.r))
+      st.apply Command(kind: ckJoin, joinFiles: sps(survey.s, survey.r),
+        joinUnits: JoinUnits(survey: suMetres, file: suUsFeet))
       doAssert st.importing
       doAssert st.settle(st.joinReport.serial > 0 and not st.importing), "it did not end"
       doAssert st.joinReport.outcome == joMapOnly, $st.joinReport.outcome
+      doAssert st.unitsInForce.file == suUsFeet, "the map import lost its seismic unit"
       doAssert st.surveyFiles == 2 and st.survey.layers[st.survey.findFile(survey.s)].points[
         prSource].len == Shots
       doAssert "No seismic file is open, so no trace was matched" in st.words, st.words
       doAssert st.words.startsWith("On the map: " & $Shots & " source points"), st.words
       echo "tjoin: no file open: ", st.words
+      st.apply Command(kind: ckClearSurvey)
+      doAssert st.unitsInForce.file == suNotGiven, "the removed map survey kept its seismic unit"
+      # The units last while one survey file is on the map, and go with the last one.
+      st.apply Command(kind: ckJoin, joinFiles: sps(survey.s, survey.r),
+        joinUnits: JoinUnits(survey: suMetres, file: suUsFeet))
+      doAssert st.settle(st.surveyFiles == 2 and not st.importing), "it did not end"
+      for left in [1, 0]:
+        st.apply Command(kind: ckUnloadSurvey, layer: st.survey.layers[0].id)
+        doAssert st.surveyFiles == left
+        doAssert st.unitsInForce.file == (if left > 0: suUsFeet else: suNotGiven),
+          "wrong unit after unload, files left " & $left
+      # They go too with a file an import can no longer read, which leaves the map.
+      st.apply Command(kind: ckJoin, joinFiles: sps(survey.s),
+        joinUnits: JoinUnits(survey: suMetres, file: suUsFeet))
+      doAssert st.settle(st.surveyFiles == 1 and not st.importing), "it did not end"
+      doAssert st.unitsInForce.file == suUsFeet
+      writeFile(survey.s, "no survey\n")
+      st.apply Command(kind: ckJoin, joinFiles: sps(survey.s),
+        joinUnits: JoinUnits(survey: suUsFeet, file: suMetres))
+      doAssert st.settle(st.joinReport.outcome == joFailed and not st.importing), st.words
+      doAssert st.surveyFiles == 0 and st.unitsInForce.file == suNotGiven, "the units stayed"
+  block projectTakesOverUnits:
+    withFixtures fx:
+      let survey = fx.surveySps()
+      var st = initAppState()
+      defer: discard st.shutdown()
+      st.apply Command(kind: ckJoin, joinFiles: sps(survey.s, survey.r),
+        joinUnits: JoinUnits(survey: suMetres, file: suUsFeet))
+      doAssert st.settle(st.joinReport.serial > 0 and not st.importing), "it did not end"
+      doAssert not st.inProject and st.unitsInForce.file == suUsFeet
+      st.apply Command(kind: ckNewProject, projectPath: fx.dir / "Job")
+      doAssert st.settle(st.inProject and st.jobs.active.len == 0), "the project was not made"
+      st.apply Command(kind: ckCloseProject)
+      doAssert st.settle(not st.inProject and st.jobs.active.len == 0), "the project did not close"
+      doAssert st.unitsInForce.file == suNotGiven, "the map's units outlived the project's open"
 
   block chosenKindWithUnknownPrefix:
     withFixtures fx:

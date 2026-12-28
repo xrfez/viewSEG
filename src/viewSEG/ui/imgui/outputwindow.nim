@@ -683,7 +683,7 @@ proc submitRun(ui: var OutputUi; st: AppState) =
     applyShifts: ui.book.shifts, dropKilled: ui.book.dropKilled,
         applyOwnFilters: ui.book.ownFilters,
     applyProcessing: ui.processingOn, writeSessionPositions: not ui.book.keepOwn,
-    rules: st.traceRules)
+    rules: st.traceRules, units: st.unitsInForce)
   if st.inProject and ui.format == ofSegy:
     opts.headerText = chosenText(st.outputTextsInEffect, st.outputTextInEffect)
     opts.headerBinary = chosenBinary(st.outputBinariesInEffect, st.outputBinaryInEffect)

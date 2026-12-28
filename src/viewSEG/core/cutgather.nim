@@ -14,6 +14,7 @@ import std/[algorithm, math, options, sets, strutils, tables, times]
 import parseSEG
 import processSEG/continuous/slice
 import processSEG/core/workspace
+from ./join import JoinUnits
 import ./[components, outputbinary, outputtext, recordingkind, shotlog]
 
 type
@@ -32,6 +33,8 @@ type
     startMs*: float64  ## Start relative to the shot time, ms; may be negative.
     align*: SliceAlign
     standard*: CutStandard
+    units*: JoinUnits
+      ## Survey and seismic units chosen at import.
     treatKind*: Option[RecordingKind]
       ## the kind the user forced for the file, filled by the command from what the state holds
     logName*: string
@@ -42,8 +45,8 @@ type
       ## notes the slice writes about itself after it. None: the header written today. SEG-D
       ## output is not touched.
     headerBinary*: Option[OutputBinary]
-      ## Set: the fields of this set are written into a SEG-Y output's binary file header.
-      ## None: the header written today. SEG-D output is not touched.
+      ## The set overrides the SEG-Y binary fields, including the automatic
+      ## measurement system. SEG-D is unaffected.
     order*: CutOrder
       ## the order of the traces of a record; a grouped order needs the headers built from
       ## keys (a SEG-D slice that carries the recording's headers keeps the recording's order)

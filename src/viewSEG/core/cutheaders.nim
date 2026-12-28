@@ -115,9 +115,10 @@ type Opened* = object
   textWhy*, binWhy*: string  ## the library's reason for refusing the template or the set
 
 proc openKeysSegy*(part: string; cards: seq[string]; encoding: TextEncoding;
-    plain: seq[string]; over: seq[HeaderOverride]): Opened =
+    plain: seq[string]; over: seq[HeaderOverride]; measurement: int16): Opened =
   ## Opens `part` as a SEG-Y output built from keys, with `cards` as its whole text header
-  ## (in `encoding`) and `over` as binary fields. The library refuses a combination it cannot
+  ## (in `encoding`). The binary fields in `over` take precedence over the measurement
+  ## system in `measurement`. The library refuses a combination it cannot
   ## write before it creates a file; the set is dropped first, then the template, until it
   ## opens (the reason of each is kept). `plain` is the text header lines (`text`) of a file
   ## whose template was dropped or never chosen. Raises what the library raises of a file with
@@ -125,8 +126,8 @@ proc openKeysSegy*(part: string; cards: seq[string]; encoding: TextEncoding;
   result.cards = cards
   result.over = over
   template attempt() =
-    result.w = openSeismicWriter(part, SegyOutputOptions(traceSorting: 1, measurementSystem: 1,
-      text: plain, fullText: result.cards,
+    result.w = openSeismicWriter(part, SegyOutputOptions(traceSorting: 1,
+      measurementSystem: measurement, text: plain, fullText: result.cards,
       textEncoding: (if result.cards.len > 0: encoding else: teEbcdic),
       binaryOverrides: result.over))
   try: attempt()
