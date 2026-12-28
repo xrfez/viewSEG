@@ -60,7 +60,8 @@ screen. **100 %** to **200 %** hold that size on every screen, whatever the desk
 at once; windows keep their places and sizes, and only what is in them changes. The choice
 is kept on this computer with the theme, not in a project. A first window, one with no
 saved place, is sized for the chosen size. Physical plot scales (in millimetres) do not
-change with it.
+change with it. When the menus no longer fit across the window, **»** at the end of the bar
+holds the rest.
 
 ### No graphics card, or an old driver (Windows)
 
