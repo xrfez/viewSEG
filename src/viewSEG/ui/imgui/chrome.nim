@@ -55,6 +55,13 @@ type
     choseAmplitude*: bool      ## the user chose what the raw amplitude is read in
     amplitude*: AmplitudeIn    ## ... this
     closeRefusal*: bool        ## the warning line's close button was clicked
+    showErrors*: bool          ## the unseen error's line was clicked
+    fieldsWidth*: float32      ## how far the fields and notes reach uncut; pass it back
+
+  ErrorLine* = object
+    ## The newest error the user has not had in sight.
+    text*: string ## "" for none
+    more*: int    ## the other errors not seen
 
 const readoutMenu = "##readoutfields"
 
@@ -790,6 +797,42 @@ func shares(wants: openArray[float32]; room: float32): seq[float32] =
     result[i] = min(want, left / float32(wants.len - n))
     left -= result[i]
 
+proc errorWants(error: ErrorLine; t: Theme): tuple[icon, more: string; width: float32] =
+  ## The parts beside an error's words, and the width the whole line wants.
+  result.icon = IconError
+  result.more = if error.more > 0: "+" & $error.more else: ""
+  result.width = textWidth(result.icon) + 6 + textWidth(error.text.replace('\n', ' ')) +
+    (if result.more.len > 0: 6 + textWidth(result.more) else: 0)
+
+proc errorField(error: ErrorLine; width: float32; t: Theme; marks: var Marks;
+    res: var StatusOutput) =
+  ## The unseen error's line, `width` wide at most: the icon, the words cut at
+  ## their end, and "+N" for the others. The whole of the words on hover.
+  let parts = errorWants(error, t)
+  let room = width - textWidth(parts.icon) - 6 -
+    (if parts.more.len > 0: 6 + textWidth(parts.more) else: 0'f32)
+  let shown = shortenEnd(error.text.replace('\n', ' '), room)
+  igBeginGroup()
+  igPushStyleColor_Vec4(ImGui_Col_Text.cint, vec4(t.roles[rlError]))
+  igTextUnformatted(parts.icon.cstring, nil)
+  igPopStyleColor(1)
+  igSameLine(0, 6)
+  igTextUnformatted(shown.cstring, nil)
+  if parts.more.len > 0:
+    igSameLine(0, 6)
+    igTextUnformatted(parts.more.cstring, nil)
+  igEndGroup()
+  marks.mark("status.error")
+  marks.mark("status.error.label:" & shown)
+  if parts.more.len > 0: marks.mark("status.error.more:" & parts.more)
+  if igIsItemClicked(0): res.showErrors = true
+  if igIsItemHovered(ImGui_HoveredFlags_ForTooltip.cint) and igBeginItemTooltip():
+    igPushTextWrapPos(igGetCursorPosX() + igGetFontSize() * TipWidth)
+    igTextUnformatted(error.text.cstring, nil)
+    marks.mark("status.error.tip:" & error.text)
+    igPopTextWrapPos()
+    igEndTooltip()
+
 proc noteFields(notes: openArray[StatusNote]; edge: float32; marks: var Marks) =
   ## The bar's sentences, side by side up to `edge`: one that does not fit its
   ## share of the room ends in an ellipsis and shows whole on hover.
@@ -816,7 +859,7 @@ proc noteFields(notes: openArray[StatusNote]; edge: float32; marks: var Marks) =
 proc drawStatusBar*(fonts: Fonts; t: Theme; info: ChromeInfo; job: JobStatus;
     fields: openArray[ReadoutField]; at: Pick; marks: var Marks;
     mapCursor = ""; linkNote = ""; profileNote = ""; amplitude = aiCounts;
-    refusal = ""): StatusOutput =
+    refusal = ""; error = ErrorLine(); fieldsWidth = 0'f32): StatusOutput =
   ## The status strip along the bottom of the main window: the sign that
   ## agent control is on (`info.agent`), the running job, then the readout
   ## of `fields` at `at` (blank where a value is not known),
@@ -826,8 +869,11 @@ proc drawStatusBar*(fonts: Fonts; t: Theme; info: ChromeInfo; job: JobStatus;
   ## warning or refusal (`refusal`) with a button that closes that line; the
   ## theme and the scale on the right, always in view: the
   ## sentences before them are cut with an ellipsis to the room left (the
-  ## whole one on hover), and what else is too long is clipped there. A right
-  ## click on it opens the menu that chooses the fields.
+  ## whole one on hover), and what else is too long is clipped there. An unseen
+  ## `error` stands left of the theme, in the room the fields and notes leave;
+  ## where they leave too little it keeps a share and they are cut before it.
+  ## `fieldsWidth` is what the last call returned. A right click on the bar
+  ## opens the menu that chooses the fields.
   result = StatusOutput(cancel: NoJob)
   let style = igGetStyle()
   let height = round(igGetFontSize() + 2 * style.FramePadding.y + 2)
@@ -870,7 +916,16 @@ proc drawStatusBar*(fonts: Fonts; t: Theme; info: ChromeInfo; job: JobStatus;
     igSetCursorPosY(top + warningHeight)
     let right = info.themeName & "   " & $int(round(info.scale * 100)) & " %"
     let rightX = igGetCursorPosX() + igGetContentRegionAvail().x - textWidth(right)
-    let edge = rightX - 16 # where everything left of the theme ends
+    var edge = rightX - 16 # where the fields and notes end
+    var errorX, errorWidth = 0'f32
+    if error.text.len > 0:
+      # Never less than this while the window has it: the error comes before the fields.
+      let least = 24 * igGetFontSize()
+      let room = edge - igGetCursorPosX()
+      errorWidth = min(errorWants(error, t).width,
+        min(room, max(least, edge - fieldsWidth - 16)))
+      errorX = edge - errorWidth
+      edge = errorX - 16
     let (barPos, barSize) = (igGetWindowPos(), igGetWindowSize())
     igPushClipRect(barPos, ImVec2_c(x: barPos.x + edge, y: barPos.y + barSize.y), true)
     igDummy(ImVec2_c(x: 0, y: 0))
@@ -899,8 +954,14 @@ proc drawStatusBar*(fonts: Fonts; t: Theme; info: ChromeInfo; job: JobStatus;
       add("status.firstbreak", at.breaks, rlText)
     add("status.link", linkNote, rlTextDim)
     add("status.profile", profileNote, rlTextDim)
+    result.fieldsWidth = igGetCursorPosX()
+    for note in notes: result.fieldsWidth += textWidth(note.text) + 16
     noteFields(notes, edge, marks)
     igPopClipRect()
+    if error.text.len > 0:
+      igSetCursorPosX(errorX)
+      errorField(error, errorWidth, t, marks, result)
+      igSameLine(0, 0)
     igSetCursorPosX(rightX)
     igPushStyleColor_Vec4(ImGui_Col_Text.cint, vec4(t.roles[rlTextDim]))
     igTextUnformatted(right.cstring, nil)

@@ -13,7 +13,8 @@ import aboutbox, chrome, cmpgatherui, clearjobcounts, clearshotlog, clearsurvey,
   memorywindow, messages, missingwindow, notices, outputwindow, plotwindows, projectdbswindow,
   projectwindow, qualitywindow, quitflow, recordlist, references, reopendialog, ruleswindow,
   settingswindow, shell, shortcutswindow, shotimportmap, shotlogwindow, siminput,
-  spectrumwindow, tracepanel, trayflow, vibfolderwindow, windows, comparewindow, cutgatherdialog
+  spectrumwindow, tracepanel, trayflow, unseen, vibfolderwindow, windows, comparewindow,
+  cutgatherdialog
 
 const
   glslVersion* = "#version 330"
@@ -101,6 +102,8 @@ type
     notices*: Notices                 ## the notices of ended jobs on screen, kept by `notices`
     pick*: Pick                       ## under the mouse in the plot last frame: the readout
     logView*: LogView                 ## the Messages window's view of the log
+    unseen*: Unseen                   ## the errors not yet in sight, kept by `unseen`
+    fieldsWidth*: float32             ## the status bar's fields uncut, last frame
     askSeen*: string                  ## the newest ask the Messages window was shown for
     echoed*: int                      ## the core log's entries echoed to stdout so far
     echoing*: bool                    ## stdout is a terminal

@@ -57,6 +57,7 @@ type
     followed: bool     ## Auto-scroll was on when last drawn
     scrollY: float32   ## how far the lines were scrolled when last drawn (tests)
     focus: FocusClicks ## a click on a line acts only in a window that had the focus
+    toError: bool      ## scroll to the newest error line at the next draw
 
   LogOutput* = object
     ## What the window asks for.
@@ -68,6 +69,9 @@ type
     showRecord*: int      ## ... of this SEG-D record (-1: of the file)
     askId*: string        ## a button of the ask banner was clicked: the ask it answers
     askChoice*: AskAnswer ## ... and what it answers (`aaNone` for no click)
+    errorSeen*: int = -1
+      ## the serial of the newest error whose line was drawn in sight, or that
+      ## Clear took away; -1 for none
 
 func levelOf*(s: Severity): MessageLevel =
   ## How a log entry of severity `s` is shown.
@@ -79,6 +83,10 @@ func levelOf*(s: Severity): MessageLevel =
 func shown*(view: LogView): int {.inline.} =
   ## How many lines the window shows (for tests).
   view.rows.len
+
+proc showNewestError*(view: var LogView) =
+  ## The next draw scrolls to the newest error line, when errors are shown.
+  view.toError = true
 
 func scrolled*(view: LogView): float32 {.inline.} =
   ## How far the lines were scrolled when last drawn (for tests).
@@ -251,12 +259,13 @@ proc draw*(view: var LogView; log: MessageLog; title: string; t: Theme;
   const icon: array[MessageLevel, string] = [IconInfo, IconWarning, IconError]
   let colour: array[MessageLevel, Rgba] = [t.roles[rlInfo], t.roles[rlWarning],
     t.roles[rlError]]
-  result = LogOutput(view: settings, showTrace: -1, showRecord: -1)
+  result = LogOutput(view: settings, showTrace: -1, showRecord: -1, errorSeen: -1)
   if beginClosable(awMessages, title.cstring):
     view.focus.watch()
     marks.markWindow("messages")
     if asks.len > 0: banner(asks[0], asks.len, t, marks, result)
     view.strip(log, t, marks, result)
+    result.errorSeen = view.cleared - 1
     let before = view.made
     view.update(log, result.view.hidden)
     # The end is shown when auto-scroll was just switched on, or a toggle or Clear
@@ -277,12 +286,21 @@ proc draw*(view: var LogView; log: MessageLog; title: string; t: Theme;
         igTextDisabled("%s", note.cstring)
       let following = igGetScrollY() >= igGetScrollMaxY() - 1
       let first = log.nextSerial - log.len
-      let follow = result.view.autoScroll and (jump or
+      var errorRow = -1
+      if view.toError:
+        view.toError = false
+        for r in countdown(view.rows.high, 0):
+          if log[view.rows[r] - first].severity >= sevError:
+            errorRow = r
+            break
+      let follow = errorRow < 0 and result.view.autoScroll and (jump or
         (log.nextSerial != view.seen and following))
       let clipper = ImGuiListClipper_ImGuiListClipper()
       ImGuiListClipper_Begin(clipper, view.rows.len.cint, -1)
       if follow and view.rows.len > 0:
         ImGuiListClipper_IncludeItemByIndex(clipper, cint(view.rows.high))
+      if errorRow >= 0:
+        ImGuiListClipper_IncludeItemByIndex(clipper, cint(errorRow))
       while ImGuiListClipper_Step(clipper):
         for r in clipper.DisplayStart ..< clipper.DisplayEnd:
           let e = log[view.rows[r] - first]
@@ -310,8 +328,11 @@ proc draw*(view: var LogView; log: MessageLog; title: string; t: Theme;
             let visible = min(bottom, child.ClipRect.Max.y) - max(top, child.ClipRect.Min.y)
             if visible * 2 >= bottom - top:
               noteCrashDrawn(e.text)
+              if e.severity >= sevError:
+                result.errorSeen = max(result.errorSeen, view.rows[r])
           marks.mark("messages.line " & text.replace("\n", " | "))
           if r == view.rows.high: marks.mark("messages.last")
+          if r == errorRow: igSetScrollHereY(0.5)
           if igIsItemHovered(ImGui_HoveredFlags_ForTooltip.cint):
             details(e, jumps)
           if igBeginPopupContextItem("##line", ImGui_PopupFlags_MouseButtonRight.cint):

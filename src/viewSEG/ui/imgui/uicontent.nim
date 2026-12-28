@@ -5,7 +5,7 @@
 
 import std/[atomics, math, options, os, sequtils, strutils]
 import imguin/cimgui
-import ../../core/[agentask, filesystem, state, watchdog]
+import ../../core/[agentask, filesystem, log, state, watchdog]
 from ../../core/editmarks import shiftWords
 import ../../remote/control
 import ../../view/[editwait, jobstatus, vibfolderwords]
@@ -16,7 +16,7 @@ import aboutbox, auxmarkmenu, chrome, clearjobcounts, clearshotlog, clearsurvey,
   memorywindow, menus, messages, missingwindow, notices, outputwindow, plotwindows,
   projectdbswindow, projectwindow, qualitywindow, recordlist, references, reopendialog,
   ruleswindow, settingswindow, shell, shortcutswindow, shotimportmap, shotlogwindow,
-  spectrumwindow, style, tracepanel, trayflow, vibfolderwindow, windows
+  spectrumwindow, style, tracepanel, trayflow, unseen, vibfolderwindow, windows
 import quitflow, uistate, uievents
 
 var stopAsked*: Atomic[bool] ## Ctrl+C was pressed in the console (`RunOptions.tray`)
@@ -111,6 +111,46 @@ proc handOver(ui: var Ui; files: FileListOutput) =
   ui.join.offer(paths)
   if files.needCatalog: ui.core.needCrsCatalog()
   if files.crsCode.len > 0: ui.core.chooseWaitingCrs(files.crsCode)
+
+proc drawMessages(ui: var Ui; actions: var set[MenuAction]) =
+  ## The Messages window when it is shown (brought forward for a new ask), and
+  ## what it has in sight taken off the status bar's unseen errors.
+  var errorSeen = -1
+  let asks = ui.core.openAsks
+  if asks.len == 0: ui.askSeen = ""
+  elif asks[^1].id != ui.askSeen:
+    # a new ask: Messages comes forward, but does not take the keyboard from a text box
+    ui.askSeen = asks[^1].id
+    if igGetIO_Nil().WantTextInput: ui.windows.reveal(awMessages)
+    else: ui.windows.bringForward(awMessages)
+  if ui.windows.shows(awMessages):
+    ui.windows.beforeDrawing(awMessages)
+    let log = ui.logView.draw(ui.core.log, messagesTitle, ui.look.theme, ui.core.settings.messages,
+      asks, ui.marks)
+    errorSeen = log.errorSeen
+    if log.changed:
+      var s = ui.core.settings
+      s.messages = log.view
+      ui.core.apply Command(kind: ckSettings, settings: s)
+    if log.askChoice != aaNone:
+      let said = ui.core.answer(log.askId, log.askChoice)
+      if said.len > 0: ui.say(said, mlWarning)
+    if log.exportLog: actions.incl maExportLog
+    if log.showPath.len > 0:
+      ui.core.apply Command(kind: ckShowTrace, panel: MainPanel, path: log.showPath,
+        traceIndex: log.showTrace, recordIndex: log.showRecord)
+  ui.unseen.catchUp(ui.core.log, errorSeen)
+
+proc showErrors(ui: var Ui) =
+  ## The status bar's error line was clicked: Messages in front at the newest
+  ## error, the errors shown, and the line gone.
+  ui.windows.bringForward(awMessages)
+  ui.logView.showNewestError()
+  ui.unseen.seeAll()
+  if sevError in ui.core.settings.messages.hidden:
+    var s = ui.core.settings
+    s.messages.hidden.excl sevError
+    ui.core.apply Command(kind: ckSettings, settings: s)
 
 proc drawUi*(ui: var Ui): set[MenuAction] =
   ## Draws one frame of the main window and returns the menu actions the
@@ -241,7 +281,10 @@ proc drawUi*(ui: var Ui): set[MenuAction] =
     elif fromFile.len > 0: fromFile
     else: withAuxHint(ui.core.correlateNote),
     if ui.core.profileNoted: ProfileStored else: "", ui.core.settings.amplitudeIn,
-    if ui.core.openRefusals != ui.refusalClosed: ui.core.openRefusal else: "")
+    if ui.core.openRefusals != ui.refusalClosed: ui.core.openRefusal else: "",
+    ErrorLine(text: ui.unseen.text, more: max(0, ui.unseen.count - 1)), ui.fieldsWidth)
+  ui.fieldsWidth = status.fieldsWidth
+  if status.showErrors: ui.showErrors()
   if status.closeRefusal: ui.refusalClosed = ui.core.openRefusals
   if status.choseAmplitude:
     ui.core.apply Command(kind: ckSettings,
@@ -489,28 +532,7 @@ proc drawUi*(ui: var Ui): set[MenuAction] =
     var jobs = drawJobs(jobsTitle, ui.core, ui.look.theme, ui.marks)
     for c in jobs.commands.mitems:
       ui.core.apply move c
-  let asks = ui.core.openAsks
-  if asks.len == 0: ui.askSeen = ""
-  elif asks[^1].id != ui.askSeen:
-    # a new ask: Messages comes forward, but does not take the keyboard from a text box
-    ui.askSeen = asks[^1].id
-    if igGetIO_Nil().WantTextInput: ui.windows.reveal(awMessages)
-    else: ui.windows.bringForward(awMessages)
-  if ui.windows.shows(awMessages):
-    ui.windows.beforeDrawing(awMessages)
-    let log = ui.logView.draw(ui.core.log, messagesTitle, ui.look.theme, ui.core.settings.messages,
-      asks, ui.marks)
-    if log.changed:
-      var s = ui.core.settings
-      s.messages = log.view
-      ui.core.apply Command(kind: ckSettings, settings: s)
-    if log.askChoice != aaNone:
-      let said = ui.core.answer(log.askId, log.askChoice)
-      if said.len > 0: ui.say(said, mlWarning)
-    if log.exportLog: result.incl maExportLog
-    if log.showPath.len > 0:
-      ui.core.apply Command(kind: ckShowTrace, panel: MainPanel, path: log.showPath,
-        traceIndex: log.showTrace, recordIndex: log.showRecord)
+  ui.drawMessages(result)
   ui.notices.drawNotices(ui.core, ui.look.theme, ui.marks, ui.windows)
   when defined(imguiDemo):
     igShowDemoWindow(nil)

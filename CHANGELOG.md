@@ -9,6 +9,10 @@ answers slowly at the start is followed as soon as it answers.
 The Reference archive opens where you left it, fitted into the main window each time you
 open it: a first open after a start no longer reaches past the window's right or bottom edge.
 
+An error is now seen also when Messages is closed or out of sight: the status bar shows the
+newest one, with a count of the others, until you have seen it. Click the line to open
+Messages at it.
+
 Projects reopen their FFT windows at their saved positions and sizes, with their display
 choices. A frozen FFT fills when you open its file again.
 

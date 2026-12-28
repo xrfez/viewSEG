@@ -1,4 +1,5 @@
-## The status bar's notes are cut to the room left of the theme and the scale.
+## The status bar's notes are cut to the room left of the theme and the scale, and the
+## unseen error's line takes the room they leave, or a share of it where they leave none.
 ##
 ## `drawStatusBar` is drawn headless with notes of 300 characters: the theme stays inside
 ## the window at its right edge, each note ends in an ellipsis before it and shows whole on
@@ -11,6 +12,10 @@
 ## the whole of status.profile"; with a tooltip for every note, "a tooltip for a whole
 ## note"; with no clip rectangle, "text is drawn into the gap before the theme"; with the
 ## first note left on a new line, "the theme is not on the bar's line".
+## For the error's line: with the notes not ending before it, "status.profile runs into
+## the error"; with no least share (the fields' room alone), "the error has no room"; with
+## the fields' width not used, "the error moved a short note"; with the line's newline kept,
+## "the error is not on one line".
 
 import std/strutils
 import imguin/cimgui
@@ -48,7 +53,7 @@ proc textInGap(left, right: float32): bool =
         return true
 
 proc draw(width: float32; at = Pick(); mapCursor = ""; linkNote = "";
-    profileNote = ""; hover = ""): Marks =
+    profileNote = ""; hover = ""; error = ErrorLine()): Marks =
   ## The marks of a bar `width` wide, after the pointer rested on the part named `hover`.
   let ctx = igCreateContext(nil)
   defer: igDestroyContext(ctx)
@@ -58,6 +63,7 @@ proc draw(width: float32; at = Pick(); mapCursor = ""; linkNote = "";
   io.DeltaTime = 1.0 / 60
   io.BackendFlags = ImGui_BackendFlags_RendererHasTextures.cint
   result = @[]
+  var fieldsWidth = 0'f32
   for frame in 0 ..< 90:
     if frame == 5 and hover.len > 0:
       let r = result.markOf(hover)
@@ -65,9 +71,9 @@ proc draw(width: float32; at = Pick(); mapCursor = ""; linkNote = "";
       ImGuiIO_AddMousePosEvent(io, r.pos.x + r.size.x / 2, r.pos.y + r.size.y / 2)
     igNewFrame()
     result.setLen 0
-    discard drawStatusBar(Fonts(), EverforestDark,
+    fieldsWidth = drawStatusBar(Fonts(), EverforestDark,
       ChromeInfo(themeName: "Everforest Dark", scale: 1), JobStatus(), [], at, result,
-      mapCursor, linkNote, profileNote)
+      mapCursor, linkNote, profileNote, error = error, fieldsWidth = fieldsWidth).fieldsWidth
     igRender()
   let theme = result.markOf("status.theme")
   if theme.size.x > 0:
@@ -114,6 +120,36 @@ proc main*() =
     marks.checkNote("status.profile", theme)
     doAssert marks.labelOf("status.profile") == "Stored.", marks.labelOf("status.profile")
     doAssert marks.markOf("status.profile.tip:Stored.").size.x == 0, "a tooltip for a whole note"
+  for width in [1280'f32, 900, 640]:
+    let error = ErrorLine(text: Long, more: 2)
+    let marks = draw(width, linkNote = Long, profileNote = Long, error = error,
+      hover = "status.error")
+    let theme = marks.checkTheme(width)
+    marks.checkNote("status.error", theme)
+    let line = marks.markOf("status.error")
+    doAssert line.size.x > min(width / 3, 250), "the error has no room: " & $line
+    let note = marks.markOf("status.profile")
+    doAssert note.size.x == 0 or note.pos.x + note.size.x <= line.pos.x,
+      "status.profile runs into the error: " & $note & " " & $line
+    doAssert marks.labelOf("status.error").endsWith("…"), marks.labelOf("status.error")
+    var tip, more = false
+    for (n, _) in marks:
+      if n == "status.error.tip:" & Long: tip = true
+      if n == "status.error.more:+2": more = true
+    doAssert tip, "no tooltip with the whole error"
+    doAssert more, "no count of the others"
+  block an_error_of_two_lines_stands_on_one:
+    let marks = draw(1280, error = ErrorLine(text: "one\ntwo"))
+    marks.checkNote("status.error", marks.checkTheme(1280))
+    doAssert marks.markOf("status.error").size.y <= marks.markOf("status.theme").size.y + 1,
+      "the error is not on one line"
+  block an_error_beside_short_notes_moves_none:
+    let without = draw(1280, linkNote = "Short.", profileNote = "Stored.")
+    let marks = draw(1280, linkNote = "Short.", profileNote = "Stored.",
+      error = ErrorLine(text: Long))
+    for name in ["status.link", "status.profile"]:
+      doAssert marks.markOf(name) == without.markOf(name) and
+        marks.labelOf(name) == without.labelOf(name), "the error moved a short note: " & name
   block a_long_line_that_is_no_note:
     discard draw(1280, mapCursor = Long).checkTheme(1280)
 

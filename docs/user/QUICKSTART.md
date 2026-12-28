@@ -21,6 +21,13 @@ If it cannot start, for example because the graphics driver has no OpenGL 3.3, a
 box says what failed, and the same text is saved as `startup-failure.log` in the logs
 folder (`viewSEG --paths` shows where it is).
 
+An error you have not seen is shown in the status bar: the error icon, the newest one's
+text and, when there are more, how many (**+2**). It happens when **Messages** is closed, is
+a tab behind another, hides errors, or is scrolled away from the error. Hover the line for the whole
+text. Click it to bring **Messages** forward at that error. The line goes once the error
+has been in sight or you click it, never by itself. Warnings and information do not show
+there.
+
 If viewSEG closes unexpectedly on Windows, check **Messages** when you reopen it.
 If the runtime saved an error, the warning shows the line naming it and the path to the
 [crash file](../windows.md#crash-files) in the logs folder, and to the
