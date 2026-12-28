@@ -1264,8 +1264,9 @@ project; each is one transaction (`ckClearJobCounts`).
 ## What stays per user
 
 A main window that is fullscreen at Project > Open, New or Close opens fullscreen again on
-the same screen (the primary screen when that one is gone). Fullscreen is not saved: after a
-quit, the program starts as an ordinary window at the saved size and place.
+the same screen (the primary screen when that one is gone). A fullscreen start keeps the
+saved windowed size and place until you leave fullscreen. After a quit, the program starts
+as an ordinary window at the saved size and place.
 
 The settings stay the user's, whichever project is open: the theme, whether the windows
 draw less often when idle, the main window's

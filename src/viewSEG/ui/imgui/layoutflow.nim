@@ -35,6 +35,7 @@ type
     askLayoutName: bool                        ## open the "Save layout" popup this frame
     keepsLayouts: bool                         ## this run saves named layouts
     placed: bool                               ## the main window moved or changed size this frame
+    awaitingFullscreenExit: bool
     layoutDone: bool                           ## the docking layout has been built
 
 const
@@ -57,10 +58,17 @@ func placed*(lay: LayoutFlow): bool {.inline.} =
   ## Whether the main window moved or changed size this frame.
   lay.placed
 
-proc notePlaced*(lay: var LayoutFlow; moved: bool) =
+proc noteStartPlacement*(lay: var LayoutFlow; moved, fullscreen: bool) =
+  ## Records a startup move and whether the start requested fullscreen.
+  lay.placed = moved
+  lay.awaitingFullscreenExit = fullscreen
+
+proc notePlaced*(lay: var LayoutFlow; moved: bool; leftFullscreen = false) =
   ## Records whether the main window moved or changed size this frame: when it
   ## did, its place is saved after the frame; false once that is done.
+  ## A fullscreen exit also resumes saving the windowed placement after a fullscreen start.
   lay.placed = moved
+  lay.awaitingFullscreenExit = lay.awaitingFullscreenExit and not leftFullscreen
 
 proc clearDone*(lay: var LayoutFlow) =
   ## The default docking layout is built next frame, as at a first start.
@@ -284,13 +292,15 @@ proc placement(window: ptr SDL_Window; core: AppState): WindowPlacement =
         SDL_GetWindowSize(window, addr w, addr h) and w > 0 and h > 0:
       (result.x, result.y, result.width, result.height) = (x.int, y.int, w.int, h.int)
 
-proc notePlacement*(window: ptr SDL_Window; core: var AppState) =
-  ## Puts where the main window is now in the settings, if it moved.
-  let p = placement(window, core)
-  if p != core.settings.window:
-    var s = core.settings
-    s.window = p
-    core.apply Command(kind: ckSettings, settings: s)
+proc notePlacement*(lay: LayoutFlow; window: ptr SDL_Window; core: var AppState) =
+  ## Saves changes to the main window's placement. A fullscreen start keeps
+  ## the saved windowed bounds until SDL reports that the window left fullscreen.
+  if not lay.awaitingFullscreenExit:
+    let p = placement(window, core)
+    if p != core.settings.window:
+      var s = core.settings
+      s.window = p
+      core.apply Command(kind: ckSettings, settings: s)
 
 proc noteLayout*(core: var AppState; wins: var WindowsUi) =
   ## Tells `core` how the windows are arranged: at once when a window was shown, hidden or

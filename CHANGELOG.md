@@ -11,6 +11,9 @@ the choice of its picture and the phase curve are gone, also from the agent's op
 is still shown where it is measured against something: Compare two traces, the envelope and
 the vibrator windows. Settings and projects saved before open as before.
 
+A fullscreen start keeps the main window's saved windowed size and position until you
+leave fullscreen.
+
 Under Xwayland, viewSEG follows the desktop's display scale for each screen,
 including fractional scales and changes while the program is open. A desktop that
 answers slowly at the start is followed as soon as it answers.

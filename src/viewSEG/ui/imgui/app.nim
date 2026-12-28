@@ -1040,7 +1040,7 @@ proc runWindow(opts: RunOptions; start: SessionStart): int =
   ui.windows.installHandler() # before a layout is read: it says which windows are hidden
   if place.note.len > 0: ui.core.report(place.severity, "window", place.note)
   for n in leapNotes: ui.core.report(n.severity, "leap seconds", n.text)
-  ui.layout.notePlaced(place.moved) # its place now is saved after the first frame
+  ui.layout.noteStartPlacement(place.moved, opts.fullscreen.isSome)
   ui.look.setTheme(ui.core)
   when defined(windows):
     ui.say(framesNote(windowsVersionNow()))
@@ -1096,8 +1096,8 @@ proc runWindow(opts: RunOptions; start: SessionStart): int =
         ui.tray.hideInTray(ui.window, ui.core)
       elif mainWindowEvent and event.type_field in [SDL_EVENT_WINDOW_MOVED.uint32,
           SDL_EVENT_WINDOW_RESIZED.uint32, SDL_EVENT_WINDOW_MAXIMIZED.uint32,
-          SDL_EVENT_WINDOW_RESTORED.uint32]:
-        ui.layout.notePlaced(true)
+          SDL_EVENT_WINDOW_RESTORED.uint32, SDL_EVENT_WINDOW_LEAVE_FULLSCREEN.uint32]:
+        ui.layout.notePlaced(true, event.type_field == SDL_EVENT_WINDOW_LEAVE_FULLSCREEN.uint32)
       elif event.type_field == SDL_EVENT_DROP_BEGIN.uint32:
         show.dropping = show.awaiting
         ui.drops.beginDrop()
@@ -1180,7 +1180,7 @@ proc runWindow(opts: RunOptions; start: SessionStart): int =
       ui.mark "actions"
       ui.onActions(actions)
       if ui.layout.placed:
-        notePlacement(ui.window, ui.core)
+        ui.layout.notePlacement(ui.window, ui.core)
         ui.layout.notePlaced(false)
       ui.look.followSettings(ui.core)
       ui.followTitle()
@@ -1219,7 +1219,7 @@ proc runWindow(opts: RunOptions; start: SessionStart): int =
   ui.auxTrace.stopGpu()
   ui.trace.stopGpu()
   if not show.opening:
-    notePlacement(ui.window, ui.core)
+    ui.layout.notePlacement(ui.window, ui.core)
     ui.core.apply Command(kind: ckLayout, arrangement: $igSaveIniSettingsToMemory(nil))
   # Saves the settings and the layout. A disk slow to write them is waited
   # for (up to `DiskQuitLimit`); past a moment the window says so, and goes

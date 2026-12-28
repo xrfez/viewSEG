@@ -33,6 +33,9 @@
 ## given fullscreen always, "an ordinary window was passed on as fullscreen"; with the start
 ## not asking SDL for fullscreen, "the start is not fullscreen"; with the program not passing
 ## `--fullscreen` on to the window, "--fullscreen did not fill the screen".
+## With the fullscreen-start placement guard removed, a desktop move before confirmation
+## fails with "fullscreen startup saved the desktop's move". Leaving fullscreen lets the
+## window save its place again. A window maximized after fullscreen keeps its windowed bounds.
 ##
 ## Each change is timed, from the call to the new copy's first answer, and printed.
 ## `VIEWSEG_RELAUNCH_RUNS=<n>` makes n rounds of open and close (one by default).
@@ -72,10 +75,12 @@ const
 
 when defined(sdlStaticLinked):
   {.passL: "-Wl,--wrap=SDL_SetWindowPosition".}
+  {.passL: "-Wl,--wrap=SDL_SetWindowFullscreen".}
 
   var
     captureStartupPosition: bool
     startupPosition: Option[(int, int)]
+    holdFullscreenRequest, fullscreenRequested: bool
 
   proc realSetWindowPosition(window: ptr SDL_Window; x, y: cint): bool {.
     importc: "__real_SDL_SetWindowPosition", cdecl.}
@@ -86,6 +91,17 @@ when defined(sdlStaticLinked):
       startupPosition = some((x.int, y.int))
       captureStartupPosition = false
     result = realSetWindowPosition(window, x, y)
+
+  proc realSetWindowFullscreen(window: ptr SDL_Window; fullscreen: bool): bool {.
+    importc: "__real_SDL_SetWindowFullscreen", cdecl.}
+
+  proc deferWindowFullscreen(window: ptr SDL_Window; fullscreen: bool): bool {.
+    exportc: "__wrap_SDL_SetWindowFullscreen", cdecl.} =
+    if holdFullscreenRequest and fullscreen:
+      fullscreenRequested = true
+      result = true
+    else:
+      result = realSetWindowFullscreen(window, fullscreen)
 
 proc programEnv(root: string): StringTableRef =
   ## The program's environment: this one's, but for its folders, Wayland and the marker.
@@ -332,6 +348,77 @@ proc windowStarts(root, dir, socket: string) =
       doAssert vec2(float32(kept.x), float32(kept.y)) == seen.pos,
         "the place kept is not the window's: " & $kept & " against " & $seen
 
+  when defined(sdlStaticLinked):
+    type StopAt {.pure.} = enum
+      BeforeConfirmation, DuringConfirmation, AfterLeaving, AfterMaximizing
+
+    proc placeThroughFullscreen(corner: (int, int); stopAt: StopAt) =
+      # Hold the startup request while the desktop reports a windowed move.
+      let startsFullscreen = stopAt != AfterMaximizing
+      let fullscreen = if startsFullscreen: some(corner) else: none((int, int))
+      let centred = WindowPlacement(x: 360, y: 147, width: saved.width, height: saved.height)
+      let restored = WindowPlacement(x: 180, y: 95, width: saved.width, height: saved.height)
+      var maximized = restored
+      maximized.maximized = true
+      let expected = case stopAt
+        of BeforeConfirmation, DuringConfirmation: saved
+        of AfterLeaving: restored
+        of AfterMaximizing: maximized
+      writeSettings(config)
+      var stopped = false
+      proc finish(f: FrameInfo) =
+        stopped = true
+        f.stop()
+      proc hook(f: FrameInfo) =
+        let window = mainWindow()
+        case f.index
+        of 0:
+          doAssert fullscreenRequested == startsFullscreen and not isFullscreen(),
+            "the fullscreen request was not held at startup"
+          f.moveMainWindow(centred.x, centred.y)
+          doAssert SDL_SyncWindow(window), "the desktop move did not finish"
+          if stopAt == BeforeConfirmation: f.finish()
+        of 1:
+          doAssert f.mainWindowRect.pos == vec2(centred.x.float32, centred.y.float32) and
+            not isFullscreen(), "the desktop move did not arrive before fullscreen"
+        of 2:
+          if startsFullscreen:
+            doAssert f.core.settings.window == saved,
+              "fullscreen startup saved the desktop's move: " & $f.core.settings.window
+          else:
+            doAssert f.core.settings.window == centred, "ordinary startup lost the move"
+          holdFullscreenRequest = false
+          doAssert SDL_SetWindowFullscreen(window, true)
+          doAssert SDL_SyncWindow(window), "the fullscreen request did not finish"
+          doAssert isFullscreen(), "fullscreen did not arrive"
+          # The next frame would poll the confirmation event.
+          if stopAt == DuringConfirmation: f.finish()
+        of 3:
+          doAssert SDL_SetWindowFullscreen(window, false)
+          doAssert SDL_SyncWindow(window), "the fullscreen exit did not finish"
+          doAssert not isFullscreen(), "fullscreen did not end"
+        of 4:
+          f.moveMainWindow(restored.x, restored.y)
+          doAssert SDL_SyncWindow(window), "the windowed move did not finish"
+        of 6:
+          doAssert f.core.settings.window == restored, "leaving fullscreen did not resume saving"
+          if stopAt == AfterLeaving:
+            f.finish()
+          else:
+            doAssert SDL_MaximizeWindow(window)
+            doAssert SDL_SyncWindow(window), "maximizing did not finish"
+        of 8:
+          doAssert f.core.settings.window == maximized, "maximizing lost the windowed bounds"
+          f.finish()
+        else: discard
+      fullscreenRequested = false
+      holdFullscreenRequest = startsFullscreen
+      defer: holdFullscreenRequest = false
+      doAssert run(options(dir, hook, fullscreen)) == 0
+      doAssert stopped, "the run ended before its placement was checked"
+      let kept = loadSettings(config / SettingsFileName).settings.window
+      doAssert kept == expected, $stopAt & " saved the wrong windowed placement: " & $kept
+
   let plain = root / "plain"
   discard makeDefaultProject(plain / "config")
   start(plain, none((int, int)))
@@ -361,6 +448,9 @@ proc windowStarts(root, dir, socket: string) =
   doAssert ordinary.action == caRun and ordinary.fullscreen.isNone,
     "an ordinary window was passed on as fullscreen: " & $ordinary
 
+  when defined(sdlStaticLinked):
+    for stopAt in [DuringConfirmation, BeforeConfirmation, AfterLeaving, AfterMaximizing]:
+      placeThroughFullscreen(was.fullscreen.get, stopAt)
   start(dir, was.fullscreen)
   start(dir, some((-5000, 0))) # a screen that is gone
   fullscreenProgram(root, socket)
