@@ -6,7 +6,10 @@
 ## the pointer entered the submenu's own window (`deliverInput` not waiting for
 ## it), "Compare: set as A from the first file did not happen": the menu, opened
 ## mid-plot or low in it, reaches past the window's bottom edge and so is a window
-## of its own, as is its submenu.
+## of its own, as is its submenu. With empty text in the From box not read as "not
+## set", "the From box is emptied did not happen". With the emptied box of a bound
+## that is not set sending its command, a picture every frame: "an emptied From box
+## asked for 41 more pictures".
 
 import std/[math, monotimes, options, os, strutils]
 import viewSEG/core/[geometry, spectra, state]
@@ -50,6 +53,9 @@ proc main*() =
     var shot = false
     var fileBefore = ""
     var spectraBefore = -1
+    var optionsBefore: CompareOptions
+    var emptied = false
+    var revisionEmptied = 0
 
     proc step(name: string; act: proc (f: FrameInfo); done: proc (f: FrameInfo): bool) =
       steps.add Step(name: name, act: act, done: done)
@@ -125,6 +131,39 @@ proc main*() =
         doAssert f.markOf("plot.header.compareB " & $f.core.compareB.trace).size.x > 0,
           "no B mark on trace " & $f.core.compareB.trace
         if not shot: shot = f.savePng(shots / "compare-window.png"))
+
+    # The From box, emptied, is not set again. To keeps its time, and the box, kept open
+    # and empty, asks for the one picture.
+    proc setWindow(f: FrameInfo) =
+      optionsBefore = f.core.compareOptions
+      f.apply Command(kind: ckCompareDisplay, compareShow: CompareOptions(fromMs: 30, toMs: 200))
+
+    step("From 30 ms and To 200 ms are set", setWindow, proc (f: FrameInfo): bool =
+      wait > 10 and f.core.comparePicture.usedFromMs == 30 and
+        f.core.comparePicture.usedToMs == 200)
+
+    step("the From box is emptied", noop, proc (f: FrameInfo): bool =
+      if not f.typing:
+        let box = f.markOf("compare.from")
+        if wait mod 8 == 3: f.click(vec2(box.pos.x + 12, box.centre.y))
+      elif not emptied:
+        f.pressKey(skBackspace, true)
+        f.pressKey(skBackspace, false)
+        emptied = true
+      result = f.core.compareOptions.fromMs.isNaN and f.core.comparePicture.usedFromMs != 30
+      if result: revisionEmptied = f.core.compareRevision)
+
+    step("the emptied From box asks for one picture", noop, proc (f: FrameInfo): bool =
+      result = wait > 40
+      if result:
+        let o = f.core.compareOptions
+        doAssert f.typing, "the emptied From box lost the keyboard"
+        doAssert o.fromMs.isNaN and o.toMs == 200, "From " & $o.fromMs & ", To " & $o.toMs
+        doAssert f.core.compareRevision == revisionEmptied, "an emptied From box asked for " &
+          $(f.core.compareRevision - revisionEmptied) & " more pictures"
+        f.pressKey(skEnter, true)
+        f.pressKey(skEnter, false)
+        f.apply Command(kind: ckCompareDisplay, compareShow: optionsBefore))
 
     step("swap exchanges the chips", proc (f: FrameInfo) =
       fileBefore = f.core.compareA.fileName, proc (f: FrameInfo): bool =

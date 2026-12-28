@@ -5,6 +5,7 @@
 ## `compare` in everyWindow, it stays off every screen.
 ## Without the empty picture's saved bounds, the From box opens with 0.0.
 ## With a numeric format for an unset bound, its box opens with nan.
+## Without the empty text read as "not set", "the emptied To box kept 175.0".
 
 import std/[assertions, math, options, os, strutils]
 import viewSEG/core/[geometry, layouts, project, screens, state]
@@ -59,7 +60,7 @@ proc main*() =
     const boxes = ["compare.from", "compare.to", "compare.shiftMs"]
     const labels = ["From ms##compare.from", "To ms##compare.to", "ms##compare.shift"]
     const shown = ["20.0", "200.0", "8.0", "", ""]
-    var checked, inputStep, revision: int
+    var checked, inputStep, revision, emptying, waited: int
     var restored, edited: bool
     proc reopen(f: FrameInfo) =
       let w = f.windowPlace("compare")
@@ -109,13 +110,31 @@ proc main*() =
             inputStep = 0
             if checked == boxes.len:
               f.click("compare.whole")
-      if checked == shown.len and f.core.comparePicture.usedToMs == 175:
+      # The To box, emptied, is not set again: blank, and the other times stay.
+      if checked == shown.len and not f.inputWaiting:
         let o = f.core.compareOptions
-        doAssert o.toMs == 175 and o.fromMs.isNaN and o.shiftMs == 8.04
-        edited = true
-        f.stop()
+        let toBox = igFindWindowByName("###compare").ImGuiWindow_GetID_Str(labels[1].cstring, nil)
+        case emptying
+        of 0:
+          if f.core.comparePicture.usedToMs == 175:
+            doAssert o.toMs == 175 and o.fromMs.isNaN and o.shiftMs == 8.04
+            f.click(boxes[1])
+            inc emptying
+        of 1:
+          if igGetActiveID() == toBox:
+            f.pressKey(skBackspace, true)
+            f.pressKey(skBackspace, false)
+            inc emptying
+        else:
+          inc waited
+          doAssert waited < 60, "the emptied To box kept " & $o.toMs
+          if f.core.comparePicture.usedToMs.isNaN:
+            doAssert o.toMs.isNaN and o.fromMs.isNaN and o.shiftMs == 8.04
+            doAssert $igGetInputTextState(toBox).TextA.Data == ""
+            edited = true
+            f.stop()
     doAssert run(opts(reopen)) == 0 and edited, "Compare input step " & $checked &
-      " / " & $inputStep & " did not finish"
+      " / " & $inputStep & " / " & $emptying & " did not finish"
 
     # Its screen is gone at the next start: the kept place is off every screen.
     var moved = 0

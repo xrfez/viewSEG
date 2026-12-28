@@ -74,7 +74,8 @@ Starting with `--reset-windows` discards the saved windows and gives the count i
 
 Projects also reopen the Compare window if it was open, with its display options. Its two
 slots are empty. A shift you typed stays when both slots are cleared, instead of turning
-into 0 ms.
+into 0 ms. A From or To box that you empty is unset again and the other keeps its time;
+before, the number came back and only Whole, which unsets both, removed it.
 
 The **Compare two traces** toolbar button opens or closes the Compare window and lights up
 while it is open. It follows Node orientation and shares its icon with the menu and window.

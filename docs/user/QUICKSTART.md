@@ -2991,8 +2991,10 @@ The panels are stacked, so the signal and the phase can be read together:
 Alignment is off until you ask, and B's chip names what is on: shift B by the
 correlation peak, or by a typed number of milliseconds; match amplitudes (RMS over the
 window); flip B's polarity. From and To are one time window for both; Whole puts it
-back to the span of the two traces. With both slots empty, From and To show the typed
-times and leave any unset bound blank.
+back to the span of the two traces. Empty the From or the To box to unset that bound
+alone: the window then starts, or ends, with the span, and the other box keeps its
+time. With both slots empty, From and To show the typed times and leave any unset
+bound blank.
 
 Nothing is resampled. A shift is a whole number of samples, either way: the samples
 move, the gap is filled with zeros, and what moves off the end is left out. A typed

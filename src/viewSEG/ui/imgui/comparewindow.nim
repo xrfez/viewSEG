@@ -33,10 +33,21 @@ proc tip(text: string; marks: var Marks) =
     marks.markRect("compare.tip:" & text, igGetItemRectMin(), igGetItemRectMax())
     igEndTooltip()
 
-proc boundBox(label: string; ms: var float64): bool =
+proc boundBox(label: string; ms: var float64; unset: bool): bool =
+  ## Draws a From or To box showing `ms`, blank for NaN. Returns true when typing changed
+  ## `ms`, or when the box was emptied and its bound is not `unset`: `ms` is NaN then. An
+  ## emptied box of an `unset` bound changes nothing: over filled slots the box takes the
+  ## span's time with each picture, and an open, empty box would ask for one every frame.
+  var typed = cdouble(ms)
+  var empty = cdouble(NaN)
   let format: cstring = if ms.isNaN: "" else: "%.1f"
   igSetNextItemWidth(90)
-  result = igInputDouble(label.cstring, addr ms, 0, 0, format, 0)
+  igSetNextItemRefVal(ImGui_DataType_Double.cint, addr empty)
+  if igInputDouble(label.cstring, addr typed, 0, 0, format,
+      ImGui_InputTextFlags_ParseEmptyRefVal.cint):
+    if not (unset and typed.isNaN):
+      ms = typed
+      result = true
 
 proc drawCompare*(ui: var CompareUi; st: AppState; t: Theme; scale: float32;
     marks: var Marks): seq[Command] =
@@ -133,13 +144,13 @@ proc drawCompare*(ui: var CompareUi; st: AppState; t: Theme; scale: float32;
   if igCheckbox(cpoFlip.compareLabel.cstring, addr opt.flip): changed = true
   marks.mark("compare.flip")
   tip(cpoFlip.compareTip, marks)
-  if boundBox(cpoFrom.compareLabel & "##compare.from", ui.fromMs):
+  if boundBox(cpoFrom.compareLabel & "##compare.from", ui.fromMs, opt.fromMs.isNaN):
     opt.fromMs = ui.fromMs
     changed = true
   marks.mark("compare.from")
   tip(cpoFrom.compareTip, marks)
   igSameLine(0, -1)
-  if boundBox(cpoTo.compareLabel & "##compare.to", ui.toMs):
+  if boundBox(cpoTo.compareLabel & "##compare.to", ui.toMs, opt.toMs.isNaN):
     opt.toMs = ui.toMs
     changed = true
   marks.mark("compare.to")
