@@ -28,12 +28,12 @@
 ## window's work area".
 ## Gathering before an oversized main window arrived left the FFT on the remaining
 ## screen outside the main window's work area.
+## Checking only the position gathered too soon when only the size had to change.
 ## Excluding all popups from gathering left About outside the main window after Reset.
-## Without the corner step after a gather, "Generate a reference", too high for the work
-## area, stood at x 490 instead of the work area's left edge, 80. With that step for two
-## frames only, its new desktop window's late report put it back there. With only the height
-## compared, About stood lower than the corner of a main window too narrow for it. With `Size`
-## for `SizeFull`, floating panels that can be made smaller went to the corner too.
+## Moving oversized windows again after Bring all undid a drag of the FFT out of a
+## short main window. A dialog too tall or wide must start at the corresponding edge
+## of the work area, with its title bar on the screen. Shifting About ten pixels
+## right when too wide failed the left edge check.
 ## Without the pointer's return, "pointer did not return from a place away from every
 ## window's center".
 ## With a held button skipping the entry as before, "an entry under a held button was
@@ -662,6 +662,21 @@ proc resetOffScreen() =
       for entry in f.core.log:
         doAssert not entry.text.startsWith("Brought onto this screen:"),
           "Reset also logged Bring all"
+      # This time only the size has to change. Keep the origin at the screen's.
+      f.resizeWindow(2600, 1100)
+    of 42:
+      doAssert f.mainWindowRect.pos == f.screens[0].pos, "the main window moved"
+      doAssert f.mainWindowRect.size.x > f.screens[0].size.x, "the main window is not too wide"
+      doAssert f.moveFloatingWindow("FFT", 1600, 200), "no FFT window"
+    of 48:
+      let fft = f.windowPlace("fft-1")
+      doAssert fft.rect.inside(f.mainWindowRect) and not fft.rect.inside(f.screens[0]),
+        "the FFT did not extend past the screen: " & $fft.rect
+      f.bringAllWindows()
+    of 56:
+      let fft = f.windowPlace("fft-1")
+      doAssert not fft.apart and fft.rect.inside(f.mainWindowRect),
+        "Bring all gathered before the resize: " & $fft.rect
       checked = true
       f.stop()
     else: discard)
@@ -722,7 +737,34 @@ proc resetAbout() =
       onFrame: onFrame, maxFrames: 50)
     doAssert run(opts) == 0 and checked, "the detached About box was not checked"
 
-proc cornerTooLarge(menu, item, id: string; width, height: int; apart: bool) =
+proc dragAfterBringAll() =
+  const drop = vec2(1130, 190)
+  var title, finish: Vec2
+  var checked = false
+  withFft((800, 450), proc (f: FrameInfo; at: int) =
+    let fft = f.windowPlace("fft-1")
+    case at
+    of 4: doAssert f.moveFloatingWindow("FFT", 1050, 250), "no FFT window"
+    of 12:
+      doAssert fft.apart, "the FFT did not detach"
+      f.bringAllWindows()
+    of 13:
+      doAssert not fft.apart, "Bring all left the FFT outside"
+      let origin = f.mainWindowRect.pos
+      title = vec2(fft.rect.pos.x - origin.x + 100, fft.rect.pos.y - origin.y + 10)
+      finish = vec2(drop.x - origin.x + 100, drop.y - origin.y + 10)
+      f.moveMouse(title)
+    of 14: f.pressMouse(title, true)
+    of 15: f.moveMouse(finish)
+    of 18: f.pressMouse(finish, false)
+    of 26:
+      doAssert fft.apart and fft.rect.pos == drop, "the FFT moved after the drop: " & $fft.rect
+      checked = true
+      f.stop()
+    else: discard)
+  doAssert checked, "the drag after Bring all was not checked"
+
+proc oversizedDialog(menu, item, id: string; width, height: int; apart: bool) =
   ## The dialog `id` cannot be as small as the work area of a main window of `width` by
   ## `height`. `apart`: that window cannot hold it either, so it stays a window of its own.
   ## A floating group of panels starts larger than the work area too, but can be made smaller.
@@ -734,7 +776,7 @@ proc cornerTooLarge(menu, item, id: string; width, height: int; apart: bool) =
     proc panels(): Rect =
       let host = igFindWindowByName("###files").RootWindowDockTree
       Rect(pos: vec2(host.Pos.x, host.Pos.y), size: vec2(host.Size.x, host.Size.y))
-    proc atCorner(f: FrameInfo; command: string) =
+    proc inReach(f: FrameInfo; command: string) =
       let work = workArea()
       let win = igFindWindowByName(cstring("###" & id))
       let place = f.windowPlace(id)
@@ -742,7 +784,9 @@ proc cornerTooLarge(menu, item, id: string; width, height: int; apart: bool) =
       doAssert place.shown, id & " is not shown"
       doAssert place.rect.size.x > work.size.x or place.rect.size.y > work.size.y, where
       doAssert place.apart == apart, where
-      doAssert place.rect.pos == work.pos, where
+      doAssert place.rect.pos in work, where
+      if place.rect.size.x > work.size.x: doAssert place.rect.pos.x == work.pos.x, where
+      if place.rect.size.y > work.size.y: doAssert place.rect.pos.y == work.pos.y, where
       let bar = Rect(pos: place.rect.pos, size: vec2(place.rect.size.x, win.TitleBarHeight))
       doAssert bar.size.y > 0 and bar.inside(f.screens[0]), where
       inc checked
@@ -762,7 +806,7 @@ proc cornerTooLarge(menu, item, id: string; width, height: int; apart: bool) =
         doAssert panels().size.y > workArea().size.y, "the panels are not too high"
         f.bringAllWindows()
       of 32:
-        f.atCorner("Bring all")
+        f.inReach("Bring all")
         let (group, work) = (panels(), workArea())
         doAssert not f.windowPlace("files").apart and group.inside(work),
           "Bring all left the panels outside the work area: " & $group
@@ -781,7 +825,7 @@ proc cornerTooLarge(menu, item, id: string; width, height: int; apart: bool) =
         f.pressKey(skShift, false, {smCtrl})
         f.pressKey(skCtrl, false)
       of 58:
-        f.atCorner("Reset")
+        f.inReach("Reset")
         f.stop()
       else: discard
     let opts = RunOptions(windowSize: (1100, 900), configDir: some(fx.dir / "config"),
@@ -931,10 +975,11 @@ proc main*() =
     moveOverMainWindow()
     resetOffScreen()
     resetAbout()
+    dragAfterBringAll()
     # too high for the main window; for its work area only; too wide only
-    cornerTooLarge("Project", "Generate a reference...", "generate-reference", 1100, 900, true)
-    cornerTooLarge("Project", "Generate a reference...", "generate-reference", 1100, 1040, false)
-    cornerTooLarge("Help", "About viewSEG", "about", 600, 1000, true)
+    oversizedDialog("Project", "Generate a reference...", "generate-reference", 1100, 900, true)
+    oversizedDialog("Project", "Generate a reference...", "generate-reference", 1100, 1040, false)
+    oversizedDialog("Help", "About viewSEG", "about", 600, 1000, true)
     drawNewPartOutside()
     checkMap()
     keepFftOutside()

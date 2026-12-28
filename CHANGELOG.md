@@ -69,9 +69,10 @@ On Windows and macOS, fully covered windows return inside.
 Drag them back by their viewSEG title bars or use Reset the windows or Bring all windows onto this screen in the Window menu.
 Both commands now bring floating windows and movable dialogs into the main window's work
 area after moving it back onto a screen. FFT windows fit even when the main window is shorter
-than their usual minimum height. A window that cannot be made small enough stands with its
-title bar at the work area's top left corner. A layout loaded meanwhile keeps its places, and
-the message names the main window when it was moved too.
+or narrower than their usual minimum size. A window that cannot be made small enough stands
+with its top left corner inside the work area, its title bar in reach. You can drag it again
+immediately. The Reference archive also fits when reopened. A layout loaded meanwhile keeps
+its places, and the message names the main window when it was moved too.
 On Linux with X11 or Xwayland, visible detached panels on the same monitor stay in
 front when the main window enters full screen and keyboard focus returns to the main window.
 The pointer is put back where it was. While a mouse button is held, this waits until it is released.

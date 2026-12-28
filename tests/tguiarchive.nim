@@ -12,6 +12,11 @@
 ## for "the Main archive header is visible" and "Copy to project is visible" fail.
 ## With the second project's sweep generation skipped, "three sweeps are stored
 ## in the second project did not happen".
+## With the archive always placed 40 pixels in, Reset and opening it again after
+## Bring all left a full-size archive outside the work area.
+## Reading the size without a window on first open caused a nil access.
+## Without the first height limit the archive lost its lower margin in a short window.
+## Without selecting the main viewport a detached archive reopened in its own window.
 
 import support/viewmenu
 import std/[algorithm, assertions, math, monotimes, options, os, strutils]
@@ -97,8 +102,15 @@ proc main*() =
       f.apply(Command(kind: ckPilotReference, refFromRecord: pilot)), proc (f: FrameInfo): bool =
       f.core.references.entries.len == 5)
 
+    step("a short main window", proc (f: FrameInfo) =
+      f.resizeWindow(1600, 510), proc (f: FrameInfo): bool = wait > 5)
     viewStep("Reference archive", "Grids", "menu.Reference archive...", proc (f: FrameInfo): bool =
       f.markOf("references.row.4").size.x > 0 and wait > 6)
+    step("the archive fits at first open", proc (f: FrameInfo) =
+      let archive = f.windowPlace("refs")
+      doAssert not archive.apart and archive.rect.size.y <= igGetMainViewport().WorkSize.y - 80,
+        "the first archive is too tall: " & $archive.rect
+      f.resizeWindow(1600, 1000), proc (f: FrameInfo): bool = wait > 5)
 
     step("no row is selected, and the buttons do nothing", noop, proc (f: FrameInfo): bool =
       doAssert f.markNames("references.selected").len == 0, "a row was selected at the start"
@@ -241,6 +253,61 @@ proc main*() =
       if result:
         let grown = f.markOf("references.table").size.y - before.size.y
         doAssert abs(grown - 80) <= 2, "the project's table did not grow: " & $grown)
+
+    proc outside(f: FrameInfo) =
+      igSetWindowSize_Str(f.windowName("refs").cstring, ImVec2_c(x: 1250, y: 850),
+        ImGui_Cond_Always.cint)
+      doAssert f.moveFloatingWindow("Reference archive", 1220, 180), "no archive"
+
+    proc checkArchive(f: FrameInfo; action: string) =
+      let vp = igGetMainViewport()
+      let work = Rect(pos: vec2(vp.WorkPos.x, vp.WorkPos.y),
+        size: vec2(vp.WorkSize.x, vp.WorkSize.y))
+      let archive = f.windowPlace("refs")
+      doAssert archive.shown, action & " closed the archive"
+      doAssert not archive.apart and archive.rect == work,
+        action & " left the archive at " & $archive.rect & " in " & $work
+
+    proc detached(f: FrameInfo): bool =
+      let archive = f.windowPlace("refs")
+      result = wait > 6 and archive.apart and archive.rect.size == vec2(1250, 850)
+
+    step("make the main window smaller than the archive", proc (f: FrameInfo) =
+      f.resizeWindow(1100, 900)
+      f.moveMainWindow(80, 80), proc (f: FrameInfo): bool = wait > 5)
+    step("put the large archive outside", outside, detached)
+    step("Reset the windows", proc (f: FrameInfo) =
+      f.pressKey(skCtrl, true, {smCtrl})
+      f.pressKey(skShift, true, {smCtrl, smShift}), proc (f: FrameInfo): bool =
+        case wait
+        of 4:
+          f.pressKey(skR, true, {smCtrl, smShift})
+          f.pressKey(skR, false, {smCtrl, smShift})
+        of 7:
+          f.pressKey(skShift, false, {smCtrl})
+          f.pressKey(skCtrl, false)
+        else: discard
+        wait > 14)
+    step("put the archive outside again", proc (f: FrameInfo) =
+      f.checkArchive("Reset")
+      f.outside(), detached)
+    step("Bring all windows", proc (f: FrameInfo) =
+      f.bringAllWindows(), proc (f: FrameInfo): bool =
+        result = wait > 6
+        if result: f.checkArchive("Bring all"))
+    viewStep("close the archive", "Grids", "menu.Reference archive...",
+      proc (f: FrameInfo): bool = wait > 4 and not f.windowPlace("refs").shown)
+    viewStep("reopen archive", "Grids", "menu.Reference archive...", proc (f: FrameInfo): bool =
+      result = wait > 8
+      if result: f.checkArchive("View > Grids > Reference archive"))
+    step("put the archive outside without gathering", outside, detached)
+    step("close the detached archive", noop, proc (f: FrameInfo): bool =
+      f.tap("tool.Reference archive")
+      wait > 6 and not f.windowPlace("refs").shown)
+    step("reopen the detached archive", noop, proc (f: FrameInfo): bool =
+      f.tap("tool.Reference archive")
+      result = wait > 8
+      if result: f.checkArchive("Reference archive on the toolbar"))
 
     proc onFrame(f: FrameInfo) =
       inc wait

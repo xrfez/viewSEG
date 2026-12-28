@@ -20,16 +20,18 @@ On Windows and macOS, a detached window returns inside when the main window full
 Drag a detached window back by its viewSEG title bar or use
 Window > Bring all windows onto this screen. Window > Reset the windows restores
 the default docking layout (Ctrl+Shift+R does the same). Both commands first fit
-the main window onto its screen, using the primary screen if its title bar is
-out of reach. They then fit floating windows into the main window's work area,
+the main window wholly onto its screen, using the primary screen if its title bar is
+out of reach. They then fit open floating windows into the main window's work area,
 below the menu bar, as soon as the desktop reports its new place and size. After
-four frames without that report they use the place the main window has then, so a
+a few frames without that report they use the place the main window has then, so a
 move that comes later can still leave a window outside.
 This includes movable dialogs such as About. FFT windows can shrink below their
-usual minimum size to fit a short main window. A window that cannot be made as small
+usual minimum size to fit a short or narrow main window. A window that cannot be made as small
 as the work area, such as Generate a reference in a low main window, stands with its
-title bar at the work area's top left corner, inside the main window or as a window
-of its own. Dear ImGui places menus and tooltips independently.
+top left corner inside the work area, its title bar in reach. It may still be a window
+of its own. Reset leaves closed floating windows where they were. The Reference archive
+also fits into the work area each time you open it. Dear ImGui places menus and tooltips
+independently.
 Bring all windows onto this screen names what it brought in the Messages window,
 the main window too if it had to move. Loading a layout while the windows wait for
 the main window ends the wait, and the layout's places stand.

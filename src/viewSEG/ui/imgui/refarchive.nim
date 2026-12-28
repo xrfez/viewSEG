@@ -3,7 +3,7 @@
 
 import std/[algorithm, math, strutils]
 import imguin/cimgui
-import ../../core/[refdocs, references, state]
+import ../../core/[geometry, refdocs, references, screens, state]
 import ../../view/theme
 import fittext, focus, listkeys, marks, placement, style
 import refoutput
@@ -38,12 +38,12 @@ proc `shown=`*(ui: var ArchiveUi; value: bool) {.inline.} =
   ui.shown = value
 
 proc open*(ui: var ArchiveUi) =
-  ## Opens the archive window and brings it to the front.
+  ## Opens the archive in the main work area and brings it to the front.
   ui.shown = true
   ui.bringUp = true
 
 proc placeAgain*(ui: var ArchiveUi) {.inline.} =
-  ## Asks the archive window to take its first place again next frame.
+  ## Fits the archive at its first place the next time it is drawn.
   ui.placeAgain = true
 
 proc orderOf(index: ReferenceIndex; sort: RefSort; descending: bool): seq[int] =
@@ -364,15 +364,21 @@ proc drawArchive*(ui: var ArchiveUi; title: string; st: AppState; t: Theme;
   ## Draws the project's reference archive and its row actions.
   if not ui.shown: return
   let vp = igGetMainViewport()
-  if ui.placeAgain or ui.bringUp:
-    igSetNextWindowPos(ImVec2_c(x: vp.WorkPos.x + 40, y: vp.WorkPos.y + 40),
-      ImGui_Cond_Always.cint, ImVec2_c(x: 0, y: 0))
-    ui.placeAgain = false
-  # wide enough for the table the first time; after that the size is the user's, kept with
-  # the layout
   let columns = archiveColumns(st.references)
   igSetNextWindowSize(ImVec2_c(x: min(vp.WorkSize.x - 80, archiveWindowWidth(columns)),
-    y: igGetFontSize() * 26), ImGui_Cond_FirstUseEver.cint)
+    y: min(igGetFontSize() * 26, vp.WorkSize.y - 80)), ImGui_Cond_FirstUseEver.cint)
+  if ui.placeAgain or ui.bringUp:
+    let work = Rect(pos: vec2(vp.WorkPos.x, vp.WorkPos.y),
+      size: vec2(vp.WorkSize.x, vp.WorkSize.y))
+    var box = Rect(pos: vec2(work.pos.x + 40, work.pos.y + 40))
+    let win = igFindWindowByName(title.cstring)
+    if win != nil:
+      box.size = vec2(win.SizeFull.x, win.SizeFull.y)
+      box = box.fitOnto(work)
+      igSetNextWindowSize(ImVec2_c(x: box.size.x, y: box.size.y), ImGui_Cond_Always.cint)
+    igSetNextWindowViewport(vp.ID)
+    igSetNextWindowPos(ImVec2_c(x: box.pos.x, y: box.pos.y), ImGui_Cond_Always.cint, ImVec2_c())
+    ui.placeAgain = false
   igSetNextWindowSizeConstraints(ImVec2_c(x: igGetFontSize() * 30, y: igGetFontSize() * 16),
     ImVec2_c(x: 4000, y: 4000), nil, nil)
   if ui.bringUp:

@@ -18,7 +18,6 @@ type
     target: Rect
     mainMoved: bool ## the main window was asked to move to `target`
     frames: int     ## checks left for the main window to arrive at `target`
-    corners: int    ## checks left, once gathered, for windows that did not get small enough
     announce: bool
 
   LayoutFlow* = object
@@ -39,7 +38,7 @@ type
     layoutDone: bool                           ## the docking layout has been built
 
 const
-  CheckFrames = 8 ## frames after a layout's arrival or a gather to look for misplaced windows
+  CheckFrames = 8 ## frames after a layout arrives or a display goes away to find lost windows
   GatherFrames = 4
     ## Give the desktop a few frames to report the main window's new place.
   plotId = "plot" ## the main plot window's ImGui ID: "###plot"
@@ -137,9 +136,6 @@ proc gatherWhenPlaced(lay: var LayoutFlow; core: var AppState; expired: bool) =
     var moved = if lay.gather.mainMoved: @["the main window"] else: @[]
     moved.add bringAllInto(workArea())
     lay.gather.frames = 0
-    # One check is not enough: a window of the desktop's own that is new reports the place
-    # it was made at some frames later, and Dear ImGui puts the window back there.
-    lay.gather.corners = CheckFrames
     if lay.gather.announce:
       core.report(severityOf(mlInfo), "",
         if moved.len > 0: "Brought onto this screen: " & moved.join(", ") & "."
@@ -148,9 +144,9 @@ proc gatherWhenPlaced(lay: var LayoutFlow; core: var AppState; expired: bool) =
 proc bringWindows*(lay: var LayoutFlow; window: ptr SDL_Window; core: var AppState;
     announce = true) =
   ## Places the main window on its screen, then brings floating windows into its work area.
-  ## Uses the reported viewport when the move arrives, or the current work area after four
-  ## frame checks. A window that cannot be as small as the work area ends at its top left
-  ## corner. A layout loaded meanwhile ends the wait (`arrange`). `announce` names what
+  ## Uses the reported viewport when the move arrives, or the current work area after a few
+  ## frames. A window too large to fit has its top left corner inside the work area, its
+  ## title bar in reach. A layout loaded meanwhile ends the wait (`arrange`). `announce` names what
   ## was brought in the log, the main window too when it was asked to move.
   let was = mainRect(window)
   let target = lay.placeMain(window)
@@ -171,9 +167,6 @@ proc offScreenCheck*(lay: var LayoutFlow; window: ptr SDL_Window; core: var AppS
   if lay.gather.frames > 0:
     dec lay.gather.frames
     lay.gatherWhenPlaced(core, expired = lay.gather.frames == 0)
-  elif lay.gather.corners > 0:
-    dec lay.gather.corners
-    cornerTooLarge(workArea())
   if lay.checkPlaces > 0 and not core.layoutPending(lay.layoutLoads):
     dec lay.checkPlaces
     let (screens, primary) = screensNow()

@@ -30,7 +30,6 @@ type
     shown*: bool              ## the Project window
     making*: bool             ## the New project window
     bringUp: bool
-    placeAgain: bool
     attempt: int
     submitted: bool
     name: array[128, char]
@@ -92,8 +91,6 @@ proc addData*(ui: var ProjectUi; folder: string) =
     if path.sameFolder(folder): return
   ui.data.add(folder)
 
-proc placeAgain*(ui: var ProjectUi) = ui.placeAgain = true
-
 proc tip(text: string; marks: ptr Marks = nil; markName = "") =
   if igIsItemHovered(ImGui_HoveredFlags_ForTooltip.cint or
       ImGui_HoveredFlags_AllowWhenDisabled.cint) and igBeginItemTooltip():
@@ -118,9 +115,9 @@ proc button(row: OptionDoc; suffix, mark: string; marks: var Marks; icon = ""): 
   ## A button drawn from its row: label, tooltip, and dimmed when the row is not available.
   button(icon & row.label & suffix, mark, row.help, row.available, marks)
 
-proc place(ui: var ProjectUi; title: string; w, h: float32) =
+proc place(w, h: float32) =
   let vp = igGetMainViewport()
-  let cond = if ui.placeAgain: ImGui_Cond_Always.cint else: ImGui_Cond_FirstUseEver.cint
+  let cond = ImGui_Cond_FirstUseEver.cint
   igSetNextWindowPos(ImVec2_c(x: vp.WorkPos.x + vp.WorkSize.x / 2, y: vp.WorkPos.y +
     vp.WorkSize.y / 2), cond, ImVec2_c(x: 0.5, y: 0.5))
   igSetNextWindowSize(ImVec2_c(x: min(igGetFontSize() * w, vp.WorkSize.x - 40),
@@ -652,7 +649,7 @@ proc drawProject(ui: var ProjectUi; title: string; st: AppState; t: Theme; marks
     res: var ProjectOutput; notice: string) =
   let p = st.project
   let rows = st.projectDocs
-  ui.place(title, 44, 56)
+  place(44, 56)
   var open = true
   if igBegin(title.cstring, addr open, ImGui_WindowFlags_NoDocking.cint):
     ui.focusProject.watch()
@@ -806,4 +803,3 @@ proc drawProjectWindows*(ui: var ProjectUi; projectTitle, newTitle: string; st: 
     if ui.bringUp: igSetWindowFocus_Str(projectTitle.cstring)
     ui.drawProject(projectTitle, st, t, marks, result, notice)
   ui.bringUp = false
-  ui.placeAgain = false

@@ -11,7 +11,7 @@
 ## Gathering against the old viewport after moving the main window left the FFT outside
 ## or narrowed it to its minimum width. When the requested place never arrives, the frame
 ## limit must gather into the reported work area and finish, so a later detachment stays out.
-## Keeping the FFT's usual minimum height made it detach after gathering into a short window.
+## Keeping the FFT's usual minimum height or width made it detach in a small main window.
 ## With a waiting gather kept when a layout was loaded, "the gather overruled the loaded
 ## layout". With the main window alone off the screen the log said "Every window is on this
 ## screen already.". A gather not ended by its result reported again in the next frames.
@@ -104,21 +104,23 @@ proc main*() =
       doAssert not f.windowPlace("fft-1").apart, "Bring all kept waiting for the requested place"
       f.inside("fft 1")
       true)
-    step("make the main window short", proc (f: FrameInfo) =
-      f.resizeWindow(800, 450), after(5))
-    step("gather into the short work area", proc (f: FrameInfo) =
-      doAssert f.windowPlace("fft-1").apart, "the short main window still holds the FFT"
+    step("make the main window short and narrow", proc (f: FrameInfo) =
+      f.resizeWindow(480, 450), after(5))
+    step("gather into the small work area", proc (f: FrameInfo) =
+      doAssert f.mainWindowRect.size.x < 510, "the main window is still wide enough for the FFT"
+      doAssert f.windowPlace("fft-1").apart, "the small main window still holds the FFT"
       f.bringAllWindows(), after(5))
-    var shortHeight: float32
+    var small: Vec2
     step("detach the gathered FFT", proc (f: FrameInfo) =
       let fft = f.windowPlace("fft-1")
-      doAssert fft.shown and not fft.apart, "the FFT did not fit the short work area: " & $fft.rect
+      doAssert fft.shown and not fft.apart, "the FFT did not fit the small work area: " & $fft.rect
       f.inside("fft 1")
-      shortHeight = fft.rect.size.y
+      small = fft.rect.size
       doAssert(f.moveFloatingWindow("FFT", 1000, 180), "no FFT window"), after(5))
     step("use the usual minimum once detached", proc (f: FrameInfo) =
       let fft = f.windowPlace("fft-1")
-      doAssert fft.apart and fft.rect.size.y > shortHeight, "the detached FFT kept the lower minimum"
+      doAssert fft.apart and fft.rect.size.x > small.x and fft.rect.size.y > small.y,
+        "the detached FFT kept the lower minimum: " & $fft.rect
       f.bringAllWindows(), after(5))
     step("main window off the screen again", proc (f: FrameInfo) =
       f.moveMainWindow(-2000, 80), after(5))
