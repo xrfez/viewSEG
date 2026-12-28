@@ -50,6 +50,9 @@
 ## Without rollback after lock refusal, starting in a new default leaves its folder behind.
 ## Dropping rollback's leftover paths from the creation error hides the default's document.
 ## Removing the empty-arrangement check made the default write a layout at creation.
+## With the CSV read held until the first drain, the read and then the comparison finished
+## after each drain but before its idle check. Both checks passed before the table was listed,
+## failing "the shot log imported in the gap was dropped". Wait for the table itself.
 ##
 ## Quick; headless.
 
@@ -279,8 +282,9 @@ proc main*() =
       st.apply Command(kind: ckBrowse, paths: @[agentListed], origin: coAgent)
       doAssert st.settled(st.inProject and st.jobs.active.len == 0)
       doAssert st.project.dir == home
-      doAssert st.sessions.anyIt(it.path == segy), "the file opened in the gap was closed"
-      doAssert st.fileList.folder == canonical(listed), st.fileList.folder
+      doAssert st.settled(st.sessions.anyIt(it.path == segy)),
+        "the file opened in the gap was closed"
+      doAssert st.settled(st.fileList.folder == canonical(listed)), st.fileList.folder
       doAssert st.said("the project is opening") == 1, $st.log.mapIt(it.text)
       st.finish()
     block removedQueuedProjectOpenReleasesBrowseAndOpen:
@@ -314,8 +318,8 @@ proc main*() =
       gate.open()
       doAssert st.settled(st.inProject and st.jobs.active.len == 0)
       doAssert st.project.dir == home
-      doAssert st.fileList.folder == canonical(listed), "browse stayed queued"
-      doAssert st.sessions.anyIt(it.path == segy), "Open stayed queued"
+      doAssert st.settled(st.fileList.folder == canonical(listed)), "browse stayed queued"
+      doAssert st.settled(st.sessions.anyIt(it.path == segy)), "Open stayed queued"
       st.finish()
     block startGapWaitsForAShotLog:
       # a shot log imported in the gap is the project's: it is not dropped when it lands
@@ -329,8 +333,8 @@ proc main*() =
       var st = start(other)
       st.openDefaultProject()
       st.apply Command(kind: ckImportShotLog, logPath: log, logMap: map, logMapped: true)
-      doAssert st.settled(st.inProject and st.jobs.active.len == 0)
-      doAssert st.shotTableListed, "the shot log imported in the gap was dropped"
+      doAssert st.settled(st.inProject and st.shotTableListed),
+        "the shot log imported in the gap was dropped"
       st.finish()
     block startGapWaitsForAnUnderlay:
       # An underlay asked while the start's project open is held waits: it is kept in that
@@ -424,7 +428,8 @@ proc main*() =
       st.apply Command(kind: ckShowFile, panel: MainPanel, path: segy)
       doAssert st.settled(st.inProject and st.jobs.active.len == 0)
       doAssert st.project.dir == home
-      doAssert st.sessions.anyIt(it.path == segy), "the file opened in the gap was closed"
+      doAssert st.settled(st.sessions.anyIt(it.path == segy)),
+        "the file opened in the gap was closed"
       st.finish()
     block startupOpenFallsBack:
       let asked = canonical(fx.dir / "Missing startup project")
@@ -459,7 +464,8 @@ proc main*() =
       doAssert st.settled(st.inProject and st.jobs.active.len == 0),
         "a cancelled open did not end in the default"
       doAssert st.project.dir == home, st.project.dir
-      doAssert st.sessions.anyIt(it.path == segy), "the file opened in the gap was not opened"
+      doAssert st.settled(st.sessions.anyIt(it.path == segy)),
+        "the file opened in the gap was not opened"
       doAssert st.jobs.list.countIt(it.spec.title.startsWith("Open the project")) == 2,
         $st.jobs.list.mapIt(it.spec.title)
       doAssert stalled in st.openRefusal and "cancelled" in st.openRefusal, st.openRefusal
