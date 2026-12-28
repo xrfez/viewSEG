@@ -51,8 +51,8 @@ const
     ## Give the desktop a few frames to report the main window's new place.
   FullscreenRefusal = initDuration(milliseconds = 2_000)
     ## A desktop can move the window before it grants fullscreen, while the
-    ## flags are still empty. Shown this long, still not fullscreen, and no
-    ## ENTER: it refused.
+    ## flags are still empty. Shown this long without a break, still not
+    ## fullscreen, and no ENTER: it refused.
   plotId = "plot" ## the main plot window's ImGui ID: "###plot"
   mapId = "map" ## the map window's ImGui ID: "###map"
   headersTitle = IconTable & "  Headers###headers"
@@ -87,13 +87,15 @@ proc noteFullscreenEntered*(lay: var LayoutFlow) =
   lay.fullscreen.entered = true
 
 proc noteShown*(lay: var LayoutFlow; window: ptr SDL_Window; now: MonoTime) =
-  ## Advances a fullscreen start's hold from the frame clock `now`.
-  ## Hidden or minimized time does not count: the two seconds begin when the
-  ## window is shown. The hold ends when it has been shown for
-  ## `FullscreenRefusal` and is not fullscreen, unless ENTER was seen.
+  ## Advances a fullscreen start's hold from the frame clock `now`. The hold
+  ## ends when the window has been shown for `FullscreenRefusal` without a
+  ## break and is not fullscreen, unless ENTER was seen. Hiding or minimizing
+  ## it starts that time again, however long it was shown before.
   if lay.fullscreen.waiting and not lay.fullscreen.entered:
     let flags = SDL_GetWindowFlags(window)
     if (flags and (SDL_WINDOW_HIDDEN or SDL_WINDOW_MINIMIZED)) != 0:
+      # Time shown before a break is not added up: one rule to follow, and a
+      # window hidden in its first two seconds is rare.
       lay.fullscreen.shown = false
     elif not lay.fullscreen.shown:
       lay.fullscreen.shown = true
@@ -327,7 +329,8 @@ proc placement(window: ptr SDL_Window; core: AppState): WindowPlacement =
 proc notePlacement*(lay: LayoutFlow; window: ptr SDL_Window; core: var AppState) =
   ## Saves changes to the main window's placement. A fullscreen start keeps
   ## the saved windowed bounds until the window leaves fullscreen, or until
-  ## it has been shown for two seconds and is not fullscreen (`noteShown`).
+  ## it has been shown for two seconds without a break and is not fullscreen
+  ## (`noteShown`).
   if not lay.fullscreen.waiting:
     let p = placement(window, core)
     if p != core.settings.window:

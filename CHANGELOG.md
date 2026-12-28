@@ -13,8 +13,8 @@ the vibrator windows. Settings and projects saved before open as before.
 
 A fullscreen start keeps the main window's saved windowed size and position until you
 leave fullscreen. If the desktop does not grant fullscreen, the window is ordinary after
-it has been shown for two seconds, and a move is saved again; a quit before that keeps
-the saved place.
+it has been shown for two seconds without a break, and a move is saved again; a quit
+before that keeps the saved place.
 
 Under Xwayland, viewSEG follows the desktop's display scale for each screen,
 including fractional scales and changes while the program is open. A desktop that

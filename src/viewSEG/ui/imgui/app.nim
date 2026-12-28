@@ -1185,8 +1185,6 @@ proc runWindow(opts: RunOptions; start: SessionStart): int =
       ui.mark "actions"
       ui.onActions(actions)
       if ui.layout.placed:
-        # The save uses the time now, after this frame's work.
-        ui.layout.noteShown(ui.window, getMonoTime())
         ui.layout.notePlacement(ui.window, ui.core)
         ui.layout.notePlaced(false)
       ui.look.followSettings(ui.core)
@@ -1226,7 +1224,6 @@ proc runWindow(opts: RunOptions; start: SessionStart): int =
   ui.auxTrace.stopGpu()
   ui.trace.stopGpu()
   if not show.opening:
-    ui.layout.noteShown(window, getMonoTime())
     ui.layout.notePlacement(ui.window, ui.core)
     ui.core.apply Command(kind: ckLayout, arrangement: $igSaveIniSettingsToMemory(nil))
   # Saves the settings and the layout. A disk slow to write them is waited
