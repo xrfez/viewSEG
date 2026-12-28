@@ -809,8 +809,8 @@ func whyUnmatched*(p: JoinPlan; s: JoinSurvey; opts: JoinOptions): seq[string] =
 
 func planWords*(p: JoinPlan; s: JoinSurvey; opts: JoinOptions; unit = suNotGiven):
     seq[string] =
-  ## The join's statistics in plain words, a sentence each: what matched and
-  ## how, what did not and why, what became of the headers' coordinates.
+  ## Reports what matched and how, what did not and why, and what became of the
+  ## headers' coordinates. Counts matches by record number in a separate sentence.
   let aux = p.traces - p.seismic
   if p.seismic == 0:
     result.add "The file has no seismic traces, so nothing was matched."
@@ -819,7 +819,6 @@ func planWords*(p: JoinPlan; s: JoinSurvey; opts: JoinOptions; unit = suNotGiven
   else:
     var how: seq[string]
     let ways = [(jmStations, "by the stations in their headers"),
-      (jmRecord, "by record and channel, through the relation file"),
       (jmSource, "by the source station's relation records"),
       (jmReceiver, "by the receiver station's relation records")]
     for (m, words) in ways:
@@ -827,6 +826,10 @@ func planWords*(p: JoinPlan; s: JoinSurvey; opts: JoinOptions; unit = suNotGiven
     result.add $p.matched & " of " & plural(p.seismic, "seismic trace", "seismic traces") &
       " matched the survey: their source and receiver stations are in it" &
       (if how.len > 0: " (" & how.join("; ") & ")." else: ".")
+    let byRecord = p.matchedBy[jmRecord]
+    if byRecord > 0:
+      result.add plural(byRecord, "trace was", "traces were") &
+        " matched by record number and channel through the relation file."
   if p.seismic > 0 and p.unmatched.len > 0:
     let n = p.unmatched.len
     let lacking = [p.seismic - p.found[prSource], p.seismic - p.found[prReceiver]]

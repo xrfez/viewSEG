@@ -2215,8 +2215,8 @@ The **Last import** section shows the report. Messages keeps a copy.
 
 - how many **source and receiver points** are on the map, from which files;
 - how many seismic traces **matched** the survey (their source and receiver stations are
-  in it) and how: by the stations in their headers, or by record and channel through the
-  relation file;
+  in it) and how they were matched. A separate sentence counts the traces matched by
+  record number and channel through the relation file;
 - how many did **not**, and **why**: the headers' lines are not the survey's (a numbering
   a hundred times larger, say), line names that are text (turn on the trailing digits),
   record numbers that are not in the relation file;

@@ -71,6 +71,8 @@
 ## Dropping the format check let the same file through without a choice.
 ## Joining station coordinates into Recorded placed points for missing headers.
 ## Dropping the linked station keys broke the Preplot links after a record match.
+## The inline record-match wording omitted the sentence with the record-match count.
+## Without the nonzero count check, the station match reported a record-number match.
 ## A separate position job left the old station links in the frame the key revision changed.
 ## Without the map import's unit choices, its seismic unit was lost. Without cleanup,
 ## the choice survived removal, a failed reimport or opening and closing a project.
@@ -193,6 +195,8 @@ proc main*() =
       doAssert st.words.startsWith("On the map: " & $Shots & " source points and " & $Channels &
         " receiver points (survey.s, survey.r, survey.x). 12 of 24 seismic traces matched"),
         st.words
+      doAssert "matched by record number and channel" notin st.words,
+        "station matches reported a record-number match"
       var said = false
       for e in st.log:
         if e.text.startsWith("Survey imported for stations-only.sgd (survey.s, survey.r, " &
@@ -566,7 +570,10 @@ proc main*() =
       doAssert st.joinReport.heldAtJoin == 0
       let plan = st.joins[0].plan
       doAssert plan.matches[jmRecord] == SegdChannels and plan.matched == SegdChannels, $plan.matches
-      doAssert "by record and channel, through the relation file" in st.words, st.words
+      let sentence = $SegdChannels &
+        " traces were matched by record number and channel through the relation file."
+      doAssert sentence in st.joinReport.words, "record-match sentence missing: " & st.words
+      doAssert st.log.anyIt(sentence in it.text), "record-match sentence missing from Messages"
       for t in 1 .. SegdChannels:
         let k = st.keysOf(t)
         doAssert k.rcvLine == RcvLine and k.rcvPoint == FirstRcvPoint + float64(t - 1)
