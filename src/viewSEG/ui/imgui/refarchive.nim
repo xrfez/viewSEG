@@ -365,9 +365,9 @@ proc drawArchive*(ui: var ArchiveUi; title: string; st: AppState; t: Theme;
   let first = Rect(pos: vec2(vp.WorkPos.x + 40, vp.WorkPos.y + 40),
     size: vec2(min(vp.WorkSize.x - 80, archiveWindowWidth(columns)),
       min(font * 26, vp.WorkSize.y - 80)))
-  igSetNextWindowSize(ImVec2_c(x: first.size.x, y: first.size.y), ImGui_Cond_FirstUseEver.cint)
-  if ui.bringUp: fitNextWindowIntoMain(title, first)
-  igSetNextWindowSizeConstraints(ImVec2_c(x: igGetFontSize() * 30, y: igGetFontSize() * 16),
+  let least = vec2(font * 30, font * 16)
+  if ui.bringUp: fitNextWindowIntoMain(title, first, some(least))
+  igSetNextWindowSizeConstraints(ImVec2_c(x: least.x, y: least.y),
     ImVec2_c(x: 4000, y: 4000), nil, nil)
   if ui.bringUp:
     igSetWindowFocus_Str(title.cstring)

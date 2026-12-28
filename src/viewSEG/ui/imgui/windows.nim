@@ -29,7 +29,7 @@
 ## windows. Missing traces, Trace quality, Vibrator QC and Output, the first time
 ## each is opened, dock as a tab beside the Seismic window.
 
-import std/strutils
+import std/[options, strutils]
 import sdl3_nim
 import imguin/cimgui
 import ../../core/[geometry, screens]
@@ -453,8 +453,8 @@ proc screensNow*(): (seq[Rect], int) =
 proc rectOf(win: ptr ImGuiWindow): Rect =
   Rect(pos: vec2(win.Pos.x, win.Pos.y), size: vec2(win.Size.x, win.Size.y))
 
-proc fitNextWindowIntoMain*(title: string; first: Rect) =
-  ## Before Begin, fit the window's kept rectangle into the main viewport's
+proc fitNextWindowIntoMain*(title: string; first: Rect; least = none(Vec2)) =
+  ## Before Begin, raise the kept size to `least` and fit it into the main viewport's
   ## work area. Use `first` in desktop coordinates when there is no kept placement.
   let main = igGetMainViewport()
   let win = igFindWindowByName(title.cstring)
@@ -472,6 +472,9 @@ proc fitNextWindowIntoMain*(title: string; first: Rect) =
                  else: first.size
       kept = Rect(pos: vec2(origin.x + saved.Pos.x.float32, origin.y + saved.Pos.y.float32),
         size: size)
+  if least.isSome:
+    kept.size.x = max(kept.size.x, least.get.x)
+    kept.size.y = max(kept.size.y, least.get.y)
   let work = Rect(pos: vec2(main.WorkPos.x, main.WorkPos.y),
     size: vec2(main.WorkSize.x, main.WorkSize.y))
   let fitted = kept.fitOnto(work)

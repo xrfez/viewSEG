@@ -21,6 +21,8 @@
 ## start left the archive at 120,187 1250 by 850 past the work area; without its `bringUp`
 ## condition the archive snapped back every frame and the move outside did not happen. With the
 ## archive's own place at every open (the code before), a reopen at 480,380 went to 120,187.
+## Without raising the kept size to the new font minimum before fitting it, reopening a
+## 600 by 400 archive at 480,380 leaves it beyond the right edge after the font grows.
 
 import support/viewmenu
 import std/[algorithm, assertions, math, monotimes, options, os, strutils]
@@ -51,6 +53,9 @@ proc main*() =
     doAssert fileExists(path), path
     let config = fx.dir / "config"
     createDir(config)
+    let themes = fx.dir / "themes"
+    createDir(themes)
+    writeFile(themes / "large-text.toml", "mode = \"dark\"\n[fonts]\nsize = 30\n")
     createDir(shots)
     let chirps = [("Chirp B", 8.0, 40.0), ("Chirp A", 10.0, 80.0), ("Chirp D", 6.0, 60.0),
       ("Chirp C", 12.0, 90.0)]
@@ -321,11 +326,24 @@ proc main*() =
     step("close the archive inside the main window", noop, proc (f: FrameInfo): bool =
       f.tap("tool.Reference archive")
       wait > 6 and not f.windowPlace("refs").shown)
-    step("reopen the archive where it was left", noop, proc (f: FrameInfo): bool =
-      f.tap("tool.Reference archive")
-      result = wait > 8
-      if result: doAssert f.windowPlace("refs").rect == Rect(pos: vec2(480, 380),
-        size: vec2(600, 400)), "the archive reopened at " & $f.windowPlace("refs").rect)
+    step("change font while the archive is closed", proc (f: FrameInfo) =
+      f.resizeWindow(1100, 900)
+      f.apply(Command(kind: ckTheme, theme: "large-text")), proc (f: FrameInfo): bool =
+      wait > 4 and f.theme.metrics.fontSize == 30)
+    viewStep("reopen the archive at its larger minimum inside the work area", "Grids",
+      "menu.Reference archive...", proc (f: FrameInfo): bool =
+      result = wait > 8 and f.windowPlace("refs").shown
+      if result:
+        let vp = igGetMainViewport()
+        let work = Rect(pos: vec2(vp.WorkPos.x, vp.WorkPos.y),
+          size: vec2(vp.WorkSize.x, vp.WorkSize.y))
+        let archive = f.windowPlace("refs").rect
+        doAssert archive.size.x >= 900 and archive.size.y >= 480 and
+          archive.pos.x + archive.size.x <= work.pos.x + work.size.x and
+          archive.pos.y + archive.size.y <= work.pos.y + work.size.y,
+          "the enlarged archive is outside the work area: " & $archive
+        f.apply Command(kind: ckTheme, theme: "")
+      )
     step("leave a large archive for the next start", proc (f: FrameInfo) =
       f.resizeWindow(1600, 1000)
       igSetWindowSize_Str(f.windowName("refs").cstring, ImVec2_c(x: 1250, y: 850),
@@ -355,7 +373,7 @@ proc main*() =
       wait = 0
       let code = run(RunOptions(openPaths: @[path], windowSize: (1600, 1000), theme: forceDark,
         persist: true, configDir: some(config), logDir: some(fx.dir / "logs"),
-        indexCacheDir: some(fx.dir / "cache"), userThemeDir: some(fx.dir / "no-user-themes"),
+        indexCacheDir: some(fx.dir / "cache"), userThemeDir: some(themes),
         onFrame: onFrame))
       doAssert code == 0, "run() exit code " & $code
       doAssert failed.len == 0, failed
