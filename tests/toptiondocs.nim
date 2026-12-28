@@ -16,6 +16,8 @@
 ## on or off, the settings-window assertion on soNoiseAuto fails.
 ## With the Headers combo label left as "Find field", the Find label assertion fails.
 ## With the f-k Raw tip left as "the traces as recorded", the f-k sentence pin fails.
+## With the old plot-window.md, "the f-k Raw pages omit the edits"; with the old
+## agent-control.md or keyboard-shortcuts.md, the assertion on its link to the filters fails.
 ##
 ## The map's options described for the window and for the agent: every filter
 ## and every layer listed has a doc with an id, a label and an explanation; ids
