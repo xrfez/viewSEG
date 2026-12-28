@@ -719,12 +719,10 @@ proc faults(jobs: Jobs; dir: string) =
       doAssert not fileExists(record), "record left after a failed directory sync"
       releaseAll()
   block shortRead:
-    # The first read is the open's look at the file's start; the header's own comes next.
+    # The open asks for no read of its own here: the first one held is the text header's.
     fault(path, fkPermits, {foRead})
     let id = jobs.submit(stampSpec(path), stampWork(path, t, record, false))
     doAssert waitUntil(hung() == 1)
-    grant()
-    doAssert waitUntil(permitsLeft() == 0 and hung() == 1)
     writeFile(path, "short")
     grant(10)
     let info = jobs.finished(id)

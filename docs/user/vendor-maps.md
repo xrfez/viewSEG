@@ -135,6 +135,13 @@ manufacturer code 50 and `mfr50-rev3.nif` for Rev 3.0 files of the same code. Fo
 little-endian SEG-Y Rev 0 files, `mfr50-segy-rev0.nif` shows the unit serial number, gain, tilt,
 GPS lock and first sample time in the trace's Vendor section in Headers.
 
+That first sample time is each trace's own start time, and two things read it. The file list
+works out the file's kind from it, and a [slice by shot log](slice-by-shot-log.md) places the
+samples by it. A file whose headers give every trace of a station one time is a Time-sliced
+receiver gather without the map; with it, when the traces follow one another, it is a
+Continuous receiver gather and can be sliced. The readout and the other windows keep the time
+of the trace's own header: opening a SEG-Y file does not give its traces the map's times.
+
 A SEG-D map can list the recorder's own dead-trace codes. The shipped `mfr50-rev3.nif` marks
 seismic traces with edit code 3 as dead. Add files to the job again to refresh counts stored
 before this update.

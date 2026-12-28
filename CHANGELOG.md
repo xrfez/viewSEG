@@ -30,7 +30,10 @@ index is rebuilt.
 Two multiplexed SEG-D files can open at once. Each gets its own temporary copy.
 
 Headers shows the sensor serial, gain, tilt, GPS lock and first sample time for matching
-little-endian SEG-Y Rev 0 files. When a shipped SEG-D vendor map lists a recorder's edit
+little-endian SEG-Y Rev 0 files. The file list and a slice by shot log take each trace's start
+from that time: such a file whose traces follow one another at a station is now a Continuous
+receiver gather and can be sliced, where one header time for all its traces made it a
+Time-sliced receiver gather. When a shipped SEG-D vendor map lists a recorder's edit
 code as dead, those traces count as dead in Records, Trace quality, the map, slices and
 Output. Add files to the job again to refresh earlier job counts.
 
