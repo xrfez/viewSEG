@@ -7,6 +7,8 @@
 ##   thread, with no frame; tool calls only by `serve`, and logged;
 ## - a command changes the state, `wait` answers once the picture is
 ##   complete (on two frames in a row), and with a time limit when it is not;
+## - `wait` is not idle while a job's end is not taken in, and still ends at
+##   its time limit;
 ## - hostile input: garbage, JSON nested too deep, a batch, NUL bytes, a
 ##   line of 2 MiB (answered, then the client is disconnected), 17 calls at
 ##   once (the 17th refused), a client gone while its call is answered, a
@@ -32,7 +34,8 @@
 ## `MaxInFlight` not checked, "17 calls were all taken"; with the socket
 ## left at the umask's mode, "mode 755"; with `wait` answered on the first
 ## idle frame, "idle after one frame"; with `stop` not removing the
-## socket, "the socket is still there". Under ThreadSanitizer (`-d:useMalloc
+## socket, "the socket is still there". With `busy` not counting a job's untaken
+## end, "idle with a job's end not taken in". Under ThreadSanitizer (`-d:useMalloc
 ## -d:noSignalHandler --debugger:native --passC:-fsanitize=thread
 ## --passL:-fsanitize=thread`): no report; with the queue of calls swapped
 ## without its lock, two. With every agent line written (`said` not
@@ -317,8 +320,54 @@ proc exportSpsDefaults() =
     doAssert over.points.len == 2 and over.points[1].line == 7.0 and
       over.points[1].index == 3, "given fields: " & readFile(dir / "given.sps")
 
+proc waitTakesEnds() =
+  ## A job that has ended is not active, yet what it made is not there until its
+  ## end is taken in: `wait` is not idle before that.
+  withFixtures fx:
+    let dir = canonical(fx.dir / "ends")
+    createDir(dir)
+    let log = dir / "shots.csv"
+    writeFile(log, "point,line,x,y,time\n1000,10,500.5,2000.5,1709251200000000\n" &
+      "1001,10,525.5,2000.5,1709251210000000\n")
+    var map = initShotLogMap()
+    map.hasHeader = true
+    map.roles = @[crShotPoint, crSourceLine, crX, crY, crTime]
+    map.dateTimePattern = EpochMicros
+    var st = initAppState()
+    st.rememberFilesIn(dir / "config")
+    st.keepDefaultProjectIn(dir / "config")
+    st.openDefaultProject()
+    doAssert st.settle(st.inProject and st.jobs.active.len == 0 and st.shotTableView != nil),
+      "the default project did not open its shot table"
+    let path = socketPath(fx, "ends.sock")
+    let fe = Frontend()
+    var ctl: AgentControl
+    doAssert ctl.start(st, path, "test")
+    var c = connectAgent(path)
+    defer:
+      holdFinished(0)
+      c.close()
+      ctl.stop(st)
+      st.shutdown()
+    doAssert c.fd >= 0 and c.initialize() != nil
+    holdFinished(int.high) # the frames leave every end listed
+    st.apply Command(kind: ckImportShotLog, logPath: log, logMap: map, logMapped: true)
+    doAssert waitUntil(st.jobs.active.len == 0 and st.jobs.finishPending),
+      "the import did not end"
+    let held = ctl.ask(st, fe, c, "wait", %*{"timeout": 0.3})
+    doAssert held != nil, "wait did not end at its time limit"
+    let why = parseJson(held.text)
+    doAssert not why["idle"].getBool, "idle with a job's end not taken in"
+    doAssert "a job's end, to be taken in" in $why["busy"], $why
+    holdFinished(0)
+    let done = ctl.ask(st, fe, c, "wait", %*{"timeout": 20})
+    doAssert done != nil and parseJson(done.text)["idle"].getBool, $done
+    doAssert st.shotTableListed and st.shotTableView != nil and
+      st.shotTableView.view.rows.len == 2, "idle before the shot table was listed"
+
 proc main*() =
 
+  waitTakesEnds()
   exportSpsAnswers()
   exportSpsDefaults()
 

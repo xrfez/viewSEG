@@ -820,13 +820,15 @@ proc pictureAnswer*(p: Picture; encode: PngEncoder): string =
 # ---------------------------------------------------------------- wait --
 
 proc busy*(state: AppState; fe: Frontend): seq[string] =
-  ## What `wait` still waits for: the jobs running or waiting, the listing,
-  ## the Headers window's reader, each panel whose picture is not complete,
+  ## What `wait` still waits for: the jobs running or waiting, a job's end not
+  ## yet taken in, the listing, the Headers window's reader, each panel whose picture is not complete,
   ## and each write waiting for an answer; none when everything is done.
   for a in state.openAsks:
     result.add "ask " & a.id & ": " & a.words
   for j in state.jobs.active:
     result.add "job \"" & j.spec.title & "\" (" & $j.state & ")"
+  # An ended job is no longer active, and what it made shows only once its end is taken.
+  if state.jobs.finishPending: result.add "a job's end, to be taken in"
   if state.fileList.scanning: result.add "the folder's listing"
   if state.inspection.waiting:
     let w = state.headersWait
