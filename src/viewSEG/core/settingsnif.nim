@@ -368,6 +368,22 @@ proc writePlotOptions*(w: var NifWriter; o: PlotOptions; view: AnalysisView) =
   w.writeOptions(o, view)
   w.close()
 
+const
+  HundredHowNames: array[HundredHow, string] = ["typed", "sweep"]
+  AccelSetNames: array[AccelSet, string] = [$asB, $asA]
+
+proc writeVibratorForce*(w: var NifWriter; p: AnalysisParams) =
+  ## Writes the window's force, drive and provenance in a project layout's (force) tree.
+  w.open("force")
+  for name, x in fieldPairs(p):
+    when isVibratorForceField(name):
+      when x is float64:
+        if not x.isNaN: w.value(name, x)
+      elif x is AccelSet: w.choice(name, $x)
+      elif x is HundredHow: w.choice(name, HundredHowNames[x])
+      else: w.value(name, x)
+  w.close()
+
 proc writePlotOptions(w: var NifWriter; o: PlotOptions) =
   w.open("plotOptions")
   for view in SettingsPlotViews:
@@ -1185,6 +1201,32 @@ proc readPlotOptions*(n: NifNode; name: string; view: AnalysisView;
   var r = Reading(name: name)
   result = PlotOptions()
   r.readOptions(n, view, result)
+  problems.add r.problems
+
+proc readVibratorForce*(n: NifNode; name: string;
+    problems: var seq[string]): AnalysisParams {.raises: [].} =
+  ## Reads a project layout's (force) tree with blank force and drive as its defaults.
+  var r = Reading(name: name)
+  result = EmptySweepForce
+  for c in n.kids:
+    var known = false
+    for field, x in fieldPairs(result):
+      when isVibratorForceField(field):
+        if c.isTree(field):
+          known = true
+          when field in ["targetPct", "forceHundredAtPct"]: r.ranged(c, TargetPctRange, x)
+          elif x is float64: r.ranged(c, ForceHundredRange, x)
+          elif x is bool: r.flag(c, x)
+          elif x is int: r.integer(c, 0, high(int), x)
+          elif x is AccelSet: r.choice(c, AccelSetNames, x)
+          elif x is HundredHow: r.choice(c, HundredHowNames, x)
+          elif field == "forceHundredUnit":
+            var unit = x
+            r.text(c, unit, allowEmpty = true)
+            if unit in HundredUnits: x = unit
+            else: r.unusable(c, field, "a force unit")
+          else: r.text(c, x, allowEmpty = true)
+    if not known: r.unknown(c, n.tag)
   problems.add r.problems
 
 proc readJoinOptions*(n: NifNode; name: string; base: JoinOptions;

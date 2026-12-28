@@ -3,7 +3,8 @@
 ## Without matching the path, bounds and record, a different file can feed a frozen plot.
 ## Without waiting for edits, the restored analysis request misses a remembered kill.
 ## Without waiting for the archive, a frozen correlation cannot use its reference.
-## Without opening a signature pick with its file and project, its roles and force are lost.
+## Without opening a signature pick with its file, its roles are lost. With the force taken
+## from the project profile instead of the frozen pick, its saved force and drive are lost.
 ## Without a waiting pick's guard, an option set on it asks for a closed file and says it is busy.
 ## Without the record's own reference in the project's entry, a correlation comes back against
 ## the project's.
@@ -295,20 +296,34 @@ proc main*() =
         roles = params.roles
         doAssert roles.source == rsCodes
         params.forceHundredPct = 900
-        params.targetPct = 80
+        params.forceHundredUnit = "counts"
+        params.forceHundredHow = hhSweep
+        params.targetPct = 65
         st.apply Command(kind: ckPlotDisplay, plot: 1, plotParams: params, plotFrozen: true)
         doAssert st.project.doc.hasVibProfile
+        params = st.plots[0].params
+        params.forceHundredPct = 950
+        st.apply Command(kind: ckPlotDisplay, plot: 1, plotParams: params, plotFrozen: true,
+          origin: coAgent)
+        params = st.plots[0].params
+        params.targetPct = 80
+        st.apply Command(kind: ckPlotDisplay, plot: 1, plotParams: params, plotFrozen: true,
+          origin: coAgent)
+        doAssert st.project.doc.vibProfile.forceHundredPct == 900
       var st = start(config)
       defer: st.shutdown()
       st.openStartupProject(some(otherProject), coWindow, @[])
       doAssert st.settle(st.project.dir == otherProject)
-      doAssert st.plots[0].params.roles.source != rsCodes and
-        st.plots[0].params.forceHundredPct.isNaN, "startup did work on the signature file"
+      doAssert st.plots[0].params.roles.source != rsCodes, "startup read the signature file"
+      doAssert st.plots[0].params.has(950, 80), "the saved force and drive were lost on startup"
       st.show(sweep)
       doAssert st.settle(st.plots[0].result.gen > 0 and not st.plots[0].waiting)
       doAssert st.plots[0].params.roles == roles, "the signature's roles were not worked out"
-      doAssert st.plots[0].params.forceHundredPct == 900 and st.plots[0].params.targetPct == 80,
-        "the signature lost its project's force or drive level"
+      let p = st.plots[0].params
+      doAssert p.has(950, 80), "the signature lost the frozen force or drive level"
+      doAssert p.forceHundredFile == sweep.extractFilename and p.forceHundredAtPct == 65 and
+        p.forceHundredHow == hhSweep and p.forceHundredUnit == "counts",
+        "the signature lost where and at what drive the force was set"
 
     block ownReference:
       let project = fx.dir / "OwnReference"
@@ -493,13 +508,14 @@ proc main*() =
           "a closed sweep changed settings.nif"
         let kept = readFile(layout)
         doAssert "(forces signature)" in kept
-        doAssert "(forceHundredPct" notin kept and "(targetPct" notin kept,
-          "the project kept a sweep's force or drive as the user's"
+        doAssert ("(forceHundredPct 900" in kept) == typed and ("(targetPct 80" in kept) == typed,
+          "the project lost the signature window's force or drive"
 
         block unchanged:
           var st = open(config, project)
           defer: st.shutdown()
-          doAssert st.plots[0].params.unset and st.plots[0].forces == foSignature
+          doAssert st.plots[0].forces == foSignature
+          doAssert (if typed: st.plots[0].params.has(900, 80) else: st.plots[0].params.unset)
           st.shutdown()
           doAssert readFile(layout) == kept, "a start alone changed the project's entry"
 

@@ -15,7 +15,7 @@
 ## the options of a kind out of one, `applied` puts them into one and
 ## `builtin` puts the built-in values into one (Reset options).
 
-import std/math
+import std/[math, strutils]
 import analysis, colourmaps, phaseshow
 
 type
@@ -66,6 +66,20 @@ type
 const OptionViews* = {avSpectrogram, avEnvelope, avCorrelation, avVibrator, avFk}
   ## the kinds of plot that have options to remember
 
+const EmptySweepForce* = AnalysisParams(targetPct: NaN)
+  ## The blank force and drive of a signature window before it has a trace.
+
+func isVibratorForceField*(name: static[string]): bool =
+  ## Whether a field belongs to the 100 % force, its provenance, or the drive level.
+  name == "targetPct" or name.startsWith("forceHundred")
+
+func copyVibratorForce*[T, U: AnalysisParams | VibratorOptions](dest: var T; source: U) =
+  ## Copies the force and drive fields common to the destination and source type.
+  for name, value in fieldPairs(dest):
+    when isVibratorForceField(name):
+      for field, before in fieldPairs(source):
+        when name == field: value = before
+
 func `==`*(a, b: PlotOptions): bool =
   ## Whether two are the same, a NaN (a mass or a limit not set) equal to a NaN.
   func same(x, y: float64): bool {.inline.} = x == y or (x.isNaN and y.isNaN)
@@ -99,27 +113,22 @@ func optionsOf*(p: AnalysisParams; view: AnalysisView): PlotOptions =
       phaseShow: p.phaseShow, projectReference: p.projectReference,
       rolesOpen: p.rolesOpen, details: p.details,
       setupOpen: p.setupOpen, setupSet: p.setupSet, tops: p.tops,
-      qcWindowMs: p.qcWindowMs, qc: p.qc,
-      forceHundredPct: p.forceHundredPct,
-      forceHundredWeighted: p.forceHundredWeighted, targetPct: p.targetPct)
+      qcWindowMs: p.qcWindowMs, qc: p.qc)
+    result.vibrator.copyVibratorForce(p)
   of avFk: result.fk = FkOptions(floorDb: p.floorDb, colourMap: p.colourMap, raw: p.fkRaw)
   of avOrientation: discard
 
-func optionsOf*(w: AnalysisWindow): PlotOptions =
-  ## The window's settings for its project layout. A signature file's drive and
-  ## recorded 100 % force stay out of the layout even after the file closes.
-  result = w.params.optionsOf(w.view)
-  if w.view == avVibrator and w.forces == foSignature:
-    (result.vibrator.forceHundredPct, result.vibrator.targetPct) = (NaN, NaN)
-
-func remember*(o: var PlotOptions; view: AnalysisView; p: AnalysisParams) =
-  ## Takes the options of kind `view` out of `p`.
-  let got = p.optionsOf(view)
+func remember*(o: var PlotOptions; view: AnalysisView; p: AnalysisParams; owner = foUser) =
+  ## Takes the options of kind `view` out of `p`, keeping the user's force and drive
+  ## when the window holds a signature file's.
+  var got = p.optionsOf(view)
   case view
   of avSpectrogram: o.spectrogram = got.spectrogram
   of avCorrelation: o.correlation = got.correlation
   of avEnvelope: o.envelope = got.envelope
-  of avVibrator: o.vibrator = got.vibrator
+  of avVibrator:
+    if owner == foSignature: got.vibrator.copyVibratorForce(o.vibrator)
+    o.vibrator = got.vibrator
   of avFk: o.fk = got.fk
   of avOrientation: discard
 
@@ -141,12 +150,10 @@ func applied*(o: PlotOptions; view: AnalysisView; p: AnalysisParams): AnalysisPa
        o.vibrator.harmonics, o.vibrator.phaseShow, o.vibrator.projectReference)
     (result.details, result.setupOpen, result.setupSet) = (o.vibrator.details,
       o.vibrator.setupOpen, o.vibrator.setupSet)
-    result.targetPct = o.vibrator.targetPct
-    result.forceHundredWeighted = o.vibrator.forceHundredWeighted
+    result.copyVibratorForce(o.vibrator)
     result.rolesOpen = o.vibrator.rolesOpen
-    (result.tops, result.qcWindowMs, result.qc, result.forceHundredPct) = (
-      o.vibrator.tops, o.vibrator.qcWindowMs, o.vibrator.qc,
-          o.vibrator.forceHundredPct)
+    (result.tops, result.qcWindowMs, result.qc) = (o.vibrator.tops, o.vibrator.qcWindowMs,
+      o.vibrator.qc)
   of avFk: (result.floorDb, result.colourMap, result.fkRaw) = (o.fk.floorDb,
       o.fk.colourMap, o.fk.raw)
   of avOrientation: discard
@@ -155,8 +162,8 @@ func builtin*(view: AnalysisView; p: AnalysisParams; signature = false): Analysi
   ## `p` with the options of kind `view` at their built-in values. A `signature` file's
   ## Vibrator window keeps nothing typed: no drive level, no 100 % force and no unit.
   result = PlotOptions().applied(view, p)
-  if view == avVibrator and signature:
-    (result.targetPct, result.forceHundredPct, result.forceHundredUnit) = (NaN, NaN, "")
+  if view == avVibrator:
+    result.copyVibratorForce(if signature: EmptySweepForce else: AnalysisParams())
 
 func builtin*(w: AnalysisWindow; p: AnalysisParams; signature = false): AnalysisParams {.inline.} =
   ## Reset options for this window. A sweep keeps its empty drive box after its file closes.

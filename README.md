@@ -15,7 +15,7 @@ where they were recorded.
 - **See why a sweep failed.** Compare phase, force, frequency and distortion
   against the planned sweep. The verdict names findings such as a late start,
   a wrong frequency band or reversed polarity.
-  [Vibrator signature QC](docs/user/signature-files.md)
+  [Vibrator signature QC](docs/user/signature-files.md) · [Window settings](docs/plot-window.md#new-plot)
 - **Keep looking while jobs run.** Step through records while folder reports,
   survey imports or output run in the background. Check their progress and
   messages in the [Jobs window](docs/user/QUICKSTART.md#jobs).

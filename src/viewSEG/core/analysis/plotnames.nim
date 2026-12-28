@@ -10,8 +10,8 @@ import plotmodel
 
 type
   ForceOwner* = enum
-    ## Whose 100 % force and drive level a vibrator window holds. It follows the window's
-    ## file in two places, which every way into a window passes: where its numbers are asked
+    ## Whose recorded and weighted 100 % forces, provenance and drive a vibrator window holds.
+    ## It follows the window's file in two places: where its numbers are asked
     ## of a file (`askPlot`) and where it is left empty and named for a sweep (`blockPlot`).
     ## The project's entry brings it back; closing the file leaves it.
     foUser = "user" ## User options, including an unset force.

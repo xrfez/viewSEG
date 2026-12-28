@@ -1123,16 +1123,17 @@ A cross-correlation or an envelope measured against the record's own reference i
 against it again. One measured against the project's reference uses the reference the project
 has today, also when it is frozen: a correlation's plot title and an envelope's bar name it.
 The vibrator signature uses the same accelerometer set as before and works out the roles
-when the traces arrive. A SEG-Y window keeps its own 100 % force and drive level. If you
-left the force unset, it stays unset. A signature file's window gets these values from
-the sweep and the project's vibrator QC profile when the file opens.
+when the traces arrive. Each Vibrator window comes back with the 100 % forces and drive
+level it held, including the unit and the original file and drive for a force set from a
+sweep. An unset force stays unset. A frozen signature window uses these saved settings
+when its file reopens.
 
 When you change an option, the next window of that kind opens with the set of options
-you just used. This also works in an empty window. A signature file's 100 % force and
-drive stay separate from your SEG-Y settings, even after you close the file or use
-**Reset options** in its empty window. A window opened on a signature file with no trace
-selected is that file's from the start: its force and drive boxes are empty, and what you
-type there is replaced by the sweep's and the project's values when a trace is shown.
+you just used. This also works in an empty window. Your recorded and weighted 100 %
+forces and drive apply to SEG-Y windows. A signature file's window has its own force and
+drive, including after its file closes or you use **Reset options**. A signature window
+opened with no trace selected starts with empty force and drive boxes. When a trace is
+first shown, the sweep and the project supply those values.
 
 A pick on a correlated view or a gather comes back following, as does a pick that is too
 large to save. Messages names each window that will come back following.
@@ -1416,11 +1417,10 @@ right of that line's first row. A change works it out again.
     the roles, changing polarity here saves the roles you see along with the polarity.
     Temporary choices on other layouts last until the level drops below change or the
     project closes.
-    The other boxes (masses, harmonics, the six limits, the window, **100 % force =**, the
-    target, **Details**) are plot options kept in the user
-    settings; the top frequency is kept with its reference in the project as well, so it
-    travels with it. Point limits stored by an older version (`limitsOn`, `limits`) are read
-    and ignored.
+    The masses, harmonics, limits, QC window and **Details** are remembered plot options.
+    The **100 % force =** and target are remembered in user settings for SEG-Y windows.
+    Top frequency also travels with its reference in the project. Older point limits
+    (`limitsOn`, `limits`) are read and ignored.
   - **GF from M and B.** With the reaction mass and the baseplate's mass entered (kg, or
     lb when Project > Program settings > Units is Imperial; **kg | lb** after the two boxes is that
     setting, the selected one drawn lit, and the numbers convert in place, pounds to a

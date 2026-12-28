@@ -33,8 +33,7 @@ type
     kind: KeptPlotKind
     display: SpectrumDisplay
     view: AnalysisView
-    options: PlotOptions
-      # A NaN drive or 100 % force of a vibrator window is not in the entry.
+    params: AnalysisParams
     fileReference: bool
     accelSet: Option[AccelSet]
     forces: ForceOwner
@@ -84,7 +83,10 @@ proc writeWindow(w: var NifWriter; window: KeptWindow) =
     w.open("view")
     w.add $window.view
     w.close()
-    w.writePlotOptions(window.options, window.view)
+    var options = window.params.optionsOf(window.view)
+    options.vibrator.copyVibratorForce(VibratorOptions(targetPct: NaN))
+    w.writePlotOptions(options, window.view)
+    if window.view == avVibrator: w.writeVibratorForce(window.params)
     if window.fileReference:
       w.open("fileReference")
       w.ident "true"
@@ -249,6 +251,7 @@ proc readEntry(n: NifNode; name: string; kind: KeptPlotKind; id: int;
     problems: var seq[string]): Option[KeptWindow] =
   var window = KeptWindow(id: id, kind: kind)
   var view: Option[AnalysisView]
+  var force: Option[AnalysisParams]
   if kind == kpAnalysis:
     for setting in n.kids:
       if setting.isTree("view"): view = readView(setting)
@@ -261,7 +264,10 @@ proc readEntry(n: NifNode; name: string; kind: KeptPlotKind; id: int;
       elif kind == kpFft and setting.isTree("display"):
         window.display = readSpectrumDisplay(setting, name, problems)
       elif kind == kpAnalysis and setting.isTree("options"):
-        window.options = readPlotOptions(setting, name, window.view, problems)
+        let opts = readPlotOptions(setting, name, window.view, problems)
+        window.params = opts.applied(window.view, AnalysisParams())
+      elif window.view == avVibrator and setting.isTree("force"):
+        force = some(readVibratorForce(setting, name, problems))
       elif window.view in {avCorrelation, avEnvelope} and setting.isTree("fileReference") and
           setting.identText in ["true", "false"]:
         window.fileReference = setting.identText == "true"
@@ -273,8 +279,11 @@ proc readEntry(n: NifNode; name: string; kind: KeptPlotKind; id: int;
         window.forces = foSignature
       elif not (kind == kpAnalysis and setting.isTree("view")):
         problems.say(name, setting, "Unknown " & PlotNames[ord(kind)] & " window setting; skipped.")
-    if window.forces == foSignature:
-      (window.options.vibrator.forceHundredPct, window.options.vibrator.targetPct) = (NaN, NaN)
+    if force.isSome:
+      window.params.copyVibratorForce(force.get)
+    elif window.forces == foSignature:
+      # The shared options of older layouts did not carry a sweep's own force.
+      window.params.copyVibratorForce(EmptySweepForce)
     result = some(window)
   else:
     problems.say(name, n, "An analysis window needs a known view; skipped.")
@@ -379,7 +388,9 @@ func shownSet(w: AnalysisWindow): Option[AccelSet] =
     result = some(w.params.accelSet)
 
 func description(w: AnalysisWindow): KeptWindow =
-  KeptWindow(id: w.id, kind: kpAnalysis, view: w.view, options: w.optionsOf,
+  var params = w.params.optionsOf(w.view).applied(w.view, AnalysisParams())
+  if w.view == avVibrator: params.copyVibratorForce(w.params)
+  result = KeptWindow(id: w.id, kind: kpAnalysis, view: w.view, params: params,
     fileReference: w.view in {avCorrelation, avEnvelope} and w.params.fileReference,
     accelSet: w.shownSet, forces: w.forces)
 
@@ -393,9 +404,9 @@ proc kept(spectra: seq[SpectrumWindow]; plots: seq[AnalysisWindow]; state: PlotB
     result.windows.add window
   if used > PlotsBytes:
     for window in result.windows.mitems:
-      if window.options.vibrator.tops.len > 0:
+      if window.params.tops.len > 0:
         let had = window.writtenBytes
-        window.options.vibrator.tops = @[]
+        window.params.tops = @[]
         used -= had - window.writtenBytes
         if used <= PlotsBytes: break
     log.add(sevWarning, "plots", "The plot settings exceed 256 KiB. Some reference top " &
@@ -444,7 +455,7 @@ proc restore*(state: var PlotBookState; book: sink PlotBook; startup: bool):
           spectrum: Spectrum(problem: problem))
       of kpAnalysis:
         let problem = if frozen: file & " is not open." else: awaitingWords(window.view)
-        var params = window.options.applied(window.view, AnalysisParams())
+        var params = window.params
         if window.view == avFk:
           params.fkFromMs = f.fkFrom.get(NaN)
           params.fkToMs = f.fkTo.get(NaN)

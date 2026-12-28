@@ -491,7 +491,9 @@ refused when no table part is named, and a non-zero `offset` when more than one 
   `details`, `harmonics`, `phaseShow`, `tops`, `reactionMassKg` and `baseplateMassKg`
   (kilograms), `forceHundredPct` or `forceHundredWeighted` (with `forceHundredUnit` when the
   force is not weighted), `targetPct`, `accelSet`, `qc` and `qcWindowMs`, and `plotFrozen` for
-  Freeze. The Job weights are `vibrator weights` (`vibWeights`: `holdDownKg`,
+  Freeze. A signature window owns its recorded and weighted 100 % forces and drive even
+  when its file is closed. These values belong to the window and its project. The Job
+  weights are `vibrator weights` (`vibWeights`: `holdDownKg`,
   `baseplateMassKg`, `reactionMassKg`, kilograms or null), which requires keep and a project.
   Buttons that open a panel (Limits..., Settings, Roles..., Advanced), Roles from the codes,
   Swap mass and baseplate and Set from this sweep have no command of their own and say so in

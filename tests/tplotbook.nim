@@ -7,8 +7,8 @@
 ## Without the reference choice and the accelerometer set in an entry, both come back as built in.
 ## Without the force owner in the stamp, a change of owner alone is lost.
 ## Without writing and reading the owner, a sweep comes back with user options.
-## Without clearing both values on read, a sweep can take a force from its layout.
-## Without omitting both on write, a sweep saves its force with the window.
+## Without clearing legacy options on read, a sweep can take the user's weighted force.
+## Without saving the force's source with the window, the file and drive it was set at are lost.
 ## Without fitting options in the byte budget, the reader skips every window.
 
 import std/[assertions, math, options, os, sequtils, strutils]
@@ -126,6 +126,33 @@ proc main*() =
     doAssert problems.notices("known view") == 1 and problems.notices("repeated") == 1 and
       problems.notices("Invalid f-k time bound") == 1, $problems
 
+  block forceSource:
+    let params = AnalysisParams(forceHundredPct: 500, forceHundredWeighted: 600, targetPct: 70,
+      forceHundredUnit: "counts", forceHundredHow: hhSweep, forceHundredFile: "sweep.sgy",
+      forceHundredAtPct: 65, forceHundredSet: asA, forceHundredVibrator: 2,
+      forceHundredSetKnown: false, forceHundredFromProfile: true)
+    let plots = @[AnalysisWindow(id: 1, view: avVibrator, params: params)]
+    let spectra = @[SpectrumWindow(id: LiveSpectrum)]
+    var state: PlotBookState
+    var log = initMessageLog()
+    doAssert state.update(spectra, plots, log)
+    var problems: seq[string] = @[]
+    let layout = readLayout(layoutDocument(Layout(plots: state.book)), "layout.nif", problems)
+    let back = state.restore(layout.plots, startup = true).plots[0].params
+    doAssert problems.len == 0, $problems
+    doAssert back == params, "the force and where it was set did not round-trip: " &
+      hundredSource(back)
+
+    let invalid = readLayout(document("(plot 1 (view \"" & $avVibrator & "\") (forces signature) " &
+      "(force (forceHundredUnit \"other\") (forceHundredAtPct 0) (unrelated 3))) " &
+      "(plot 2 (view \"" & $avSpectrogram & "\") (force (targetPct 50)))"), "layout.nif", problems)
+    let read = state.restore(invalid.plots, startup = true).plots
+    doAssert read[0].params.forceHundredUnit.len == 0 and read[0].params.forceHundredAtPct.isNaN,
+      "invalid calibration was restored"
+    doAssert read[1].params.targetPct == 100, "a spectrogram read a vibrator force"
+    doAssert problems.notices("forceHundredUnit") == 1 and problems.notices("forceHundredAtPct") == 1
+    doAssert problems.notices("unrelated") == 1 and problems.notices("Analysis window setting") == 1
+
   block windowChoices:
     var problems: seq[string] = @[]
     let vibrator = "(view \"" & $avVibrator & "\") "
@@ -153,23 +180,24 @@ proc main*() =
     doAssert state.update(spectra, plots, log), "a followed sweep did not change the entry"
     let saved = layoutDocument(Layout(plots: state.book))
     doAssert saved.count("(forces signature)") == 2, "wrong number of signature owners"
-    doAssert "4000" notin saved and saved.count("(targetPct") == 1,
-      "a sweep saved its force or drive, or the user's window lost its drive"
+    doAssert "4000" in saved and saved.count("(targetPct") == 3,
+      "a window lost its saved force or drive"
     doAssert "(accelSet B)" in saved, "a sweep lost set B"
     var again: seq[string] = @[]
     var second: PlotBookState
     let back = second.restore(readLayout(saved, "layout.nif", again).plots, startup = true).plots
     doAssert back[2].forces == foSignature and back[3].forces == foUser, "lost force owner"
-    doAssert again.len == 0 and back[2].params.forceHundredPct.isNaN and
-      back[2].params.targetPct.isNaN, $again
+    doAssert again.len == 0 and back[2].params.forceHundredPct == 4000 and
+      back[2].params.targetPct == 65, $again
     doAssert not second.update(spectra, back, log), "a restore changed the project's entries"
 
     let extra = readLayout(document("(plot 1 " & vibrator & "(forces signature) " &
-      "(options (targetPct 65) (forceHundredPct 4000))) (plot 2 " & vibrator &
+      "(options (targetPct 65) (forceHundredPct 4000) (forceHundredWeighted 5000))) (plot 2 " &
+      vibrator &
       "(forces other)) (plot 3 (view \"envelope\") (forces signature))"), "layout.nif", again)
     let read = second.restore(extra.plots, startup = true).plots
-    doAssert read[0].params.forceHundredPct.isNaN and read[0].params.targetPct.isNaN,
-      "the sweep took force or drive from the layout"
+    doAssert read[0].params.forceHundredPct.isNaN and read[0].params.forceHundredWeighted.isNaN and
+      read[0].params.targetPct.isNaN, "the sweep took legacy force or drive from the layout"
     doAssert read.mapIt(it.forces) == @[foSignature, foUser, foUser], "invalid owner accepted"
     doAssert again.notices("Unknown Analysis window setting") == 2, $again
 

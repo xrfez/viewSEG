@@ -2,6 +2,7 @@
 ## `core/plotoptions`), without a window, on a record of nine traces:
 ##
 ## With the retired options skip removed, "the retired Phase options were reported".
+## Without limiting a force reset to Vibrator, spectrogram Reset clears the weighted force.
 ##
 ## - a window of a kind that is changed (ckPlotDisplay) makes its options the
 ##   kind's; a new window of that kind opens with them, a window already open
@@ -52,6 +53,9 @@ proc main*() =
       "the f-k's box and the roles are not options"
     doAssert builtin(avSpectrogram, p).windowMs == AnalysisParams().windowMs
     doAssert builtin(avSpectrogram, p).maxLagMs == 40, "another kind's options stay"
+    p.forceHundredWeighted = 600
+    doAssert builtin(avSpectrogram, p).forceHundredWeighted == 600,
+      "spectrogram Reset changed a vibrator force"
     doAssert avEnvelope.hasOptions and not avOrientation.hasOptions
     for v in AnalysisView:
       doAssert PlotOptions().applied(v, AnalysisParams()) == AnalysisParams(),

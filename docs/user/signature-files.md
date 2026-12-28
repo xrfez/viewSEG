@@ -409,9 +409,9 @@ share one value (same unit, same curve).
    or the header's hold-down weight (a `.vib`), unless you typed one. A hold-down the window
    cannot show as a number gives no 100 % force; the note says unavailable.
 - **The drive level (Target force %).** On a signature file's window the box is empty until you
-  type the level the sweep was set to; the limits then take 100. It belongs to the window: it is
-  not remembered for the next window, it follows the window to the next file, Reset options and
-  clearing the box empty it again.
+  type the level the sweep was set to or the project supplies it. With an empty box, the limits
+  take 100. The window keeps its drive across a restart, separately from your SEG-Y defaults.
+  **Reset options** and clearing the box empty it again.
 - **The controller's QC beside this window's.** A table gives the controller's force, THD and
   phase numbers and the limits it tripped next to this window's; a `.vib` shows its `.dat`'s
   (when the pair is known), headed "from the .dat of this sweep". The controller's force numbers are % of the hold-down weight, and this window's are given
