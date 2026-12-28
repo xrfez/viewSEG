@@ -49,7 +49,7 @@
 ## expected. The record noise mask using that rule counted traces 7 and 8 outside where none
 ## are expected.
 
-import std/[atomics, math, os, sequtils, strutils, tables]
+import std/[atomics, math, options, os, sequtils, strutils, tables]
 import parseSEG
 from processSEG/qc/record import tmAuto, tmChannel
 import viewSEG/core/[breakmodel, edits, filejobs, filesystem, firstbreaks, foldjobs, inbox, jobs,
@@ -403,6 +403,15 @@ proc main*() =
           threads)
         let t = sink.result.receivers.totals
         doAssert t.files == 6 and t.traces == 30 and t.noStation == 18, $threads & ": " & $t
+
+  block a_template_that_lists_no_channel_of_the_file_leaves_every_trace_out:
+    withFixtures fx:
+      let path = fx.dir / "shot.sgd"
+      shotFile(path)
+      let x = surveyOf(xRec(7, "1.00", "99.00", 20, 20, 10, 20, 20))
+      let r = scanOne(path, rkShotGather, x, nil).receivers
+      doAssert r.stations.len == 0 and r.totals.outside == 8, $r.totals
+      doAssert emptyRowsLine(r, false, none(float64)) == qualitywords.NoStations
 
   block a_record_whose_template_is_not_known_is_counted_by_why:
     withFixtures fx:

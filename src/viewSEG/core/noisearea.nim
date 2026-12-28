@@ -121,6 +121,17 @@ func noisyWords*(outlierZ: float64): string =
   ## What makes a trace noisy at the limit `outlierZ`, to follow "traces" or "a trace".
   "whose RMS is far above the others' (robust z over " & zText(outlierZ) & ")"
 
+func withinWords*(s: NoiseSettings; unit: string): string =
+  ## The exclusion area as a "within ..." phrase; "" when the area is automatic.
+  ## `unit` is the abbreviation ("ft", "m"); "" when the unit is not known.
+  case s.choice
+  of ncAuto: result = ""
+  of ncTime: result = "within " & zText(s.edgeMs) & " ms"
+  of ncRadius:
+    if unit.len > 0: result = "within " & zText(s.radius) & " " & unit
+    else: result = "within " & zText(s.radius) & ", in the offsets' own unit"
+  of ncSteps: result = "within " & plural(s.steps, "station", "stations") & " either side"
+
 func areaSettingWords*(s: NoiseSettings; unit: string; domain: GatherDomain): string =
   ## The exclusion area the user's choice `s` asks for, near the source or, for
   ## `gdCommonReceiver`, the receiver. `unit` names the radius's length unit; "" when not

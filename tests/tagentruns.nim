@@ -16,7 +16,7 @@
 ## "has finished" (`ckCancelJob`), `not early.isError`; listing adopt (`adopt`'s `rsListing`),
 ## status "Judging the signature files."; the failed-listing adopt, haveList stayed true;
 ## judging follow (`consider`), status "Ready."; the ended-listing adopt, status "Ready.";
-## the side sentence, `"Trace quality: the side with" in doc`; the window's state declared
+## the side sentence, `"Trace quality: every station of the" in doc`; the window's state declared
 ## without its field defaults (`var ui: VibFolderUi`: job ids 0, so job 0 was polled), status
 ## "The CSV was written.". The Vibrator QC window's rule for following a run, each part removed
 ## alone: with the old guess that a listing of the window's is the run's, the user's folder
@@ -424,7 +424,7 @@ proc main*() =
       doAssert summary["minSnrDb"].kind == JNull
       let noisy = summary{"noisyNote"}.getStr
       doAssert noisy == QualitySink(st.folderRun(frQuality).sink).result.receivers.totals
-        .noisyNote(ssReceivers) and noisy.startsWith("A trace is called noisy"), noisy
+        .noisyNote(ssReceivers) and noisy.startsWith("Noisy: louder"), noisy
       let report = QualitySink(st.folderRun(frQuality).sink).result.receivers
       doAssert first["total"].getInt == report.stations.len and report.stations.len > 1
       doAssert first["rows"].len == 1 and first["next"].getInt == 1, $first
@@ -800,8 +800,9 @@ proc main*() =
 
   block qualitySide:
     let doc = readFile(currentSourcePath().parentDir.parentDir / "docs" / "agent-control.md")
-    doAssert "Trace quality: the side with" in doc
-    doAssert "more traces, named by `side`" in doc
+    doAssert "Trace quality: every station of the" in doc
+    doAssert "side with more traces, named by `side`" in doc
+    doAssert "not the window's \"With a problem\" filter" in doc
     doAssert "and Trace quality: the side the window shows" notin doc
 
 when isMainModule:

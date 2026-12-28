@@ -409,10 +409,7 @@ proc drawRows(ui: var QualityUi; report: ptr QualityReport; tab: int; side: Stat
     ui.shownKey[tab] = next
   let n = ui.shown[tab].len
   if n == 0:
-    let empty = if not ui.showAll and report.problemRows == 0:
-        noProblemsLine(report[], minSnrDb)
-      elif report.stations.len == 0: qualitywords.NoStations
-      else: NoRows
+    let empty = emptyRowsLine(report[], ui.showAll, minSnrDb)
     igPushTextWrapPos(0)
     igTextUnformatted(empty.cstring, nil)
     igPopTextWrapPos()

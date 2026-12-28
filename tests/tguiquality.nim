@@ -443,14 +443,13 @@ proc main*() =
       let rows = readFile(outCsv).splitLines
       doAssert rows[0] == "# Receiver stations", rows[0]
       let totals = readFile(stats).splitLines
+      let note = f.markNames("quality.stat Noisy: louder")
+      doAssert note.len == 1, "missing Folder explanation"
       for csv in [rows, totals]:
         doAssert csv[1] == "# Minimum SNR (dB)," and
           csv[2] == "# Low SNR not checked. Set Minimum SNR (dB) " &
           "in Project > Project settings... > QC limits.",
           "SNR export comments"
-      let note = f.markNames("quality.stat A trace is called noisy")
-      doAssert note.len == 1, "missing Folder explanation"
-      for csv in [rows, totals]:
         doAssert csv[3] == "# " & note[0]["quality.stat ".len..^1],
           "missing noisy CSV comment: " & csv[3]
       doAssert totals[5].endsWith(",,,") and rows[6].endsWith(",,")
@@ -701,7 +700,7 @@ proc main*() =
         doAssert f.has("quality.mode With a problem (3)") and f.has("quality.mode All (3)"),
           $f.markNames("quality.mode ")
         doAssert f.markNames("quality.station ").len == 3, $f.markNames("quality.station ")
-        let note = f.markNames("quality.stat A trace is called noisy")
+        let note = f.markNames("quality.stat Noisy: louder")
         doAssert note.len == 1 and "near the receiver" in note[0], $note
     step("the other side shows the receiver gather's sources", chooseSources, sourcesShown)
     let sourceCsv = fx.dir / "out" / "sources.csv"
@@ -737,7 +736,10 @@ proc main*() =
       f.core.treatOf(noisy).kind.isSome)
     proc selectFileTab(f: FrameInfo) = f.click(f.markOf("quality.tab File").centre)
     proc noisyCountShown(f: FrameInfo): bool =
-      f.has("quality.ready") and f.markNames("quality.stat Noisy: ").len == 1
+      var shown = false
+      for name in f.markNames("quality.stat Noisy: "):
+        if "tested (" in name: shown = true
+      f.has("quality.ready") and shown
     step("File shows a noisy-trace count", selectFileTab, proc (f: FrameInfo): bool =
       if f.has("quality.folderbutton"):
         if wait mod 8 == 4: selectFileTab(f)
@@ -754,7 +756,7 @@ proc main*() =
       result = fileExists(fileCsv) and f.has("quality.exported " & Written)
       if result:
         let rows = readFile(fileCsv).splitLines
-        doAssert "area set to a radius of 300" in rows[3], $rows)
+        doAssert "within 300" in rows[3], $rows)
     var originalSize: (int, int)
     step("the noisy shot's table is available", proc (f: FrameInfo) =
       originalSize = f.windowSize
@@ -764,8 +766,10 @@ proc main*() =
       result = f.windowSize == (900, 780)
       if result:
         doAssert f.has("quality.noisy compact"), "missing compact noisy explanation"
-        let count = f.markNames("quality.stat Noisy: ")
-        doAssert count.len == 1 and f.markOf(count[0]) == f.markOf("quality.noisy compact"),
+        var count = ""
+        for name in f.markNames("quality.stat Noisy: "):
+          if "tested (" in name: count = name
+        doAssert count.len > 0 and f.markOf(count) == f.markOf("quality.noisy compact"),
           "compact explanation must use the Noisy count as its hover target"
         doAssert f.has("quality.header Line") and f.markNames("quality.station ").len > 0,
           "small window lost the station table")
@@ -960,10 +964,12 @@ proc main*() =
       if folderOn and wait mod 8 == 4: selectFileTab(f)
       result = not folderOn and f.has("quality.ready") and f.has("quality.counts 64 traces")
       if result:
-        doAssert f.markNames("quality.stat Noisy: ").len == 0,
-          "File still shows the old noisy-trace count"
-        let notes = f.markNames("quality.stat A trace is called noisy")
-        doAssert notes.len == 1 and "0 were tested" in notes[0], $notes)
+        var percent = false
+        for name in f.markNames("quality.stat Noisy: "):
+          if "tested (" in name: percent = true
+        doAssert not percent, "File still shows the old noisy-trace count"
+        let notes = f.markNames("quality.stat Noisy: louder")
+        doAssert notes.len == 1 and "0 noisy of 0 tested" in notes[0], $notes)
 
     # Missing traces and Trace quality share one preview of the file shown
     let planX = fx.dir / "plan.x"

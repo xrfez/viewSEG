@@ -32,6 +32,8 @@
 ## With noisy and weak judgments skipped for gathers crossing a sample block boundary,
 ## `noisy_and_weak_totals_span_sample_blocks` found zero tested and zero outliers.
 
+## Skipping `sawUnrotatedNodes`, or requiring rotation, left the node note without
+## "Unrotated motion traces of a node share one level."
 ## Removing the area or unit assignment from the scan totals loses the 250.5 feet note.
 ## Dropping the minimum or including equality lost the count of three low traces.
 ## Counting absent measurements tested a receiver gather with no first breaks.
@@ -43,6 +45,7 @@ import processSEG/qc/amplitude
 import viewSEG/core/[cutfile, edits, filesystem, firstbreakjobs, jobs, noisearea,
   qualityjobs,
   qualityreport, recordingkind, reportside, settings, state, surveyunit]
+import viewSEG/view/qualitywords
 import utils/[faultyfs, fixtures, kindfiles, noisefiles, waiting]
 
 proc state(jobs: Jobs; id: JobId): JobState = jobs.info(id).get.state
@@ -632,10 +635,9 @@ proc main*() =
       let tested = report.totals.noisyTested
       let inArea = report.totals.weakTested - tested
       let note = report.totals.noisyNote(ssReceivers)
-      doAssert "more than 3.5 times the usual spread" in note and
-        "Of " & $report.totals.traces & " traces, " & $tested &
-        " were tested and 4 were noisy." in note and
-        $inArea & " near the source (area set automatically for each record)" in note and
+      doAssert "over 3.5 times the usual spread" in note and
+        "4 noisy of " & $tested & " tested, of " & $report.totals.traces in note and
+        $inArea & " near the source" in note and "Unrotated" notin note and
         tested + inArea == report.totals.traces, note
       doAssert stationsCsv(report.stations).splitLines[0].endsWith(
         ",noisy,tested (weak),weak,tested (SNR),low SNR")
@@ -650,13 +652,38 @@ proc main*() =
         join = QualityJoin(positionUnit: suFeet))
       doAssert got.st == jsDone, got.error
       let note = got.sink.result.receivers.totals.noisyNote(ssReceivers)
-      doAssert "area set to a radius of 250.5 feet" in note, note
+      doAssert "within 250.5 ft" in note, note
       let noArea = run(@[shot], initTable[string, FileEdits](),
         noise = NoiseSettings(choice: ncRadius, radius: 50))
       doAssert noArea.st == jsDone, noArea.error
       let totals = noArea.sink.result.receivers.totals
       doAssert totals.noisyTested == NoisyTraces and totals.weakTested == NoisyTraces, $totals
       doAssert "0 near the source" in totals.noisyNote(ssReceivers), totals.noisyNote(ssReceivers)
+
+  block the_unrotated_sentence_is_only_for_a_node:
+    withFixtures fx:
+      let nodes = run(@[fx.noisyShot("nodes.sgy", comps = 3)], initTable[string, FileEdits]())
+      doAssert nodes.st == jsDone, nodes.error
+      let note = nodes.sink.result.receivers.totals.noisyNote(ssReceivers)
+      doAssert "Unrotated motion traces of a node share one level." in note, note
+      let plain = run(@[fx.noisyShot("plain.sgy")], initTable[string, FileEdits]())
+      doAssert plain.st == jsDone, plain.error
+      doAssert "Unrotated" notin plain.sink.result.receivers.totals.noisyNote(ssReceivers)
+
+  block a_scan_with_no_station_is_not_called_clean:
+    withFixtures fx:
+      let aux = fx.dir / "aux.sgd"
+      auxFile(aux)
+      let got = run(@[aux], initTable[string, FileEdits]())
+      doAssert got.st == jsDone, got.error
+      doAssert got.sink.result.receivers.stations.len == 0
+      doAssert emptyRowsLine(got.sink.result.receivers, false, none(float64)) ==
+        qualitywords.NoStations
+      let missing = run(@[fx.dir / "missing.sgd"], initTable[string, FileEdits]())
+      doAssert missing.st == jsDone, missing.error
+      doAssert missing.sink.result.receivers.stations.len == 0
+      doAssert emptyRowsLine(missing.sink.result.receivers, false, none(float64)) ==
+        qualitywords.NoStations
 
   block a_trace_not_tested_leaves_its_cells_empty:
     withFixtures fx:

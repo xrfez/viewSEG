@@ -16,8 +16,12 @@
 ## The old wording fails the plain-language explanation. Omitting it from the summary
 ## fails the check immediately after the Noisy figure. Adding an empty explanation
 ## for a report without traces fails the empty-note check.
-## With `noisyNote`'s dead traces not taken from the unjudged, or its near side fixed to
-## the source, `the_noisy_note_accounts_for_every_trace` failed on its words.
+## With `noisyNote`'s dead traces not taken from the unjudged, `3 dead` was `1 dead`.
+## With its near side fixed to the source, the receiver phrase was "near the source".
+## Dropping the no-unit phrase failed the offsets' own unit check. Always naming a zero
+## reason failed `2 left out: 0 near the source, 2 killed.` Always adding the unrotated
+## sentence failed `"Unrotated" notin note`. Removing `stations.len == 0` failed
+## `emptyRowsLine(...) == qualitywords.NoStations`.
 
 import std/[assertions, math, options, strutils]
 import processSEG/qc/amplitude
@@ -348,7 +352,8 @@ proc main*() =
     empty.noted("c.sgd", 3, false, false, false, false)
     doAssert totalsCsv(qualityReport(empty).totals).splitLines[1].endsWith(",0,,0,,0,0,0,0,0,0,,,")
     for line in statisticLines(qualityReport(empty).totals, ssReceivers, false):
-      doAssert "Noisy" notin line and "Weak" notin line, line
+      doAssert (not line.startsWith("Noisy:") or line.startsWith("Noisy: louder")) and
+        "Weak" notin line, line
 
   block the_noisy_note_accounts_for_every_trace:
     var t = Totals(traces: 20, outside: 3, noStation: 1, killed: 2, noisyTested: 10, noisy: 4,
@@ -356,31 +361,80 @@ proc main*() =
       unit: suMetres)
     t.counts[qfHeaderDead] = 1
     t.counts[qfAllZero] = 2
-    const Rest = ", 3 outside the template, 1 at no station, 2 killed, 3 dead or all zero, " &
-      "2 not judged (unusable samples, sensor or station unknown, incomplete node, or a " &
-      "record the test could not judge))."
     let note = t.noisyNote(ssReceivers)
-    doAssert note.startsWith("A trace is called noisy when its level in dB is more than " &
-      "6 times the usual spread above the middle level"), note
-    doAssert "Of 24 traces, 10 were tested and 4 were noisy. The test left out 14 (" &
-      "3 near the source (area set to a radius of 250 metres)" & Rest in note, note
+    doAssert note.startsWith("Noisy: louder than its record and sensor type, over 6 times " &
+      "the usual spread."), note
+    doAssert "4 noisy of 10 tested, of 24; 14 left out: 3 near the source (within 250 m), " &
+      "3 outside the template, 1 at no station, 2 killed, 3 dead, 2 not judged." in note, note
+    doAssert "((" notin note and ")(" notin note, note
     let lines = statisticLines(t, ssReceivers, false)
     let noisy = lines.find("Noisy: 4 of 10 tested (40%)")
     doAssert noisy >= 0 and lines[noisy + 1] == note, "no explanation beside Noisy"
     t.unit = suNotGiven
-    doAssert "3 near the receiver (area set to a radius of 250 in the offsets' length unit)" in
+    doAssert "3 near the receiver (within 250, in the offsets' own unit)" in
       t.noisyNote(ssSources), t.noisyNote(ssSources)
     let none = Totals(traces: 2, killed: 2, outlierZ: 3.5).noisyNote(ssReceivers)
-    doAssert "Of 2 traces, 0 were tested and 0 were noisy." in none and
-      "0 near the source (area set automatically for each record), 2 killed)." in none, none
+    doAssert "0 noisy of 0 tested, of 2" in none and
+      "2 left out: 0 near the source, 2 killed." in none, none
     t.area = NoiseSettings(choice: ncSteps, steps: 8)
-    doAssert "(area set to 8 stations either side of the receiver)" in t.noisyNote(ssSources),
-      t.noisyNote(ssSources)
+    doAssert "(within 8 stations either side)" in t.noisyNote(ssSources), t.noisyNote(ssSources)
     let all = Totals(traces: 1, noisyTested: 1, weakTested: 1).noisyNote(ssReceivers)
-    doAssert "The test left out 0 (0 near the source " &
-      "(area set automatically for each record))." in all, all
+    doAssert "0 near the source left out." in all and "left out:" notin all, all
+    doAssert "Unrotated" notin note
+    var nodes = t
+    nodes.unrotatedNodes = true
+    doAssert "Unrotated motion traces of a node share one level." in nodes.noisyNote(ssReceivers)
     doAssert "" notin statisticLines(Totals(), ssReceivers, false), "empty noisy note"
     doAssert Totals().noisyNote(ssReceivers) == "", "no traces, no note"
+
+  block a_one_reason_note_fits_in_three_lines:
+    proc linesAt(text: string; width = 71): int =
+      ## Lines `text` takes at `width` characters, 640 px at 9 px each, breaking on spaces.
+      result = if text.len == 0: 0 else: 1
+      var col = 0
+      var i = 0
+      while i < text.len:
+        if text[i] == '\n':
+          inc result
+          col = 0
+          inc i
+        else:
+          var j = i
+          while j < text.len and text[j] notin {' ', '\n'}: inc j
+          let word = j - i
+          if col > 0 and col + 1 + word > width:
+            inc result
+            col = word
+          else:
+            if col > 0: inc col
+            col += word
+          i = if j < text.len and text[j] == ' ': j + 1 else: j
+    proc one(area: NoiseSettings; unit = suNotGiven): string =
+      Totals(traces: 64, noisyTested: 56, noisy: 4, weakTested: 64, outlierZ: 3.5,
+        area: area, unit: unit).noisyNote(ssReceivers)
+    for note in [one(NoiseSettings(choice: ncRadius, radius: 300), suFeet),
+        one(NoiseSettings(choice: ncRadius, radius: 300)),
+        one(NoiseSettings(choice: ncSteps, steps: 8)),
+        one(NoiseSettings(choice: ncTime, edgeMs: 12.5)), one(NoiseSettings())]:
+      doAssert linesAt(note) <= 3, $linesAt(note) & " " & note
+    let zero = Totals(traces: 2, killed: 2, outlierZ: 3.5).noisyNote(ssReceivers)
+    doAssert linesAt(zero) <= 3, $linesAt(zero) & " " & zero
+    let kept = Totals(traces: 1, noisyTested: 1, weakTested: 1, outlierZ: 3.5)
+      .noisyNote(ssReceivers)
+    doAssert linesAt(kept) <= 3, kept
+
+  block an_empty_table_names_no_station_before_a_clean_scan:
+    var noneRep = QualityReport()
+    doAssert emptyRowsLine(noneRep, false, none(float64)) == qualitywords.NoStations
+    doAssert emptyRowsLine(noneRep, true, none(float64)) == qualitywords.NoStations
+    var clean = QualityReport(stations: @[StationRow(line: 1, point: 1)],
+      totals: Totals(stations: 1, traces: 1))
+    doAssert emptyRowsLine(clean, false, none(float64)) == noProblemsLine(clean, none(float64))
+    doAssert "none with a problem" in emptyRowsLine(clean, false, none(float64))
+    doAssert emptyRowsLine(clean, true, none(float64)) == qualitywords.NoRows
+    var filtered = QualityReport(stations: @[StationRow(line: 1, point: 1, bad: 1)],
+      problemRows: 1)
+    doAssert emptyRowsLine(filtered, false, none(float64)) == qualitywords.NoRows
 
   block the_statistics_lines_in_words:
     var b = initQualityBuild()

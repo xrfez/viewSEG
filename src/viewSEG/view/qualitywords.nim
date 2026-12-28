@@ -106,6 +106,13 @@ func noProblemsLine*(report: QualityReport; minSnrDb: Option[float64]): string =
     let stations = plural(report.snrUnmeasuredStations, "station", "stations")
     result.add " (SNR not measured at " & stations & ")"
 
+func emptyRowsLine*(report: QualityReport; showAll: bool; minSnrDb: Option[float64]): string =
+  ## What the table says when the chosen list has no row. A scan that measured no station
+  ## is not a clean file: that line comes before "none with a problem".
+  if report.stations.len == 0: NoStations
+  elif not showAll and report.problemRows == 0: noProblemsLine(report, minSnrDb)
+  else: NoRows
+
 func percentOf(n, whole: int): string =
   ## `n` of `whole` as a percentage, 0 for an empty whole.
   percentText(if whole <= 0: 0.0 else: 100.0 * float64(n) / float64(whole))

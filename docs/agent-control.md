@@ -1275,9 +1275,10 @@ Running writes no file. The user saves the report with an export control.
 (and `listJob` for Vibrator QC), `folder` and `subfolders`. The id `run vibrator qc` answers
 is that listing. Use `listJob` with `cancel job` to ask that run to stop during listing or
 judging. For a run started with the window's Run button, use its `job` to ask judging to stop.
-When a run is done, the parts give the table the window shows, a row per station
-(Missing traces: the side the window shows; Trace quality: the side with
-more traces, named by `side`) or per file (Vibrator QC), with a `summary` and the `columns`
+When a run is done, the parts give the table, a row per station
+(Missing traces: the side the window shows; Trace quality: every station of the
+side with more traces, named by `side`, not the window's "With a problem" filter)
+or per file (Vibrator QC), with a `summary` and the `columns`
 as keys, paged as the other tables are (`rows`, `offset`; `total`, `next`); the rows are
 given only when the part is named. When the folder mixes shot and receiver gathers,
 `quality.run` gives the window's note (`note`) and no rows. It also gives `taken`,

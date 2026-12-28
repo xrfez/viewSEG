@@ -803,7 +803,8 @@ noisy or weak trace, or a trace below the scan's minimum SNR. A killed trace alo
 qualify. Click **All** to see every row. Both buttons count rows before applying the text
 filter, including the **unknown** row when present. The choice stays while the window is open.
 When no row has a problem, a line gives the number of named stations measured and counts
-stations with only killed traces as not measured. When the scan used an SNR limit, the line
+stations with only killed traces as not measured. When the scan measured no station, the
+line says no trace of the file has a station. When the scan used an SNR limit, the line
 also gives the number of named stations without an SNR measurement, if any.
 
 A box beside the buttons narrows the chosen list by line, point or component. Each tab keeps its

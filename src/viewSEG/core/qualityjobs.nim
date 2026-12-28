@@ -460,6 +460,7 @@ proc measure(f: ptr SeismicFile; path: string; sides: set[StationSide]; killed: 
   var unplacedAt = initHashSet[int]() # of those, the traces at no station
   var nextGather = 0
   var noted = 0 # traces before it are in `b`
+  var sawNodes = false # an unrotated motion trace of a node, noted once
   template note(upTo: int; breaks: FirstBreaks = FirstBreaks()) =
     # Counts the traces `noted` .. `upTo` from `held`, tested where the test judged them.
     for t in noted .. upTo:
@@ -501,6 +502,9 @@ proc measure(f: ptr SeismicFile; path: string; sides: set[StationSide]; killed: 
     while nextGather < gathers.len and gathers[nextGather].traces.b <= last:
       let g = gathers[nextGather].traces
       inc nextGather
+      if not sawNodes and g.b >= g.a and sawUnrotatedNodes(f[], g):
+        sawNodes = true
+        for side in sides: b[side].noteUnrotated()
       if g.a < noted or g.b < g.a: continue
       if g.a > noted: note(g.a - 1)
       var rec = held[g.a - heldFrom .. g.b - heldFrom]
