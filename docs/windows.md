@@ -74,6 +74,11 @@ follow the desktop, so a change of the desktop's scale resizes none of viewSEG's
 while one is picked, and picking a size resizes none either: only text, icons, bars and
 hit areas change.
 
+When the main window is narrow, open **»** at the end of the menu bar to reach
+the menus that do not fit. Each opens with all its usual entries, including
+**Window > Size**. On a short screen you can scroll the Window menu to its last
+entry.
+
 The first scale a screen gets after the start is not a change, however late the desktop
 tells it: windows with a saved place keep their pixels. Only a main window without one,
 which opened at its default size, then takes the scale.

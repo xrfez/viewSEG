@@ -59,4 +59,7 @@ server, and it works without a network. Run `viewSEG` on Linux or
 Find the guide for the job you want to do or the code you want to change.
 [Documentation index](docs/index.md) · [Building and testing](docs/building.md)
 
+Pick a display size under **Window > Size**. In a narrow window, **»** opens the
+remaining menus. [Windows and display scale](docs/windows.md)
+
 For a container build, see [contrib/devcontainer](https://github.com/xrfez/viewSEG/tree/devel/contrib/devcontainer).

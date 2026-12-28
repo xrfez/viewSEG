@@ -3,6 +3,7 @@
 ## Drawing returns what the user asked for; the caller acts on it.
 ##
 ## The bar, left to right: File, Project, Edit, View, Process, Tools, Window, Help.
+## Titles that do not fit keep their order under ».
 ## Process opens the CMP gather dialog.
 ## File opens, follows and closes files, and opens Output and Slice by shot log.
 ## Project holds the job's folder, Project settings, its vendor map and database,
@@ -37,6 +38,10 @@ export FollowHelp, FollowWords, ReopenTip
 import clearjobcounts, clearsurvey, icons, marks, plotviews, thememenu, windows
 
 type
+  BarMenu = enum
+    barFile = "File", barProject = "Project", barEdit = "Edit", barView = "View",
+    barProcess = "Process", barTools = "Tools", barWindow = "Window", barHelp = "Help"
+
   MenuAction* = enum
     ## What a menu item, shortcut or button asks for. Its string value supplies the label
     ## and the "menu." interaction mark.
@@ -291,10 +296,10 @@ proc markedHeading(title: string) =
   igSeparatorText(title.cstring)
   marked[].mark("menu-label." & title)
 
-proc barMenu(title: string): bool =
+proc beginBarMenu(title: string; prefix = "menu-title."): bool =
   result = igBeginMenu(title.cstring, true)
   marked[].mark("menu." & title)
-  marked[].mark("menu-title." & title)
+  marked[].mark(prefix & title)
 
 proc item(a: MenuAction; res: var MenuResult; enabled = true; prefix = "menu-label.") =
   if markedItem(label(a), shortcutName(a).cstring, false, enabled, prefix):
@@ -780,15 +785,80 @@ proc drawFileMenu(input: MenuInput; res: var MenuResult; marks: var Marks) =
   igSeparator()
   item(maQuit, res)
 
+const MoreMenus = "»"
+
+proc visibleMenus(): int =
+  let spacing = igGetStyle().ItemSpacing.x
+  let clip = ImDrawList_GetClipRectMax(igGetWindowDrawList())
+  # A horizontal BeginMenu advances by the label and twice ItemSpacing.x.
+  # Its hit box ends half a spacing before the next title.
+  let room = clip.x - igGetCursorScreenPos().x + float32(int(spacing) - int(spacing / 2))
+  var ends: array[BarMenu, float32]
+  var width = 0'f32
+  for menu in BarMenu:
+    width += igCalcTextSize(($menu).cstring, nil, true, -1).x + 2 * spacing
+    ends[menu] = width
+  result = ends.len
+  if width > room:
+    let titlesRoom = room - igCalcTextSize(MoreMenus.cstring, nil, true, -1).x - 2 * spacing
+    result = 0
+    for menu in BarMenu:
+      if ends[menu] > titlesRoom:
+        break
+      inc result
+
+proc drawMenu(menu: BarMenu; input: MenuInput; res: var MenuResult; marks: var Marks) =
+  case menu
+  of barFile:
+    drawFileMenu(input, res, marks)
+  of barProject:
+    res.projectMenu = true
+    drawProjects(input, res)
+  of barEdit:
+    drawEditMenu(input, res)
+  of barView:
+    drawWindowTicks(input, res)
+    drawAnalysisMenu(input, res)
+    igSeparator()
+    igBeginDisabled(not input.templateAvailable)
+    if markedItem(menuIcon(maTemplateOnly) & "  Template only", nil, input.templateOnlyOn, true):
+      res.actions.incl maTemplateOnly
+    igEndDisabled()
+    marks.mark("menu." & $maTemplateOnly)
+    tip(if input.templateAvailable:
+      "The Seismic window shows only the seismic traces the shot's template lists " &
+        "(the relation file): the others are left out of the plot, the traces beside " &
+        "them close up. Also a button on the window's strip."
+    else: NeedsRelationFile)
+    if markedItem(label(maFirstBreaks), nil, input.firstBreaksOn, true):
+      res.actions.incl maFirstBreaks
+    marked[].mark("menu." & $maFirstBreaks)
+    tip("Draw, over each trace of the Seismic window, a bar where a refraction model fitted to " &
+      "the picks expects the first break and another where it was picked. The model needs " &
+      "source-receiver offsets: a survey, or coordinates in the file. Also a button on the " &
+      "window's strip.")
+  of barProcess:
+    item(maCmpGather, res)
+  of barTools:
+    drawToolsMenu(input, res)
+  of barWindow:
+    drawWindowMenu(input, res, marks)
+  of barHelp:
+    item(maShortcuts, res)
+    tip("Every key and mouse gesture, and what it does (F1)")
+    item(maAbout, res)
+    tip("viewSEG's version, and those of the libraries it is built on")
+
 proc drawMainMenu*(input: MenuInput; marks: var Marks): MenuResult =
   ## The menu bar over the main window, plus the shortcuts, which work whether
   ## or not a menu is open. Its menus are marked "menu.File", "menu.Project",
   ## "menu.Edit", "menu.View", "menu.Process", "menu.Tools", "menu.Window" and "menu.Help",
-  ## its items "menu." and their action names, the windows' entries
-  ## "menu.window." and their IDs, the presets
-  ## "menu.layout." and their names. The text passed to ImGui is marked separately
-  ## with menu-title. for bar titles, menu-label. for rows, menu-child. for fixed
-  ## submenu choices and menu-entry. for names from the current lists.
+  ## including when they open as submenus under "menu.»".
+  ## Action marks start with "menu.", window entries with "menu.window.",
+  ## and layout presets with "menu.layout.". The text passed to ImGui is marked
+  ## with "menu-title." for bar titles, "menu-overflow." for titles under »,
+  ## "menu-label." for rows, "menu-child." for fixed submenu choices and
+  ## "menu-entry." for names from the current lists.
   result = MenuResult()
   marked = addr marks
   let typing = igGetIO_Nil().WantTextInput # a text field keeps its own Ctrl+Z
@@ -808,60 +878,25 @@ proc drawMainMenu*(input: MenuInput; marks: var Marks): MenuResult =
   let open = igBeginMainMenuBar()
   igPopStyleVar(1)
   if open:
-    let file = barMenu("File")
-    if file:
-      drawFileMenu(input, result, marks)
-      igEndMenu()
-    let project = barMenu("Project")
-    if project:
-      result.projectMenu = true
-      drawProjects(input, result)
-      igEndMenu()
-    let edit = barMenu("Edit")
-    if edit:
-      drawEditMenu(input, result)
-      igEndMenu()
-    let view = barMenu("View")
-    if view:
-      drawWindowTicks(input, result)
-      drawAnalysisMenu(input, result)
-      igSeparator()
-      igBeginDisabled(not input.templateAvailable)
-      if markedItem(menuIcon(maTemplateOnly) & "  Template only", nil, input.templateOnlyOn, true):
-        result.actions.incl maTemplateOnly
-      igEndDisabled()
-      marks.mark("menu." & $maTemplateOnly)
-      tip(if input.templateAvailable:
-        "The Seismic window shows only the seismic traces the shot's template lists " &
-          "(the relation file): the others are left out of the plot, the traces beside " &
-          "them close up. Also a button on the window's strip."
-      else: NeedsRelationFile)
-      if markedItem(label(maFirstBreaks), nil, input.firstBreaksOn, true):
-        result.actions.incl maFirstBreaks
-      marked[].mark("menu." & $maFirstBreaks)
-      tip("Draw, over each trace of the Seismic window, a bar where a refraction model fitted to " &
-        "the picks expects the first break and another where it was picked. The model needs " &
-        "source-receiver offsets: a survey, or coordinates in the file. Also a button on the " &
-        "window's strip.")
-      igEndMenu()
-    let process = barMenu("Process")
-    if process:
-      item(maCmpGather, result)
-      igEndMenu()
-    let tools = barMenu("Tools")
-    if tools:
-      drawToolsMenu(input, result)
-      igEndMenu()
-    let window = barMenu("Window")
-    if window:
-      drawWindowMenu(input, result, marks)
-      igEndMenu()
-    let help = barMenu("Help")
-    if help:
-      item(maShortcuts, result)
-      tip("Every key and mouse gesture, and what it does (F1)")
-      item(maAbout, result)
-      tip("viewSEG's version, and those of the libraries it is built on")
-      igEndMenu()
+    let visible = visibleMenus()
+    let count = ord(high(BarMenu)) + 1
+    for i in 0..<visible:
+      let menu = BarMenu(i)
+      if beginBarMenu($menu):
+        drawMenu(menu, input, result, marks)
+        igEndMenu()
+    if visible < count:
+      if beginBarMenu(MoreMenus):
+        # Close a submenu that moved to the bar, leaving » open and focused.
+        for i in 0..<visible:
+          let title = $BarMenu(i)
+          if igIsPopupOpen_Str(title.cstring, 0):
+            igClosePopupToLevel(1, true)
+        for i in visible..<count:
+          let menu = BarMenu(i)
+          if beginBarMenu($menu, "menu-overflow."):
+            drawMenu(menu, input, result, marks)
+            igEndMenu()
+        igEndMenu()
     igEndMainMenuBar()
   marked = nil

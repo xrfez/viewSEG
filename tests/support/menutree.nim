@@ -2,6 +2,7 @@
 ## User files, saved layouts and other variable entries have no fixed label.
 
 const
+  OverflowMenu* = "»" ## The last title when the bar cannot show every menu.
   Menus* = [
     ("File", @["Open file...", "Open files...", "Open folder...", "Open recent", "Close",
       "Reopen with options...", "Follow the latest file", "Prepare the next file", "Output...",

@@ -11,8 +11,9 @@ First-break picks with a detectable earlier onset keep their time. They appear f
 
 **Window > Size** makes text, icons and bars larger or smaller: Automatic (the desktop's
 size for each screen, as before) or 100 % to 200 % on every screen, at once and without a
-restart. Windows keep their places and sizes. The choice is kept on this computer, and
-agents can set it (`size`).
+restart. Windows keep their places and sizes. The Window menu keeps the choice on this
+computer. Agents can set it for the session with `size`. In a narrow window, **»**
+at the end of the menu bar opens the menus that do not fit.
 
 If a Start time sort cannot read a trace header, the plot keeps its previous order and
 Messages gives the read error. The sort can be tried again. Output reports the error
