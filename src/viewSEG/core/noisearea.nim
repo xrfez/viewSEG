@@ -121,29 +121,15 @@ func noisyWords*(outlierZ: float64): string =
   ## What makes a trace noisy at the limit `outlierZ`, to follow "traces" or "a trace".
   "whose RMS is far above the others' (robust z over " & zText(outlierZ) & ")"
 
-func withinWords*(s: NoiseSettings; unit: string): string =
-  ## The exclusion area as a "within ..." phrase; "" when the area is automatic.
-  ## `unit` is the abbreviation ("ft", "m"); "" when the unit is not known.
+func askedAreaWords*(s: NoiseSettings): string =
+  ## The exclusion area the user's choice `s` asks for, as the noisy note's brackets hold it
+  ## (`areaWords` says what one record got). A radius is compared with each record's offsets
+  ## as they are, from the headers or from the survey, so its unit is theirs: none is named.
   case s.choice
-  of ncAuto: result = ""
-  of ncTime: result = "within " & zText(s.edgeMs) & " ms"
-  of ncRadius:
-    if unit.len > 0: result = "within " & zText(s.radius) & " " & unit
-    else: result = "within " & zText(s.radius) & ", in the offsets' own unit"
-  of ncSteps: result = "within " & plural(s.steps, "station", "stations") & " either side"
-
-func areaSettingWords*(s: NoiseSettings; unit: string; domain: GatherDomain): string =
-  ## The exclusion area the user's choice `s` asks for, near the source or, for
-  ## `gdCommonReceiver`, the receiver. `unit` names the radius's length unit; "" when not
-  ## known. The phrase follows "area", and `areaWords` gives what each record got.
-  let near = domain.pointWord
-  case s.choice
-  of ncAuto: "set automatically for each record"
-  of ncTime: "set to a time of " & zText(s.edgeMs) & " ms on the first-break model"
-  of ncRadius:
-    "set to a radius of " & zText(s.radius) &
-      (if unit.len > 0: " " & unit else: " in the offsets' length unit")
-  of ncSteps: "set to " & plural(s.steps, "station", "stations") & " either side of the " & near
+  of ncAuto: "area set automatically"
+  of ncTime: "within " & zText(s.edgeMs) & " ms"
+  of ncRadius: "within " & zText(s.radius) & ", in the offsets' own unit"
+  of ncSteps: "within " & plural(s.steps, "station", "stations") & " either side"
 
 func areaWords*(n: NoiseSummary): string =
   ## Which rule set the exclusion area, and why not the others, in plain

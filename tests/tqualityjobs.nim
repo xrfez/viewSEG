@@ -32,9 +32,8 @@
 ## With noisy and weak judgments skipped for gathers crossing a sample block boundary,
 ## `noisy_and_weak_totals_span_sample_blocks` found zero tested and zero outliers.
 
-## Skipping `sawUnrotatedNodes`, or requiring rotation, left the node note without
-## "Unrotated motion traces of a node share one level."
-## Removing the area or unit assignment from the scan totals loses the 250.5 feet note.
+## Removing the area assignment from the scan totals loses the 250.5 note; with the survey's
+## unit after the radius, a file's own offsets were said to be in feet.
 ## Dropping the minimum or including equality lost the count of three low traces.
 ## Counting absent measurements tested a receiver gather with no first breaks.
 ## Ignoring an unset limit tested a shot with no minimum.
@@ -637,14 +636,14 @@ proc main*() =
       let note = report.totals.noisyNote(ssReceivers)
       doAssert "over 3.5 times the usual spread" in note and
         "4 noisy of " & $tested & " tested, of " & $report.totals.traces in note and
-        $inArea & " near the source" in note and "Unrotated" notin note and
+        $inArea & " near the source (area set automatically) left out." in note and
         tested + inArea == report.totals.traces, note
       doAssert stationsCsv(report.stations).splitLines[0].endsWith(
         ",noisy,tested (weak),weak,tested (SNR),low SNR")
       doAssert totalsCsv(report.totals).splitLines[1].endsWith(",4," &
         $report.totals.weakTested & ",1,0,0,0,0,0,0,,,")
 
-  block the_scan_keeps_the_area_and_unit_in_its_note:
+  block the_scan_keeps_the_area_in_its_note_and_names_no_unit:
     withFixtures fx:
       let shot = fx.noisyShot("area.sgy")
       let got = run(@[shot], initTable[string, FileEdits](),
@@ -652,7 +651,8 @@ proc main*() =
         join = QualityJoin(positionUnit: suFeet))
       doAssert got.st == jsDone, got.error
       let note = got.sink.result.receivers.totals.noisyNote(ssReceivers)
-      doAssert "within 250.5 ft" in note, note
+      # the radius is compared with the file's own offsets: the survey's feet are not theirs
+      doAssert "within 250.5, in the offsets' own unit" in note and " ft" notin note, note
       let noArea = run(@[shot], initTable[string, FileEdits](),
         noise = NoiseSettings(choice: ncRadius, radius: 50))
       doAssert noArea.st == jsDone, noArea.error
@@ -660,15 +660,17 @@ proc main*() =
       doAssert totals.noisyTested == NoisyTraces and totals.weakTested == NoisyTraces, $totals
       doAssert "0 near the source" in totals.noisyNote(ssReceivers), totals.noisyNote(ssReceivers)
 
-  block the_unrotated_sentence_is_only_for_a_node:
+  block a_scan_of_nodes_adds_up_like_any_other:
     withFixtures fx:
-      let nodes = run(@[fx.noisyShot("nodes.sgy", comps = 3)], initTable[string, FileEdits]())
-      doAssert nodes.st == jsDone, nodes.error
-      let note = nodes.sink.result.receivers.totals.noisyNote(ssReceivers)
-      doAssert "Unrotated motion traces of a node share one level." in note, note
-      let plain = run(@[fx.noisyShot("plain.sgy")], initTable[string, FileEdits]())
-      doAssert plain.st == jsDone, plain.error
-      doAssert "Unrotated" notin plain.sink.result.receivers.totals.noisyNote(ssReceivers)
+      for (name, stations) in [("nodes.sgy", true), ("bare.sgy", false)]:
+        let nodes = run(@[fx.noisyShot(name, stations = stations, comps = 3)],
+          initTable[string, FileEdits]())
+        doAssert nodes.st == jsDone, nodes.error
+        let t = nodes.sink.result.receivers.totals
+        let rest = t.traces - t.weakTested
+        let note = t.noisyNote(ssReceivers)
+        doAssert rest > 0 and " " & $rest & " not judged." in note and
+          $(t.weakTested - t.noisyTested) & " near the source" in note, note
 
   block a_scan_with_no_station_is_not_called_clean:
     withFixtures fx:

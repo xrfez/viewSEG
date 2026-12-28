@@ -46,7 +46,7 @@ const
   ExportIsData* = "The CSV was not written: that file is one the scan read, or one that is " &
     "open in viewSEG."
   SignatureNote* = QualitySignatureWhy
-  NoStations* = "No trace of the file has a station."
+  NoStations* = "No station was measured."
   NoneUnread* = "No file was unread."
   ColLine* = QualityColLine
   ColPoint* = QualityColPoint
@@ -98,9 +98,16 @@ func plural(n: int; one, many: string): string =
 
 func noProblemsLine*(report: QualityReport; minSnrDb: Option[float64]): string =
   ## Counts named stations with and without measurements, including SNR when a limit was used.
-  let unmeasured = report.unmeasuredStations
-  let measured = report.totals.stations - unmeasured
-  result = plural(measured, "station", "stations") & " measured, none with a problem"
+  ## When the scan's traces name no station at all, it counts those traces instead, the
+  ## killed ones as not measured.
+  let nameless = report.totals.stations == 0
+  let unmeasured = if nameless: report.totals.killed else: report.unmeasuredStations
+  if nameless:
+    result = plural(report.totals.traces, "trace names", "traces name") &
+      " no station, none with a problem"
+  else:
+    result = plural(report.totals.stations - unmeasured, "station", "stations") &
+      " measured, none with a problem"
   if unmeasured > 0: result.add ", " & $unmeasured & " not measured"
   if minSnrDb.isSome and report.snrUnmeasuredStations > 0:
     let stations = plural(report.snrUnmeasuredStations, "station", "stations")

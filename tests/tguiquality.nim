@@ -357,7 +357,8 @@ proc main*() =
       proc (f: FrameInfo): bool = f.has("quality.norows 3 stations measured, none with a problem"))
     proc killClean(f: FrameInfo) =
       let shown = f.core.shownFile(f.core.findPanel(MainPanel))
-      doAssert shown >= 0 and f.core.sessions[shown].diskPath == clean
+      doAssert shown >= 0, "no file is shown"
+      doAssert f.core.sessions[shown].diskPath == clean, f.core.sessions[shown].diskPath
       f.apply Command(kind: ckEdit, panel: MainPanel, edit: teKilled, on: true,
         edited: @[f.core.sessions[shown].base])
     step("a station with only killed traces is counted as unmeasured", killClean,

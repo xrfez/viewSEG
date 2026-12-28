@@ -364,49 +364,6 @@ proc applyOwnQc(samples: var Tensor[float32]; f: SeismicFile; part: Slice[int];
         ws.reserve(plan)
         plan.apply(b, initChunkMeta(rows, (if dt > 0: dt else: 1.0), 0, skip), ws)
 
-proc sawUnrotatedNodes*(f: SeismicFile; traces: Slice[int]): bool =
-  ## Whether the field record `traces` holds an unrotated motion trace of a node
-  ## (motion, not rotated, a station that tells it from the next). A record of one
-  ## component is not one, and a read that fails is not one.
-  let n = traces.len
-  if n > 0:
-    var comps: set[uint8]
-    var motion = false
-    for t in traces:
-      let k = f.index.keys[t]
-      if k.isSeismic:
-        if k.component != 0: comps.incl k.component
-        let code = int(k.traceCode)
-        if code in 12..14 or int(k.component) in 12..14 or int(k.sensorType) in 2..9:
-          motion = true
-    if comps.card > 1 or motion:
-      try:
-        var dt = 1.0
-        for t in traces:
-          let k = f.index.keys[t]
-          if k.isSeismic and k.intervalUs > 0 and k.intervalUs < Inf:
-            dt = k.intervalUs / 1000
-            break
-        let meta = initChunkMeta(f.rowsOf(traces), dt, 0, @[])
-        var rotated = newSeq[bool](n)
-        var anyRot = false
-        for i in 0 ..< n:
-          if f.index.keys[traces.a + i].isSeismic:
-            try:
-              let o = f.traceOrientation(traces.a + i)
-              if o.isSome and o.get.rotationApplied != 0:
-                rotated[i] = true
-                anyRot = true
-            except CatchableError:
-              discard
-        var roles = newSeq[TraceRole](n)
-        meta.traceRolesInto(gatherDomainOf(meta), (if anyRot: rotated else: @[]), roles)
-        for role in roles:
-          if role.sensor == scMotion and not role.rotated and role.node >= 0:
-            result = true
-      except CatchableError:
-        discard
-
 proc noiseOfRecord*(f: SeismicFile; traces: Slice[int]; amps: var seq[TraceAmplitude];
     unread: openArray[int]; outside: openArray[bool]; br: FirstBreaks;
     settings: NoiseSettings; amplitude = AmplitudeParams()): NoiseSummary =

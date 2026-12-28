@@ -740,16 +740,33 @@ components that file has at other stations and it has none of. The first column 
 components lacked in any file, the second counts the files in which the station lacked one
 (it adds up across the files of a folder). A file of one component flags nobody. A component counts for a file only when at least two of its stations, and at least half of them, have it: one hydrophone on one node does not make every other station lack it. The counts **Noisy** and
 **Weak**, are the traces the map's noisy and weak filters show for each field record,
-found the same way (the exclusion area you chose in Project > Program settings applies, and a
+found the same way (the exclusion area applies, the project's own or that of Program settings, and a
 record's first breaks are found for it, so a scan takes longer). They are not counted as
 bad. Each comes after the traces tested for it, **Tested (noisy)** and **Tested (weak)**: a
 trace inside the exclusion area is tested for weak but not for noisy, as on the map.
 Killed, dead and auxiliary traces, a record that could not be read and one the test cannot
 judge are tested for neither. A Noisy or Weak cell is empty where no trace was tested for
-it. The summary beside **Noisy** gives the scan's loudness limit, the area setting and
-counts by reason for traces left out, even when none could be tested. If the summary is
-shortened, hover over the **Noisy** count or **How the noisy count was made** for the
-full explanation.
+it. The summary beside **Noisy** gives the scan's loudness limit and counts every seismic trace
+once, except those that could not be read: how many were tested and are noisy, then those left
+out near the source, outside the template, at no station, killed, and the rest as **not judged**.
+For receiver gathers it says near the receiver. The brackets hold the area you set, in the
+project's QC limits when the project keeps its own, else in Program settings; a radius is in the
+unit of the offsets it is compared with.
+
+**Not judged** holds:
+
+- traces without usable samples: dead in the header, all zero, constant, or without one finite
+  sample;
+- the traces of an unrotated node with fewer than two usable geophone traces;
+- in a record of several components, unrotated traces, or traces of an unknown sensor, that
+  carry neither a station number nor coordinates to tell their node;
+- the traces of a record the test could not judge.
+
+An unrotated node is judged as one unit, on the mean energy of its geophone traces: when the
+node is noisy, each of its usable geophone traces counts as noisy. A hydrophone is judged apart.
+
+If the summary is shortened, hover over the **Noisy** count or **How the noisy count was made**
+for the full explanation.
 The scan judges the samples as recorded, with your kills and noise settings, but
 without the per-trace filters, reversals or shifts the map applies to the record shown.
 
@@ -804,8 +821,9 @@ qualify. Click **All** to see every row. Both buttons count rows before applying
 filter, including the **unknown** row when present. The choice stays while the window is open.
 When no row has a problem, a line gives the number of named stations measured and counts
 stations with only killed traces as not measured. When the scan measured no station, the
-line says no trace of the file has a station. When the scan used an SNR limit, the line
-also gives the number of named stations without an SNR measurement, if any.
+line says no station was measured; when its traces name no station at all, the line counts
+those traces instead, the killed ones as not measured. When the scan used an SNR limit, the
+line also gives the number of named stations without an SNR measurement, if any.
 
 A box beside the buttons narrows the chosen list by line, point or component. Each tab keeps its
 own text. Click a column header to sort by it and click it again to reverse the order.

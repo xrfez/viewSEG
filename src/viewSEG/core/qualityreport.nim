@@ -31,7 +31,7 @@
 
 import std/[algorithm, hashes, math, options, sets, strutils, tables]
 import processSEG/qc/amplitude
-import noisearea, surveyunit
+import noisearea
 from missingreport import StationSide, ssReceivers, ssSources
 from records import stationNumber
 
@@ -99,8 +99,6 @@ type
     snrTested*, lowSnr*: int ## Sums over all rows, including traces with no station.
     outlierZ*: float64 ## the noisy limit the scan applied
     area*: NoiseSettings ## the exclusion area the scan was asked for
-    unit*: SurveyUnit ## the positions' unit of the scan
-    unrotatedNodes*: bool ## a field record held an unrotated motion trace of a node
 
   QualityReport* = object
     ## Station rows and totals for one side of a scan.
@@ -306,7 +304,6 @@ type
     stOrder: seq[StKey]
     stations: Table[StKey, StAcc]
     inFile: seq[StKey] ## the known stations of the open file
-    unrotatedNodes: bool ## a field record held an unrotated motion trace of a node
 
 const
   MinComponentStations = 2 ## a component counts for a file when at least this many stations
@@ -396,10 +393,6 @@ proc leaveOut*(b: var QualityBuild; file: string; noStation = false) =
   if noStation: inc b.noStation
   else: inc b.outside
 
-proc noteUnrotated*(b: var QualityBuild) =
-  ## A field record of this build held an unrotated motion trace of a node.
-  b.unrotatedNodes = true
-
 proc measuredWhole*(b: var QualityBuild; why: TemplateUnknown) =
   ## Counts one record measured whole because its template is not known (`why`): its traces
   ## are noted as usual.
@@ -467,7 +460,6 @@ proc absorb*(b: var QualityBuild; part: sink QualityBuild) =
     # (a gather the files before counted already is counted once)
     if b.wholeGathers.containsOrIncl(g): dec b.unknown[g.why]
   b.most = max(b.most, done.most)
-  b.unrotatedNodes = b.unrotatedNodes or done.unrotatedNodes
   for key in done.stOrder:
     let src = done.stations[key]
     if key notin b.stations:
@@ -515,8 +507,7 @@ proc tableOf(b: QualityBuild): QualityReport =
     unknown: b.unknown, traces: traces, killed: killed, bad: bad, stations: stations,
     badStations: badStations, lacking: lacking,
     components: b.most, counts: counts, noisyTested: noisyTested, noisy: noisy,
-    weakTested: weakTested, weak: weak, snrTested: snrTested, lowSnr: lowSnr,
-    unrotatedNodes: b.unrotatedNodes)
+    weakTested: weakTested, weak: weak, snrTested: snrTested, lowSnr: lowSnr)
   sortStations(result.stations, DefaultStationSort)
 
 proc qualityReport*(b: QualityBuild): QualityReport =
@@ -550,37 +541,43 @@ func snrNote*(t: Totals; minSnrDb: Option[float64]): string =
     result = "Low SNR " & $t.lowSnr & " of " & $t.snrTested & " tested (below " &
       minimumText(minSnrDb) & " dB)"
 
+func mainSide*(receivers, sources: Totals): StationSide =
+  ## The side a finished scan shows first and the agent's parts give: the one with more
+  ## seismic traces, measured or left out, the receivers on a tie. A side whose traces were
+  ## all left out still has a note to show.
+  func seen(t: Totals): int = t.traces + t.outside + t.noStation
+  if receivers.seen >= sources.seen: ssReceivers else: ssSources
+
+const AreaHome = "Project or Program settings"
+  ## Where the area is set, both under the Project menu: a project that keeps its own area
+  ## (QC limits) overrides the program's, and the note cannot tell which the scan was given.
+  ## Short, so that a note of one reason stays within three lines of the window.
+
 func noisyNote*(t: Totals; side: StationSide): string =
-  ## What makes a trace noisy at the scan's limit, how many were tested and are noisy, and
-  ## why the others were not tested. Every count is in the sentence. The unrotated-node
-  ## sentence is there only when the scan saw such a trace. "" for no traces.
+  ## What makes a trace noisy at the scan's limit, how many seismic traces were tested and
+  ## are noisy, and the others in the classes the scan itself counted, each trace in one:
+  ## inside the exclusion area (tested for weak only), outside the template, at no station,
+  ## killed. What is left is "not judged", so the counts add up to the total whatever the
+  ## test did. A trace whose samples could not be read is in no count. It ends with where
+  ## the area is set. "" for no traces.
   let all = t.traces + t.outside + t.noStation
   if all > 0:
     # `ssSources` is the report of receiver gathers: their near traces are near the receiver
     let near = if side == ssSources: "receiver" else: "source"
-    let unit = if t.unit == suNotGiven: "" else: t.unit.abbreviation
     # weak is tested wherever noisy is, and inside the exclusion area too
     let inArea = t.weakTested - t.noisyTested
-    let dead = t.counts[qfHeaderDead] + t.counts[qfAllZero]
-    let other = t.traces - t.killed - dead - t.weakTested
-    let within = withinWords(t.area, unit)
-    let nearWords = $inArea & " near the " & near &
-      (if within.len > 0: " (" & within & ")" else: "")
+    let other = t.traces - t.killed - t.weakTested
+    let nearWords = $inArea & " near the " & near & " (" & askedAreaWords(t.area) & ")"
     var reasons: seq[string] = @[]
     if t.outside > 0: reasons.add $t.outside & " outside the template"
     if t.noStation > 0: reasons.add $t.noStation & " at no station"
     if t.killed > 0: reasons.add $t.killed & " killed"
-    if dead > 0: reasons.add $dead & " dead"
     if other > 0: reasons.add $other & " not judged"
-    let left = all - t.noisyTested
     let leftWords = if reasons.len == 0: nearWords & " left out"
-      else: $left & " left out: " & nearWords & ", " & reasons.join(", ")
+      else: $(all - t.noisyTested) & " left out: " & nearWords & ", " & reasons.join(", ")
     result = "Noisy: louder than its record and sensor type, over " & zText(t.outlierZ) &
-      " times the usual spread."
-    if t.unrotatedNodes:
-      result.add " Unrotated motion traces of a node share one level."
-    result.add " " & $t.noisy & " noisy of " & $t.noisyTested & " tested, of " & $all &
-      "; " & leftWords & ". Area: Project > Program settings."
+      " times the usual spread. " & $t.noisy & " noisy of " & $t.noisyTested &
+      " tested, of " & $all & "; " & leftWords & ". Area: " & AreaHome & "."
 
 proc stationsCsv*(rows: openArray[StationRow]): string =
   ## A header and one line per station. Fields are quoted per RFC 4180.

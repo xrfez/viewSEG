@@ -16,17 +16,22 @@
 ## The old wording fails the plain-language explanation. Omitting it from the summary
 ## fails the check immediately after the Noisy figure. Adding an empty explanation
 ## for a report without traces fails the empty-note check.
-## With `noisyNote`'s dead traces not taken from the unjudged, `3 dead` was `1 dead`.
-## With its near side fixed to the source, the receiver phrase was "near the source".
-## Dropping the no-unit phrase failed the offsets' own unit check. Always naming a zero
-## reason failed `2 left out: 0 near the source, 2 killed.` Always adding the unrotated
-## sentence failed `"Unrotated" notin note`. Removing `stations.len == 0` failed
-## `emptyRowsLine(...) == qualitywords.NoStations`.
+## With `noisyNote` naming the dead traces apart, or a unit of the survey after the radius,
+## the every-trace check failed on "2 killed, 5 not judged" and on "within 250, in the
+## offsets' own unit". With its near side fixed to the source, the receiver phrase was
+## "near the source". Always naming a zero reason failed `2 left out: 0 near the source`.
+## With the automatic area unnamed, "(area set automatically)" was missing. Removing
+## `stations.len == 0` failed `emptyRowsLine(...) == qualitywords.NoStations`; with the old
+## sentence, a scan whose traces were all left out said no trace has a station. Without the
+## unnamed-traces case a clean file with no station said "0 stations measured"; without its
+## killed traces, a file whose traces were all killed read as clean. With
+## `mainSide` comparing the measured traces only, a side all left out lost to the empty one.
+## With the note ending on Program settings alone, a project's own area had no home named.
 
 import std/[assertions, math, options, strutils]
 import processSEG/qc/amplitude
 import viewSEG/core/missingreport except StationRow, StationSortColumn, SortSpec
-import viewSEG/core/[noisearea, qualityreport, surveyunit]
+import viewSEG/core/[noisearea, qualityreport]
 import viewSEG/view/qualitywords
 
 proc add(b: var QualityBuild; file: string; line, point: float64; component: uint8;
@@ -357,33 +362,50 @@ proc main*() =
 
   block the_noisy_note_accounts_for_every_trace:
     var t = Totals(traces: 20, outside: 3, noStation: 1, killed: 2, noisyTested: 10, noisy: 4,
-      weakTested: 13, outlierZ: 6, area: NoiseSettings(choice: ncRadius, radius: 250),
-      unit: suMetres)
+      weakTested: 13, outlierZ: 6, area: NoiseSettings(choice: ncRadius, radius: 250))
     t.counts[qfHeaderDead] = 1
     t.counts[qfAllZero] = 2
     let note = t.noisyNote(ssReceivers)
     doAssert note.startsWith("Noisy: louder than its record and sensor type, over 6 times " &
       "the usual spread."), note
-    doAssert "4 noisy of 10 tested, of 24; 14 left out: 3 near the source (within 250 m), " &
-      "3 outside the template, 1 at no station, 2 killed, 3 dead, 2 not judged." in note, note
+    # dead traces are not judged and not named apart: 10 + 3 + 3 + 1 + 2 + 5 = 24
+    doAssert "4 noisy of 10 tested, of 24; 14 left out: 3 near the source (within 250, in " &
+      "the offsets' own unit), 3 outside the template, 1 at no station, 2 killed, " &
+      "5 not judged." in note, note
     doAssert "((" notin note and ")(" notin note, note
+    # a project's own area overrides the program's: the note names both homes
+    doAssert note.endsWith(" Area: Project or Program settings."), note
     let lines = statisticLines(t, ssReceivers, false)
     let noisy = lines.find("Noisy: 4 of 10 tested (40%)")
     doAssert noisy >= 0 and lines[noisy + 1] == note, "no explanation beside Noisy"
-    t.unit = suNotGiven
     doAssert "3 near the receiver (within 250, in the offsets' own unit)" in
       t.noisyNote(ssSources), t.noisyNote(ssSources)
     let none = Totals(traces: 2, killed: 2, outlierZ: 3.5).noisyNote(ssReceivers)
     doAssert "0 noisy of 0 tested, of 2" in none and
-      "2 left out: 0 near the source, 2 killed." in none, none
+      "2 left out: 0 near the source (area set automatically), 2 killed." in none, none
     t.area = NoiseSettings(choice: ncSteps, steps: 8)
     doAssert "(within 8 stations either side)" in t.noisyNote(ssSources), t.noisyNote(ssSources)
     let all = Totals(traces: 1, noisyTested: 1, weakTested: 1).noisyNote(ssReceivers)
-    doAssert "0 near the source left out." in all and "left out:" notin all, all
-    doAssert "Unrotated" notin note
-    var nodes = t
-    nodes.unrotatedNodes = true
-    doAssert "Unrotated motion traces of a node share one level." in nodes.noisyNote(ssReceivers)
+    doAssert "0 near the source (area set automatically) left out." in all and
+      "left out:" notin all, all
+    # every count is the scan's own or what is left, so the counts add up whatever was found
+    for (traces, killed, noisyTested, weakTested, outside) in [(9, 0, 0, 0, 0), (9, 9, 0, 0, 4),
+        (9, 2, 3, 7, 0), (9, 0, 9, 9, 1), (0, 0, 0, 0, 6)]:
+      var sum = Totals(traces: traces, killed: killed, noisyTested: noisyTested,
+        weakTested: weakTested, outside: outside)
+      sum.counts[qfHeaderDead] = min(1, traces - killed - weakTested)
+      let said = sum.noisyNote(ssReceivers)
+      var total = 0
+      for part in said[said.find(" tested, of ") .. ^1].split({';', ':', ','}):
+        let words = part.strip.split(' ')
+        if words.len > 1 and words[1].strip(chars = {'.'}) in ["near", "outside", "killed", "not"]:
+          total += parseInt(words[0])
+      doAssert total + noisyTested == traces + outside and
+        " tested, of " & $(traces + outside) & ";" in said, said
+    doAssert mainSide(Totals(traces: 3), Totals(traces: 3)) == ssReceivers
+    doAssert mainSide(Totals(traces: 1), Totals(traces: 2)) == ssSources
+    doAssert mainSide(Totals(), Totals(outside: 5)) == ssSources, "the side all left out"
+    doAssert mainSide(Totals(), Totals(noStation: 1)) == ssSources
     doAssert "" notin statisticLines(Totals(), ssReceivers, false), "empty noisy note"
     doAssert Totals().noisyNote(ssReceivers) == "", "no traces, no note"
 
@@ -409,11 +431,10 @@ proc main*() =
             if col > 0: inc col
             col += word
           i = if j < text.len and text[j] == ' ': j + 1 else: j
-    proc one(area: NoiseSettings; unit = suNotGiven): string =
+    proc one(area: NoiseSettings): string =
       Totals(traces: 64, noisyTested: 56, noisy: 4, weakTested: 64, outlierZ: 3.5,
-        area: area, unit: unit).noisyNote(ssReceivers)
-    for note in [one(NoiseSettings(choice: ncRadius, radius: 300), suFeet),
-        one(NoiseSettings(choice: ncRadius, radius: 300)),
+        area: area).noisyNote(ssReceivers)
+    for note in [one(NoiseSettings(choice: ncRadius, radius: 300)),
         one(NoiseSettings(choice: ncSteps, steps: 8)),
         one(NoiseSettings(choice: ncTime, edgeMs: 12.5)), one(NoiseSettings())]:
       doAssert linesAt(note) <= 3, $linesAt(note) & " " & note
@@ -427,6 +448,15 @@ proc main*() =
     var noneRep = QualityReport()
     doAssert emptyRowsLine(noneRep, false, none(float64)) == qualitywords.NoStations
     doAssert emptyRowsLine(noneRep, true, none(float64)) == qualitywords.NoStations
+    # true of an unread file and of traces all left out, which may well name stations
+    doAssert qualitywords.NoStations == "No station was measured."
+    var unnamed = QualityReport(stations: @[StationRow(line: NaN, point: NaN, seen: 60)],
+      totals: Totals(traces: 60))
+    doAssert emptyRowsLine(unnamed, false, none(float64)) ==
+      "60 traces name no station, none with a problem"
+    unnamed.totals.killed = 60
+    doAssert emptyRowsLine(unnamed, false, none(float64)) ==
+      "60 traces name no station, none with a problem, 60 not measured"
     var clean = QualityReport(stations: @[StationRow(line: 1, point: 1)],
       totals: Totals(stations: 1, traces: 1))
     doAssert emptyRowsLine(clean, false, none(float64)) == noProblemsLine(clean, none(float64))

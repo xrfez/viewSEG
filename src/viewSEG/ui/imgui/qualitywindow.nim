@@ -241,8 +241,7 @@ proc finish(ui: var QualityUi; s: var Scan; state: JobState; error: string) =
   s.have = true
   s.status = Ready
   let answered = addr s.sink.result
-  s.side = if answered.receivers.totals.traces >= answered.sources.totals.traces: ssReceivers
-    else: ssSources
+  s.side = mainSide(answered.receivers.totals, answered.sources.totals)
   ui.sortDirty = true
   ui.shownKey = ["", ""]
 
@@ -330,7 +329,9 @@ proc consider(ui: var QualityUi; st: var AppState): FolderDisplay =
 
 proc startExport*(ui: var QualityUi; st: AppState; path: string) =
   ## Writes the CSV asked for when Export CSV... was clicked: all text-filter matches, and
-  ## the statistics beside it when asked. Both files explain the noisy count and SNR result.
+  ## the statistics beside it when asked. On the File and Folder tabs both files explain the
+  ## noisy count and SNR result; the Database tab writes the job's stored counts
+  ## (`jobCountsCsv`), which hold no such note.
   ## `path` gains ".csv" when it has no extension.
   ## A file the scan read, one open in viewSEG, or one of the project's own (`exportTaken`)
   ## is not written: the window says so, and the file is left as it was.

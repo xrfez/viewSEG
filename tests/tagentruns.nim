@@ -16,7 +16,8 @@
 ## "has finished" (`ckCancelJob`), `not early.isError`; listing adopt (`adopt`'s `rsListing`),
 ## status "Judging the signature files."; the failed-listing adopt, haveList stayed true;
 ## judging follow (`consider`), status "Ready."; the ended-listing adopt, status "Ready.";
-## the side sentence, `"Trace quality: every station of the" in doc`; the window's state declared
+## the side sentence, `"Trace quality: every station of the" in doc`; the traces left out not
+## counted for the side (`mainSide`), `run["side"]` was "receivers"; the window's state declared
 ## without its field defaults (`var ui: VibFolderUi`: job ids 0, so job 0 was polled), status
 ## "The CSV was written.". The Vibrator QC window's rule for following a run, each part removed
 ## alone: with the old guess that a listing of the window's is the run's, the user's folder
@@ -433,6 +434,15 @@ proc main*() =
       doAssert first["rows"][0][columns.find("seen")] == %r0.seen
       let second = st.runOf("quality", %*{"rows": 1, "offset": 1})
       doAssert second["rows"][0][1] == %report.stations[1].point, $second
+      block sideAllLeftOut:
+        # the side given has more traces with those left out counted, so its note says why
+        let sink = QualitySink(st.folderRun(frQuality).sink)
+        let kept = sink.result.sources.totals
+        sink.result.sources.totals = Totals(outside: 1_000_000)
+        let run = st.runOf("quality", %*{"rows": 1})
+        doAssert run["side"].getStr == "sources", $run["side"]
+        doAssert "outside the template" in run["summary"]["noisyNote"].getStr, $run["summary"]
+        sink.result.sources.totals = kept
       var clipped = 0
       for s in report.stations: clipped += s.counts[qfClipped]
       doAssert clipped > 0, "the planted clipped trace was not found"

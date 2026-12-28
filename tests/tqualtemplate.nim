@@ -48,10 +48,13 @@
 ## winning-calls block 5 traces where 6 are expected, and the both-spreads block 6 where 8 are
 ## expected. The record noise mask using that rule counted traces 7 and 8 outside where none
 ## are expected.
+## With the killed traces not taken from the ones not judged, or with the outside, no-station
+## or not-judged reason left out of the note, `the_noisy_note_of_random_files_*` found numbers
+## that do not add up to the traces written.
 
-import std/[atomics, math, options, os, sequtils, strutils, tables]
+import std/[atomics, math, options, os, random, sequtils, strutils, tables]
 import parseSEG
-from processSEG/qc/record import tmAuto, tmChannel
+from processSEG/qc/record import tmAuto, tmChannel, tmStation
 import viewSEG/core/[breakmodel, edits, filejobs, filesystem, firstbreaks, foldjobs, inbox, jobs,
   state, noisearea, qualityjobs, qualityreport, recordqc, recordingkind, reportside, session, survey]
 import viewSEG/view/qualitywords
@@ -180,6 +183,81 @@ proc scanOne(path: string; kind: RecordingKind; relations, receivers: ref Survey
     relations = relations.addrOf, receivers = receivers.addrOf, join = join,
     traceMatch = traceMatch), @[path], sink, threads)
   sink.result
+
+type RandomCounts = object
+  ## What `randomGather` wrote, each seismic trace in one class at most: `broken` ones have
+  ## no usable samples.
+  seismic, outside, noStation, killed, broken: int
+
+proc randomGather(path: string; r: var Rand; side: StationSide; comps, listed: int;
+    killed: var FileEdits): RandomCounts =
+  ## A shot of source 1/99 (`ssReceivers`) or a gather of receiver 1/99 (`ssSources`): 8 to 30
+  ## far ends of line 10, points from 1 on, `comps` traces at each, near ones louder. At random
+  ## a trace is auxiliary, dead in its header, all zero, constant or without a finite sample, its
+  ## far end is not named, or it is killed (in `killed`). A `listed` over 0 is the last point of
+  ## the template, which takes a trace before the kill does.
+  var w = openSeismicWriter(path, SegdOutputOptions(sampleIntervalUs: 2000,
+    numSamples: 200, time: 1_700_000_000.0, receiverGather: side == ssSources))
+  var at = 0
+  for p in 1 .. r.rand(8 .. 30):
+    let named = r.rand(9) > 0
+    for c in 0 ..< comps:
+      var k = initTraceKeys()
+      (k.record, k.channel, k.intervalUs, k.status) = (7.0, float64(at + 1), 2000.0, tsLive)
+      (k.srcLine, k.srcPoint, k.srcIndex) = (1.0, 99.0, 1'i16)
+      (k.rcvLine, k.rcvPoint, k.rcvIndex) = (1.0, 99.0, 1'i16)
+      if named: k.offset = 25.0 * float64(p)
+      let (line, point) = if named: (10.0, float64(p)) else: (0.0, 0.0)
+      if side == ssReceivers:
+        (k.rcvLine, k.rcvPoint) = (line, point)
+        (k.srcX, k.srcY) = (1000.0, 1000.0)
+        if named: (k.rcvX, k.rcvY) = (1000.0 + k.offset, 1000.0)
+      else:
+        (k.srcLine, k.srcPoint) = (line, point)
+        (k.rcvX, k.rcvY) = (1000.0, 1000.0)
+        if named: (k.srcX, k.srcY) = (1000.0 + k.offset, 1000.0)
+      # one hydrophone, or the three geophones of an unrotated node
+      k.component = uint8(if comps == 1: 1 else: 2 + c)
+      k.sensorType = k.component
+      var channelType = sctSeismic
+      let gain = r.rand(0.5 .. 2.0) * (if p < 4: 20.0 else: 1.0)
+      var samples = newSeq[float32](200)
+      for x in samples.mitems: x = float32(gain * r.gauss())
+      let fault = r.rand(24)
+      case fault
+      of 0: (k.status, channelType) = (tsAuxiliary, sctTimeBreak)
+      of 1: k.status = tsDead
+      of 2: samples = newSeq[float32](200)
+      of 3: samples = newSeqWith(200, 5'f32)
+      of 4: samples = newSeqWith(200, float32(NaN))
+      else: discard
+      w.writeTrace(k, samples, channelType = channelType)
+      let kill = r.rand(9) == 0
+      if kill: discard killed.change(teKilled, [at], true)
+      inc at
+      if fault > 0:
+        inc result.seismic
+        if listed > 0 and not named: inc result.noStation
+        elif listed > 0 and p > listed: inc result.outside
+        elif kill: inc result.killed
+        elif fault < 5: inc result.broken
+  doAssert w.close().len == 0, "file was not written: " & path
+
+proc noteCounts(note: string): CountTable[string] =
+  ## The numbers of a noisy note by the words after them: "of" the total, "tested", "left out"
+  ## (their sum, given with two reasons or more) and each reason.
+  const Opening = "usual spread. "
+  var said = note[note.find(Opening) + Opening.len ..< note.find(". Area: ")]
+  while '(' in said: said.delete(said.find('(') - 1 .. said.find(')')) # the area's own numbers
+  for part in said.split({',', ';', ':'}):
+    let words = part.strip.splitWhitespace
+    if words[0] == "of": result["of"] = parseInt(words[1])
+    elif words[1] == "noisy": result["tested"] = parseInt(words[3])
+    elif words[1 .. ^1] == ["left", "out"]: result["left out"] = parseInt(words[0])
+    else:
+      var reason = words[1 .. ^1].join(" ")
+      reason.removeSuffix(" left out")
+      result[reason] = parseInt(words[0])
 
 var gate: Gate
 var reached: Atomic[bool]
@@ -412,6 +490,67 @@ proc main*() =
       let r = scanOne(path, rkShotGather, x, nil).receivers
       doAssert r.stations.len == 0 and r.totals.outside == 8, $r.totals
       doAssert emptyRowsLine(r, false, none(float64)) == qualitywords.NoStations
+      # a receiver whose O record lists none of the file's sources: the sources' side, all
+      # left out, is the one shown, with its note
+      let rpath = fx.dir / "receiver.sgd"
+      receiverFile(rpath)
+      var listed = xRec(1, "20.00", "90.00", 1, 3, 5, 20, 22)
+      listed[0] = 'O'
+      let got = scanOne(rpath, rkReceiverSliced, nil, surveyOf(listed))
+      doAssert got.sources.totals.outside == 5 and got.sources.totals.traces == 0 and
+        got.receivers.totals.outside == 0, $got.sources.totals
+      doAssert mainSide(got.receivers.totals, got.sources.totals) == ssSources
+      doAssert "5 left out: 0 near the receiver (area set automatically), 5 outside the " &
+        "template." in got.sources.totals.noisyNote(ssSources),
+        got.sources.totals.noisyNote(ssSources)
+
+  block the_noisy_note_of_random_files_counts_every_trace_once_on_both_sides:
+    withFixtures fx:
+      var r = initRand(829)
+      for side in StationSide:
+        let near = if side == ssSources: "near the receiver" else: "near the source"
+        let reasons = [near, "outside the template", "at no station", "killed", "not judged"]
+        var seen = initCountTable[string]()
+        for i in 1 .. 40:
+          let comps = r.sample([1, 1, 3])
+          let listed = if r.rand(1) == 0: 0 else: r.rand(1 .. 30)
+          let path = fx.dir / ($side & $i & ".sgd")
+          var edits = {path: FileEdits()}.toTable
+          let wrote = randomGather(path, r, side, comps, listed, edits[path])
+          var relation: ref SurveyGeometry = nil
+          if listed > 0:
+            var line = xRec(7, "1.00", "99.00", 1, listed, 10, 1, listed)
+            if side == ssSources: line[0] = 'O'
+            relation = surveyOf(line)
+          let noise = r.sample([NoiseSettings(), NoiseSettings(choice: ncRadius, radius: 130.5),
+            NoiseSettings(choice: ncSteps, steps: 2), NoiseSettings(choice: ncTime, edgeMs: 60)])
+          let sink = QualitySink()
+          let shot = side == ssReceivers
+          run(scanQuality(@[path], edits, addr sink[], "", noise,
+            forcedKinds([path], if shot: rkShotGather else: rkReceiverSliced),
+            relations = (if shot: relation.addrOf else: nil),
+            receivers = (if shot: nil else: relation.addrOf), traceMatch = tmStation),
+            @[path], sink)
+          let t = if shot: sink.result.receivers.totals else: sink.result.sources.totals
+          let note = t.noisyNote(side)
+          let said = noteCounts(note)
+          let why = $side & " " & $i & ": " & note & " wrote " & $wrote & " " & $t
+          var left = 0
+          for reason in reasons:
+            left += said[reason]
+            seen.inc(reason, said[reason])
+          seen.inc("tested", said["tested"])
+          doAssert said["of"] == wrote.seismic, why
+          doAssert said["tested"] + left == wrote.seismic, why
+          if "left out" in said: doAssert said["left out"] == left, why
+          doAssert said["outside the template"] == wrote.outside, why
+          doAssert said["at no station"] == wrote.noStation, why
+          doAssert said["killed"] == wrote.killed, why
+          if comps == 1:
+            # no node to tell apart: every trace with usable samples is judged
+            doAssert said["not judged"] == wrote.broken, why
+        for what in reasons: doAssert seen[what] > 0, $side & ": no file had a trace " & what
+        doAssert seen["tested"] > 0, $side & ": no trace was tested"
 
   block a_record_whose_template_is_not_known_is_counted_by_why:
     withFixtures fx:

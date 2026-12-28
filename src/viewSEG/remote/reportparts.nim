@@ -113,7 +113,7 @@ proc qualityRun*(st: AppState; page: Page): JsonNode =
     for row in answered.unread:
       files.add %*{"path": row.path, "why": row.why}
     result["unreadFiles"] = files
-  let receivers = answered.receivers.totals.traces >= answered.sources.totals.traces
+  let receivers = mainSide(answered.receivers.totals, answered.sources.totals) == ssReceivers
   let report = if receivers: addr answered.receivers else: addr answered.sources
   let t = report.totals
   result["side"] = %(if receivers: "receivers" else: "sources")
