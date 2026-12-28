@@ -1031,9 +1031,13 @@ and status bar.
 During the settling interval, `dpi` keeps each native window's earlier pixel
 rectangle. If the desktop left that rectangle in place, the frontend asks SDL
 for the new size and position together, relative to the output's X11 corner.
-The request is fitted to the usable area, and the original geometry in points
-is retained until the window is moved or resized independently. A detached viewport
-takes its new scale without ImGui's automatic geometry scaling for that change.
+The request is fitted to the usable area, and windows brought in onto one spot are
+set a title bar's height apart. The original geometry, in points from the screen's
+corner, is retained until the window is seen elsewhere than where it was or, within
+one point, where it was asked to go. A screen's first scale asks for nothing, except
+for a main window that opened at its default size (`MainPlace.fromPoints`). A detached
+viewport takes its new scale without ImGui's automatic geometry scaling for that change,
+as does a main window that keeps its pixels.
 Maximized and full-screen geometry belongs to the desktop. A hidden or minimized
 window, or one with a mouse button held, is checked again before a deferred
 request. The layout's off-screen check runs after the scale change.

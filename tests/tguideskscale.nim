@@ -10,13 +10,26 @@
 ## rectangle lets fitting change an FFT's place after the scale goes back to 100 %.
 ## A panel first floated during settling needs a native snapshot at the old scale.
 ## The Xvfb run also catches an unfitted FFT, a resize with a held button, and a stranded Map.
+##
+## Seen to fail in the short runs, each with one thing taken out:
+## - the first scale treated as a change: a main window saved at 900 x 500 is 1800 x 1000 after
+##   an answer in 300 ms, Files outside it 840 x 720, and Map inside it 760 x 520; never
+##   taken: a new main window stays 1280 x 800 at 125 %;
+## - a place compared with a request that was never made: moved to 0,0 it goes to 320,120; a
+##   request remembered after the window left it: put back on 0,0 it goes to 100,50;
+## - a change that came and went under a held button taken as the new start: 960 x 540;
+## - no tolerance of a point: Files stays at 799,299 after 160 %;
+## - no steps, no room made for them, or the style's old scale: panels brought in stand on one
+##   spot, off the screen, or 40 pixels apart; stacking all windows also moves two that the
+##   user had put on one spot.
 
 import std/assertions
 when defined(linux):
-  import std/[atomics, importutils, monotimes, net, options, os, osproc, posix, strutils, times]
+  import std/[atomics, importutils, math, monotimes, net, options, os, osproc, posix, strutils,
+    times]
   import imguin/cimgui
   import sdl3_nim
-  import viewSEG/core/[geometry, screens, state]
+  import viewSEG/core/[geometry, screens, settings, settingsnif, state]
   import viewSEG/ui/imgui/[app, startup]
   import viewSEG/ui/imgui/dpi {.all.}
   import utils/[fixtures, waylandwire]
@@ -24,7 +37,7 @@ when defined(linux):
   type Desk = object
     listener: SocketHandle
     initial, lateMs: int
-    lateOutput: bool
+    lateOutput, silent: bool
   var peer, output: Atomic[int]
   var connected: Atomic[bool]
   var scaledStarts = 0 # starts whose first frame already had the desktop's scale
@@ -94,6 +107,9 @@ when defined(linux):
           if not handedOff:
             client.close()
         try:
+          if desk.silent:
+            discard client.recv(1 shl 16, 30_000) # until the program closes its end
+            return
           sleep(desk.lateMs)
           while true:
             # The program can be busy starting up between two answers.
@@ -148,7 +164,11 @@ when defined(linux):
     if fd >= 0: discard posix.close(SocketHandle(fd))
 
   proc checkResizeRule() =
-    privateAccess(ScaleResize)
+    privateAccess(WindowSample)
+    privateAccess(Tracked)
+    proc standing(place: Rect; corner: Vec2; scale: float32): WindowSample =
+      WindowSample(scale: scale, size: tracked(place.size, scale),
+        place: tracked(vec2(place.pos.x - corner.x, place.pos.y - corner.y), scale))
     type Example = object
       fromScale, toScale: float32
       before, expected: Rect
@@ -162,46 +182,111 @@ when defined(linux):
         Example(fromScale: 1.6, toScale: 1, before: fractional, expected: base),
         Example(fromScale: 1, toScale: 2, before: rect(-2460, 220, 720, 600),
           expected: rect(-2360, 320, 1440, 1200))]:
-      let plan = resizeForScale(example.fromScale, example.toScale, corner,
-        example.before, example.before, 0, false)
-      doAssert plan.action == ResizeAction.Resize and plan.pixels == example.expected,
-        "wrong pixels around the corner"
-    let tiled = rect(-2550, 130, 2512, 1392)
-    let moved = rect(-2461, 220, 1000, 600)
-    for current in [tiled, moved]:
-      doAssert resizeForScale(1, 2, corner, base, current, 0, false).action == ResizeAction.Keep,
-        "desktop geometry was scaled again"
+      doAssert example.before.standing(corner, example.fromScale).pixelsAt(corner,
+        example.toScale) == example.expected, "wrong pixels around the corner"
+
+    let origin = vec2(0, 0)
+    let before = base.standing(origin, 1)
+    proc action(current: Rect; scale: float32 = 2; flags: SDL_WindowFlags = 0;
+        held = false): ResizeAction =
+      before.resizeAction(current, scale, flags, held)
+    doAssert action(base) == ResizeAction.Resize, "a window nobody touched kept its old pixels"
+    for current in [rect(-2550, 130, 2512, 1392), rect(-2461, 220, 1000, 600)]:
+      doAssert action(current) == ResizeAction.Keep, "desktop geometry was scaled again"
     for flags in [SDL_WINDOW_MAXIMIZED, SDL_WINDOW_FULLSCREEN]:
-      doAssert resizeForScale(1, 2, corner, base, base, flags, false).action == ResizeAction.Keep,
+      doAssert action(base, flags = flags) == ResizeAction.Keep,
         "a maximized or fullscreen window was asked to resize"
     for flags in [SDL_WINDOW_MINIMIZED, SDL_WINDOW_HIDDEN]:
-      doAssert resizeForScale(1, 2, corner, base, base, flags, false).action == ResizeAction.Wait,
+      doAssert action(base, flags = flags) == ResizeAction.Wait,
         "a minimized or hidden window was asked to resize"
-    doAssert resizeForScale(1, 2, corner, base, base, 0, true).action == ResizeAction.Wait,
+    doAssert action(base, held = true) == ResizeAction.Wait,
       "a window was asked to resize with a button held"
-    doAssert resizeForScale(2, 2, corner, twice, twice, 0, false).action == ResizeAction.Keep,
+    doAssert action(base, scale = 1) == ResizeAction.Keep,
       "the same accepted scale asked a second time"
+
+    # A request can still be on its way, or be answered in whole points, at the next change.
+    var asked = base.standing(origin, 1.6)
+    asked.place.asked = some(vec2(480, 0))
+    asked.size.asked = some(vec2(640, 480))
+    for (current, expected) in [(rect(480, 0, 640, 480), ResizeAction.Resize),
+        (rect(478, 2, 642, 478), ResizeAction.Resize),
+        (Rect(pos: vec2(480, 0), size: base.size), ResizeAction.Resize),
+        (rect(477, 0, 640, 480), ResizeAction.Keep), (rect(480, 3, 640, 480), ResizeAction.Keep),
+        (rect(480, 0, 643, 480), ResizeAction.Keep), (rect(480, 0, 640, 477), ResizeAction.Keep)]:
+      doAssert asked.resizeAction(current, 1, 0, false) == expected,
+        "a window asked to 480,0, 640 x 480 at 160 % and seen at " & $current & " did not " &
+        $expected
+
+    # Only an untouched size without a known scale takes the first one.
+    var early = WindowSample(fromPoints: true)
+    doAssert early.awaitsScale(base.size, known = false), "a new window did not wait for a scale"
+    doAssert not early.awaitsScale(base.size, known = true), "a known scale was awaited again"
+    early = base.standing(origin, 1)
+    early.display = 1
+    early.fromPoints = true
+    doAssert early.awaitsScale(base.size, known = false), "an untouched window did not wait"
+    doAssert not early.awaitsScale(vec2(900, 600), known = false),
+      "the user's size before the first scale was scaled"
+
+  proc checkCascadeRule() =
+    ## The room a screen has left bounds the steps; from its top left corner they go inwards.
+    privateAccess(ResizeRequest)
+    let work = rect(100, 30, 1920, 1050)
+    type Example = object
+      size, spot: Vec2
+      expected: seq[Vec2]
+    for example in [
+        Example(size: vec2(600, 400), spot: vec2(100, 30),
+          expected: @[vec2(100, 30), vec2(150, 80), vec2(200, 130)]),
+        Example(size: vec2(1900, 400), spot: vec2(120, 680),
+          expected: @[vec2(100, 580), vec2(100, 630), vec2(120, 680)]),
+        Example(size: vec2(1920, 1050), spot: vec2(100, 30),
+          expected: @[vec2(100, 30), vec2(100, 30), vec2(100, 30)])]:
+      var stack: seq[ResizeRequest]
+      for _ in example.expected:
+        stack.add ResizeRequest(work: work, target: Rect(pos: example.spot, size: example.size))
+      stack.cascade(50)
+      for i, r in stack:
+        doAssert r.target == Rect(pos: example.expected[i], size: example.size),
+          "window " & $i & " brought onto " & $example.spot & " stands at " & $r.target.pos
+
+    let spot = rect(520, 280, 600, 400)
+    let elsewhere = rect(520, 281, 600, 400)
+    var requests: seq[ResizeRequest]
+    for (target, broughtIn) in [(spot, false), (spot, true), (elsewhere, true), (spot, false),
+        (spot, true)]:
+      requests.add ResizeRequest(target: target, broughtIn: broughtIn)
+    var sizes: seq[int]
+    for stack in stacked(requests): sizes.add stack.len
+    doAssert sizes == @[1, 2, 1, 1], "windows were stacked as " & $sizes
+
+  template serveDesk(fx: untyped; settings: Desk) =
+    ## Until the end of the caller's block a compositor listens where the program looks for
+    ## the desktop's.
+    let path = fx.socketPath("wayland")
+    putEnv("WAYLAND_DISPLAY", path)
+    defer:
+      delEnv("WAYLAND_DISPLAY")
+      removeFile(path)
+    let listener = newSocket(net.AF_UNIX, net.SOCK_STREAM, net.IPPROTO_IP)
+    defer: listener.close()
+    listener.bindUnix(path)
+    listener.listen()
+    connected.store(false)
+    peer.store(-1)
+    var desk = settings
+    desk.listener = listener.getFd()
+    var server: Thread[Desk]
+    createThread(server, compositor, desk)
+    defer:
+      joinThread(server)
+      closePeer()
 
   proc desktopRun(initial: int; live: bool; outputScale = 0; lateOutput = false;
       lateMs = 0) =
     withFixtures fx:
-      let path = fx.socketPath("wayland")
-      putEnv("WAYLAND_DISPLAY", path)
-      defer: delEnv("WAYLAND_DISPLAY")
-      let listener = newSocket(net.AF_UNIX, net.SOCK_STREAM, net.IPPROTO_IP)
-      defer: listener.close()
-      listener.bindUnix(path)
-      listener.listen()
-      connected.store(false)
-      peer.store(-1)
-      var server: Thread[Desk]
-      createThread(server, compositor, Desk(listener: listener.getFd(),
-        initial: if outputScale > 0: outputScale else: initial, lateMs: lateMs,
+      serveDesk(fx, Desk(initial: if outputScale > 0: outputScale else: initial, lateMs: lateMs,
         lateOutput: lateOutput))
-      defer:
-        joinThread(server)
-        closePeer()
-
       let steps = if live: @[200, 100, 200, 100, 160, 100, 160, 100, 200, 100] else: @[]
       let mainPixels = [rect(80, 80, 1600, 960), rect(40, 40, 800, 480),
         rect(40, 40, 900, 500), rect(35, 30, 500, 300), rect(56, 48, 800, 480),
@@ -335,8 +420,9 @@ when defined(linux):
                     ", expected position " & $expectedAbout.pos
                 elif at in [6, 7]:
                   doAssert messagesPixels.size.x > 0, "Messages did not detach while settling"
-                  let wanted = scaledPixels(messagesPixels, vec2(0, 0), ratio, ratio)
-                    .fitOnto(f.screens[0])
+                  let wanted = Rect(pos: vec2(round(messagesPixels.pos.x * ratio),
+                    round(messagesPixels.pos.y * ratio)), size: vec2(round(messagesPixels.size.x *
+                    ratio), round(messagesPixels.size.y * ratio))).fitOnto(f.screens[0])
                   let actual = f.outsideWindow("Messages").pixels
                   doAssert actual == wanted,
                     "Messages did not get its pixels after detaching while the scale settled: " &
@@ -426,12 +512,250 @@ when defined(linux):
       doAssert error.len == 0, error
       doAssert checked, "desktop scale sequence did not finish"
 
+  type
+    Expected = (string, Rect) # "main" or a panel's id, and its pixels
+    Step = object
+      what: string
+      percent: int
+      act: proc (f: FrameInfo)
+      expected: seq[Expected]
+
+  proc windowNamed(f: FrameInfo; id: string): ptr SDL_Window =
+    if id == "main": windowFor(igGetMainViewport()) else: f.outsideWindow(id)
+
+  proc place(f: FrameInfo; id: string; to: Rect) =
+    ## As the user would by the window's title bar and edges.
+    let window = f.windowNamed(id)
+    doAssert SDL_SetWindowSize(window, cint(to.size.x), cint(to.size.y))
+    doAssert SDL_SetWindowPosition(window, cint(to.pos.x), cint(to.pos.y))
+
+  proc float(f: FrameInfo; id: string; to: Rect) =
+    let win = igFindWindowByName(("###" & id).cstring)
+    doAssert win != nil and win.Active, id & " is absent from the layout"
+    if win.DockIsActive: igDockContextProcessUndockWindow(igGetCurrentContext(), win, true)
+    win.moveOutside(to.pos.x, to.pos.y)
+    igSetWindowSize_WindowPtr(win, ImVec2_c(x: to.size.x, y: to.size.y), ImGui_Cond_Always.cint)
+
+  proc wholePoints(r: Rect; scale: float): Rect =
+    ## What Hyprland makes of a request at 160 %: 480 becomes 479, and 96 becomes 95.
+    proc side(v: float32): int = int(ceil((ceil(v / scale) - 1) * scale))
+    rect(side(r.pos.x), side(r.pos.y), side(r.size.x), side(r.size.y))
+
+  proc sceneRun(fx: var Fixtures; settings: Desk; opts: RunOptions; steps: seq[Step];
+      startFrames = 40) =
+    ## Runs `steps` one after another. Each says a scale, acts, and has the pixels its windows
+    ## must come to stand at. A percent of 160 rounds what the program asks for to whole points.
+    serveDesk(fx, settings)
+    var
+      at = -1
+      ready = 0
+      since = getMonoTime()
+      said = settings.initial
+      problem = "the desktop's scale did not arrive"
+      done = false
+
+    proc enter(f: FrameInfo) =
+      inc at
+      ready = 0
+      since = getMonoTime()
+      if at == steps.len:
+        done = true
+        f.stop()
+      else:
+        if steps[at].percent != said:
+          said = steps[at].percent
+          sayScale(said)
+        if steps[at].act != nil: steps[at].act(f)
+
+    proc onFrame(f: FrameInfo) =
+      if at < 0:
+        if f.index >= startFrames and (settings.silent or peer.load() >= 0): f.enter()
+      elif not done:
+        if int(f.scale * 100 + 0.5) == (if settings.silent: 100 else: said):
+          inc ready
+          if said == 160 and ready == 6: # the requests have arrived
+            for (id, _) in steps[at].expected:
+              f.place(id, f.windowNamed(id).pixels.wholePoints(1.6))
+        problem = ""
+        if ready < 12: problem = "the status bar stayed at " & $f.scale
+        else:
+          for (id, expected) in steps[at].expected:
+            if id != "main" and not f.windowPlace(id).apart:
+              problem = id & " is not outside the main window"
+            elif f.windowNamed(id).pixels != expected:
+              problem = id & " has pixels " & $f.windowNamed(id).pixels & ", expected " &
+                $expected
+        if problem.len == 0: f.enter()
+        elif (getMonoTime() - since).inMilliseconds > 1500:
+          problem = steps[at].what & ": " & problem
+          f.stop()
+      sleep(2)
+
+    var options = opts
+    options.onFrame = onFrame
+    options.maxFrames = 8000
+    doAssert run(options) == 0, "could not run with the private compositor"
+    doAssert done, problem
+
+  proc plainOptions(fx: Fixtures; config: string): RunOptions =
+    RunOptions(configDir: some(fx.dir / config), logDir: some(fx.dir / "logs"),
+      indexCacheDir: some(fx.dir / "cache"), userThemeDir: some(fx.dir / "no-user-themes"))
+
+  proc checkStarts() =
+    ## The first scale of a screen, by how fast the desktop answers and what was saved.
+    withFixtures fx:
+      let main = rect(300, 200, 900, 500)
+      let files = rect(1300, 300, 420, 360)
+      let mapAt = rect(500, 300, 380, 260)
+      var saved = fx.plainOptions("saved")
+      saved.persist = true
+      proc placeMain(f: FrameInfo) = f.place("main", main)
+      proc arrange(f: FrameInfo) =
+        f.float("files", files)
+        f.float("map", mapAt)
+      proc mapStays(f: FrameInfo) =
+        let map = f.windowPlace("map")
+        doAssert not map.apart and map.rect == mapAt,
+          "the floating Map inside the main window has pixels " & $map.rect
+      let there = @[("main", main), ("files", files)]
+      fx.sceneRun(Desk(initial: 200), saved, @[
+        # Panels inside move with the main window, so they are taken out after it.
+        Step(what: "main", percent: 200, act: placeMain, expected: @[("main", main)]),
+        Step(what: "arranged", percent: 200, act: arrange, expected: there),
+        Step(what: "arranged, Map", percent: 200, act: mapStays, expected: there)])
+      fx.sceneRun(Desk(initial: 200, silent: true), saved, @[
+        Step(what: "saved pixels, no answer", percent: 200, expected: there)])
+      for lateMs in [0, 300, 2000]:
+        var steps = @[
+          Step(what: "saved pixels, an answer after " & $lateMs & " ms", percent: 200,
+            expected: there),
+          Step(what: "Map", percent: 200, act: mapStays, expected: there)]
+        if lateMs == 2000: # the last: this run saves other pixels
+          steps.add Step(what: "the pixels kept at 200 %, then 100 %", percent: 100,
+            expected: @[("main", rect(150, 100, 450, 250))])
+        fx.sceneRun(Desk(initial: 200, lateMs: lateMs), saved, steps)
+
+  proc checkDefaultStart(lateMs: int; saved = WindowPlacement()) =
+    ## A main window that was never saved, or whose `saved` place is gone, takes the first
+    ## scale, once.
+    withFixtures fx:
+      proc sized(what: string; size: Vec2): proc (f: FrameInfo) =
+        result = proc (f: FrameInfo) =
+          let actual = f.windowNamed("main").pixels.size
+          doAssert actual == size, what & " after " & $lateMs & " ms is " & $actual &
+            ", expected " & $size
+      var fresh = fx.plainOptions("fresh")
+      fresh.persist = true
+      var settings = Settings()
+      settings.window = saved
+      createDir(fresh.configDir.get)
+      writeFile(fresh.configDir.get / SettingsFileName, settingsDocument(settings))
+      fx.sceneRun(Desk(initial: 125, lateMs: lateMs), fresh, @[
+        Step(what: "the first scale", percent: 125),
+        Step(what: "still 125 %", percent: 125, act: sized("the default size", vec2(1600, 1000))),
+        Step(what: "a change", percent: 100),
+        Step(what: "still 100 %", percent: 100,
+          act: sized("the default size at 100 %", vec2(1280, 800)))])
+
+  proc step(steps: var seq[Step]; what: string; percent: int; expected: seq[Expected];
+      act: proc (f: FrameInfo) = nil) =
+    steps.add Step(what: what, percent: percent, act: act, expected: expected)
+
+  proc user(steps: var seq[Step]; what: string; percent: int; expected: seq[Expected]) =
+    ## The user puts the windows of `expected` there.
+    steps.step(what, percent, expected, proc (f: FrameInfo) =
+      for (id, r) in expected:
+        if id == "main" or f.windowPlace(id).apart: f.place(id, r)
+        else: f.float(id, r))
+
+  proc changesRun(steps: seq[Step]) =
+    withFixtures fx:
+      var opts = fx.plainOptions("changes")
+      opts.windowSize = (800, 480)
+      fx.sceneRun(Desk(initial: 100), opts, steps)
+
+  proc checkUserMoves() =
+    ## What the user does to a window between two changes counts, also a move to 0,0 and one
+    ## back onto the place the program had asked for.
+    var steps: seq[Step]
+    steps.user("at 300,200", 100, @[("main", rect(300, 200, 800, 480))])
+    steps.user("moved to 0,0", 100, @[("main", rect(0, 0, 800, 480))])
+    steps.step("moved to 0,0, then 200 %", 200, @[("main", rect(0, 0, 1600, 960))])
+    steps.step("moved to 0,0, back at 100 %", 100, @[("main", rect(0, 0, 800, 480))])
+    steps.user("before the user's own size", 100, @[("main", rect(100, 50, 800, 480))])
+    steps.step("twice the size", 200, @[("main", rect(200, 100, 1600, 960))])
+    steps.user("moved and resized", 200, @[("main", rect(160, 80, 1200, 720))])
+    steps.step("the user's size at 100 %", 100, @[("main", rect(80, 40, 600, 360))])
+    let fitted = @[("main", rect(0, 0, 1920, 1080))]
+    steps.user("a large main window", 100, @[("main", rect(60, 40, 1500, 900))])
+    steps.step("fitted", 200, fitted)
+    steps.user("moved off the place asked for", 200, @[("main", rect(200, 100, 1920, 1080))])
+    steps.user("moved back onto it", 200, fitted)
+    steps.step("the user's 0,0 at 100 %", 100, @[("main", rect(0, 0, 1500, 900))])
+    changesRun(steps)
+
+  proc checkWaiting() =
+    ## A change that comes and goes while a button is held changes nothing.
+    let large = @[("main", rect(60, 40, 1500, 900))]
+    let fitted = @[("main", rect(0, 0, 1920, 1080))]
+    var steps: seq[Step]
+    steps.user("a large main window", 100, large)
+    steps.step("fitted at 200 %", 200, fitted)
+    steps.step("100 % with the button held", 100, fitted, proc (f: FrameInfo) =
+      doAssert SDL_WarpMouseGlobal(20, 1060)
+      f.windowNamed("main").holdButton(true))
+    steps.step("200 % again with the button held", 200, fitted)
+    steps.step("the button let go", 200, fitted, proc (f: FrameInfo) =
+      doAssert SDL_GetGlobalMouseState(nil, nil) != 0, "Xvfb missed the held button"
+      f.windowNamed("main").holdButton(false))
+    steps.step("back after a change that came and went", 100, large)
+    changesRun(steps)
+
+  proc checkWholePoints() =
+    ## The desktop rounds what was asked for, and the windows still come back exactly.
+    let points = @[("main", rect(60, 60, 800, 480)), ("files", rect(1300, 300, 400, 300))]
+    var steps: seq[Step]
+    steps.user("main at 100 %", 100, points[0..0]) # the panels inside move with it
+    steps.user("at 100 %", 100, points)
+    for _ in 1..2:
+      steps.step("rounded by the desktop at 160 %", 160, @[("main", rect(95, 95, 1279, 767)),
+        ("files", rect(1279, 479, 639, 479))])
+      steps.step("back from 160 %", 100, points)
+    changesRun(steps)
+
+  proc checkStack() =
+    ## Panels brought in onto one spot stand a title bar (25 points) apart.
+    let two = @[("files", rect(1100, 600, 700, 400)), ("map", rect(1130, 630, 700, 400))]
+    let three = two & @[("headers", rect(1160, 660, 700, 400))]
+    var steps: seq[Step]
+    steps.user("two panels", 100, two)
+    steps.step("two panels brought in", 200, @[("files", rect(470, 230, 1400, 800)),
+      ("map", rect(520, 280, 1400, 800))])
+    steps.step("two panels back", 100, two)
+    steps.user("three panels", 100, three)
+    steps.step("three panels brought in", 200, @[("files", rect(420, 180, 1400, 800)),
+      ("map", rect(470, 230, 1400, 800)), ("headers", rect(520, 280, 1400, 800))])
+    steps.step("three panels back", 100, three)
+    let same = @[("files", rect(900, 100, 400, 300)), ("map", rect(900, 100, 400, 300))]
+    steps.user("two on one spot by the user", 100, same)
+    steps.step("left on one spot", 125, @[("files", rect(1125, 125, 500, 375)),
+      ("map", rect(1125, 125, 500, 375))])
+    changesRun(steps)
+
 proc main*() =
   when defined(linux):
     checkResizeRule()
+    checkCascadeRule()
     putEnv("SDL_VIDEO_DRIVER", "x11")
     delEnv("SDL_VIDEO_X11_SCALING_FACTOR")
     putEnv("GDK_SCALE", "1")
+    checkStarts()
+    for lateMs in [300, 2000]: checkDefaultStart(lateMs)
+    checkDefaultStart(300, WindowPlacement(x: 6000, y: 4000, width: 900, height: 500))
+    checkUserMoves()
+    checkWaiting()
+    checkWholePoints()
+    checkStack()
     desktopRun(200, false, lateOutput = true)
     desktopRun(100, true)
     desktopRun(200, false)

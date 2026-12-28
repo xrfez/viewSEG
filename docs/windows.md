@@ -54,8 +54,17 @@ Under Xwayland, when a screen's scale changes, floating windows keep their size 
 place in points relative to that screen. Windows the desktop has already moved or
 resized keep the desktop's geometry, as do maximized and full-screen windows. A
 resize requested by viewSEG fits the window into its screen's usable area and waits
-while the window is hidden or minimized, or while a mouse button is held. A window
-left off every screen is brought back into reach.
+while the window is hidden or minimized, or while a mouse button is held. A scale that
+changes and changes back in that time changes nothing. Windows that would be brought in
+onto the same spot stand a title bar's height apart, each next one further down and
+right, as far as there is room; back at the old scale each has its own place again,
+also where the desktop rounded what viewSEG asked for to a whole point. A window you
+moved or resized in between keeps what you gave it. A window left off every screen is
+brought back into reach.
+
+The first scale a screen gets after the start is not a change, however late the desktop
+tells it: windows with a saved place keep their pixels. Only a main window without one,
+which opened at its default size, then takes the scale.
 
 When the main window enters full screen on Linux with X11 or Xwayland, visible
 detached panels on its monitor are brought forward once. Keyboard focus returns

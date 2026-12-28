@@ -937,13 +937,13 @@ proc followDisplayScale(ui: var Ui; window: ptr SDL_Window; events: DisplayEvent
   if scaleProblem.len > 0:
     ui.say("Desktop scale: " & scaleProblem & ". Using the last known scale or SDL's scale.",
       mlWarning)
-  if resizeDesktopWindows(): ui.layout.noteScreenChange()
   if events.scaleChanged or desktopScaleEnabled():
     let scale = windowScale(window)
     if events.scaleChanged or scale != ui.look.scale:
       refreshIcons() # the title bar's and taskbar's icons at the new size
       if ui.look.rescale(scale):
         ui.say("Display scale: " & $int(round(scale * 100)) & " %")
+  if resizeDesktopWindows(): ui.layout.noteScreenChange()
 
 proc runWindow(opts: RunOptions; start: SessionStart): int =
   setDriveFree(proc (folder: string): int64 {.nimcall, gcsafe, raises: [].} =
@@ -1027,7 +1027,7 @@ proc runWindow(opts: RunOptions; start: SessionStart): int =
   if ssDrawing in opts.simulate: return opts.fail(ssDrawing, "")
   var drawing = startDrawing(opts.maxTextureSize)
   if drawing.error.len > 0: return opts.fail(ssDrawing, drawing.error)
-  installDpiScaling(window)
+  installDpiScaling(window, place.fromPoints)
   installFrames(window) # the OS frames of the viewport windows, in the theme's colours
 
   if ssProject in opts.simulate: return opts.fail(ssProject, "")

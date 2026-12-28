@@ -13,7 +13,7 @@ type
   MainPlace* = object
     ## Where the main window was opened, and what was corrected.
     window: ptr SDL_Window
-    moved: bool
+    moved, fromPoints: bool
     note: string
     severity: Severity
 
@@ -24,6 +24,10 @@ func window*(place: MainPlace): ptr SDL_Window {.inline.} =
 func moved*(place: MainPlace): bool {.inline.} =
   ## Not where the settings say: to be saved as it is now.
   place.moved
+
+func fromPoints*(place: MainPlace): bool {.inline.} =
+  ## Not opened with the pixels of a saved place: its size was reckoned from points.
+  place.fromPoints
 
 func note*(place: MainPlace): lent string {.inline.} =
   ## What was corrected, for the log; "" for nothing.
@@ -73,7 +77,7 @@ proc createMainWindow*(size: (int, int); placed: WindowPlacement; reset, hidden:
   ## it (`startsMaximized`).
   let flags = SDL_WINDOW_OPENGL or SDL_WINDOW_RESIZABLE or SDL_WINDOW_HIGH_PIXEL_DENSITY or
     (if hidden: SDL_WINDOW_HIDDEN else: 0)
-  result = MainPlace(severity: sevInfo)
+  result = MainPlace(severity: sevInfo, fromPoints: true)
   let (screens, primary) = screensNow()
   let home = if primary >= 0: screens[primary] elif screens.len > 0: screens[0] else: Rect()
   let wanted = if size[0] > 0 and size[1] > 0: size else: defaultSize
@@ -84,6 +88,7 @@ proc createMainWindow*(size: (int, int); placed: WindowPlacement; reset, hidden:
     let saved = rect(placed.x, placed.y, placed.width, placed.height)
     let (r, how) = if reset: (Rect(), spOffScreen) else: mainWindowAtStart(saved, screens)
     at = r
+    result.fromPoints = r.size.x <= 0
     if reset:
       result.note = "Started with --reset-windows: the windows are as at a first start " &
         "(every window shown and docked), and the main window is on the primary screen at " &

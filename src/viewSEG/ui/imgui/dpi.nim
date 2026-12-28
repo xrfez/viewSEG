@@ -16,7 +16,7 @@ import std/math
 import sdl3_nim
 import imguin/cimgui
 when defined(linux):
-  import std/[monotimes, os, strutils, tables, times]
+  import std/[monotimes, options, os, strutils, tables, times]
   import ../../core/[geometry, screens]
   from ../../core/numbertext import parseFloatGuarded
   import ../../platform/waylandscreens
@@ -25,25 +25,36 @@ when defined(linux):
     ScaleSample = object
       accepted, pending: float32
       since: MonoTime
+      changed, first: bool # in this pass; `first`: no scale was known before it
 
     ScreenScale = object
       id: SDL_DisplayID
       name: string
       sample: ScaleSample
-      changed: bool
+
+    Tracked = object
+      ## A window's place, from its screen's corner, or its size.
+      pixels: Vec2        # where it was last seen
+      points: Vec2        # what it goes back to at any scale
+      asked: Option[Vec2] # the pixels asked for, until it is seen elsewhere
 
     WindowSample = object
       display: SDL_DisplayID
-      pixels, requested, reference: Rect
-      scale, positionScale, sizeScale: float32
+      scale: float32
+      place, size: Tracked
       waiting: bool
+      fromPoints: bool # sized in points before its screen's scale was known
 
     ResizeAction {.pure.} = enum
       Keep, Wait, Resize
 
-    ScaleResize = object
-      action: ResizeAction
-      pixels: Rect
+    ResizeRequest = object
+      window: ptr SDL_Window
+      viewport: ptr ImGuiViewport
+      corner: Vec2
+      work, target: Rect
+      scale: float32
+      broughtIn: bool # its own place was not wholly on the screen
 
     DesktopScale = object
       enabled: bool
@@ -133,19 +144,20 @@ when defined(linux):
         if not mode.isNil:
           pixels = max(mode.w, mode.h).int
           points = logicalSide(screen.name, desktop.displays.len, desktop.source.outputs)
+      let known = screen.sample.accepted > 0
       let before = effectiveScale(screen.sample, sdl, desktop.gdk)
       screen.sample = scaleSample(screen.sample, pixels, points, now, initial)
-      screen.changed = effectiveScale(screen.sample, sdl, desktop.gdk) != before
+      screen.sample.changed = effectiveScale(screen.sample, sdl, desktop.gdk) != before
+      screen.sample.first = screen.sample.changed and not known
 
-  proc screenFor(display: SDL_DisplayID): ScreenScale =
-    result = ScreenScale()
+  proc sampleFor(display: SDL_DisplayID): ScaleSample =
+    result = ScaleSample()
     for index in desktop.displays:
-      let screen = desktop.screens[index]
-      if screen.id == display:
-        return screen
+      if desktop.screens[index].id == display:
+        return desktop.screens[index].sample
 
   proc desktopScale(display: SDL_DisplayID; sdl: float32): float32 =
-    effectiveScale(screenFor(display).sample, sdl, desktop.gdk)
+    effectiveScale(sampleFor(display), sdl, desktop.gdk)
 
 proc startDesktopScale*() =
   ## Takes the initial Xwayland scale snapshot before window creation. A compositor
@@ -266,23 +278,45 @@ proc viewportScale(vp: ptr ImGuiViewport): cfloat {.cdecl.} =
   if window.isNil: 1 else: windowScale(window)
 
 when defined(linux):
-  func scaledPixels(r: Rect; corner: Vec2; positionRatio, sizeRatio: float32): Rect =
-    Rect(
-      pos: vec2(corner.x + round((r.pos.x - corner.x) * positionRatio),
-        corner.y + round((r.pos.y - corner.y) * positionRatio)),
-      size: vec2(max(1'f32, round(r.size.x * sizeRatio)), max(1'f32, round(r.size.y * sizeRatio)))
-    )
+  func tracked(pixels: Vec2; scale: float32): Tracked =
+    Tracked(pixels: pixels, points: vec2(pixels.x / scale, pixels.y / scale))
 
-  func resizeForScale(oldScale, newScale: float32; corner: Vec2; before, current: Rect;
-      flags: SDL_WindowFlags; buttonHeld: bool): ScaleResize =
-    result = ScaleResize(action: Keep)
-    if oldScale != newScale and before == current and
-        (flags and (SDL_WINDOW_MAXIMIZED or SDL_WINDOW_FULLSCREEN)) == 0:
-      if (flags and (SDL_WINDOW_HIDDEN or SDL_WINDOW_MINIMIZED)) != 0 or buttonHeld:
-        result.action = Wait
-      else:
-        let ratio = newScale / oldScale
-        result = ScaleResize(action: Resize, pixels: scaledPixels(before, corner, ratio, ratio))
+  func stands(t: Tracked; pixels: Vec2; scale: float32): bool =
+    ## Whether nobody but the program has changed it, at the `scale` it was last seen at.
+    result = pixels == t.pixels
+    if not result and t.asked.isSome:
+      # A desktop that works in whole points can report another pixel than it was asked for,
+      # also after it has first reported the exact one.
+      let asked = t.asked.get
+      let point = ceil(scale)
+      result = abs(pixels.x - asked.x) <= point and abs(pixels.y - asked.y) <= point
+
+  func followed(t: Tracked; pixels: Vec2; scale: float32): Tracked =
+    if t.stands(pixels, scale): Tracked(pixels: pixels, points: t.points, asked: t.asked)
+    else: tracked(pixels, scale)
+
+  func pixelsAt(sample: WindowSample; corner: Vec2; scale: float32): Rect =
+    ## The window's own pixels at `scale` on a screen with its corner at `corner`.
+    let (at, size) = (sample.place.points, sample.size.points)
+    Rect(pos: vec2(corner.x + round(at.x * scale), corner.y + round(at.y * scale)),
+      size: vec2(max(1'f32, round(size.x * scale)), max(1'f32, round(size.y * scale))))
+
+  func awaitsScale(before: WindowSample; size: Vec2; known: bool): bool =
+    ## Whether the window still has the size reckoned from points without its screen's scale;
+    ## `known` when the screen has one by now.
+    before.fromPoints and not known and
+      (before.display == 0 or before.size.stands(size, before.scale))
+
+  func resizeAction(before: WindowSample; pixels: Rect; scale: float32; flags: SDL_WindowFlags;
+      buttonHeld: bool): ResizeAction =
+    if scale == before.scale or not before.place.stands(pixels.pos, before.scale) or
+        not before.size.stands(pixels.size, before.scale) or
+        (flags and (SDL_WINDOW_MAXIMIZED or SDL_WINDOW_FULLSCREEN)) != 0:
+      result = Keep
+    elif (flags and (SDL_WINDOW_HIDDEN or SDL_WINDOW_MINIMIZED)) != 0 or buttonHeld:
+      result = Wait
+    else:
+      result = Resize
 
   proc useNativePixels(vp: ptr ImGuiViewport) =
     # Read back SDL geometry this frame, even if its events arrive next frame.
@@ -290,85 +324,115 @@ when defined(linux):
     vp.PlatformRequestResize = true
 
   proc followWindow(window: ptr SDL_Window; vp: ptr ImGuiViewport; before: WindowSample;
-      display: SDL_DisplayID; changed: var bool): WindowSample =
+      requests: var seq[ResizeRequest]): WindowSample =
+    let display = SDL_GetDisplayForWindow(window)
+    var bounds: SDL_Rect
+    discard SDL_GetDisplayBounds(display, addr bounds)
     var x, y, w, h: cint
     discard SDL_GetWindowPosition(window, addr x, addr y)
     discard SDL_GetWindowSize(window, addr w, addr h)
-    let pixels = rect(x.int, y.int, w.int, h.int)
+    let pixels = rect(int(x - bounds.x), int(y - bounds.y), w.int, h.int)
     let scale = windowScale(window)
-    result = WindowSample(display: display, pixels: pixels, scale: scale,
-      reference: pixels, positionScale: scale, sizeScale: scale)
+    let screen = sampleFor(display)
+    let previous = if before.display == display: screen else: sampleFor(before.display)
+    result = WindowSample(display: display, scale: scale, place: tracked(pixels.pos, scale),
+      size: tracked(pixels.size, scale),
+      fromPoints: before.awaitsScale(pixels.size, known = screen.accepted > 0))
     let detached = SDL_GetWindowID(window) != mainWindowId
-    let screen = screenFor(display)
-    let previous = if before.display == display: screen else: screenFor(before.display)
-    if detached and (screen.changed or previous.changed):
-      # ImGui normally scales an owned viewport's window itself. For this frame its rectangle
-      # comes from SDL, including any change the desktop has already made.
+    # The first scale a screen gets is no change: pixels from an earlier run are right for it.
+    # An outside window has such pixels, or the user took it out: a new one opens inside.
+    let keepsPixels = screen.first and not before.fromPoints
+    if (detached or keepsPixels) and (screen.changed or previous.changed):
+      # ImGui normally scales the windows of a viewport itself. For this frame an outside
+      # window's rectangle comes from SDL, including any change the desktop has already made,
+      # and what floats inside a main window that keeps its pixels keeps its own.
       vp.DpiScale = scale
-    if screen.sample.pending > 0 or previous.sample.pending > 0:
+    if screen.pending > 0 or previous.pending > 0:
       # Keep the screen and geometry from before the first sample throughout settling.
       if before.display != 0: result = before
     elif before.display == display:
-      if screen.changed or (before.waiting and
+      var action = Keep
+      if (screen.changed and not keepsPixels) or (before.waiting and
           acceptsRatio(SDL_GetDisplayContentScale(display), desktop.gdk)):
-        let flags = SDL_GetWindowFlags(window)
-        var bounds: SDL_Rect
-        if SDL_GetDisplayBounds(display, addr bounds):
-          let corner = vec2(bounds.x.float32, bounds.y.float32)
-          let buttonHeld = SDL_GetGlobalMouseState(nil, nil) != 0
-          let plan = resizeForScale(before.scale, scale, corner, before.pixels, pixels, flags,
-            buttonHeld)
-          case plan.action
-          of Keep: discard
-          of Wait:
-            result = before
-            result.waiting = true
-            if detached and not igIsMouseDragging(ImGui_MouseButton_Left.cint, 0):
-              # Content at the new scale can already have a larger minimum size.
-              useNativePixels(vp)
-          of Resize:
-            # Keep the original points even if the request has to be rounded or fitted.
-            result.reference = before.reference
-            result.positionScale = before.positionScale
-            result.sizeScale = before.sizeScale
-            var target = plan.pixels
-            if before.reference != before.pixels or before.positionScale != before.scale or
-                before.sizeScale != before.scale:
-              target = scaledPixels(before.reference, corner, scale / before.positionScale,
-                scale / before.sizeScale)
-            var work: SDL_Rect
-            if not SDL_GetDisplayUsableBounds(display, addr work): work = bounds
-            target = target.fitOnto(rect(work.x.int, work.y.int, work.w.int, work.h.int))
-            result.requested = target
-            if target != pixels:
-              discard SDL_SetWindowSize(window, cint(target.size.x), cint(target.size.y))
-              discard SDL_SetWindowPosition(window, cint(target.pos.x), cint(target.pos.y))
-              useNativePixels(vp)
-              changed = true
-      elif scale == before.scale:
-        # SDL can report size and position separately. An auto-sized dialog can change its
-        # size as its content reflows while keeping the position we asked for.
-        if pixels.pos == before.pixels.pos or pixels.pos == before.requested.pos:
-          result.reference.pos = before.reference.pos
-          result.positionScale = before.positionScale
-          result.requested.pos = before.requested.pos
-        if pixels.size == before.pixels.size or pixels.size == before.requested.size:
-          result.reference.size = before.reference.size
-          result.sizeScale = before.sizeScale
-          result.requested.size = before.requested.size
+        action = resizeAction(before, pixels, scale, SDL_GetWindowFlags(window),
+          SDL_GetGlobalMouseState(nil, nil) != 0)
+      case action
+      of Keep:
+        if scale == before.scale:
+          # SDL can report size and position separately. An auto-sized dialog can change its
+          # size as its content reflows while keeping the position we asked for.
+          result.place = before.place.followed(pixels.pos, scale)
+          result.size = before.size.followed(pixels.size, scale)
+      of Wait:
+        result = before
+        result.waiting = true
+        if detached and not igIsMouseDragging(ImGui_MouseButton_Left.cint, 0):
+          # Content at the new scale can already have a larger minimum size.
+          useNativePixels(vp)
+      of Resize:
+        # Keep the original points even if the request has to be rounded or fitted.
+        result.place.points = before.place.points
+        result.size.points = before.size.points
+        var work: SDL_Rect
+        if not SDL_GetDisplayUsableBounds(display, addr work): work = bounds
+        let corner = vec2(bounds.x.float32, bounds.y.float32)
+        let area = rect(work.x.int, work.y.int, work.w.int, work.h.int)
+        let own = before.pixelsAt(corner, scale)
+        let target = own.fitOnto(area)
+        requests.add ResizeRequest(window: window, viewport: vp, scale: scale, corner: corner,
+          work: area, target: target, broughtIn: target.pos != own.pos)
+
+  func stacked(requests: openArray[ResizeRequest]): seq[seq[ResizeRequest]] =
+    ## The windows brought in onto one spot together, every other one by itself.
+    result = @[]
+    for r in requests:
+      var at = result.len
+      if r.broughtIn:
+        for i, stack in result:
+          if stack[0].broughtIn and stack[0].target.pos == r.target.pos: at = i
+      if at == result.len: result.add @[]
+      result[at].add r
+
+  func cascade(stack: var openArray[ResizeRequest]; step: float32) =
+    ## Windows brought in onto one spot: each next one stands `step` further down and right.
+    ## Where the screen ends before the last one, all of them go back up and left, as far as
+    ## there is room.
+    var over = vec2(0, 0)
+    for i, r in stack:
+      over.x = max(over.x, r.target.pos.x + r.target.size.x + i.float32 * step -
+        r.work.pos.x - r.work.size.x)
+      over.y = max(over.y, r.target.pos.y + r.target.size.y + i.float32 * step -
+        r.work.pos.y - r.work.size.y)
+    for i, r in stack.mpairs:
+      r.target.pos.x = max(r.work.pos.x, r.target.pos.x + i.float32 * step - over.x)
+      r.target.pos.y = max(r.work.pos.y, r.target.pos.y + i.float32 * step - over.y)
+
+  proc send(r: ResizeRequest): bool =
+    ## Asks the desktop for the window's new geometry, once. False when it stands there already.
+    let sample = addr desktop.nextWindows[SDL_GetWindowID(r.window)]
+    let place = vec2(r.target.pos.x - r.corner.x, r.target.pos.y - r.corner.y)
+    result = place != sample.place.pixels or r.target.size != sample.size.pixels
+    if result:
+      sample.place.asked = some(place)
+      sample.size.asked = some(r.target.size)
+      discard SDL_SetWindowSize(r.window, cint(r.target.size.x), cint(r.target.size.y))
+      discard SDL_SetWindowPosition(r.window, cint(r.target.pos.x), cint(r.target.pos.y))
+      useNativePixels(r.viewport)
 
 proc resizeDesktopWindows*(): bool =
   ## Samples native window rectangles and applies an accepted Xwayland output scale once.
   ## Returns true when a screen changed scale or the program requested new geometry.
-  ## Call after SDL events and before the ImGui frame, even when the main window is hidden.
+  ## Call after SDL events, with the style at the main window's scale, and before the ImGui
+  ## frame, even when the main window is hidden.
   result = false
   when defined(linux):
     if desktop.enabled:
       for index in desktop.displays:
-        result = result or desktop.screens[index].changed
+        result = result or desktop.screens[index].sample.changed
       let viewports = igGetPlatformIO_Nil().Viewports
       let data = cast[ptr UncheckedArray[ptr ImGuiViewport]](viewports.Data)
       desktop.nextWindows.clear()
+      var requests: seq[ResizeRequest] = @[]
       const transient = ImGui_ViewportFlags_NoFocusOnAppearing.cint or
         ImGui_ViewportFlags_NoFocusOnClick.cint
       for i in 0..<viewports.Size:
@@ -377,9 +441,15 @@ proc resizeDesktopWindows*(): bool =
           let window = windowOf(vp)
           if window != nil:
             let id = SDL_GetWindowID(window)
-            let display = SDL_GetDisplayForWindow(window)
-            let before = desktop.windows.getOrDefault(id)
-            desktop.nextWindows[id] = followWindow(window, vp, before, display, result)
+            desktop.nextWindows[id] = followWindow(window, vp, desktop.windows.getOrDefault(id),
+              requests)
+      var stacks = stacked(requests)
+      let style = igGetStyle()
+      for stack in stacks.mitems:
+        # The step is the height of ImGui's title bar at the windows' scale.
+        stack.cascade(round(style.FontSizeBase * stack[0].scale) + 2 * style.FramePadding.y)
+        for r in stack:
+          if r.send: result = true
       swap(desktop.windows, desktop.nextWindows)
 
 proc monitorOf*(vp: ptr ImGuiViewport): MonitorInfo =
@@ -401,10 +471,14 @@ proc monitorOf*(vp: ptr ImGuiViewport): MonitorInfo =
   result.name = (if name.isNil or name[0] == '\0': "display " & $display else: $name) &
     " " & $result.widthPx & "x" & $result.heightPx
 
-proc installDpiScaling*(mainWindow: ptr SDL_Window) =
+proc installDpiScaling*(mainWindow: ptr SDL_Window; fromPoints: bool) =
   ## Turns on ImGui's per-viewport DPI handling, with the scale from
-  ## `windowScale`. Call after `ImGui_ImplSDL3_InitForOpenGL`.
+  ## `windowScale`. Call after `ImGui_ImplSDL3_InitForOpenGL`. A main window whose size was
+  ## reckoned from points (`fromPoints`) also takes a scale the desktop tells only later;
+  ## one with saved pixels keeps them.
   mainWindowId = SDL_GetWindowID(mainWindow)
+  when defined(linux):
+    desktop.windows[mainWindowId] = WindowSample(fromPoints: fromPoints)
   let io = igGetIO_Nil()
   io.ConfigDpiScaleFonts = true
   io.ConfigDpiScaleViewports = true
