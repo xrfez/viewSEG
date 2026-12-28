@@ -15,6 +15,8 @@
 ## that failed part-way kept (and its failure not listed), `a_file_that_fails_part_way_*` saw no
 ## unread file. With a cancel raised neither by `take`, nor after the batch, nor before the
 ## report, `a_cancel_while_files_are_in_hand_*` found the job done.
+## Holding the pool's take callback before it applied the mix let 11 files measure and broke
+## the old count limit. Reading samples from any file admitted after that callback fails.
 
 import std/[atomics, locks, os, sequtils, strutils, tables, times]
 import viewSEG/core/[itempool, jobs, noisearea, qualityjobs, qualityreport, recordingkind, reportside]
@@ -40,7 +42,7 @@ var readCounts: Table[string, int]
 initLock readLock
 
 proc readHook(op: FsOp; path: string) {.nimcall, gcsafe, raises: [OSError].} =
-  ## Notes each file whose samples are read.
+  ## Counts mapped reads for each file, including its open.
   {.cast(gcsafe).}:
     if op == foMapped:
       withLock readLock:
@@ -176,38 +178,45 @@ proc main*() =
           "the unread file is counted: " & $got.receivers.totals
 
     block a_mix_stops_the_measuring_of_the_files_after_it:
+      const
+        Threads = 4
+        MixAt = 2
+        FirstAfterMix = MixAt + 1 + 2 * Threads
       let dir = fx.dir / "mix"
       createDir dir
       var paths: seq[string] = @[]
       for k in 1 .. 30:
         let p = dir / ("m" & $k & ".sgd")
-        if k == 3: receiverFile(p) else: shotsFile(p)
+        if k == MixAt + 1: receiverFile(p) else: shotsFile(p)
         paths.add p
       var kinds = forcedKinds(paths, rkShotGather)
-      kinds[forcedPath(paths[2])] = rkReceiverSliced
+      kinds[forcedPath(paths[MixAt])] = rkReceiverSliced
       let sc = Scenario(name: "mix", paths: paths, forced: kinds)
       let cache = fx.dir / "mixcache"
       let serial = sc.scan(1, cache)
       doAssert serial.result.mixed.len > 0 and serial.result.receivers.totals.traces == 0
       setFsHook(readHook)
       defer: setFsHook(nil)
-      # the cache holds the keys of every file: what is read now is the measuring
-      # a folder with no mix: every file is opened and measured, the reads of one file `full`
-      readCounts.clear()
-      let plain = Scenario(name: "no mix", paths: paths[3 .. ^1], forced: kinds).scan(4, cache)
+      # The pool frees a slot before applying its result. A file beyond the window opened
+      # by the mixed result's slot can only start after the mix has been applied.
+      let later = paths[FirstAfterMix..^1]
+      # With the cache warm, a serial mixed scan records each later file's reads to open it.
+      discard sc.scan(1, cache)
+      var openReads: Table[string, int]
+      withLock readLock:
+        openReads = move(readCounts)
+      let plain = Scenario(name: "no mix", paths: paths[MixAt + 1 .. ^1],
+        forced: kinds).scan(Threads, cache)
       doAssert plain.result.receivers.totals.files == 27
-      var full = 0
       withLock readLock:
-        for _, n in readCounts: full = max(full, n)
-      readCounts.clear()
-      let got = sc.scan(4, cache)
+        for p in later:
+          doAssert readCounts[p] > openReads[p], "the control did not read samples from " & p
+        readCounts.clear()
+      let got = sc.scan(Threads, cache)
       doAssert got.result.digest == serial.result.digest
-      var measured = 0
       withLock readLock:
-        for _, n in readCounts:
-          if n >= full: inc measured
-      # the files taken before the mix, and as many as the pool holds beyond them
-      doAssert measured <= 2 + 2 * 4, $measured & " of 30 files measured"
+        for p in later:
+          doAssert readCounts[p] == openReads[p], "samples read after the mix from " & p
 
   echo "tqualitypool: ok"
 
