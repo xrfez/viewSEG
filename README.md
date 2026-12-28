@@ -61,5 +61,6 @@ Find the guide for the job you want to do or the code you want to change.
 
 Pick a display size under **Window > Size**. In a narrow window, **»** opens the
 remaining menus. [Windows and display scale](docs/windows.md)
+The core can list and extract seismic tape image sections. See the [tape image guide](docs/user/tape.md).
 
 For a container build, see [contrib/devcontainer](https://github.com/xrfez/viewSEG/tree/devel/contrib/devcontainer).
