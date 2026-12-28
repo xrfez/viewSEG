@@ -30,7 +30,8 @@ opens the shared record filters. A selected trace's marker stands above the row.
 
 While a sort is on its way Seismic still shows the old order, so it draws no flag marks,
 first-break bars or noise area until the picture in the new order comes. An agent's strip
-picture of the first breaks is refused until then.
+picture of the first breaks is refused until then. Shift + click then selects the trace
+clicked alone, and Alt + arrow does nothing.
 
 Under Xwayland, viewSEG follows the desktop's display scale for each screen,
 including fractional scales and changes while the program is open. A desktop that

@@ -275,12 +275,14 @@ proc main*() =
     # in the order shown (here every trace of a file whose trace 0 is 100, in
     # reverse)
     let p = Panel(shown: @[5, 4, 3, 2, 1, 0])
-    doAssert p.rangeOf(100, 104, 101) == @[104, 103, 102, 101]
-    doAssert p.rangeOf(100, 101, 104) == @[104, 103, 102, 101], "either way"
-    doAssert p.rangeOf(100, 103, 103) == @[103]
-    doAssert p.rangeOf(100, -1, 102) == @[102], "no anchor: the trace alone"
-    doAssert p.rangeOf(100, 7, 102) == @[102], "an anchor not shown: the trace alone"
-    doAssert Panel().rangeOf(100, 104, 102) == @[102], "the order not known yet"
+    doAssert p.rangeOf(100, 104, 101, sorting = false) == @[104, 103, 102, 101]
+    doAssert p.rangeOf(100, 101, 104, sorting = false) == @[104, 103, 102, 101], "either way"
+    doAssert p.rangeOf(100, 103, 103, sorting = false) == @[103]
+    doAssert p.rangeOf(100, -1, 102, sorting = false) == @[102], "no anchor: the trace alone"
+    doAssert p.rangeOf(100, 7, 102, sorting = false) == @[102],
+      "an anchor not shown: the trace alone"
+    doAssert Panel().rangeOf(100, 104, 102, sorting = false) == @[102], "the order not known yet"
+    doAssert p.rangeOf(100, 104, 101, sorting = true) == @[101], "a sort on its way"
     # the anchor: the one trace clicked or toggled last; a range leaves it
     var sel = Selection()
     doAssert sel.anchor == -1

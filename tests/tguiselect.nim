@@ -8,19 +8,25 @@
 ##   takes it out, the rest left as it is;
 ## - Shift + click selects every trace from the one clicked last to this
 ##   one, in the order shown (both ways), in place of the selection;
-## - the reader tells the panel the traces in the order shown.
+## - the reader tells the panel the traces in the order shown;
+## - while a sort is on its way (the drive held, the picture still in the old
+##   order) Shift + click selects the trace clicked alone, so K kills that one
+##   only, and a step does nothing; once the picture has come, Shift + click
+##   selects a range again.
 ##
 ## Seen to fail: with Ctrl + click doing nothing (as it did), "Ctrl + click
 ## did not add: @[20]"; with Shift + click toggling one trace (as it did),
 ## "Shift + click selected @[12, 16]"; with the reader's order not posted,
-## "sorted by channel, descending did not happen".
+## "sorted by channel, descending did not happen"; with `rangeOf` not asking
+## `sorting`, "Shift + click in a sort selected @[2, 3, 5, 6]"; with
+## `stepTrace` not asking it, "a step in a sort selected @[3]".
 ##
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
 
 import std/[algorithm, math, monotimes, options, os, sequtils, strutils]
 import viewSEG/core/[geometry, state]
 import viewSEG/ui/imgui/app
-import utils/[fixtures, waiting]
+import utils/[faultyfs, fixtures, waiting]
 
 type
   Step = object
@@ -29,6 +35,7 @@ type
     done: proc (f: FrameInfo): bool
 
 proc main*() =
+  faultyfs.install()
 
   withFixtures fx:
     let path = fx.surveySegy()
@@ -104,6 +111,54 @@ proc main*() =
     clickAt("a click replaces", 20, {}, proc (f: FrameInfo): bool =
       f.selected == @[f.traceAt(20)])
 
+    # A sort whose pictures the drive holds back: from the file's order to by
+    # offset, which in shot 0 is traces 4, 5, 3, 6, 2, 7, ... (the source
+    # stands between two receivers).
+    step("in file order", proc (f: FrameInfo) =
+      f.apply(Command(kind: ckSort, panel: MainPanel))
+      f.apply(Command(kind: ckClearSelection)),
+      proc (f: FrameInfo): bool =
+      f.panel.shown == toSeq(0 ..< Channels) and
+        not f.core.sorting(f.core.findPanel(MainPanel)) and wait > 10)
+    step("a held sort", proc (f: FrameInfo) =
+      fault(path, fkHang, {foMapped})
+      f.apply(Command(kind: ckSort, panel: MainPanel, order: @[SortKey(field: hfOffset)])),
+      proc (f: FrameInfo): bool =
+      f.core.sorting(f.core.findPanel(MainPanel)) and f.panel.shown.len == Channels and
+        f.panel.shown[0] != 0)
+    clickAt("a click in a sort", 2, {}, proc (f: FrameInfo): bool =
+      f.selected == @[2])
+    clickAt("Shift + click in a sort", 5, {smShift}, proc (f: FrameInfo): bool =
+      result = f.selected == @[5]
+      if not result and overdue(wait, 30, since):
+        faultyfs.release(path)
+        doAssert false, "Shift + click in a sort selected " & $f.selected)
+    step("K in a sort", proc (f: FrameInfo) =
+      f.pressKey(skK, true)
+      f.pressKey(skK, false),
+      proc (f: FrameInfo): bool =
+      let killed = f.core.editsOf(f.core.findPanel(MainPanel)).shown.lists[teKilled]
+      result = killed.len > 0
+      if result and killed != @[5]:
+        faultyfs.release(path)
+        doAssert false, "K in a sort killed " & $killed)
+    step("a step in a sort", proc (f: FrameInfo) =
+      f.apply(Command(kind: ckStepTrace, stepBy: 1)),
+      proc (f: FrameInfo): bool =
+      if f.selected != @[5] or not f.core.sorting(f.core.findPanel(MainPanel)):
+        faultyfs.release(path)
+        doAssert false, "a step in a sort selected " & $f.selected
+      wait > 8)
+    step("the sort ends", proc (f: FrameInfo) = faultyfs.release(path),
+      proc (f: FrameInfo): bool =
+      not f.core.sorting(f.core.findPanel(MainPanel)) and wait > 10)
+    clickAt("a click after the sort", 1, {}, proc (f: FrameInfo): bool =
+      f.selected == @[f.traceAt(1)])
+    clickAt("Shift + click after the sort", 4, {smShift}, proc (f: FrameInfo): bool =
+      var want: seq[int]
+      for k in 1 .. 4: want.add f.traceAt(k)
+      f.selected == sorted(want))
+
     proc onFrame(f: FrameInfo) =
       if f.index == 0: f.moveMouse(vec2(4, 4))
       if at >= steps.len or failed.len > 0:
@@ -120,6 +175,7 @@ proc main*() =
           started = false
         elif overdue(wait, 400, since):
           failed = steps[at].name & " did not happen"
+          faultyfs.release(path)
           f.stop()
 
     let code = run(RunOptions(openPaths: @[path], windowSize: (1280, 900),

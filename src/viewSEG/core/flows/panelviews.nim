@@ -23,7 +23,8 @@ import ../app/messagefile
 from ../reads/files import chosenReference, editsAt, effectiveKey, hiddenOf, keyOf, shownTraces,
   traceRules
 from ../reads/helpers import usable
-from ../reads/panels import findSpectrum, gatherKind, shownBreaks, slowDrive, viewOfPanel
+from ../reads/panels import findSpectrum, gatherKind, shownBreaks, slowDrive, sorting,
+  viewOfPanel
 from ../reads/settings import sensors
 import base
 
@@ -550,6 +551,7 @@ proc holdCursor*(state: var AppState; cmd: Command) =
 proc stepTrace*(state: var AppState; cmd: Command) =
   ## `ckStepTrace`: the next (or previous) trace of the record, in the
   ## order shown, selected alone, and the plot scrolled to keep it in view.
+  ## Nothing while the plot's sort is on its way (`sorting`).
   ## From an FFT window of one trace: from its trace; else from the
   ## selection (the trace clicked last; else its last, or its first going
   ## back: `stepStart`), else the trace under the pointer, else the first in
@@ -569,8 +571,9 @@ proc stepTrace*(state: var AppState; cmd: Command) =
               else: cmd.spectrumOf
   let k = state.findPanel(panel)
   let i = if k >= 0: state.shownFile(k) else: -1
-  if i < 0 or not state.panels[k].laidOut or state.panels[k].shown.len == 0:
-    state.ignore(cmd, "the plot shows no trace to step through")
+  if i < 0 or not state.panels[k].laidOut or state.panels[k].shown.len == 0 or state.sorting(k):
+    state.ignore(cmd, if i >= 0 and state.sorting(k): "the plot's sort is on its way"
+                      else: "the plot shows no trace to step through")
     return
   template p: untyped = state.panels[k]
   let s = state.sessions[i]

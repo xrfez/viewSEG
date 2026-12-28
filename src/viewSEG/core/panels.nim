@@ -900,15 +900,15 @@ func allShown*(p: Panel; base: int): seq[int] =
   ## all selects. Empty until the reader has said what is shown.
   for k in p.shown: result.add base + k
 
-func rangeOf*(p: Panel; base, anchor, to: int): seq[int] =
+func rangeOf*(p: Panel; base, anchor, to: int; sorting: bool): seq[int] =
   ## The traces `p` shows from survey-wide trace `anchor` to `to`, both
   ## included, in the order shown, as survey-wide ids (its file's trace 0 is
   ## `base`): what a Shift + click selects. `@[to]` alone when `anchor` is
-  ## not shown (none, another file, another gather) or the order is not
-  ## known yet.
+  ## not shown (none, another file, another gather), the order is not known
+  ## yet, or `sorting` (the picture is not in that order yet).
   let a = p.shown.find(anchor - base)
   let b = p.shown.find(to - base)
-  if anchor < 0 or a < 0 or b < 0: return @[to]
+  if sorting or anchor < 0 or a < 0 or b < 0: return @[to]
   for k in min(a, b) .. max(a, b): result.add base + p.shown[k]
 
 func sameReach*(a, b: ReadRequest): bool =

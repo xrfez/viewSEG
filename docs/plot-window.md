@@ -126,7 +126,8 @@
   holds up the window: the plot goes on showing the old order (with "Sorting by ..." in
   its top-left corner) until the new one is read, and the view stays where it was. Until
   then the flag marks, the first-break bars and the noise area's band are not drawn: they
-  stand by the new order, which is not the picture's yet. The
+  stand by the new order, which is not the picture's yet. For the same reason Shift +
+  click then selects the trace clicked alone, and Alt + arrow does nothing. The
   display header, the status bar's readout, the scroll bars and every read follow the
   order shown, and a new gather is shown in the same order.
 - **The window's own controls**, in a slim strip at its top (nothing about a plot sits in

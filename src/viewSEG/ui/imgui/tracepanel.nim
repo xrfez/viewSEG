@@ -1504,7 +1504,7 @@ proc drawPlot(tp: var TracePanelUi; st: AppState; k: int; t: Theme; fonts: Fonts
       of clCtrlClick: res.commands.add Command(kind: ckSelect, traces: @[under], mode: smToggle)
       of clShiftClick:
         res.commands.add Command(kind: ckSelect, mode: smRange,
-          traces: p.rangeOf(base, st.selection.anchor, under))
+          traces: p.rangeOf(base, st.selection.anchor, under, st.sorting(k)))
     editKeys(st, k, if hovered: under else: -1, res)
     if menu:
       tp.menus.openOn(st, k, under, res.pick, res.commands)
