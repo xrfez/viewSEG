@@ -3,7 +3,8 @@
 ## Unreleased
 
 Under Xwayland, viewSEG follows the desktop's display scale for each screen,
-including fractional scales and changes while the program is open.
+including fractional scales and changes while the program is open. A desktop that
+answers slowly at the start is followed as soon as it answers.
 
 Projects reopen their FFT windows at their saved positions and sizes, with their display
 choices. A frozen FFT fills when you open its file again.

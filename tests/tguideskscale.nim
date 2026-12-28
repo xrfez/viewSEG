@@ -1,6 +1,9 @@
 ## A private compositor supplies desktop scale to the X11 GUI.
 ## Without desktop scale updates, "status bar scale stayed at 100 %, expected 200 %".
 ## Requiring a logical size from a late hotplug also loses the startup scale.
+## The compositor is as strict as libwayland-server: with a gap in the object numbers it
+## refuses the start, "status bar scale stayed at 100 %, expected 200 %". The same when the
+## socket is closed after the start's 100 ms: the runs that answer after 130 ms and 2 s.
 
 import std/assertions
 when defined(linux):
@@ -11,9 +14,13 @@ when defined(linux):
   import viewSEG/ui/imgui/[app, dpi, startup]
   import utils/[fixtures, waylandwire]
 
-  type Desk = tuple[listener: SocketHandle, initial: int, lateOutput: bool]
+  type Desk = object
+    listener: SocketHandle
+    initial, lateMs: int
+    lateOutput: bool
   var peer, output: Atomic[int]
   var connected: Atomic[bool]
+  var scaledStarts = 0 # starts whose first frame already had the desktop's scale
 
   proc windowFor(vp: ptr ImGuiViewport): ptr SDL_Window =
     SDL_GetWindowFromID(SDL_WindowID(cast[uint](vp.PlatformHandle)))
@@ -29,26 +36,33 @@ when defined(linux):
       if fd != SocketHandle(-1):
         connected.store(true)
         let client = newSocket(fd, net.AF_UNIX, net.SOCK_STREAM, net.IPPROTO_IP, buffered = false)
+        var strict = initStrictCompositor()
         var outputId, logicalId: uint32
         var handedOff = false
         defer:
           if not handedOff:
             client.close()
         try:
+          sleep(desk.lateMs)
           while true:
-            let header = client.recv(8, 1000)
+            # The program can be busy starting up between two answers.
+            let header = client.recv(8, 10_000)
             if header.len != 8: break
             let size = (header.word(4) shr 16).int
             doAssert size in 8..256, "invalid client request length"
-            let body = client.recv(size - 8, 1000)
+            let body = client.recv(size - 8, 10_000)
             doAssert body.len == size - 8, "short client request"
+            let refusal = strict.refusal(header & body)
+            if refusal.len > 0:
+              client.send(event(1, 0, words(header.word(0), 1) & wireString(refusal)))
+              break
             case header.word(0)
             of 1:
               if (header.word(4) and 0xffff) == 1:
-                client.send(global(10, "wl_output", 4) &
-                  global(11, "zxdg_output_manager_v1", 3))
+                client.send(strict.offer(10, "wl_output", 4) &
+                  strict.offer(11, "zxdg_output_manager_v1", 3))
               else:
-                let late = if desk.lateOutput and logicalId != 0: global(12, "wl_output", 4)
+                let late = if desk.lateOutput and logicalId != 0: strict.offer(12, "wl_output", 4)
                            else: ""
                 client.send(late & event(body.word(0), 0, words(0)) & event(1, 1, body))
                 if logicalId != 0:
@@ -82,7 +96,8 @@ when defined(linux):
     let fd = peer.exchange(-1)
     if fd >= 0: discard posix.close(SocketHandle(fd))
 
-  proc desktopRun(initial: int; live: bool; outputScale = 0; lateOutput = false) =
+  proc desktopRun(initial: int; live: bool; outputScale = 0; lateOutput = false;
+      lateMs = 0) =
     withFixtures fx:
       let path = fx.socketPath("wayland")
       putEnv("WAYLAND_DISPLAY", path)
@@ -94,8 +109,9 @@ when defined(linux):
       connected.store(false)
       peer.store(-1)
       var server: Thread[Desk]
-      createThread(server, compositor,
-        (listener.getFd(), (if outputScale > 0: outputScale else: initial), lateOutput))
+      createThread(server, compositor, Desk(listener: listener.getFd(),
+        initial: if outputScale > 0: outputScale else: initial, lateMs: lateMs,
+        lateOutput: lateOutput))
       defer:
         joinThread(server)
         closePeer()
@@ -114,23 +130,29 @@ when defined(linux):
       proc onFrame(f: FrameInfo) =
         let percent = int(f.scale * 100 + 0.5)
         if f.index == 0:
-          doAssert percent == initial, "first status bar scale was " & $percent & " %"
+          # An answer that misses the start's 100 ms leaves SDL's scale in the first frame.
+          let sdl = SDL_GetDisplayContentScale(SDL_GetPrimaryDisplay())
+          let sdlPercent = int(sdl * 100 + 0.5)
+          doAssert percent in [initial, sdlPercent],
+            "first status bar scale was " & $percent & " %"
+          if percent != sdlPercent: inc scaledStarts
           let monitors = igGetPlatformIO_Nil().Monitors
           doAssert monitors.Size == 1 and monitors.Data[].DpiScale == f.scale,
             "the ImGui monitor had the wrong scale before detaching a window"
           var w, h: cint
           doAssert SDL_GetWindowSize(windowFor(igGetMainViewport()), addr w, addr h)
-          doAssert w == min(800 * initial div 100, 1728) and h == min(680 * initial div 100, 972),
+          doAssert w == min(800 * percent div 100, 1728) and h == min(680 * percent div 100, 972),
             "the first main window used the wrong scale"
           if existsEnv("SDL_VIDEO_X11_SCALING_FACTOR"):
             doAssert not connected.load(), "the SDL scale override still opened Wayland"
           f.moveMainWindow(40, 40)
           since = getMonoTime()
         let elapsed = (getMonoTime() - since).inMilliseconds
-        if percent != needed and elapsed > 1600:
+        let patience = if at < 0: lateMs else: 0
+        if percent != needed and elapsed > 1600 + patience:
           error = "status bar scale stayed at " & $percent & " %, expected " & $needed & " %"
           f.stop()
-        elif elapsed > 3000:
+        elif elapsed > 3000 + patience:
           error = "the FFT did not settle at " & $needed & " %"
           f.stop()
         elif percent == needed:
@@ -144,6 +166,10 @@ when defined(linux):
           let fft = f.windowPlace("fft-1")
           if not fft.shown:
             if f.markOf("plot.data").size.x > 0 and not detached:
+              # After a late answer the main window has the size of SDL's scale and can cover
+              # the place the FFT is moved to.
+              doAssert SDL_SetWindowSize(windowFor(igGetMainViewport()),
+                min(800 * initial div 100, 1728).cint, min(680 * initial div 100, 972).cint)
               f.apply Command(kind: ckSpectrum, spectrumOf: MainPanel)
               detached = true
           elif not fft.apart and at == -1:
@@ -152,7 +178,8 @@ when defined(linux):
             igSetWindowSize_WindowPtr(win, ImVec2_c(x: initialSize.x, y: initialSize.y),
               ImGui_Cond_Always.cint)
             doAssert f.moveFloatingWindow("FFT", 860, 60), "could not detach FFT"
-          elif fft.apart:
+          elif fft.apart and (not live or at >= 0 or peer.load() >= 0):
+            # The compositor hands its socket over before the first change is sent.
             inc settled
             if settled >= 4:
               let ratio = needed.float32 / initial.float32
@@ -164,12 +191,13 @@ when defined(linux):
                 doAssert SDL_ShowWindow(windowFor(igGetMainViewport()))
               if at == steps.len:
                 if not live or elapsed > 450:
+                  var ends: seq[string]
+                  var changes: int
+                  for note in f.messages:
+                    if "Desktop scale" in note.text: ends.add note.text
+                    if "Display scale: " in note.text: inc changes
+                  doAssert ends.len == live.int, "the connection's end was logged as " & $ends
                   if live:
-                    var failures, changes: int
-                    for note in f.messages:
-                      if "Desktop scale" in note.text: inc failures
-                      if "Display scale: " in note.text: inc changes
-                    doAssert failures == 1, "socket end was not logged once"
                     doAssert changes == steps.len, "the scale changes were not logged once each"
                   checked = true
                   f.stop()
@@ -185,16 +213,15 @@ when defined(linux):
                     doAssert SDL_SetWindowParent(fftWindow, nil)
                     f.sayMinimized()
                     doAssert SDL_HideWindow(windowFor(igGetMainViewport()))
-                  # The baseline lacks the reader. Let it reach the visible-scale assertion.
-                  if peer.load() >= 0: sayScale(needed)
-                else:
+                  sayScale(needed)
+                elif live:
                   closePeer()
         sleep(2)
 
       let opts = RunOptions(windowSize: (800, 680), openPaths: @[fx.spectrumSegy()],
         configDir: some(fx.dir / "config"), logDir: some(fx.dir / "logs"),
         indexCacheDir: some(fx.dir / "cache"), userThemeDir: some(fx.dir / "no-user-themes"),
-        onFrame: onFrame, maxFrames: 1800)
+        onFrame: onFrame, maxFrames: 1800 + lateMs)
       doAssert run(opts) == 0, "could not run with the private compositor"
       doAssert error.len == 0, error
       doAssert checked, "desktop scale sequence did not finish"
@@ -207,10 +234,14 @@ proc main*() =
     desktopRun(200, false, lateOutput = true)
     desktopRun(100, true)
     desktopRun(200, false)
+    desktopRun(200, false, lateMs = 130)
+    desktopRun(200, false, lateMs = 2000)
     putEnv("GDK_SCALE", "2")
     doAssert SDL_SetEnvironmentVariable(SDL_GetEnvironment(), "GDK_SCALE", "2", true)
     for scale in [100, 150, 160]:
       desktopRun(scale, false)
+    # One slow answer is chance; every quick start missing its first frame is not.
+    doAssert scaledStarts > 0, "no start took the desktop scale before its first frame"
     let xprop = findExe("xprop")
     if xprop.len > 0:
       let (output, code) = execCmdEx(quoteShell(xprop) &

@@ -9,12 +9,16 @@ when defined(linux):
     Display = 1'u32
     Registry = 2'u32
     RegistrySync = 3'u32
-    OutputSync = 4'u32
-    OutputManager = 5'u32
-    FirstOutput = 6'u32
+    # The server refuses a new object whose number is not the next one, so these
+    # follow the order of the requests. The second sync comes after the outputs.
+    OutputManager = 4'u32
+    FirstOutput = 5'u32
     MaxOutputs = 64
     MaxMessage = 4096
     MaxPending = 16384
+    MaxErrorText = 200
+    StartWaitMs = 100
+    SilenceSeconds = 10
 
   type
     OutputPhase = enum
@@ -36,7 +40,8 @@ when defined(linux):
       phase: OutputPhase
       outputs: seq[LogicalOutput]
       manager: uint32
-      nextId, firstLateOutputId: uint32
+      nextId, syncId: uint32
+      heard: MonoTime
       incoming, outgoing, problem: string
 
   proc `=destroy`(socket: WaylandSocket) =
@@ -200,37 +205,58 @@ when defined(linux):
           output.connector = move(text)
       else: discard
 
+  proc displayError(s: var WaylandScreens; data: openArray[char]) =
+    ## Keeps the text of wl_display.error(object, code, message) as the problem.
+    var text = ""
+    if readString(data, 8, text) == data.len and text.len > 0:
+      text.setLen(min(text.len, MaxErrorText))
+      for c in text.mitems:
+        if c notin ' '..'~':
+          c = '?'
+      s.problem = "the compositor reported an error: " & text
+
+  proc finishExchange(s: var WaylandScreens): bool =
+    result = true
+    s.phase = ready
+    for output in s.outputs:
+      # The round trip only covers outputs bound before we requested it.
+      if output.objectId < s.syncId and output.size == (0, 0):
+        s.problem = "the compositor did not provide a logical output size"
+        result = false
+
   proc dispatch(s: var WaylandScreens; id, op: uint32; data: openArray[char]): bool =
     result = false
     case id
     of Display:
-      # A display error is terminal. Its payload is never consumed.
-      result = op == 1 and data.len == 4 # delete_id
+      if op == 0:
+        s.displayError(data)
+      else:
+        result = op == 1 and data.len == 4 # delete_id
     of Registry:
       result = s.registryEvent(op, data)
-    of RegistrySync, OutputSync:
-      if op == 0 and data.len == 4:
-        if id == RegistrySync and s.phase == listing:
-          if s.manager != 0:
-            s.phase = binding
-            s.nextId = FirstOutput
-            # v2 sends xdg_output.done even when the compositor supports v3.
-            s.bindGlobal("zxdg_output_manager_v1", s.manager, 2, OutputManager)
-            result = true
-            for i in 0..<s.outputs.len:
-              if not s.bindOutput(i):
-                return false
-            s.firstLateOutputId = s.nextId
-            s.request(Display, 0, OutputSync)
-        elif id == OutputSync and s.phase == binding:
-          s.phase = ready
-          result = true
+    of RegistrySync:
+      if op == 0 and data.len == 4 and s.phase == listing and s.manager != 0:
+        s.phase = binding
+        s.nextId = FirstOutput
+        # v2 sends xdg_output.done even when the compositor supports v3.
+        s.bindGlobal("zxdg_output_manager_v1", s.manager, 2, OutputManager)
+        result = true
+        for i in 0..<s.outputs.len:
+          if not s.bindOutput(i):
+            return false
+        s.syncId = s.nextId
+        inc s.nextId
+        s.request(Display, 0, s.syncId)
     else:
-      for output in s.outputs.mitems:
-        if output.objectId != 0 and id in output.objectId..output.objectId + 1:
-          return output.outputEvent(id != output.objectId, op, data)
-      # Events already in flight can arrive after registry.global_remove.
-      result = id in FirstOutput..<s.nextId
+      if id == s.syncId:
+        if op == 0 and data.len == 4 and s.phase == binding:
+          result = s.finishExchange()
+      else:
+        for output in s.outputs.mitems:
+          if output.objectId != 0 and id in output.objectId..output.objectId + 1:
+            return output.outputEvent(id != output.objectId, op, data)
+        # Events already in flight can arrive after registry.global_remove.
+        result = id in FirstOutput..<s.nextId
 
   proc feed(s: var WaylandScreens; bytes: openArray[char]): bool =
     let start = s.incoming.len
@@ -258,7 +284,9 @@ when defined(linux):
     errno in [EAGAIN, EINTR]
 
   proc poll*(s: var WaylandScreens) =
-    ## Receives one bounded batch and sends queued requests without waiting.
+    ## Receives one bounded batch and sends queued requests without waiting. Ends the
+    ## connection when the compositor falls silent for 10 s before `open`'s round trips
+    ## are complete.
     let fd = s.socket.fd
     if s.socket.opened:
       var buf {.noinit.}: array[MaxMessage, char]
@@ -268,8 +296,14 @@ when defined(linux):
       elif n < 0:
         if not retryable():
           s.fail("the Wayland socket could not be read")
-      elif not s.feed(buf.toOpenArray(0, n - 1)):
-        s.fail("the compositor did not provide valid Wayland output data")
+        elif s.phase != ready and (getMonoTime() - s.heard).inSeconds >= SilenceSeconds:
+          s.fail("the compositor did not answer within " & $SilenceSeconds & " s")
+      else:
+        # Counted from the last answer: the program's own pause is not the compositor's.
+        s.heard = getMonoTime()
+        if not s.feed(buf.toOpenArray(0, n - 1)):
+          s.fail(if s.problem.len > 0: move(s.problem)
+                 else: "the compositor did not provide valid Wayland output data")
 
       if s.outgoing.len > 0:
         let n = send(fd, addr s.outgoing[0], s.outgoing.len, MSG_NOSIGNAL)
@@ -281,6 +315,7 @@ when defined(linux):
 
   proc open*(s: var WaylandScreens; name, runtime: string) =
     ## Opens the named Unix socket and waits up to 100 ms for its first round trips.
+    ## `poll` completes them when the compositor answers later.
     ## Relative socket names are resolved in the Wayland runtime directory.
     let path = if name.startsWith('/'): name
                elif runtime.startsWith('/'): runtime & "/" & name
@@ -299,21 +334,14 @@ when defined(linux):
       else:
         s.request(Display, 1, Registry)
         s.request(Display, 0, RegistrySync)
-        let deadline = getMonoTime() + initDuration(milliseconds = 100)
-        while s.problem.len == 0 and s.phase != ready:
-          let remaining = (deadline - getMonoTime()).inMilliseconds
-          if remaining <= 0:
-            s.fail("the compositor did not answer within 100 ms")
-          else:
-            let events = POLLIN or (if s.outgoing.len > 0: POLLOUT else: 0.cshort)
-            var wait = TPollfd(fd: fd.cint, events: events)
-            if posix.poll(addr wait, 1, remaining.cint) > 0:
-              s.poll()
-        if s.problem.len == 0:
-          for output in s.outputs:
-            # The round trip only covers outputs bound before we requested it.
-            if output.objectId < s.firstLateOutputId and output.size == (0, 0):
-              s.fail("the compositor did not provide a logical output size")
-              break
+        s.heard = getMonoTime()
+        let deadline = s.heard + initDuration(milliseconds = StartWaitMs)
+        var remaining = StartWaitMs.int64
+        while remaining > 0 and s.problem.len == 0 and s.phase != ready:
+          let events = POLLIN or (if s.outgoing.len > 0: POLLOUT else: 0.cshort)
+          var wait = TPollfd(fd: fd.cint, events: events)
+          if posix.poll(addr wait, 1, remaining.cint) > 0:
+            s.poll()
+          remaining = (deadline - getMonoTime()).inMilliseconds
 
   {.pop.}

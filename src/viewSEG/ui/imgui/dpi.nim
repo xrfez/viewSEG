@@ -125,7 +125,8 @@ when defined(linux):
         return effectiveScale(screen.sample, sdl, desktop.gdk)
 
 proc startDesktopScale*() =
-  ## Takes the initial Xwayland scale snapshot before window creation.
+  ## Takes the initial Xwayland scale snapshot before window creation. A compositor
+  ## that answers after 100 ms is followed by `pollDesktopScale` instead.
   when defined(linux):
     let name = getEnv("WAYLAND_DISPLAY")
     desktop.enabled = followsDesktop($SDL_GetCurrentVideoDriver(), name,

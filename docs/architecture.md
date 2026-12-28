@@ -1004,18 +1004,24 @@ SEG kind (`core/filekinds`: `fkDat`, `fkVib`), never by their extension. Both go
 ## Display scale under Xwayland
 
 On Linux under Xwayland, `platform/waylandscreens` asks the compositor for its output
-names and logical sizes over a private, nonblocking Wayland socket. Before the first
-window, the initial exchange has a 100 ms budget. The event loop reads a bounded
-batch each pass, including with the main window minimized.
+names and logical sizes over a private, nonblocking Wayland socket. The program waits
+at most 100 ms for the initial exchange before it makes the first window. The event
+loop reads a bounded batch each pass, including with the main window minimized, and
+completes an exchange that takes longer. An error, a closed socket, or 10 s without
+an answer during the exchange ends the connection with one message, which holds the
+text of the compositor's own error. New object numbers go out in the order of the
+requests without a gap, because libwayland-server refuses any other.
 
 `ui/imgui/dpi` matches SDL displays by connector name, ignoring an SDL size suffix
-after a space. A single display and output can also be paired without a name match.
+after a space. A single X11 screen and a single output are paired whatever their
+names, also when the X server is not the session's Xwayland (Xvfb, Xephyr or a VNC
+server started from a Wayland session). `SDL_VIDEO_X11_SCALING_FACTOR` overrides the
+scale this gives.
 Where SDL reports 1 or echoes `GDK_SCALE`, the UI uses the ratio of the longer X11
 pixel side to the longer Wayland logical side, rounded to 1/120. A live change must
 stand for 250 ms because the two sizes can reach the program in different frames.
 When a match disappears, the display keeps its last accepted ratio or uses SDL's
-scale. `SDL_VIDEO_X11_SCALING_FACTOR` takes priority. Other video drivers use their
-SDL scales.
+scale. Other video drivers use their SDL scales.
 
 After the SDL backend updates its monitor list, the frontend supplies these scales
 to ImGui before it creates viewports. The same scale feeds each viewport and the
