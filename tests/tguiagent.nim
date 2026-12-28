@@ -46,9 +46,10 @@
 ## ... window: one of window, plot, ...". With the plot's image drawn time
 ## down after the agent turned it, "turned: the killed trace's row 776"
 ## (pixels of ink). With the sign not lingering (`lingering` never set),
-## "no lingering sign after the agent went". With `pictureOf` not knowing a
-## panel with no trace to draw, "not idle with every trace hidden: ... not
-## drawn yet"; with the plot's last image given whatever the window shows,
+## "no lingering sign after the agent went". Closing the client after the connected
+## frame drew but before checking it also gave that failure with the live client count.
+## With `pictureOf` not knowing a panel with no trace to draw, "not idle with every trace
+## hidden: ... not drawn yet"; with the plot's last image given whatever the window shows,
 ## "a screenshot of the plot with every trace hidden".
 ##
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
@@ -407,19 +408,21 @@ proc main*() =
             stage = 2
         of 2:
           if ok and msg == "gone": gone = getMonoTime()
-          if gone != MonoTime() and f.agentControl.clients == 0:
+          if gone != MonoTime():
             if f.markOf("status.agent lingering").size.x > 0:
               if f.agentControl.lastCall != "state": fail("the last call: " &
                 f.agentControl.lastCall)
               elif f.markOf("status.agent connected").size.x > 0: fail("connected, and lingering")
               elif f.ink.nearest(colours) != 1:
                 fail("the lingering sign is not halfway to dim: " & $f.ink)
-            elif getMonoTime() - gone < initDuration(seconds = 1):
-              fail("no lingering sign after the agent went")
-            else:
-              back = getMonoTime()
-              if f.ink.nearest(colours) != 2: fail("the sign is not dim again: " & $f.ink)
-              else: stage = 3
+            elif f.markOf("status.agent connected").size.x <= 0:
+              # A client can leave after this frame drew the connected sign.
+              if getMonoTime() - gone < initDuration(seconds = 1):
+                fail("no lingering sign after the agent went")
+              else:
+                back = getMonoTime()
+                if f.ink.nearest(colours) != 2: fail("the sign is not dim again: " & $f.ink)
+                else: stage = 3
         else: f.stop()
         if stage < 3 and getMonoTime() - since > Patience:
           fail("stopped at stage " & $stage & ": the last call " & f.agentControl.lastCall &
