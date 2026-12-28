@@ -85,7 +85,7 @@ proc stripShot*(state: AppState; fe: Frontend; arguments: string;
   let base = state.sessions[i].base
   let edits = state.editsOf(k)
   let killed = state.cachedEffective(k).killed
-  let dt = state.panels[k].layout.dtMs
+  let layout = state.panels[k].layout
   var ask = StripAsk(firstPos: high(int), lastPos: -1, loMs: Inf, hiMs: -Inf)
   var picks = 0
   let shown = state.panels[k].shown
@@ -95,7 +95,8 @@ proc stripShot*(state: AppState; fe: Frontend; arguments: string;
     if id >= first and id <= last and not pick.isNaN and
         (layer.display.breakShowWeak or not b.faintOf(t)):
       # where the plot draws the pick (`view/breakbars`)
-      let drawn = pick + b.shiftOf(t) + displayShiftMs(edits, t, dt, killed.binarySearch(t) >= 0)
+      let drawn = pick + b.plotShift(t, layout.t0Ms) +
+        displayShiftMs(edits, t, layout.dtMs, killed.binarySearch(t) >= 0)
       ask.firstPos = min(ask.firstPos, pos)
       ask.lastPos = max(ask.lastPos, pos)
       ask.loMs = min(ask.loMs, drawn)

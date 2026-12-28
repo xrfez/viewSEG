@@ -298,6 +298,7 @@ type
     file*: RecordFile
     offsetUnit*: string
     dtMs*: float64
+    plotT0Ms*: float64 ## Time of sample 0 on the panel's axis, in ms.
     positions*: seq[int]
       ## per trace of the record, its place in the panel (-1 when the trace filter hides it);
       ## empty: not known
@@ -375,7 +376,8 @@ proc marksStanding(marks: PickMarks): JsonNode =
 
 proc shiftsOf(b: FirstBreaks; e: FileEdits; c: PickContext; i: int): tuple[align, edit: float64] =
   let t = b.first + i
-  (b.shiftOf(t), displayShiftMs(e, t, c.dtMs, c.ruleKilled.binarySearch(t) >= 0))
+  result = (b.plotShift(t, c.plotT0Ms), displayShiftMs(e, t, c.dtMs,
+    c.ruleKilled.binarySearch(t) >= 0))
 
 proc pickRow(b: FirstBreaks; keys: openArray[TraceKeys]; e: FileEdits; c: PickContext;
     skip: Skip; i: int; basis: uint64): JsonNode =
@@ -604,6 +606,7 @@ proc picksPart*(state: AppState; ask: TableAsk): JsonNode =
   let b = state.shownBreaks(k) # one copy
   var ctx = PickContext(file: state.fileFacts(i, state.panels[k].layers[0].source.gather),
     offsetUnit: $state.breakOffsetUnit(k, b), dtMs: state.panels[k].layout.dtMs,
+    plotT0Ms: state.panels[k].layout.t0Ms,
     ruleKilled: state.cachedEffective(k).killed, marks: marks)
   ctx.positions = positionsOf(state.panels[k].shown, b.first, b.pickMs.len)
   result = picksTable(b, state.sessions[i].filePtr[].index.keys, state.editsOf(k), ctx,

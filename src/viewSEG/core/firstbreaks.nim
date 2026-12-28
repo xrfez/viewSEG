@@ -90,8 +90,10 @@ type
       ## per trace of the record: why the picker left it out, as the job saw it; empty when
       ## none was (`srNone` for a trace it picked or looked at)
     shiftMs*: seq[float64]
-      ## per trace: what to add to its times (they are on its own time axis)
-      ## for the plot's, which draws every trace from the layout's first time
+      ## Per trace, what to add to its file times to use the picker's origin.
+    originMs*: float64
+      ## Start in ms of the record's first seismic trace with a usable interval, or 0
+      ## when that start is unknown. The picker uses it as the origin for `shiftMs`.
     flagged*: seq[bool]
       ## per trace: off the model or off its neighbours (`rule`: `core/breakrule`)
     dtMs*: float64 ## the record's sample interval
@@ -350,10 +352,15 @@ func setRule*(b: var FirstBreaks) =
   b.medianDiffMs = b.rule.medianMs
 
 func shiftOf*(b: FirstBreaks; trace: int): float64 =
-  ## Header alignment to add to the file-time times of file trace `trace` for the plot's
-  ## axis (`layoutT0 - keys.t0Ms`); 0 when it has none. Not an edit shift.
+  ## Header alignment in ms from file trace `trace` to the picker's `originMs`.
+  ## Returns 0 when the trace has no alignment.
   let i = b.place(trace)
   if i >= 0 and i < b.shiftMs.len and not b.shiftMs[i].isNaN: b.shiftMs[i] else: 0.0
+
+func plotShift*(b: FirstBreaks; trace: int; plotT0Ms: float64): float64 {.inline.} =
+  ## Alignment to add to the file times of `trace` for the plot's axis in ms.
+  ## `plotT0Ms` is the panel layout's origin, which follows the traces it shows.
+  b.shiftOf(trace) + (plotT0Ms - b.originMs)
 
 func withModel*(b: FirstBreaks; m: BreakModel): FirstBreaks =
   ## `b` as the overlay shows it with the model `m`: unchanged when `m` is not given (or

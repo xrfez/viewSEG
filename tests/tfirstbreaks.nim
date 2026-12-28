@@ -46,6 +46,8 @@
 ## Explaining a missing onset gave an ordinary pick an earlier-onset reason.
 ## Omitting the readout reason or the key's count lost the corresponding onset explanation.
 ## Keeping the first pass's onsets after a cut left an onset in the failed result's summary.
+## Seen to fail with the picker's origin used as the plot's: filtering out the first trace
+## drew the bars 10 px late or early (50 ms). The picks table and strip time were off too.
 
 import std/[algorithm, assertions, json, math, os, strutils]
 import parseSEG
@@ -53,11 +55,15 @@ from parseSEG/model/traceindex import mindex
 import processSEG/core/[types, workspace]
 import processSEG/qc/firstbreak
 import viewSEG/core/[breakmodel, correlateread, cutfile, displaypresets, firstbreakjobs,
-  firstbreaks, join, snrwindows, threads]
+  firstbreaks, geometry, join, orientation, pickstrip, snrwindows, threads, viewport]
 import viewSEG/core/state {.all.}
 from viewSEG/core/flows/mapqc import breakKeyFor
 from viewSEG/core/edits import FileEdits
-from viewSEG/remote/agenttables import Page, PickColumns, PickContext, picksTable
+from viewSEG/remote/agenttables import Page, PickColumns, PickContext, TableAsk, picksPart,
+  picksTable
+from viewSEG/remote/strips import stripShot
+from viewSEG/remote/tools import Frontend, Picture, Shot
+import viewSEG/view/breakbars
 import utils/[breakfiles, fixtures, waiting]
 
 var
@@ -608,6 +614,108 @@ proc main*() =
       # its time is on its own axis (its break is at the true time), the plot's is 50 ms earlier
       doAssert abs(b.pickOf(5) - arrivalMs(offsetOf(5))) <= 12 and
         abs(b.modelOf(5) - arrivalMs(offsetOf(5))) <= 8
+
+  block filteringTheFirstTraceKeepsBarsAtTheirSamples:
+    withFixtures fx:
+      const firstComponent = 12
+      var misses: seq[string]
+      for delay in [100.0, 0.0, 50.0]:
+        let firstStart = delay
+        proc shotKeys(i: int; k: var TraceKeys): float64 =
+          k.t0Ms = (if i == 0: firstStart elif i == 20: 60.0 else: 50.0)
+          k.traceCode = if i == 0: firstComponent else: 13
+          result = arrivalMs(k.offset)
+        let path = fx.customShot("first-start-" & $int(firstStart) & ".sgy", Traces, shotKeys)
+        var st = initAppState()
+        defer: st.shutdown()
+        var settings = st.settings
+        settings.hideKilled = true
+        st.apply Command(kind: ckSettings, settings: settings)
+        st.apply Command(kind: ckShowFile, panel: MainPanel, path: path)
+        doAssert st.settle(st.panel(MainPanel).laidOut and st.jobs.active.len == 0)
+        let plot = Rect(size: vec2(600, 400))
+        var shownView = st.panel(MainPanel).view
+        shownView.columns = int(plot.size.x)
+        shownView.rows = int(plot.size.y)
+        st.apply Command(kind: ckView, panel: MainPanel, view: shownView)
+        var display = st.panel(MainPanel).layers[0].display
+        display.firstBreaks = true
+        display.breakShowWeak = true
+        display.breakModel = BreakModel(source: bmGiven, v1: 2500, interceptMs: 20)
+        holdBreaks.close()
+        breaksHeld.close()
+        setJobHook(breaksHook)
+        defer:
+          holdBreaks.open()
+          setJobHook(nil)
+        st.apply Command(kind: ckDisplay, panel: MainPanel, display: display)
+        doAssert waitUntil(breaksHeld.isOpen), "the first-break job did not start"
+        let base = st.sessions[0].base
+        let all = st.panel(MainPanel).layers[0].filter
+        var filtered = all
+        filtered.components = {uint8(firstComponent)}
+        for mode in ["component off", "all", "killed and hidden"]:
+          if mode == "component off":
+            st.apply Command(kind: ckFilter, panel: MainPanel, filter: filtered)
+            holdBreaks.open()
+            setJobHook(nil)
+            st.apply Command(kind: ckSort, panel: MainPanel,
+              order: @[SortKey(field: hfChannel, descending: true)])
+          elif mode == "all":
+            st.apply Command(kind: ckFilter, panel: MainPanel, filter: all)
+          else:
+            st.apply Command(kind: ckEdit, panel: MainPanel, edit: teKilled, on: true,
+              edited: @[base])
+          let hidden = mode != "all"
+          let start = if hidden: 50.0 else: firstStart
+          let count = Traces - ord(hidden)
+          let label = "first trace at " & $firstStart & " ms, " & mode
+          doAssert st.settle(st.panel(MainPanel).shown.len == count and
+            st.panel(MainPanel).layout.t0Ms == start and st.jobs.active.len == 0 and
+            not st.sorting(0)), label & ", layout start " & $st.panel(MainPanel).layout.t0Ms &
+              ", traces shown " & $st.panel(MainPanel).shown.len & ", sorting " & $st.sorting(0)
+          let p = st.panel(MainPanel)
+          let b = st.shownBreaks(0)
+          doAssert b.state == bkDone and (0 notin p.shown) == hidden
+          if hidden:
+            doAssert p.shown[0] == Traces - 1
+          let view = Viewport(traces: Span(lo: -0.5, hi: float64(count) - 0.5),
+            timeMs: Span(lo: 0, hi: 2000))
+          let g = breakGeometry(b, p.shown, p.layout, view, TimeDown, plot)
+          var seen: set[MarkKind]
+          for mark in g.marks:
+            if mark.trace == 20 and mark.kind in {bmModel, bmPick}:
+              seen.incl mark.kind
+              let fileMs = if mark.kind == bmModel: b.modelOf(20) else: b.pickOf(20)
+              let want = (start + fileMs - 60.0) / 5
+              if abs(mark.a.y - want) > 0.01:
+                misses.add(label & " " & $mark.kind & " at " & $mark.a.y &
+                  " px, sample at " & $want & " px")
+          doAssert seen == {bmModel, bmPick}, label & " has " & $seen & ": " & b.readoutText(20)
+          let picks = st.picksPart(TableAsk(panel: int(MainPanel), page: Page(limit: Traces)))
+          doAssert picks["available"].getBool, $picks
+          let row = picks["rows"][20]
+          doAssert row[PickColumns.find("pickMs")].getFloat == b.pickOf(20)
+          doAssert row[PickColumns.find("modelMs")].getFloat == b.modelOf(20)
+          let expectPick = b.pickOf(20) + start - 60.0
+          let expectModel = b.modelOf(20) + start - 60.0
+          if abs(row[PickColumns.find("drawnPickMs")].getFloat - expectPick) > 0.01 or
+              abs(row[PickColumns.find("drawnModelMs")].getFloat - expectModel) > 0.01:
+            misses.add(label & " picks table disagrees with the plot time")
+          var request: StripAsk
+          let frontend = Frontend(shootStrip: proc (panel: PanelId; ask: StripAsk;
+              breaks: FirstBreaks; region: var PixelRect): Shot =
+            request = ask
+            region = PixelRect(w: 1, h: 1)
+            result = Shot(pixels: @[Rgba()], width: 1, height: 1))
+          var picture: Picture
+          let strip = %*{"strip": {"windowMs": 10, "traces": [base + 20, base + 20]}}
+          let refusal = st.stripShot(frontend, $strip, picture)
+          doAssert refusal.len == 0, refusal
+          if abs(request.loMs - (expectPick - 10)) > 0.01 or
+              abs(request.hiMs - (expectPick + 10)) > 0.01:
+            misses.add(label & " strip is not centred on the pick's plot time")
+      doAssert misses.len == 0, misses.join("\n")
 
   block aSmoothDriftIsNotOffItsNeighbours:
     # the residual from the model drifts past 12 ms along the spread, an 80 ms bump over 28

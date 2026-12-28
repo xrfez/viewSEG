@@ -280,7 +280,7 @@ proc breaksOfRecord*(file: ptr SeismicFile; path: string; traces: Slice[int];
   ##   the plot's reader takes it; a trace with another interval is not live.
   ##   Without one the result is `bkFailed`.
   ## - A trace's times are on its own axis (`t0Ms`; one without a `t0Ms` is
-  ##   taken to start where the plot's axis does); `shiftMs` moves them to the plot's.
+  ##   taken to start at the picker's `originMs`); `shiftMs` moves them to that origin.
   ## - The model is fitted from the traces `fitMask` says (all, unless the
   ##   record has several components; `off` are those the panel switches off);
   ##   every live trace gets its time from it. A header offset of 0 is unset.
@@ -337,6 +337,7 @@ proc breaksOfRecord*(file: ptr SeismicFile; path: string; traces: Slice[int];
     result.why = "the sample interval is not known"
     return
   result.dtMs = dt
+  result.originMs = layoutT0
   var dead: seq[int] # rows of the record that are not live: killed, other interval, undecodable
   var why = newSeq[SkipReason](n) # the first reason a row was left out
   proc leave(row: int; reason: SkipReason) =

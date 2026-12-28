@@ -17,7 +17,7 @@
 ## - A pick the fit finds off the model (`mismatched`) has a link along time
 ##   between the two bars and a heavier pick bar.
 ## - Times are drawn where the plot draws that sample: each trace's own time
-##   axis moved to the layout's (`shiftOf`), and a pick also by the trace's
+##   axis moved to the layout's (`plotShift`), and a pick also by the trace's
 ##   edit shift (`displayShiftMs`). The model is not moved by an edit.
 ## - A stored mark (`core/records/pickstore`, read as `PickMark`) of a trace in view is
 ##   drawn on that trace's live pick, in a third ink: kept (`bmKept`) two ticks along time at
@@ -148,7 +148,7 @@ func breakGeometry*(b: FirstBreaks; shown: openArray[int]; layout: PanelLayout;
   ## scale). `shown[position]` is the file trace at each position. Without
   ## `showWeak` a pick that is `faint` has no mark. Empty unless `b` is done.
   ## `modelOf` and `pickOf` are file time. Both are drawn on the layout's axis
-  ## (header alignment, `shiftOf`). The pick, including a far-off first-pass
+  ## (including after filtering, `plotShift`). The pick, including a far-off first-pass
   ## marker (`pickOf`), is then moved by the trace's edit shift
   ## (`displayShiftMs`): display time, the same move the plot applies to the
   ## samples. The model is not moved by an edit. A killed trace is not moved
@@ -170,7 +170,7 @@ func breakGeometry*(b: FirstBreaks; shown: openArray[int]; layout: PanelLayout;
   func centre(p: int): float32 = screenOf(view, m, plot, axTraces, float64(p))
   result.lines = perPos < LineBelow
   func times(trace: int): (float64, float64) =
-    let sh = b.shiftOf(trace)
+    let sh = b.plotShift(trace, layout.t0Ms)
     (b.modelOf(trace) + sh, b.pickOf(trace) + sh + displayShiftMs(edits, trace, layout.dtMs,
       killed.binarySearch(trace) >= 0))
   func timeY(t, shift: float64): float32 =
@@ -185,7 +185,7 @@ func breakGeometry*(b: FirstBreaks; shown: openArray[int]; layout: PanelLayout;
     if i < rows.len and rows[i].trace == trace:
       let dead = killed.binarySearch(trace) >= 0 or edits.has(teKilled, trace)
       let live = b.pickOf(trace)
-      let shift = b.shiftOf(trace) + displayShiftMs(edits, trace, layout.dtMs, dead)
+      let shift = b.plotShift(trace, layout.t0Ms) + displayShiftMs(edits, trace, layout.dtMs, dead)
       template put(which: MarkKind; x0, x1, y0, y1: float32; old: bool) =
         o.add BreakMark(kind: which, a: tb.other.at(x0, y0), b: tb.other.at(x1, y1),
           position: p, trace: trace, stale: old)

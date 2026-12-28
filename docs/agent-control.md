@@ -1104,11 +1104,11 @@ Give an override (`pickMs`) in file time, from the first through the last sample
 the source trace. The gather can shift a trace onto its time axis and pad it with
 zeros. A time in that padding is refused with the source trace's time range.
 
-**Time base.** `pickMs`, `modelMs` and `residualMs` are the record's file time. The plot draws a
-pick moved by its trace's header alignment (`alignMs`) and edit shift (`editShiftMs`), at
-`drawnPickMs`, and the model moved by the alignment only, at `drawnModelMs`: plot time, the time
-of what `screenshot` shows (the `strip` text says "plot time" too). The answer's `timeBase` says
-this.
+**Time base.** `pickMs`, `modelMs` and `residualMs` are the record's file time. `alignMs` moves a
+trace's times onto the displayed plot's time axis, including when a filter changes the first
+visible seismic trace. `drawnPickMs` adds that alignment and `editShiftMs` to the pick.
+`drawnModelMs` adds the alignment to the model. `screenshot` with `strip` uses those same plot
+coordinates.
 
 **Flags** (`picks`): `killed`, `offModel`, `farOff`, `offNeighbours`, `noBreak`, `beyondRange`
 and `faint` (a pick not compared with the model; only on a trace that has a pick). The picker

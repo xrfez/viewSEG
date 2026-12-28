@@ -12,8 +12,8 @@ where they were recorded.
   and find the missing traces the acquisition template calls for. Follow a
   trace from the record to its station, then export folder QC counts for the
   daily report. [Missing traces and templates](docs/user/QUICKSTART.md#missing-traces)
-- **Check first-break picks.** Compare picks with the fitted model and nearby traces,
-  and see when an earlier onset makes a pick doubtful.
+- **Check first-break picks.** Picks and model bars line up with the displayed traces as you
+  filter them. Compare picks with nearby traces and see when an earlier onset makes a pick doubtful.
   [First-break overlay](docs/plot-window.md#first-break-overlay)
 - **Find stations with trace problems.** Trace quality opens on problem stations, with the
   complete list one click away. The summary and CSV explain the noisy count.

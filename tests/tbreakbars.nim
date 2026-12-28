@@ -17,8 +17,10 @@
 ## With stored marks added before the pick lines, "a pick line covers a stored mark".
 ## With the old cap of 2000 marked traces put back in line mode,
 ## "line mode draws 4000 ticks, wanted every mark".
+## Using the picker's origin after filtering failed "model-to-pick link misses 120–148 ms"
+## and displaced the verdict and the override in bar and line modes.
 
-import std/[math, strutils]
+import std/[assertions, math, strutils]
 import viewSEG/core/[breakmodel, edits, firstbreaks, geometry, orientation, panels, session,
   viewport]
 import std/options
@@ -45,6 +47,49 @@ proc made(n: int): FirstBreaks =
 
 proc main*() =
   let plot = Rect(pos: vec2(0, 0), size: vec2(600, 400))
+
+  block filteredMarksAndLinks:
+    var b = made(3)
+    b.shiftMs = @[0.0, -50.0, -54.0]
+    b.modelMs[1] = 120
+    b.pickMs[1] = 140
+    b.flagged[1] = true
+    let shown = @[2, 1]
+    let layout = PanelLayout(traces: 2, samples: 200, dtMs: 2, t0Ms: 50)
+    let view = Viewport(traces: Span(lo: -0.5, hi: 1.5), timeMs: Span(lo: 0, hi: 400))
+    var edits: FileEdits
+    discard edits.setTimeShifts([1], 8.0, 2.0)
+    let stored = @[PickMark(trace: 1, source: psAgent, verdict: pvBad,
+      algorithmMs: some(140.0), pickMs: some(155.0))]
+    var reversed = turnOf(orTimeAcross, firstAtTop = false)
+    reversed.reversed[axTime] = true
+    var misses: seq[string]
+    for turn in [TimeDown, reversed]:
+      let dense = turn.orientation == orTimeAcross
+      let area = if dense: Rect(size: vec2(400, 4)) else: plot
+      let g = breakGeometry(b, shown, layout, view, turn, area, edits = edits, stored = stored)
+      doAssert g.lines == dense
+      var links, overrides, verdicts = 0
+      for mark in g.marks:
+        if mark.trace == 1:
+          let a = view.dataAt(area, mark.a, turn).tMs
+          let z = view.dataAt(area, mark.b, turn).tMs
+          case mark.kind
+          of bmLink:
+            inc links
+            if abs(a - 120) > 0.01 or abs(z - 148) > 0.01:
+              misses.add($turn.orientation & " model-to-pick link misses 120–148 ms")
+          of bmRefused:
+            inc verdicts
+            if abs((a + z) / 2 - 148) > 0.01:
+              misses.add($turn.orientation & " verdict misses the pick at 148 ms")
+          of bmOverride:
+            inc overrides
+            if abs(z - 163) > 0.01 or min(abs(a - 163), abs(a - 148)) > 0.01:
+              misses.add($turn.orientation & " override or its link misses its plot time")
+          else: discard
+      doAssert (links, overrides, verdicts) == (1, 2, 1)
+    doAssert misses.len == 0, misses.join("\n")
 
   block lineKeepsEveryTrace:
     const n = 2000
