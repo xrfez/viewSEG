@@ -34,13 +34,11 @@ little-endian SEG-Y Rev 0 files. When a shipped SEG-D vendor map lists a recorde
 code as dead, those traces count as dead in Records, Trace quality, the map, slices and
 Output. Add files to the job again to refresh earlier job counts.
 
-Survey geometry warns when receiver positions supplied by SEG P1 and SPS disagree.
-viewSEG currently imports SEG P1 points as sources.
-
 A SEG-D slice whose source uses Rev 3 relative time writes headers from the slice's keys
 when the recording supplies a usable clock. The result explains why it rebuilt the headers.
-The import report also gives the count when traces were matched by record number and
-channel through the relation file.
+
+Import survey says how many traces it matched only by record number and channel. Check those
+traces' stations: a wrong relation file can give every trace another station.
 
 The Reference archive opens where you left it, fitted into the main window each time you
 open it: a first open after a start no longer reaches past the window's right or bottom edge.
