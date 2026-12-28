@@ -1506,7 +1506,9 @@ right of that line's first row. A change works it out again.
     turns that limit off. These six are the only limits: the point-by-point limits of older
     versions are gone. The force limits need the **100 % force =** box (the force, in the
     file's unit, that counts as 100 %): with it empty the table says which box to fill
-    and the other four limits still give the verdict. A trace shorter than its reference
+    and the other four limits still give the verdict. In **View > Grids > Vibrator QC**,
+    the file's result gives setup directions when a missing setting prevents a check.
+    The same sentence appears in the report, CSV and agent read. A trace shorter than its reference
     is judged to its own end (the note says so).
   - **Target force and which GF.** The average force limit is a percent of the *target*
     (the **Target force (%)** box, 100 at first, empty on a `.dat` or `.vib`: the drive level

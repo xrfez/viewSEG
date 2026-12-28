@@ -116,8 +116,7 @@ func vibQcWords*(option: VibQcOption): OptionDoc {.inline.} =
 func runWhyFor*(config: VibQcConfig; chosen, listing, listed: bool; ticked: int): string =
   ## Why the window's Run is greyed, as its tooltip says; "" when it can run. `chosen`: a
   ## folder or files are chosen; `listing`: the list is being made; `listed`: it is made.
-  if not config.configured: NotConfigured
-  elif config.blocked.len > 0: config.blocked
+  if config.blocked.len > 0: config.blocked
   elif not chosen: NothingChosen
   elif listing or not listed: ListingPhase
   elif ticked == 0: NoTicked

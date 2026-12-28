@@ -13,6 +13,7 @@ import ../core/[jobs, missingjobs, qualityjobs, qualityreport, state, vibfolderc
 from ../core/missingreport import ssReceivers
 from ../core/reportside import notCheckedNote, stackedNote, unreadNote
 from ../core/sigtypes import timeText
+from ../core/vibdocs import folderSentence
 from ../core/vibjudge import nil
 import agenttables
 
@@ -185,7 +186,7 @@ proc vibratorRun*(st: AppState; run: FolderRun; page: Page): JsonNode =
     rows.add %*[r.path.extractFilename, r.controller, r.vibrator,
       (if r.triggerNs == 0: "" else: timeText(r.triggerNs, 3)), r.shot.ffid, r.shot.line,
       r.shot.point, $r.kind, r.pair.extractFilename,
-      (if r.outcome == foJudged: $r.verdict else: $r.outcome), r.sentence, measures,
+      (if r.outcome == foJudged: $r.verdict else: $r.outcome), folderSentence(r), measures,
       measureJson(r.fileMeasures, vibjudge.qlAvgPhase),
       measureJson(r.plan, vibjudge.qlAvgPhase), r.polarity,
       warnings, r.problem]

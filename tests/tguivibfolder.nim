@@ -1,8 +1,8 @@
 ## Clicking a grid on its first menu frame missed the Vibrator QC tick.
 ## View > Grids > Vibrator QC in the running frontend, headless: the item
 ## is always active; the window is closed at the start, then a tab beside the
-## Seismic window. With no vibrator QC profile it says only that signature QC is
-## not configured (and where to set it) and lists nothing, though a folder is open;
+## Seismic window. Without a vibrator QC profile it names where to set one,
+## and lists nothing, though a folder is open;
 ## what the user sets in a Vibrator signature window is the configuration in
 ## force, with no button. The Files tab picks a folder (its subfolders only when
 ## ticked) or files through the native dialogs; the run matches an independent
@@ -205,7 +205,7 @@ proc main*() =
     createDir(fx.dir / "config")
     createDir(fx.dir / "logs")
     let scratch = currentSourcePath().parentDir.parentDir / ".scratch"
-    let notConfiguredShot = scratch / "vibfolder-not-configured.png"
+    let oneMissingShot = scratch / "vibmissing-one-100.png"
     let resultsShot = scratch / "vibfolder-results.png"
     createDir(scratch)
     let limits = QcLimits(avgPhaseDeg: 40, peakPhaseDeg: 80,
@@ -277,8 +277,10 @@ proc main*() =
     step("a folder is open in the file list", listFolder, folderListed)
 
     proc windowOpen(f: FrameInfo): bool =
-      if f.markOf("vibfolder.notconfigured").size.x == 0: return false
-      doAssert f.markOf("vibfolder.configure where").size.x > 0, "no line says where"
+      let missing = f.markNames("vibfolder.blocked Set a vibrator QC profile")
+      if missing.len == 0: return false
+      doAssert "View > Analysis > Vibrator signature" in missing[0] and
+        "Limits..." in missing[0], $missing
       doAssert f.markNames("vibfolder.profile ").len == 0, "a configuration is shown"
       doAssert f.markNames("vibfolder.file ").len == 0,
         "the open folder was listed: " & $f.markNames("vibfolder.file ")
@@ -292,7 +294,7 @@ proc main*() =
       doAssert abs(m.rect.pos.x - p.rect.pos.x) <= 2 and
         abs(m.rect.pos.y - p.rect.pos.y) <= 2,
         "not a tab beside the Seismic window: " & $m.rect & " plot " & $p.rect
-      doAssert f.savePng(notConfiguredShot), "the not-configured shot was not written"
+      doAssert f.savePng(oneMissingShot), "the profile setup shot was not written"
       true
     viewStep("No settings or files yet", "Grids", "menu.window.vibfolder", windowOpen)
 
@@ -301,7 +303,7 @@ proc main*() =
       awVibFolder in f.hiddenWindows)
     viewStep("the View menu brings it back", "Grids", "menu.window.vibfolder", proc (
         f: FrameInfo): bool =
-      awVibFolder notin f.hiddenWindows and f.markOf("vibfolder.notconfigured").size.x > 0)
+      awVibFolder notin f.hiddenWindows and f.markNames("vibfolder.blocked ").len > 0)
 
     proc makeProject(f: FrameInfo) =
       f.apply Command(kind: ckNewProject, projectPath: proj, dataFolders: @[folder])
@@ -380,7 +382,7 @@ proc main*() =
       var line = ""
       for name in f.markNames("vibfolder.profile "): line = name
       line.len > 0 and "Drive 60%" in line and "average distortion off" in line and
-        f.markOf("vibfolder.notconfigured").size.x == 0
+        f.markNames("vibfolder.blocked ").len == 0
     step("the window's settings are the configuration in force", setUp, configured)
 
     proc closeVib(f: FrameInfo) =

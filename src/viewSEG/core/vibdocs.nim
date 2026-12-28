@@ -7,9 +7,10 @@
 ## A tooltip that names the file (the Roles button's, the Details button's) is made by
 ## `vibTip` from the window and the state, so the window and the read say the same words.
 
-import std/[math, strutils]
+import std/[math, sequtils, strutils]
 import agentlevel, analysis, optiondocs, phaseshow, plotdocs, plotoptions, spectrumdocs,
   state, units
+from vibfolderqc import FolderRow
 from vibanalysis import shownHundredProblem
 
 const
@@ -507,6 +508,48 @@ func forceScaleLabel*(kind: SignatureKind): string =
   ## The force-scale box's label: counts per lbf on a `.dat`, the accelerometer constant
   ## on a `.vib`.
   if kind == sgVib: "Force scale: accelerometer constant" else: "Force scale: counts per lbf"
+
+func setupHint(row: FolderRow): string =
+  const Plot = "In Vibrator signature, "
+  const OpenSweep = "Open a sweep in Vibrator signature. In the settings wheel, "
+  const SetFromSweep = "enter " & vibSettingWords(vsTargetForce).label & " and press " &
+    vibSettingWords(vsSetHundred).label & "."
+  const SetHundred = "100 % force needs a value. " & OpenSweep & SetFromSweep
+  if row.problem.startsWith("no Ref:"):
+    result = "Choose a stored sweep in View > Grids > Reference archive."
+    if row.kind == sgNone:
+      result.add " To use the file's reference, assign Ref in Vibrator signature > Roles."
+  elif row.sentence.startsWith("NOT JUDGED: no limit could be judged") and
+      row.measures.len > 0 and row.measures.allIt(it.bound.isNaN):
+    result = "QC limits are off. " & Plot & "set a limit in " & vibWords(voLimits).label
+  elif row.forceWhy.len > 0 and not row.sentence.startsWith("NOT JUDGED: no window"):
+    const ForcePrefix = "the force limits are not judged: "
+    case row.forceWhy
+    of ForcePrefix & "no counts-per-pound scale is set",
+        ForcePrefix & "no accelerometer constant is set":
+      result = Plot & "open the settings wheel and expand " &
+        vibSettingWords(vsAdvanced).label & " to set " & forceScaleLabel(row.kind) &
+        ". To set 100 % force from a sweep, " & SetFromSweep
+    of ForcePrefix & "no drive level is set":
+      result = "Target force is missing. " & OpenSweep & SetFromSweep
+    of ForcePrefix & "this file holds no target force",
+        ForcePrefix & "the header gives no hold-down weight":
+      result = SetHundred
+    of ForcePrefix & "no 100 % force is set for the ground force made from mass and baseplate":
+      result = "100 % force for the made ground force needs a value. " & OpenSweep &
+        "choose " & judgeShown(joWeighted) & " under Ground force, " & SetFromSweep
+    else:
+      if row.forceWhy.startsWith(ForcePrefix & "no 100 % force") or
+          row.forceWhy.startsWith(ForcePrefix & "the typed 100 % force does not apply"):
+        result = SetHundred
+
+func folderSentence*(row: FolderRow): string =
+  ## The report sentence, with setup directions when a missing setting blocked judgment.
+  result = if row.sentence.len > 0: row.sentence else: row.problem
+  let hint = setupHint(row)
+  if hint.len > 0:
+    result.add(if result.endsWith("."): " " else: ". ")
+    result.add hint
 
 func forceScaleTip*(kind: SignatureKind): string =
   ## The force-scale box's tooltip, as the window draws it for `kind`.

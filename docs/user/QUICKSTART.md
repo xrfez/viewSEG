@@ -859,9 +859,8 @@ the profile, else each file's recorded reference), the file it was configured fr
 statistics window, the harmonics, the accelerometer set, the force scale, the 100 % force and
 drive level, the top frequency and the limits, and the job's weights when set. You set all of
 this in a Vibrator signature window (**View > Analysis > Vibrator signature**, on a signature file):
-it is kept in the project as you set it, with no button. With no project, or with nothing set
-yet, the window says only "Vibrator signature QC is not configured." and where to set it, and
-**Run** stays inactive. The job's three weights (hold-down, baseplate, reaction mass) are in that
+it is kept in the project as you set it, with no button. If a project or its QC profile
+is missing, the window names what to set and **Run** stays inactive. The job's three weights (hold-down, baseplate, reaction mass) are in that
 window's settings wheel. When anything a run shown was judged with changes afterwards (a setting
 in a Vibrator window, the polarity or the ground force chosen for a file layout, a top frequency
 typed in any Vibrator window, a file reopened with other options), the window says "The settings
@@ -917,9 +916,10 @@ project that cannot be written is not opened, so its QC settings are not changed
 Every file gives its own 100 % force where it can: a `.dat` from its target force (needs the
 counts-per-pound scale and the drive level), a `.vib` from its header's hold-down weight (needs
 the accelerometer constant). A hold-down the window cannot show as a number gives none, and the
-note says unavailable. A file whose force limits could not be judged says which piece is
-missing in its warnings, its Verdict reads "pass (force not judged)", the totals say "N with
-force not judged", and a line above the table says that some force limits were not judged.
+note says unavailable. When a missing setting prevents judging the force limits, the file's
+sentence says where to set it. If the other limits pass, its Verdict reads
+"pass (force not judged)", the totals say "N with force not judged", and a line above the
+table says that some force limits were not judged.
 
 Each row is judged as a Vibrator window on that file judges it, against the plan or against
 the recorded reference (see the Vibrator window above). Against the project's reference, the

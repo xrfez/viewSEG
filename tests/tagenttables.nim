@@ -321,7 +321,6 @@ from viewSEG/core/leapfile import installLeap, leapGenNow, pathLine, publishLeap
 from viewSEG/core/reads/files import recordsOn
 import viewSEG/core/app/jobcountpoll
 import viewSEG/core/inbox
-from viewSEG/core/vibfolderconf import NotConfigured
 from viewSEG/core/vibprofile import VibQcProfile
 from viewSEG/core/vibqcdocs import NoRows, NoRunGoing, UserChoiceWhy
 from viewSEG/core/reportdocs import RunGoingWhy
@@ -3325,7 +3324,8 @@ proc main*() =
         doAssert r["explain"].getStr.len > 0 and r["label"].getStr.len > 0, $r
         doAssert r["available"].getBool == not r.hasKey("whyNot"), $r
         doAssert r.hasKey("change") != r.hasKey("refused"), "change or refused: " & $r
-      doAssert why("run") == NotConfigured and why("folder") == NotConfigured, $row("run")
+      doAssert "New project..." in why("run") and
+        "Set a vibrator QC profile" in why("run") and why("folder") == why("run"), $row("run")
       doAssert why("copy") == NoRows and why("export") == NoRows and
         why("cancel") == NoRunGoing, $rows
       doAssert row("folder")["value"].getStr == "" and row("subfolders")["value"].getStr == "off"

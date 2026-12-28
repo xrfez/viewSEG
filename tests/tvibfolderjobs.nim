@@ -336,7 +336,8 @@ proc main*() =
     ## The force limits not judged are said per file: in its warnings, its Verdict
     ## cell and the totals, and the run-wide notice shows when any file has them.
     ## Seen to fail when `filesGiveForce` hid the notice for the whole run (a drive
-    ## level typed with no scale: verdict pass and nothing said).
+    ## level typed with no scale: verdict pass and nothing said). Before the setup
+    ## directions, the sentences omitted the force scale and target controls.
     let drive = applied(profileOf(QcLimits(), 500.0, 5, asB, ForceScale(), NaN, 60.0, "",
       NaN), [])
     var got = runJob(@[listed(plain)], drive)
@@ -347,6 +348,8 @@ proc main*() =
       "is set", row.forceWhy
     doAssert "The force limits are not judged: no counts-per-pound scale is set" in
       row.warnings, $row.warnings
+    doAssert "Force scale: counts per lbf" in sentenceOf(row), sentenceOf(row)
+    doAssert "Set from this sweep" in sentenceOf(row), sentenceOf(row)
     doAssert ForceNotJudged in got.table.problems
     doAssert got.table.totals.forceNotJudged == 1
     doAssert "1 with force not judged" in summaryLine(got.table.totals)
@@ -360,14 +363,18 @@ proc main*() =
     doAssert got.st == jsDone, got.error
     row = rowOf(got.table, plain)
     doAssert row.forceWhy.endsWith("no drive level is set"), row.forceWhy
+    doAssert "Target force (%)" in sentenceOf(row), sentenceOf(row)
     let vibRow = rowOf(got.table, vibOk)
     doAssert vibRow.outcome == foJudged and vibRow.forceWhy.len == 0, vibRow.forceWhy
+    doAssert sentenceOf(vibRow) == vibRow.sentence, sentenceOf(vibRow)
     doAssert got.table.totals.forceNotJudged == 1
     doAssert ForceNotJudged in got.table.problems
     # a .vib with no constant, one whose header gives no hold-down weight
     let noConst = runJob(@[listed(vibOk)], drive)
     doAssert rowOf(noConst.table, vibOk).forceWhy.endsWith("no accelerometer constant is set"),
       rowOf(noConst.table, vibOk).forceWhy
+    doAssert "Force scale: accelerometer constant" in sentenceOf(rowOf(noConst.table, vibOk)),
+      sentenceOf(rowOf(noConst.table, vibOk))
     var head = MadeUpHeader
     head.holdDownLb = 0
     let noHold = vibFile(dir, "nohold.vib", SynthVib(header: head))
@@ -385,6 +392,7 @@ proc main*() =
     got = runJob(@[listed(plain)], full)
     row = rowOf(got.table, plain)
     doAssert row.outcome == foJudged and row.forceWhy.len == 0, row.forceWhy
+    doAssert sentenceOf(row) == row.sentence, sentenceOf(row)
     for w in row.warnings:
       doAssert "not judged" notin w, w
     doAssert ForceNotJudged notin got.table.problems

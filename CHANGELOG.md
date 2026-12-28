@@ -24,6 +24,9 @@ Limits and the QC window set on a converter's SEG-Y sweep are now kept for the p
 folder QC judges with them, even in a folder of SEG-Y sweeps alone. **Reset options** on a
 sweep gives the project the built-in ones. Other open windows keep their own.
 
+Vibrator QC names the setup it needs and where to set it. File results give the same
+directions in the window, CSV and agent output when a missing setting prevents a check.
+
 Phase in Vibrator, Envelope and Cross-correlation defaults to **Followed**. It tracks the
 difference through full turns and resumes from the last drawn value after a gap. Gaps
 at least a pixel wide stay open when curves are reduced to fit the screen. Older settings

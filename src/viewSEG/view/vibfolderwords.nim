@@ -5,6 +5,7 @@ import std/[math, os, strutils]
 from ../core/sigtypes import SignatureKind, sgDat, sgNone, sgVib, timeText
 from ../core/analysis import JudgeOn, joWeighted
 from ../core/openchoice import SignatureChoice
+from ../core/vibdocs import folderSentence
 import ../core/[project, settings, units, vibfolderconf, vibfolderqc, vibjudge, vibprofile,
   vibqcdocs]
 
@@ -82,10 +83,9 @@ func kindLabel*(kind: SignatureKind): string =
   of sgVib: VibKindLabel
   of sgNone: SegyKindLabel # (only a converter's SEG-Y file is listed with no signature kind)
 
-func sentenceOf*(row: FolderRow): string =
-  ## The sentence column. A file that was not judged has its reason here, not
-  ## only in the problem column.
-  if row.sentence.len > 0: row.sentence else: row.problem
+func sentenceOf*(row: FolderRow): string {.inline.} =
+  ## The Sentence column, including any setup directions from the report.
+  folderSentence(row)
 
 func verdictCell(row: FolderRow): string =
   case row.outcome

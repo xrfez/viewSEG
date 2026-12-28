@@ -1,7 +1,7 @@
 ## The Vibrator QC window: the signature files of a folder or files the user
 ## picks (subfolders only when asked), a run against the project's vibrator QC
 ## configuration, and a CSV export. The window asks for no setting: it shows
-## the configuration in force, or says that QC is not configured. The results
+## the configuration in force, or names setup that blocks QC. The results
 ## table leaves room under it for the selected row.
 ##
 ## Listing and judging are background jobs. The state keeps each sink until that
@@ -709,8 +709,8 @@ proc runWhy(ui: VibFolderUi; config: VibQcConfig; n: int): string =
 
 proc drawConfig(config: VibQcConfig; ran: seq[string]; changed: bool; marks: var Marks) =
   ## The configuration as read-only text: the one the shown results were made with
-  ## (and a line when the settings differ now: `changed`), else the one in force; or the one
-  ## sentence that says it is not configured, and where to configure it.
+  ## (and a line when the settings differ now: `changed`), else the one in force
+  ## and the directions for any setup that still blocks a run.
   igPushTextWrapPos(0)
   if ran.len > 0:
     for line in ran:
@@ -719,22 +719,15 @@ proc drawConfig(config: VibQcConfig; ran: seq[string]; changed: bool; marks: var
     if changed:
       igTextUnformatted(SettingsChanged.cstring, nil)
       marks.mark("vibfolder.changed")
-  elif not config.configured:
-    igTextUnformatted(NotConfigured.cstring, nil)
-    marks.mark("vibfolder.notconfigured")
-    if config.unsetWhy.len > 0:
-      igTextUnformatted(config.unsetWhy.cstring, nil)
-      marks.mark("vibfolder.unsetwhy " & config.unsetWhy)
-    igTextUnformatted(WhereToConfigure.cstring, nil)
-    marks.mark("vibfolder.configure where")
-  else:
+  elif config.configured:
     let lines = configLines(config)
     for line in lines:
       igTextUnformatted(line.cstring, nil)
     marks.mark("vibfolder.profile " & lines.join(" "))
-    if config.blocked.len > 0:
-      igTextUnformatted(config.blocked.cstring, nil)
-      marks.mark("vibfolder.blocked " & config.blocked)
+  if config.blocked.len > 0:
+    for line in config.blocked.splitLines:
+      igTextUnformatted(line.cstring, nil)
+      marks.mark("vibfolder.blocked " & line)
   igPopTextWrapPos()
 
 proc drawVibFolder*(ui: var VibFolderUi; title: string; st: var AppState;

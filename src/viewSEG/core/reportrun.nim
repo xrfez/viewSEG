@@ -51,7 +51,6 @@ proc vibratorRunWhy*(st: AppState; config: VibQcConfig): string =
   ## Why Vibrator QC does not run now with `config` (`vibQcConfig`); "" when it can.
   let refusal = runRefusal(st)
   if refusal.len > 0: refusal
-  elif not config.configured: NotConfigured
   elif config.blocked.len > 0: config.blocked
   elif st.folderRun(frVibrator).stage in {rsListing, rsRunning}: RunGoingWhy
   else: ""
@@ -93,8 +92,7 @@ proc judgeListed(st: var AppState) =
   let config = vibQcConfig(st)
   var why = runRefusal(st)
   if why.len == 0:
-    why = if not config.configured: NotConfigured
-      elif config.blocked.len > 0: config.blocked
+    why = if config.blocked.len > 0: config.blocked
       elif files.len == 0: NoSignatureFiles
       else: ""
   if why.len > 0: st.reportRunsOf.refused(frVibrator, why)

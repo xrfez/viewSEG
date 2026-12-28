@@ -4,6 +4,7 @@
 ## partner. Header weights that differ from the job's are words; nothing
 ## is rescaled. The Results columns name the electronics number, vibrator number, time
 ## and the shot log's FFID and source point, and a shot log's row is never guessed.
+## With the setup directions omitted, the sentence and CSV only carry the original verdict.
 ##
   ## Seen to fail: with the measure columns untitled, `textAndCsv` does not
   ## find "Average phase (°)". With the totals always saying "files" and
@@ -52,6 +53,39 @@ proc main*() =
     doAssert t.files == 6, $t.files
     doAssert t.passed == 1 and t.failed == 2 and t.notJudged == 1, $t
     doAssert t.problems == 1 and t.skipped == 1, $t
+
+  block setupInReport:
+    const verdict = "NOT JUDGED: no limit could be judged"
+    let noForce = FolderRow(path: "a.sgy", verdict: qvNotJudged, outcome: foJudged,
+      sentence: verdict, forceWhy: "the force limits are not judged: no 100 % force is " &
+        "typed for a SEG-Y file's recorded ground force (the project's 100 % force is a " &
+        "signature file's, in another unit)")
+    let noMadeForce = FolderRow(path: "made.sgy", verdict: qvNotJudged, outcome: foJudged,
+      sentence: verdict, forceWhy: "the force limits are not judged: no 100 % force is set " &
+        "for the ground force made from mass and baseplate")
+    let noRef = FolderRow(path: "b.sgy", outcome: foProblem,
+      problem: "no Ref: give the trace that holds the recorded reference that role")
+    let noLimits = FolderRow(path: "c.dat", outcome: foJudged, verdict: qvNotJudged,
+      sentence: verdict, measures: @[FolderMeasure(limit: qlAvgPhase, bound: NaN)])
+    let complete = FolderRow(path: "d.vib", outcome: foJudged, verdict: qvPass,
+      sentence: "PASS")
+    for (row, words) in [(noForce, "Set from this sweep"),
+        (noMadeForce, "Made from mass and baseplate"), (noRef, "Reference archive"),
+        (noLimits, "Limits..."), (complete, "PASS")]:
+      let table = FolderTable(rows: @[row])
+      doAssert words in sentenceOf(row), sentenceOf(row)
+      doAssert words in resultsCsv(table), resultsCsv(table)
+    doAssert "Vibrator signature > Roles" in sentenceOf(noRef), sentenceOf(noRef)
+    var fixedRoles = noRef
+    fixedRoles.kind = sgVib
+    doAssert "Roles" notin sentenceOf(fixedRoles), sentenceOf(fixedRoles)
+    var noMeasurements = noForce
+    noMeasurements.sentence = "NOT JUDGED: no window of the sweep's flat part has a measurement"
+    doAssert sentenceOf(noMeasurements) == noMeasurements.sentence, sentenceOf(noMeasurements)
+    var enabledLimit = noLimits
+    enabledLimit.measures = @[FolderMeasure(limit: qlAvgPhase, bound: 5)]
+    doAssert sentenceOf(enabledLimit) == verdict, sentenceOf(enabledLimit)
+    doAssert sentenceOf(complete) == "PASS"
 
   block stable:
     var table = FolderTable(rows: @[

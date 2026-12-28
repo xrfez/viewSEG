@@ -108,7 +108,7 @@ import viewSEG/core/[agentlevel, command, comparedocs, crsdocs, filesdocs, foldj
   traceorder, tracetable,
   underlaystate, underlays, vibdocs, vibqcdocs, windowbook]
 from viewSEG/core/vibjudge import ProjectReferencePrefix
-from viewSEG/core/vibfolderconf import NotConfigured, VibQcConfig
+from viewSEG/core/vibfolderconf import VibQcConfig
 from viewSEG/core/orientation import turnOf
 from viewSEG/core/shortcutdocs import ShortcutOptions
 import viewSEG/remote/[schema, tools]
@@ -1257,9 +1257,9 @@ proc main*() =
       vibQcWords(vqTabFiles).label, vibQcWords(vqTabResults).label,
       vibQcWords(vqFilter).label], "the window's labels are the table's"
     # the window's greyed Run says what the shared rule says
-    let off = VibQcConfig()
+    let off = VibQcConfig(blocked: "Set a vibrator QC profile.")
     let on = VibQcConfig(configured: true)
-    doAssert runWhyFor(off, true, false, true, 3) == NotConfigured
+    doAssert runWhyFor(off, true, false, true, 3) == off.blocked
     doAssert runWhyFor(VibQcConfig(configured: true, blocked: "x"), true, false, true, 3) == "x"
     doAssert runWhyFor(on, false, false, false, 0) == NothingChosen
     doAssert runWhyFor(on, true, true, false, 0) == Listing

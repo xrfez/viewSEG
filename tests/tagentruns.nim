@@ -8,7 +8,8 @@
 ## from its listing to its end, until the user picks a folder or files there: the pick is kept.
 ## Seen to fail, each guard removed alone: the refusal while a run goes (`reportdocs.whyNot`'s
 ## `RunGoingWhy`), "a run while one is going"; the unconfigured refusal (`vibratorRunWhy`),
-## "NotConfigured"; `ckRunQuality` at look (`NeedOf`), "below change"; the missing `vibFolder`
+## "Set a vibrator QC profile"; `ckRunQuality` at look (`NeedOf`), "below change"; the missing
+## `vibFolder`
 ## refusal, "NeedVibFolderWhy"; the empty listing's refusal (`judgeListed`), "NoSignatureFiles";
 ## mixed `noRows` (`qualityRun`), "key not found: note"; `taken`, "key not found: taken";
 ## `notChecked`, "key not found: notChecked"; `unread`, "key not found: unread";
@@ -534,7 +535,8 @@ proc main*() =
       st.apply Command(kind: ckNewProject, projectPath: fx.dir / "job", projectName: "Job")
       doAssert st.settle(st.inProject)
       let refused = st.command(%*{"kind": "run vibrator qc", "vibFolder": sigs})
-      doAssert refused.isError and NotConfigured in refused.body.texts, refused
+      doAssert refused.isError and "Set a vibrator QC profile" in refused.body.texts and
+        "Limits..." in refused.body.texts, $refused
       # the configuration: what the user sets in a Vibrator signature window
       let one = sigs / "one.dat"
       st.apply Command(kind: ckShowFile, panel: MainPanel, path: one)
@@ -561,10 +563,12 @@ proc main*() =
       doAssert columns[0] == "file" and "verdict" in columns and "measures" in columns
       let table = FolderQcSink(st.folderRun(frVibrator).sink).result
       doAssert run["total"].getInt == 2 and table.rows.len == 2, $run
+      doAssert "Set from this sweep" in run["rows"][0][columns.find("sentence")].getStr,
+        $run["rows"][0]
       for i, r in table.rows:
         let row = run["rows"][i]
         doAssert row[0] == %r.path.extractFilename and row[2] == %r.vibrator, $row
-        doAssert row[columns.find("sentence")] == %r.sentence, $row
+        doAssert row[columns.find("sentence")] == %vibfolderwords.sentenceOf(r), $row
       let afterRun = st.filesOf(fx.dir)
       var wrote = afterRun
       var had = before

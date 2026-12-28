@@ -5,7 +5,7 @@
 ## for the layout) is what every row of the run is judged with, limit by limit, and the counts
 ## under the table follow the rows ("not judged" is never a fail). A setting changed after a
 ## run is the next run's, and the run shown says the settings changed. Without a project the
-## folder QC is not configured, and says where to configure it.
+## folder QC names the setup it needs and where to set it.
 ##
 ## The folder holds four sweeps of two vibrators, their ground force recorded opposite to the
 ## pilot (as some controllers wire it): three at the force of the sweep the 100 % force was set
@@ -540,6 +540,7 @@ proc main*() =
         "a SEG-Y file's recorded ground force (the project's 100 % force is a signature file's, " &
         "in another unit)", made.forceWhy
       doAssert made.verdict == qvPass, made.sentence
+      doAssert "Set from this sweep" in sentenceOf(made), sentenceOf(made)
       doAssert summaryLine(t.totals) == "5 files, 4 passes, 1 fail, 0 not judged, 0 problems, " &
         "0 skipped, 1 with force not judged, 5 judged against their own recorded reference, not the " &
         "project's reference.", summaryLine(t.totals)

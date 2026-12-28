@@ -1,16 +1,15 @@
 ## The vibrator QC configuration a folder run is made with, read from the
 ## project: the profile the Vibrator signature window keeps as the user sets
 ## it, the project's chosen reference, the force scale in force and the job's
-## weights. A run asks for nothing else; when the project has no profile the
-## run is not configured.
+## weights. Names the setup that blocks a run and where to set it.
 
 import std/os
 import analysis, openchoice, project, references, settings, state, vibfolderqc, vibprofile
 
 const
-  NotConfigured* = "Vibrator signature QC is not configured."
-  WhereToConfigure* = "Set it in a Vibrator signature window: View > Analysis > " &
-    "Vibrator signature, on a signature file."
+  NeedProject = "Open or create a project in Project (Open project... or New project...)."
+  NeedProfile = "Set a vibrator QC profile. Open a signature file, choose " &
+    "View > Analysis > Vibrator signature, then use Limits... to set a limit."
 
   StillListing* = "The folder is still being listed: run again when the listing is done."
   ReferencesLoading* = "The references are being read."
@@ -36,8 +35,7 @@ type
     reference*: FolderReference ## the archive reference; no path: the recorded reference
     referenceName*: string      ## the name of the reference measured against; "": the recorded one
     referenceState*: ReferenceState
-    unsetWhy*: string           ## when not configured: why no settings could be kept, if known
-    blocked*: string            ## why a run cannot start (the reference is not known); "": it can
+    blocked*: string            ## setup or reference that prevents a run; "": ready
 
 func archiveIds(st: AppState): seq[string] =
   result = @[]
@@ -73,8 +71,13 @@ func referenceChoice*(loaded: bool; index: ReferenceIndex; home, id: string): tu
 func vibQcConfig*(st: AppState): VibQcConfig =
   ## The configuration in force. The project's chosen reference is used; the
   ## profile's stored one only when none is chosen; either with the top the project keeps
-  ## for it now. The force scale is the one set now. Not configured without an open project that holds a profile.
-  if not st.hasVibProfileInEffect: return
+  ## for it now. The force scale is the one set now. Without a profile, `blocked`
+  ## names where to set one and asks for a project if there is none.
+  if not st.hasVibProfileInEffect:
+    result.blocked = NeedProfile
+    if not st.inProject:
+      result.blocked = NeedProject & "\n" & result.blocked
+    return
   result.configured = true
   result.profile = st.vibProfileInEffect
   let chosen = st.chosenReference
