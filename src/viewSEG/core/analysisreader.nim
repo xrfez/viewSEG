@@ -42,6 +42,7 @@ type
     ## What an analysis window asks the reader for.
     id*: int                 ## the window's
     gen*: uint64
+    pick*: PlotPick          ## what is asked about, in the window's words: handed back
     view*: AnalysisView
     params*: AnalysisParams
     file*: ptr SeismicFile   ## held by the caller
@@ -778,6 +779,7 @@ proc serve(p: ptr ReaderObj; a: AnalysisAsk; viewOf: var CorrelateView;
       except CatchableError as e: # a cut file, a drive that failed
         answer.problem = readProblem(e)
   answer.gen = a.gen
+  answer.pick = a.pick
   answer.id = a.id
   answer.view = a.view
   answer.reference = a.refName

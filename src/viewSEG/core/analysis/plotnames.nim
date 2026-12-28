@@ -1,6 +1,7 @@
 ## The names of an analysis window: `AnalysisWindow` (an analysis window of a plot, with
 ## what it asked and what it answered), how a view, a window and its traces are
-## said in words, and the smallest free window id.
+## said in words, and the smallest free window id. The words are of the answer on show
+## (`AnalysisResult.pick`), never of the traces an answer is awaited for.
 ## `core/analysis` re-exports every name here.
 
 import ../[edits, geophonefix, panels, plotcursor, processing, sigtypes]
@@ -9,20 +10,15 @@ from ../spectra import SpectrumRestore, srNone
 import plotmodel
 
 type
-  ForceOwner* = enum
-    ## Whose recorded and weighted 100 % forces, provenance and drive a vibrator window holds.
-    ## It follows the window's file in two places: where its numbers are asked
-    ## of a file (`askPlot`) and where it is left empty and named for a sweep (`blockPlot`).
-    ## The project's entry brings it back; closing the file leaves it.
-    foUser = "user" ## User options, including an unset force.
-    foSignature = "signature" ## A sweep's values, kept apart from user settings.
-
   AnalysisWindow* = object
     ## An analysis window (New plot): a view of traces of a plot's file,
     ## opened on the plot's selection or the trace under the pointer. Not
     ## frozen, it follows that plot: the selection, or what the view shows
     ## of the record with none, and the record, the sort, the kills and the
     ## filters. Frozen, it keeps the traces and the file it had.
+    ## Its file, traces, sweep, settings and what was done to the traces are what it asked
+    ## for last (`pickOf`). What the picture on show is of comes back with the answer
+    ## (`result.pick`), and the words read that alone.
     id*: int ## from 1, as `state`'s `plots` lists them
     view*: AnalysisView
     params*: AnalysisParams
@@ -80,8 +76,9 @@ type
     pickSelected*: int = -1 ## the selection's revision then
     pickLast*: int = -1 ## and that of the traces selected last (`LastTraces`)
     missingSelection*: string
-      ## which of the traces selected last the record followed lacks, as `headLine` says
-      ## it; "" for none, or when the record has a selection of its own
+      ## which of the traces selected last the record followed lacks; "" for none, or
+      ## when the record has a selection of its own. Said with the answer asked for with
+      ## it (`PlotPick.missingSelection`)
     pickOrder*: uint64 ## the plot's sort generation then
     pickSource*: uint64 ## the record's generation then
     pickShown*: int = -1 ## how many traces the plot had laid out then
@@ -123,54 +120,80 @@ func awaitingWords*(v: AnalysisView): string =
     "Select at least " & $MinFkTraces & " traces in the Seismic window to show their f-k."
   of avOrientation: "Open a record with traces to show the node's orientation."
 
+func pickOf*(w: AnalysisWindow): PlotPick =
+  ## What `w` asks for now, as its request carries it (`backTo` is the way back).
+  PlotPick(file: w.file, path: w.path, record: w.record,
+    missingSelection: w.missingSelection, filters: w.filters, traces: w.traces,
+    first: w.first, sweep: w.sweep, forces: w.forces, params: w.params,
+    processing: w.processing, own: w.own, shifts: w.shifts, reversed: w.reversed,
+    allReversed: w.allReversed)
+
+proc backTo*(w: var AnalysisWindow; pick: PlotPick) =
+  ## `w` asks for `pick` again and nothing else: every field `pickOf` reads.
+  w.file = pick.file
+  w.path = pick.path
+  w.record = pick.record
+  w.missingSelection = pick.missingSelection
+  w.filters = pick.filters
+  w.traces = pick.traces
+  w.first = pick.first
+  w.sweep = pick.sweep
+  w.forces = pick.forces
+  w.params = pick.params
+  w.processing = pick.processing
+  w.own = pick.own
+  w.shifts = pick.shifts
+  w.reversed = pick.reversed
+  w.allReversed = pick.allReversed
+
 func ownLine*(w: AnalysisWindow): string =
   ## What the window says of its traces' own filters, in the place it names
   ## them: "Trace 12: own filter, band-pass 10-60 Hz", or how many. "" for none.
-  if w.traces.len == 0: return ""
-  let base = w.traces[0] - w.first
-  var own = newSeq[OwnFilter](w.traces.len)
-  for i, t in w.traces:
-    let at = entryAt(w.own, t - base)
-    if at >= 0: own[i] = w.own[at].filter
-  ownShownWords(w.first, own)
+  template pick: untyped = w.result.pick
+  if pick.traces.len == 0: return ""
+  let base = pick.traces[0] - pick.first
+  var own = newSeq[OwnFilter](pick.traces.len)
+  for i, t in pick.traces:
+    let at = entryAt(pick.own, t - base)
+    if at >= 0: own[i] = pick.own[at].filter
+  ownShownWords(pick.first, own)
 
 func shiftLine*(w: AnalysisWindow): string =
   ## What the window says of its traces' time shifts, in the place it names
   ## an own filter: "Trace 12: shifted +8 ms", or how many. "" for none.
-  if w.traces.len == 0: return ""
-  let base = w.traces[0] - w.first
-  var ms = newSeq[float64](w.traces.len)
-  for i, t in w.traces:
-    ms[i] = shiftAt(w.shifts, t - base)
-  shiftNote(w.first, ms)
+  template pick: untyped = w.result.pick
+  if pick.traces.len == 0: return ""
+  let base = pick.traces[0] - pick.first
+  var ms = newSeq[float64](pick.traces.len)
+  for i, t in pick.traces:
+    ms[i] = shiftAt(pick.shifts, t - base)
+  shiftNote(pick.first, ms)
 
 func reverseLine*(w: AnalysisWindow): string =
   ## What the window says of its traces' reversal, in the place it names an
   ## own filter: "Trace 12: reversed", or how many; "All traces are reversed"
   ## when reverse-all is on and every trace it shows is. "" for none.
-  if w.traces.len == 0: return ""
-  let base = w.traces[0] - w.first
-  var on = newSeq[bool](w.traces.len)
-  for i, t in w.traces:
+  template pick: untyped = w.result.pick
+  if pick.traces.len == 0: return ""
+  let base = pick.traces[0] - pick.first
+  var on = newSeq[bool](pick.traces.len)
+  for i, t in pick.traces:
     let fileTrace = t - base
-    for r in w.reversed:
+    for r in pick.reversed:
       if r == fileTrace: on[i] = true
-  reverseShownWords(w.first, on, w.allReversed)
-
-func pickLabel(w: AnalysisWindow): string =
-  ## What a window is of, in words: "trace 12 · FFID 151 · shot.sgd".
-  let count = if w.restore == srNone: w.traces.len else: w.chosenCount
-  if count == 0:
-    if w.file.len > 0: return "nothing · " & w.file
-    return "nothing"
-  result = if count == 1: "trace " & $(w.first + 1) else: $count & " traces"
-  if w.record.len > 0: result.add " · " & w.record
-  if w.file.len > 0: result.add " · " & w.file
+  reverseShownWords(pick.first, on, pick.allReversed)
 
 func label*(w: AnalysisWindow): string =
-  ## Name the answer still on screen until the next pick arrives.
-  if w.result.pick.label.len > 0: w.result.pick.label
-  else: w.pickLabel
+  ## What the picture on show is of, in words: "trace 12 · FFID 151 · shot.sgd". Never
+  ## the traces an answer is awaited for.
+  template pick: untyped = w.result.pick
+  let count = if w.restore == srNone: pick.traces.len else: w.chosenCount
+  if count == 0:
+    result = if pick.file.len > 0: "nothing · " & pick.file else: "nothing"
+  else:
+    result = if count == 1: "trace " & $(pick.first + 1) else: $count & " traces"
+    if pick.record.len > 0: result.add " · " & pick.record
+    if pick.file.len > 0: result.add " · " & pick.file
 
 func headLine*(w: AnalysisWindow): string =
   ## The line `w` draws above its warning and its note: which of the traces selected last
@@ -181,10 +204,11 @@ func headLine*(w: AnalysisWindow): string =
   ## restored here (a window against a reference, which reads the traces as recorded, does
   ## not say it), the traces not read, left out, taken as
   ## zeros or at another interval, and that the answer is awaited. The note repeats none
-  ## of these.
+  ## of these. All of it is of the answer on show; of one awaited the line says
+  ## "working it out..." and nothing else.
   let r = w.result
   result = if w.frozen: "Frozen · " & w.label else: w.label
-  if w.missingSelection.len > 0: result = w.missingSelection & ": " & result
+  if r.pick.missingSelection.len > 0: result = r.pick.missingSelection & ": " & result
   # against a reference (one actually used) nothing is filtered: the filters' words are not
   # shown, and a trace's own filter is said not to be applied (Explain says so too)
   let rawWindow = w.view in {avCorrelation, avVibrator} or
@@ -195,10 +219,10 @@ func headLine*(w: AnalysisWindow): string =
   if rev.len > 0: result.add " · " & rev
   let shifted = w.shiftLine
   if shifted.len > 0: result.add " · " & shifted
-  if w.filters.len > 0 and not rawWindow:
-    result.add " · filters: " & w.filters
+  if r.pick.filters.len > 0 and not rawWindow:
+    result.add " · filters: " & r.pick.filters
     if r.passedBy > 0: result.add " (" & passedWords(r.passedBy) & ")"
-  if w.processing.geophone.on and not rawWindow: result.add " · " & LowEndNotHere
+  if r.pick.processing.geophone.on and not rawWindow: result.add " · " & LowEndNotHere
   if r.notDrawn > 0:
     result.add " · " & $r.notDrawn & " more traces not read (the window draws " &
       $MaxAnalysisCurves & ")"
@@ -213,17 +237,19 @@ func headLine*(w: AnalysisWindow): string =
 
 func title*(w: AnalysisWindow): string =
   ## A window's title: "Spectrogram 2: trace 12 · FFID 151 · shot.sgd".
-  w.view.viewName & " " & $w.id & ": " & w.label &
-    (if w.sweep.clockOf.len > 0: " · " & w.sweep.clockOf else: "")
+  let clock = w.result.pick.sweep.clockOf
+  w.view.viewName & " " & $w.id & ": " & w.label & (if clock.len > 0: " · " & clock else: "")
 
 func identityCopy*(w: AnalysisWindow): string =
   ## What a click on a signature window's identity line copies, one line of text: the file
   ## name, the sweep's identity (when, controller, vibrator, the point when the file gives it)
   ## and the verdict; "" for any other window.
-  let words = w.sweep.identityLine
+  template pick: untyped = w.result.pick
+  let words = pick.sweep.identityLine
   if words.len == 0: return
-  result = (if w.file.len > 0: w.file & " · " else: "") & words
-  if w.sweep.limits.card > 0: result.add " · controller tripped " & w.sweep.limits.limitsWords
+  result = (if pick.file.len > 0: pick.file & " · " else: "") & words
+  if pick.sweep.limits.card > 0:
+    result.add " · controller tripped " & pick.sweep.limits.limitsWords
   if w.result.problem.len == 0 and (w.result.qc.rows.len > 0 or
       w.result.qc.plan.delayFails): result.add " · " & w.result.qc.line
 

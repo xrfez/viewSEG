@@ -61,7 +61,8 @@ export plotranges.SettingRange, plotranges.MaxTimeMs, plotranges.MaxLimit,
   plotranges.MassKgRange, plotranges.ForceHundredRange, plotranges.HundredUnits,
   plotranges.ForceScaleRange, plotranges.NumberRange, plotranges.SweepMatchRange,
   plotranges.SweepDelayRange, plotranges.allows, plotranges.settingProblem
-export plotnames.AnalysisWindow, plotnames.ForceOwner, plotnames.MaxAnalysisWindows,
+export plotmodel.ForceOwner, plotmodel.PlotPick
+export plotnames.AnalysisWindow, plotnames.pickOf, plotnames.backTo, plotnames.MaxAnalysisWindows,
   plotnames.viewName, plotnames.awaitingWords, plotnames.ownLine, plotnames.shiftLine,
   plotnames.reverseLine, plotnames.headLine, plotnames.label, plotnames.title,
   plotnames.identityCopy, plotnames.reference, plotnames.freePlotId

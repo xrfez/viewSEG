@@ -6,10 +6,12 @@ import std/[math, strutils]
 from ../numbertext import toFloatGuarded
 import processSEG/vibroseis/vibqc
 import ../colourmaps
-from ../spectra import WindowPick
+import ../edits
 import ../matchpeak
 import ../phaseshow
+import ../processing
 import ../sigjudge
+import ../sigtypes
 import ../traceids
 import ../vibjudge
 
@@ -234,10 +236,43 @@ type
     match*: float64   ## the correlation peak; NaN for none
     words*: string
 
+  ForceOwner* = enum
+    ## Whose recorded and weighted 100 % forces, provenance and drive a vibrator window holds.
+    ## It follows the window's file in two places: where its numbers are asked
+    ## of a file (`askPlot`) and where it is left empty and named for a sweep (`blockPlot`).
+    ## The project's entry brings it back; closing the file leaves it.
+    foUser = "user" ## User options, including an unset force.
+    foSignature = "signature" ## A sweep's values, kept apart from user settings.
+
+  PlotPick* = object
+    ## What an analysis window's answer is of, with everything the window says of that in
+    ## words. A window sends it with each request and the answer brings it back
+    ## (`AnalysisResult.pick`), so the title, the lines and an agent's report name the
+    ## picture on show and never the traces still being worked out: those are the window's
+    ## own fields, and all they add to the words is that an answer is awaited.
+    file*: string ## the file's name
+    path*: string ## the source file for a saved pick
+    record*: string ## the record's FFID, or its place in the file
+    missingSelection*: string
+      ## which of the traces selected last that record lacks ("station 1 112 is not in
+      ## this record"); "" for none, or when the record had a selection of its own
+    filters*: string ## the plot's filters asked with, in words; "" for none
+    traces*: seq[int] ## survey-wide ids, in the order drawn
+    first*: int ## the first one's index in its file
+    sweep*: SweepIdentity ## a signature file's sweep
+    forces*: ForceOwner ## whose 100 % force and drive `params` holds
+    params*: AnalysisParams ## the settings asked with
+    processing*: Processing ## the plot's filters asked with
+    own*: seq[FilterEntry] ## the traces' own filters then
+    shifts*: seq[ShiftEntry] ## their time shifts
+    reversed*: seq[int] ## file indices effectively reversed, ascending
+    allReversed*: bool ## reverse-all was on
+
   AnalysisResult* = object
     ## An answer for an analysis window.
-    pick*: WindowPick
-      ## Source of the answer, set when the window takes it.
+    pick*: PlotPick
+      ## what it is of: the request's, handed back by the reader; a window that says a
+      ## problem itself gives its own
     gen*: uint64
     id*: int
     view*: AnalysisView

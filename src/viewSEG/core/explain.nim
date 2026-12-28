@@ -736,8 +736,9 @@ func massText(kg: float64; u: UnitSystem): string =
 func factsOf*(w: AnalysisWindow; units: UnitSystem): ExplainFacts =
   ## The settings of analysis window `w`, as its plots' text names them.
   let p = w.params
-  result = ExplainFacts(live: true, units: units, label: w.label, count: w.traces.len,
-    filters: w.filters, own: w.ownLine, reversal: w.reverseLine, shift: w.shiftLine,
+  result = ExplainFacts(live: true, units: units, label: w.label,
+    count: w.result.pick.traces.len, filters: w.result.pick.filters, own: w.ownLine,
+    reversal: w.reverseLine, shift: w.shiftLine,
     referenceMethod: w.result.referenceMethod, phaseMethod: w.result.phaseMethod,
     phaseShow: p.phaseShow,
     windowMs: p.windowMs, overlap: p.overlap, floorDb: p.floorDb, withinDb: p.phaseWithinDb,
@@ -788,7 +789,7 @@ func explainWindow*(w: AnalysisWindow; units: UnitSystem): string =
 func factsOf*(w: SpectrumWindow; units: UnitSystem): ExplainFacts =
   ## The settings of spectrum window `w`.
   template sp: untyped = w.spectrum
-  result = ExplainFacts(live: true, units: units, label: w.label, count: w.traces.len,
+  result = ExplainFacts(live: true, units: units, label: w.label, count: sp.pick.traces.len,
     filters: (if sp.processed.len > 0: sp.filters else: ""), own: sp.ownNote,
     reversal: sp.reverseNote, shift: sp.shiftNote, db: w.display.scale == ssDb,
     logFrequency: w.display.logFrequency, wholeTrace: w.display.time == stWhole,

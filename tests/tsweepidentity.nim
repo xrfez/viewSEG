@@ -60,10 +60,14 @@ proc main*() =
   block title_and_copy:
     var w = AnalysisWindow(id: 2, view: avVibrator, file: "0042.dat", record: "FFID 7001",
       traces: @[0, 1, 2, 3], first: 0)
+    # (the words are of the answer on show: what the window asks for is given as its pick)
+    w.result.pick = w.pickOf
     doAssert w.title.endsWith("0042.dat"), w.title
     w.sweep = identityOf(dat(false))
+    doAssert w.title.endsWith("0042.dat"), "the title names a sweep not on show: " & w.title
+    w.result.pick = w.pickOf
     doAssert w.title.endsWith("0042.dat · 04:05:06.789"), w.title
-    w.sweep.limits = {qlM}
+    w.result.pick.sweep.limits = {qlM}
     let line = w.identityCopy
     doAssert line.startsWith("0042.dat · 2001-02-03 04:05:06.789 UTC · controller 4321"), line
     doAssert "controller tripped M (mass displacement, probable)" in line, line

@@ -494,6 +494,7 @@ proc restore*(state: var PlotBookState; book: sink PlotBook; startup: bool):
           record: f.record, first: first, chosen: f.chosen, chosenCount: count, visibleMs: f.time,
           axisT0Ms: f.axisT0.get(NaN), processing: f.processing,
           spectrum: Spectrum(problem: problem))
+        result.spectra[^1].spectrum.pick = result.spectra[^1].pickOf
       of kpAnalysis:
         let problem = if frozen: file & " is not open." else: awaitingWords(window.view)
         var params = window.params
@@ -506,6 +507,7 @@ proc restore*(state: var PlotBookState; book: sink PlotBook; startup: bool):
           params: params, forces: window.forces, frozen: frozen, restore: restore, path: f.path,
           file: file, record: f.record, first: first, chosenCount: count, processing: f.processing,
           result: AnalysisResult(view: window.view, problem: problem, awaiting: not frozen))
+        result.plots[^1].result.pick = result.plots[^1].pickOf
 
 func resolveTraces*(book: PlotBook; kind: KeptPlotKind; id, traceCount: int): seq[int] =
   ## The kept file indices in window order, or empty if a run exceeds the file's bounds.

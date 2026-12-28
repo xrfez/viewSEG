@@ -82,7 +82,8 @@ proc askSpectrum*(state: var AppState; w: int; i: int; traces: seq[int];
   ## Asks the spectrum reader for window `spectra[w]`'s spectrum of
   ## `traces` (indices in open file `sessions[i]`, killed ones left out)
   ## over `window` (ms; NaN: the whole trace); false when the file cannot
-  ## be held (a job needs it to itself).
+  ## be held (a job needs it to itself). What the window says of its traces is sent along
+  ## as it stands (`pickOf`) and comes back with the answer: the caller sets it first.
   let s = state.sessions[i]
   if not state.jobs.hold(s.path): return false
   let e = state.editsAt(s.path)
@@ -99,10 +100,17 @@ proc askSpectrum*(state: var AppState; w: int; i: int; traces: seq[int];
   sw.killed = killed
   sw.editsSeen = state.editsStamp(e)
   sw.ownKey = ownKeyOf(e, traces, state.rulesRevision)
+  sw.path = if s.derived or s.gathered: "" else: s.path
+  sw.processing = processing
   sw.filters = filtersText(processing)
   inc sw.asks
   inc sw.revision
-  state.spectrumReaderFor(s.path).ask SpectrumAsk(id: sw.id, gen: state.spectrumGen,
+  let pick = sw.pickOf
+  if sw.spectrum.gen == 0:
+    # no answer is on show (a new window, an empty one, one that said a problem itself):
+    # nothing is left to name but what is asked
+    sw.spectrum = Spectrum(pick: pick)
+  state.spectrumReaderFor(s.path).ask SpectrumAsk(id: sw.id, gen: state.spectrumGen, pick: pick,
     session: int(s.id), file: s.filePtr, view: s.correlatedView, path: s.path, size: s.size,
     traces: traces,
     killed: killed, reversed: reversed, allReversed: e.allReversed, own: own,
@@ -195,9 +203,6 @@ proc followLive(state: var AppState) =
   let k = state.findPanel(MainPanel)
   let i = if k >= 0: state.shownFile(k) else: -1
   let missing = if i >= 0: state.lastTracesHere(k).missing else: ""
-  if missing != live.missingSelection:
-    live.missingSelection = missing
-    inc live.revision
   var key = LiveKey(session: NoSession)
   var chosen = soNothing
   var count = 0
@@ -212,34 +217,34 @@ proc followLive(state: var AppState) =
     let e = state.editsAt(state.sessions[i].path)
     key.killed = state.killedOf(i, e, key.traces)
     key.own = ownKeyOf(e, key.traces, state.rulesRevision)
-  if sameFollow(key, state.liveKey): return
+  # the sentence is said with the answer asked for with it: one that changes alone asks too
+  if sameFollow(key, state.liveKey) and missing == live.missingSelection: return
   let moved = key.session != state.liveKey.session or key.traces != state.liveKey.traces
   state.liveKey = key
   if key.traces.len == 0:
     # Nothing to show: what is shown goes, and an answer on its way is dropped.
     if not state.spectrumReader.isNil: state.spectrumReader.cancel(LiveSpectrum)
-    live.traces.setLen 0
-    live.chosen = soNothing
-    live.file = ""
-    live.record = ""
-    live.spectrum = Spectrum()
+    live.backTo(WindowPick(missingSelection: missing))
+    live.spectrum = Spectrum(pick: live.pickOf)
     live.waiting = false
     live.since = state.spectrumGen + 1 # nothing asked before is taken
     inc live.revision
     return
   let s = state.sessions[i]
+  let had = live.pickOf
+  live.chosen = chosen
+  live.file = s.name
+  live.record = s.recordText(key.traces[0])
+  live.traces = key.traces.mapIt(it + s.base)
+  live.first = key.traces[0]
+  live.chosenCount = count
+  live.missingSelection = missing
   if state.askSpectrum(0, i, key.traces, key.window, key.processing):
     if moved: live.since = live.asked
-    live.chosen = chosen
-    live.file = s.name
-    live.record = s.recordText(key.traces[0])
-    live.traces = key.traces.mapIt(it + s.base)
-    live.first = key.traces[0]
-    live.chosenCount = count
-    live.processing = key.processing
     live.visibleMs = state.panels[k].view.timeMs
     live.axisT0Ms = state.axisT0Of(k)
   else:
+    live.backTo(had)
     state.liveKey = LiveKey(session: NoSession) # asked again once it can be held
 
 
@@ -361,7 +366,7 @@ proc showSpectrum*(state: var AppState; cmd: Command) =
       sw.file = ""
       sw.path = ""
       sw.record = ""
-      sw.spectrum = Spectrum(problem: "the plot shows no file")
+      sw.spectrum = Spectrum(problem: "the plot shows no file", pick: sw.pickOf)
   inc sw.revision
   state.change(cmd.origin, x):
     x.spectrum.window = cmd.spectrumShow
@@ -389,8 +394,9 @@ proc closeSpectrum*(state: var AppState; cmd: Command) =
 
 
 proc takeSpectrum*(state: var AppState; m: sink Msg) =
-  ## Take the spectrum and trace identity together. While the live panel follows a pan,
-  ## show an answer a request behind if it belongs to the same traces.
+  ## Take the spectrum with what it is of (`Spectrum.pick`, the request's own). While the
+  ## live panel follows a pan, show an answer a request behind if it belongs to the same
+  ## traces.
   let w = state.findSpectrum(m.spectrum.id)
   if w >= 0 and m.spectrum.gen > state.spectra[w].spectrum.gen and
       m.spectrum.gen >= state.spectra[w].since and m.spectrum.gen <= state.spectra[w].asked:
@@ -398,7 +404,6 @@ proc takeSpectrum*(state: var AppState; m: sink Msg) =
     sw.waiting = m.spectrum.gen < sw.asked
     let words = m.spectrum.filters
     sw.spectrum = move m.spectrum
-    sw.spectrum.pick = sw.currentPick
     if words.len > 0: sw.filters = words
     inc sw.revision
 
@@ -409,7 +414,6 @@ proc stampSpectrum(state: var AppState; w, k, i: int) =
   template sw: untyped = state.spectra[w]
   template p: untyped = state.panels[k]
   let s = state.sessions[i]
-  sw.path = if s.derived or s.gathered: "" else: s.path
   sw.pickSession = int(s.id)
   sw.pickGather = if p.layers.len > 0: p.layers[0].source.gather else: -1
   sw.pickSelected = state.selection.selectedRevision
@@ -435,7 +439,8 @@ proc blockSpectrum(state: var AppState; w, i: int; problem: string) =
   template sw: untyped = state.spectra[w]
   if not state.spectrumReader.isNil: state.spectrumReader.cancel(sw.id)
   let name = if i >= 0: state.sessions[i].name else: ""
-  if sw.spectrum.problem == problem and sw.traces.len == 0 and not sw.waiting and sw.file == name:
+  if sw.spectrum.problem == problem and sw.traces.len == 0 and not sw.waiting and
+      sw.file == name and sw.spectrum.pick.missingSelection == sw.missingSelection:
     return
   sw.waiting = false
   sw.traces.setLen 0
@@ -443,7 +448,7 @@ proc blockSpectrum(state: var AppState; w, i: int; problem: string) =
   sw.path = ""
   sw.record = ""
   sw.chosen = soNothing
-  sw.spectrum = Spectrum(problem: problem)
+  sw.spectrum = Spectrum(problem: problem, pick: sw.pickOf)
   sw.since = state.spectrumGen + 1
   inc sw.revision
 
@@ -502,11 +507,11 @@ proc repickSpectrum(state: var AppState; w, k, i: int): bool =
   ## and the window stays open.
   let (fileTraces, chosen, count) = state.liveTraces(k, i)
   let missing = state.lastTracesHere(k).missing
-  if missing != state.spectra[w].missingSelection:
-    state.spectra[w].missingSelection = missing
-    inc state.spectra[w].revision
+  # the sentence is said with the answer asked for with it: one that changes alone asks too
+  let sameWords = missing == state.spectra[w].missingSelection
   if fileTraces.len == 0:
     state.stampSpectrum(w, k, i)
+    state.spectra[w].missingSelection = missing
     state.blockSpectrum(w, i, "the plot shows no trace")
     return true
   let s = state.sessions[i]
@@ -517,16 +522,10 @@ proc repickSpectrum(state: var AppState; w, k, i: int): bool =
   let window = state.timeNow(w, k)
   let timeSame = window[0].isNaN or
     (sw.visibleMs.lo == window[0] and sw.visibleMs.hi == window[1])
-  if ids == sw.traces and pr == sw.processing and timeSame:
+  if ids == sw.traces and pr == sw.processing and timeSame and sameWords:
     state.stampSpectrum(w, k, i)
     return false
-  let kept = sw.processing
-  let oldTraces = sw.traces
-  let oldFirst = sw.first
-  let oldFile = sw.file
-  let oldRecord = sw.record
-  let oldChosen = sw.chosen
-  let oldCount = sw.chosenCount
+  let had = sw.pickOf
   let oldVisible = sw.visibleMs
   sw.file = s.name
   sw.record = s.recordText(fileTraces[0])
@@ -534,6 +533,7 @@ proc repickSpectrum(state: var AppState; w, k, i: int): bool =
   sw.first = fileTraces[0]
   sw.chosen = chosen
   sw.chosenCount = count
+  sw.missingSelection = missing
   sw.processing = pr
   let oldAxis = sw.axisT0Ms
   if not window[0].isNaN:
@@ -543,13 +543,7 @@ proc repickSpectrum(state: var AppState; w, k, i: int): bool =
     sw.since = sw.asked
     state.stampSpectrum(w, k, i)
     return true
-  sw.processing = kept
-  sw.traces = oldTraces
-  sw.first = oldFirst
-  sw.file = oldFile
-  sw.record = oldRecord
-  sw.chosen = oldChosen
-  sw.chosenCount = oldCount
+  sw.backTo(had)
   sw.visibleMs = oldVisible
   sw.axisT0Ms = oldAxis
   false

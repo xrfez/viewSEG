@@ -97,6 +97,7 @@ Spectrum panel take the same receiver station, or the same channel where a recor
 stations, and say which trace a record lacks. The plot marks those traces with an outlined
 marker. The selection itself stays in its record, and `K`, `R`, `E` and the trace menu act
 as before. Esc clears them, also when nothing is selected in the record shown.
+A window's title and lines name the picture it shows until the next one has come.
 
 If a Start time sort cannot read a trace header, the plot keeps its previous order and
 Messages gives the read error. The sort can be tried again. Output reports the error

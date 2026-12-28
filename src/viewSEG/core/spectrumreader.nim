@@ -64,6 +64,7 @@ type
     ## What a spectrum window asks the reader for.
     id*: int                 ## the window's
     gen*: uint64
+    pick*: WindowPick        ## what is asked about, in the window's words: handed back
     session*: int            ## the open file's id: what the samples at hand are of
     file*: ptr SeismicFile   ## held by the caller
     view*: CorrelateView     ## a correlated view: listen-time samples, not the raw record
@@ -487,7 +488,8 @@ proc serve(p: ptr ReaderObj; a: SpectrumAsk; cache: var Cache; viewOf: var Corre
     held: var CorrelateView; viewWs: var CorrelateWorkspace): bool =
   ## Reads what `a` needs, computes and posts its answer; false when it was
   ## given up first (then nothing is posted).
-  var answer = Spectrum(gen: a.gen, id: a.id, asked: a.traces.len, fromMs: NaN, toMs: NaN)
+  var answer = Spectrum(gen: a.gen, pick: a.pick, id: a.id, asked: a.traces.len, fromMs: NaN,
+    toMs: NaN)
   p.beat(a.path)
   answer.problem = cutWhy(a.file[])
   if answer.problem.len == 0:

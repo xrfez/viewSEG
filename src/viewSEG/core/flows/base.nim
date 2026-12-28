@@ -32,7 +32,7 @@ import ../[agentlevels, appstate, closer, command, diskio, edits, filelist, file
   inbox, jobs, log, mapstate, panels, pathlist, persist, reader, selection, session, settings,
   settingsnif, analysis, analysisreader, filejobs, inspector, references, spectrumreader,
   survey, watch]
-from ../spectra import SpectrumWindow, WindowPick, label
+from ../spectra import SpectrumWindow, backTo
 from ../stationmoves import ReceiverBase
 from ../vibjudge import RecordedRefWords
 import ../records/[storeprotocol, storethread]
@@ -834,31 +834,13 @@ proc watchOpen*(state: var AppState; again = "") =
     if r.path notin paths: paths.add r.path
   if paths.len > 0 or not state.watch.isNil: state.folderWatch.watchOpen(paths, again)
 
-func currentPick*(w: SpectrumWindow | AnalysisWindow): WindowPick =
-  ## Keep the trace identity with the numbers, before another pick can replace it.
-  result = WindowPick(file: w.file, path: w.path, record: w.record, traces: w.traces,
-    first: w.first, missingSelection: w.missingSelection, label: w.label)
-  when w is SpectrumWindow:
-    result.chosen = w.chosen
-    result.chosenCount = w.chosenCount
-
 proc dropPick[W: SpectrumWindow | AnalysisWindow](w: var W; since: uint64) =
-  ## The file closed before the reply. Discard the request and any reply already posted.
+  ## The file closed before the reply. Discard the request and any reply already posted:
+  ## the window asks for nothing but what its answer on show is of.
   w.since = since
   w.waiting = false
-  when w is SpectrumWindow:
-    template pick: untyped = w.spectrum.pick
-  else:
-    template pick: untyped = w.result.pick
-  w.file = pick.file
-  w.path = pick.path
-  w.record = pick.record
-  w.first = pick.first
-  w.traces = pick.traces
-  w.missingSelection = pick.missingSelection
-  when w is SpectrumWindow:
-    w.chosen = pick.chosen
-    w.chosenCount = pick.chosenCount
+  when w is SpectrumWindow: w.backTo(w.spectrum.pick)
+  else: w.backTo(w.result.pick)
   inc w.revision
 
 proc closeSession*(state: var AppState; i: int; quiet = false; keepLayers = false) =
@@ -921,7 +903,7 @@ proc closeSession*(state: var AppState; i: int; quiet = false; keepLayers = fals
         inc state.plotGen
         pw.asked = state.plotGen
         pw.result = AnalysisResult(view: pw.view, gen: state.plotGen, id: pw.id,
-          problem: NoFilePilot)
+          problem: NoFilePilot, pick: pw.result.pick)
         pw.pilotKey = ""
         pw.since = state.plotGen
         inc pw.revision

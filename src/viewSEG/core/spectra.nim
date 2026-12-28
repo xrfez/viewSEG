@@ -96,18 +96,24 @@ type
     soVisible = "visible traces" ## the traces the plot shows
 
   WindowPick* = object
-    ## The source of an FFT or analysis answer, kept while another pick is being read.
-    file*, path*, record*, missingSelection*: string
-    traces*: seq[int]
-      ## Survey-wide ids in the order requested.
-    first*: int
-      ## File index of the first trace.
-    chosen*: SpectrumOf
-      ## How the FFT traces were chosen.
-    chosenCount*: int
-      ## Count before spreading an FFT over a large selection.
-    label*: string
-      ## The trace, record and file named over the curves.
+    ## What a spectrum is of, with everything its window says of that in words. A window
+    ## sends it with each request and the answer brings it back (`Spectrum.pick`), so the
+    ## title, the lines and an agent's report name the curves on show and never the traces
+    ## still being worked out: those are the window's own fields, and all they add to the
+    ## words is that an answer is awaited. A window that says a problem itself, with no
+    ## answer, gives the pick it has.
+    file*: string ## the file's name; "" for none
+    path*: string ## its on-disk source path, or empty
+    record*: string ## the record's FFID, or its place in the file
+    missingSelection*: string
+      ## which of the traces selected last that record lacks ("station 1 112 is not in
+      ## this record"); "" for none, or when the record had a selection of its own
+    filters*: string ## the plot's filters asked with, in words; "" for none
+    processing*: Processing ## those filters
+    traces*: seq[int] ## survey-wide ids, ascending
+    first*: int ## the first one's index in its file
+    chosen*: SpectrumOf ## how they were chosen
+    chosenCount*: int ## how many were chosen, before `traces` was spread over them
 
   FftTrace* = object
     ## The first trace used by an FFT window, with its recorded samples.
@@ -119,8 +125,7 @@ type
   Spectrum* = object
     ## An answer: the averaged amplitude spectra of the traces asked about.
     gen*: uint64            ## the request's
-    pick*: WindowPick
-      ## Source of the answer, set when the window takes it.
+    pick*: WindowPick       ## what it is of: the request's own, handed back by the reader
     id*: int                ## the window's
     trace*: FftTrace        ## FFT window only; empty when no trace went into its spectrum
     binHz*: float64         ## the bins' spacing; bin k is at k·binHz, the last at Nyquist
@@ -240,8 +245,9 @@ type
     pickSelected*: int = -1 ## the selection's revision then
     pickLast*: int = -1 ## and that of the traces selected last (`LastTraces`)
     missingSelection*: string
-      ## which of the traces selected last the record followed lacks, as `summaryText`
-      ## says it; "" for none, or when the record has a selection of its own
+      ## which of the traces selected last the record followed lacks; "" for none, or
+      ## when the record has a selection of its own. Said with the answer asked for with
+      ## it (`WindowPick.missingSelection`)
     pickOrder*: uint64 ## the plot's sort generation then
     pickSource*: uint64 ## the record's generation then
     pickShown*: int = -1 ## how many traces the plot had laid out then
@@ -262,23 +268,39 @@ const
   MaxSpectrumPadding* = 8
     ## a spectrum's FFT is at most this many times the window's next power of two
 
-func pickLabel(w: SpectrumWindow): string =
-  ## What a window shows, in words: "trace 12 · FFID 151 · shot.sgd",
-  ## "24 traces · FFID 151 · shot.sgd"; "nothing" when it shows nothing.
-  let count = if w.restore == srNone: w.traces.len else: w.chosenCount
-  if count == 0:
-    if w.file.len > 0: return "nothing · " & w.file
-    return "nothing"
-  result = if w.chosen == soVisible: $count & " visible traces"
-           elif count == 1: "trace " & $(w.first + 1)
-           else: $count & " traces"
-  if w.record.len > 0: result.add " · " & w.record
-  if w.file.len > 0: result.add " · " & w.file
+func pickOf*(w: SpectrumWindow): WindowPick =
+  ## What `w` asks for now, as its request carries it (`backTo` is the way back).
+  WindowPick(file: w.file, path: w.path, record: w.record,
+    missingSelection: w.missingSelection, filters: w.filters, processing: w.processing,
+    traces: w.traces, first: w.first, chosen: w.chosen, chosenCount: w.chosenCount)
+
+proc backTo*(w: var SpectrumWindow; pick: WindowPick) =
+  ## `w` asks for `pick` again and nothing else: every field `pickOf` reads.
+  w.file = pick.file
+  w.path = pick.path
+  w.record = pick.record
+  w.missingSelection = pick.missingSelection
+  w.filters = pick.filters
+  w.processing = pick.processing
+  w.traces = pick.traces
+  w.first = pick.first
+  w.chosen = pick.chosen
+  w.chosenCount = pick.chosenCount
 
 func label*(w: SpectrumWindow): string =
-  ## Name the answer still on screen until the next pick arrives.
-  if w.spectrum.pick.label.len > 0: w.spectrum.pick.label
-  else: w.pickLabel
+  ## What the spectrum on show is of, in words: "trace 12 · FFID 151 · shot.sgd",
+  ## "24 traces · FFID 151 · shot.sgd"; "nothing" when the window shows nothing. Never
+  ## the traces an answer is awaited for.
+  template pick: untyped = w.spectrum.pick
+  let count = if w.restore == srNone: pick.traces.len else: pick.chosenCount
+  if count == 0:
+    result = if pick.file.len > 0: "nothing · " & pick.file else: "nothing"
+  else:
+    result = if pick.chosen == soVisible: $count & " visible traces"
+             elif count == 1: "trace " & $(pick.first + 1)
+             else: $count & " traces"
+    if pick.record.len > 0: result.add " · " & pick.record
+    if pick.file.len > 0: result.add " · " & pick.file
 
 func title*(w: SpectrumWindow): string =
   ## A window's title, named for what it shows: "FFT: trace 12 · ...",
@@ -396,7 +418,7 @@ func filterText*(w: SpectrumWindow): string =
   if sp.ownNote.len > 0: result.add ". " & sp.ownNote
   if sp.reverseNote.len > 0: result.add ". " & sp.reverseNote
   if sp.shiftNote.len > 0: result.add ". " & sp.shiftNote
-  if w.processing.geophone.on: result.add ". " & LowEndNotHere
+  if sp.pick.processing.geophone.on: result.add ". " & LowEndNotHere
 
 func auxUnfiltered*(w: SpectrumWindow): bool {.inline.} =
   ## Whether auxiliary traces of `w`'s spectrum were left unfiltered because

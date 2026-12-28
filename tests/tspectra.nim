@@ -344,10 +344,14 @@ proc main*() =
     doAssert peakBin([0.0, 3.0, 2.0, NaN]) == 1 and peakOf([0.0, 3.0, Inf]) == 3
     var w = SpectrumWindow(id: 2, chosen: soSelection, file: "a.sgy", record: "FFID 5",
       traces: @[3, 4, 5])
+    # (the words are of the spectrum on show: what the window asks for is given as its pick)
+    doAssert w.title == "FFT 2: nothing", "the title names traces not on show: " & w.title
+    w.spectrum.pick = w.pickOf
     doAssert w.title == "FFT 2: 3 traces · FFID 5 · a.sgy", w.title
     w.id = 1
     w.traces = @[1003] # a survey-wide id: the trace's number in its file is said
     w.first = 3
+    w.spectrum.pick = w.pickOf
     doAssert w.title == "FFT: trace 4 · FFID 5 · a.sgy", w.title
     doAssert SpectrumWindow(id: 0).title == "Spectrum"
     # filters that did not run say why in a sentence
@@ -363,6 +367,7 @@ proc main*() =
     doAssert Processing(aux: true, dc: dcMean).reach(0, 1) == frAll and n.reach(0, 0) == frAll
     var many = SpectrumWindow(id: 3, chosen: soSelection, traces: @[0, 5], chosenCount: 10,
       spectrum: Spectrum(raw: @[1.0, 0.5], averaged: 2, binHz: 1, dtMs: 2, fromMs: 0, toMs: 6))
+    many.spectrum.pick = many.pickOf
     doAssert many.summaryText == "2 traces averaged, spread evenly over the 10 selected · " &
       "0 to 6 ms · 2 ms, Nyquist 250 Hz · 0 dB = amplitude 1 (raw peak)", many.summaryText
     # In dB each window has its own 0 dB (the larger peak of its curves): it

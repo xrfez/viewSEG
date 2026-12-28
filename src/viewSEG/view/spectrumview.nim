@@ -34,7 +34,8 @@ type
 func plotKey*(w: SpectrumWindow; t: Theme): PlotKey =
   ## The key of `w`'s amplitude plot in theme `t`.
   PlotKey(gen: w.spectrum.gen, display: w.display, waiting: w.waiting,
-    traced: w.traces.len > 0, problem: w.spectrum.problem, colours: curveColours(t))
+    traced: w.spectrum.pick.traces.len > 0, problem: w.spectrum.problem,
+    colours: curveColours(t))
 
 func responseCurve(sp: Spectrum; db: bool; reference: float64; ink: Rgba): Curve =
   ## The response, under the data: a thin faint line in the response
@@ -68,7 +69,8 @@ func spectrumPlot*(w: SpectrumWindow; t: Theme; along = saX): CurvePlot =
   if sp.raw.len == 0:
     result.note = if sp.problem.len > 0: "No spectrum: " & sp.problem & "."
                   elif w.waiting: "Computing the spectrum..."
-                  elif w.traces.len == 0: "Click a trace in the Seismic window to show its spectrum."
+                  elif w.spectrum.pick.traces.len == 0:
+                    "Click a trace in the Seismic window to show its spectrum."
                   else: ""
     return
   result.xs = newSeq[float64](sp.raw.len)
@@ -123,7 +125,7 @@ func ofText(w: SpectrumWindow): string =
   if sp.raw.len == 0:
     return if sp.problem.len > 0: "No spectrum: " & sp.problem
            elif w.waiting: "Computing..."
-           elif w.traces.len == 0: "" # the plot says what to click
+           elif w.spectrum.pick.traces.len == 0: "" # the plot says what to click
            else: "Nothing to show"
   result = if sp.averaged == 1: "1 trace" else: $sp.averaged & " traces averaged"
   var left: seq[string]
@@ -132,9 +134,9 @@ func ofText(w: SpectrumWindow): string =
   if sp.failed > 0: left.add $sp.failed & " unreadable or empty"
   if sp.atOtherInterval > 0: left.add $sp.atOtherInterval & " at another interval"
   if left.len > 0: result.add " (" & left.join(", ") & " left out)"
-  if w.chosenCount > w.traces.len:
-    result.add ", spread evenly over the " & $w.chosenCount & " " &
-      (if w.chosen == soVisible: "in view" else: "selected")
+  if sp.pick.chosenCount > sp.pick.traces.len:
+    result.add ", spread evenly over the " & $sp.pick.chosenCount & " " &
+      (if sp.pick.chosen == soVisible: "in view" else: "selected")
   result.add " · " & timeText(sp)
   result.add " · " & valueText(sp.dtMs) & " ms, Nyquist " & valueText(500 / sp.dtMs) & " Hz"
   if w.display.scale == ssDb:
@@ -151,8 +153,9 @@ func summaryText*(w: SpectrumWindow): string =
   ## The line under the window's controls: which of the traces selected last its record
   ## lacks ("station 1 112 is not in this record: "), then what the spectrum is of ("12
   ## traces averaged (2 killed left out) · 0 to 3998 ms · 2 ms, Nyquist 250 Hz") or, while
-  ## it is computed or when there is none, why.
+  ## it is computed or when there is none, why. Both are of the spectrum on show.
   let what = w.ofText
-  if w.missingSelection.len == 0: what
-  elif what.len == 0: w.missingSelection
-  else: w.missingSelection & ": " & what
+  let missing = w.spectrum.pick.missingSelection
+  if missing.len == 0: what
+  elif what.len == 0: missing
+  else: missing & ": " & what

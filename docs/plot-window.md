@@ -1738,6 +1738,13 @@ more are not in this record: "; a channel the record has in another scan type on
 with its scan type), and the window shows what it shows with nothing selected. The words go
 when a record has the trace again.
 
+A window's title and its lines are always those of the picture it shows: its traces, record,
+file and sweep, what was done to the traces, the filters and the sentence on a trace the
+record lacks. While the next record's answer is worked out they stay as they are and end in
+"working it out..." ("updating..." in an FFT window and the Spectrum panel), and they change
+with the picture. A file that closes before the answer comes leaves the window on the picture
+it has, with everything said of it.
+
 Every way of selecting writes them: a click, Ctrl + click, Shift + click, a box, Alt + arrow,
 points on the map, a shot with its traces, Select unmatched, show trace and an agent's
 `select`. A window opened on the trace under the pointer (New plot, `F`) writes nothing: at

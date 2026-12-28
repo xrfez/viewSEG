@@ -193,7 +193,8 @@ The index document (the entries as text of the program's document format, and ba
 `core/references/indexdoc.nim`, above `refmodel`; `core/references` calls it and exports none of it.
 
 `core/analysis.nim` holds the signal-analysis computations. The plot model (the views, the settings, the vibrator roles and polarity choices,
-and the result a computation fills) is in `core/analysis/plotmodel.nim`; `core/analysis`
+and the result a computation fills, with what that result is of, `PlotPick`, which a window sends
+with its request and words alone read) is in `core/analysis/plotmodel.nim`; `core/analysis`
 re-exports every name there by list, so every importer names what it named before. The
 setting ranges and `settingProblem` (a set of settings judged against them) are in
 `core/analysis/plotranges.nim`, and the analysis window's type and its names (`AnalysisWindow`,

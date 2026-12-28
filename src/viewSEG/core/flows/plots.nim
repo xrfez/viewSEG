@@ -118,11 +118,14 @@ proc attachRestored(state: var AppState; w, i: int; kind: static[KeptPlotKind]) 
         let time = if window.display.time == stVisible and range.hi > range.lo:
                      (range.lo, range.hi)
                    else: (NaN, NaN)
+        let chosen = window.chosen
+        window.traces = traces.mapIt(it + s.base)
+        if chosen == soNothing:
+          window.chosen = if traces.len == 1: soTrace else: soSelection
         asked = state.askSpectrum(w, i, traces, time, window.processing)
-        if asked:
-          window.traces = traces.mapIt(it + s.base)
-          if window.chosen == soNothing:
-            window.chosen = if traces.len == 1: soTrace else: soSelection
+        if not asked:
+          window.traces.setLen 0
+          window.chosen = chosen
       else:
         asked = state.askRestoredPlot(w, i, traces)
       if asked:
@@ -348,7 +351,8 @@ proc showReferenceProblem(state: var AppState; w: int; problem, name: string) =
   pw.asked = state.plotGen
   pw.waiting = false
   pw.result = AnalysisResult(view: pw.view, gen: state.plotGen, id: pw.id,
-    problem: problem, reference: name, fileReference: pw.params.fileReference)
+    problem: problem, reference: name, fileReference: pw.params.fileReference,
+    pick: pw.pickOf)
   pw.archiveSeen = state.chosenReference
   pw.archiveRev = state.refsRev
   pw.pilotKey = state.pilotFollowKey(w)
@@ -726,6 +730,8 @@ proc askPlot*(state: var AppState; w: int): bool =
       "roles taken from the trace identification codes"
   if not state.jobs.hold(s.path): return false
   pw.sweep = identityOf(s.signature)
+  pw.path = if s.derived or s.gathered: "" else: s.path
+  pw.filters = filtersText(pw.processing)
   if pw.view == avVibrator: pw.forces = if s.isSignature: foSignature else: foUser
   # frozen: the kills it was frozen with; else the plot's now
   a.killed = killed.sorted()
@@ -739,6 +745,11 @@ proc askPlot*(state: var AppState; w: int): bool =
   a.shifts = pw.shifts
   a.reversed = pw.reversed
   a.allReversed = pw.allReversed
+  a.pick = pw.pickOf
+  if pw.result.gen == 0:
+    # no answer is on show (a new window, an empty one, one that said a problem itself):
+    # nothing is left to name but what is asked
+    pw.result = AnalysisResult(view: pw.view, pick: a.pick)
   inc state.plotGen
   a.gen = state.plotGen
   pw.asked = state.plotGen
@@ -792,7 +803,6 @@ proc stampPick(state: var AppState; w, k, i: int; byPlot = false) =
   template pw: untyped = state.plots[w]
   template p: untyped = state.panels[k]
   let s = state.sessions[i]
-  pw.path = if s.derived or s.gathered: "" else: s.path
   pw.pickSession = int(s.id)
   pw.pickGather = if p.layers.len > 0: p.layers[0].source.gather else: -1
   pw.pickSelected = state.selection.selectedRevision
@@ -1010,9 +1020,7 @@ proc askRestoredPlot(state: var AppState; w, i: int; traces: seq[int]): bool =
     if s.signature.kind != sgVib: pw.params.accelSet = asB
     pw.params.roles = state.rolesOf(s, traces, pw.params.roles, s.name, pw.params.accelSet)
   result = state.askPlot(w)
-  if result:
-    pw.filters = filtersText(pw.processing)
-  else:
+  if not result:
     pw.traces.setLen 0
     pw.params = params
 
@@ -1663,7 +1671,8 @@ proc blockPlot(state: var AppState; w, i: int; problem: string; awaiting = false
   if not state.analysisReader.isNil: state.analysisReader.cancel(pw.id)
   let name = if i >= 0: state.sessions[i].name else: ""
   if pw.result.problem == problem and pw.result.awaiting == awaiting and pw.traces.len == 0 and
-      not pw.waiting and pw.file == name:
+      not pw.waiting and pw.file == name and
+      pw.result.pick.missingSelection == pw.missingSelection:
     return
   pw.waiting = false
   pw.traces.setLen 0
@@ -1675,7 +1684,8 @@ proc blockPlot(state: var AppState; w, i: int; problem: string; awaiting = false
   pw.file = name
   pw.path = ""
   pw.record = ""
-  pw.result = AnalysisResult(view: pw.view, problem: problem, awaiting: awaiting)
+  pw.result = AnalysisResult(view: pw.view, problem: problem, awaiting: awaiting,
+    pick: pw.pickOf)
   pw.since = state.plotGen + 1
   inc pw.revision
 
@@ -1712,7 +1722,8 @@ proc closePlot*(state: var AppState; cmd: Command) =
       if i >= 0: state.closeSession(i, quiet = true)
 
 proc takeAnalysis*(state: var AppState; m: sink Msg) =
-  ## Takes the numbers, trace identity and reference together for a window with an older answer.
+  ## Takes the numbers, what they are of (`AnalysisResult.pick`, the request's own) and the
+  ## reference together for a window with an older answer.
   ## The first answer asked for after a deletion clears its notice, whatever reference it used.
   let w = state.findPlot(m.analysis.id)
   if w >= 0 and m.analysis.gen >= state.plots[w].since and
@@ -1720,7 +1731,6 @@ proc takeAnalysis*(state: var AppState; m: sink Msg) =
     template pw: untyped = state.plots[w]
     pw.waiting = m.analysis.gen < pw.asked
     pw.result = move m.analysis
-    pw.result.pick = pw.currentPick
     if pw.result.gen > pw.goneGen: pw.goneNote = ""
     inc pw.revision
     if pw.result.warning.len > 0 and pw.result.problem.len == 0 and pw.traces.len > 0:
@@ -1832,8 +1842,7 @@ proc followFilters(state: var AppState; w, k: int) =
   if not sameFollow(now, was) or ownMoved:
     let kept = pw.processing
     pw.processing = pr
-    if state.askPlot(w): pw.filters = filtersText(pr)
-    else: pw.processing = kept
+    if not state.askPlot(w): pw.processing = kept
   elif state.editsStamp(e) != pw.editsSeen:
     pw.editsSeen = state.editsStamp(e)
 
@@ -1857,9 +1866,8 @@ proc repick(state: var AppState; w, k, i: int): bool =
   if byPlot and view in {avEnvelope, avSpectrogram} and not state.panels[k].orderKnown:
     state.askReopenedPlot(w)
     return true
-  if missing != state.plots[w].missingSelection:
-    state.plots[w].missingSelection = missing
-    inc state.plots[w].revision
+  # the sentence is said with the answer asked for with it: one that changes alone asks too
+  let sameWords = missing == state.plots[w].missingSelection
   var problem = ""
   if byPlot:
     (seed, problem) = state.defaultOf(view, k, i, order)
@@ -1873,6 +1881,7 @@ proc repick(state: var AppState; w, k, i: int): bool =
   if problem.len > 0 or seed.len == 0:
     if problem.len == 0: problem = "the plot shows no trace"
     state.stampPick(w, k, i, byPlot)
+    state.plots[w].missingSelection = missing
     state.blockPlot(w, i, problem)
     return true
   let s = state.sessions[i]
@@ -1884,21 +1893,16 @@ proc repick(state: var AppState; w, k, i: int): bool =
   for t in seed: ids.add t + s.base
   template pw: untyped = state.plots[w]
   let pr = spectrumFilters(state.panels[k])
-  if ids == pw.traces and pr == pw.processing:
+  if ids == pw.traces and pr == pw.processing and sameWords:
     state.stampPick(w, k, i, byPlot)
     return false
-  let kept = pw.processing
-  let oldTraces = pw.traces
-  let oldFirst = pw.first
-  let oldFile = pw.file
-  let oldRecord = pw.record
-  let oldParams = pw.params
-  let oldAt = if oldTraces.len > 0: state.findTrace(oldTraces[0]) else: -1
+  let had = pw.pickOf
+  let oldAt = if had.traces.len > 0: state.findTrace(had.traces[0]) else: -1
   pw.file = s.name
   pw.record = s.recordText(seed[0])
   pw.traces = ids
   if view == avVibrator:
-    pw.params.roles = state.rolesOf(s, seed, oldParams.roles, s.name, pw.params.accelSet)
+    pw.params.roles = state.rolesOf(s, seed, had.params.roles, s.name, pw.params.accelSet)
     if s.isSignature != (pw.forces == foSignature) or (s.isSignature and oldAt < 0):
       # A returning sweep has no live values yet. Seed it just like a change of file kind.
       pw.params.copyVibratorForce(if s.isSignature: EmptySweepForce else:
@@ -1915,23 +1919,18 @@ proc repick(state: var AppState; w, k, i: int): bool =
       pw.params.seedMade(state.vibProfileInEffect)
   pw.first = seed[0]
   pw.processing = pr
+  pw.missingSelection = missing
   if state.askPlot(w):
     pw.since = pw.asked
-    pw.filters = filtersText(pr)
     state.stampPick(w, k, i, byPlot)
-    if pw.params != oldParams: inc pw.optionsRevision
-    if oldParams.roles.source == rsHand and oldParams.roles.handFile != s.name and
+    if pw.params != had.params: inc pw.optionsRevision
+    if had.params.roles.source == rsHand and had.params.roles.handFile != s.name and
         pw.params.roles.source == rsCodes:
       state.log.add(sevInfo, s.name, "The vibrator signature's roles are taken from this " &
-        "file's trace identification codes; the roles chosen on " & oldParams.roles.handFile &
+        "file's trace identification codes; the roles chosen on " & had.params.roles.handFile &
         " do not apply here.")
     return true
-  pw.processing = kept
-  pw.traces = oldTraces
-  pw.first = oldFirst
-  pw.file = oldFile
-  pw.record = oldRecord
-  pw.params = oldParams
+  pw.backTo(had)
   false
 
 proc filesHeldByFollow*(state: AppState): seq[SessionId] =

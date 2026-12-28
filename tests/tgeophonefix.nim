@@ -364,15 +364,22 @@ proc words() =
   let on = restoring(2)
   doAssert processingSentence(on).endsWith(LowEndNotHere)
   doAssert LowEndNotHere notin processingSentence(Processing(dc: dcMean))
+  # (the words are of the answer on show: the filters it was asked with)
   var sw = SpectrumWindow(processing: on)
   sw.spectrum.raw = @[1.0]
+  sw.spectrum.pick = sw.pickOf
   doAssert sw.filterText.endsWith(LowEndNotHere), sw.filterText
-  sw.processing = Processing()
+  sw.spectrum.pick.processing = Processing()
   doAssert LowEndNotHere notin sw.filterText
+  func shown(view: AnalysisView; pr: Processing): AnalysisWindow =
+    result = AnalysisWindow(view: view, processing: pr)
+    result.result.pick = result.pickOf
   for view in [avSpectrogram, avFk]:
-    doAssert LowEndNotHere in AnalysisWindow(view: view, processing: on).headLine, $view
-    doAssert LowEndNotHere notin AnalysisWindow(view: view).headLine, $view
-  doAssert LowEndNotHere notin AnalysisWindow(view: avVibrator, processing: on).headLine
+    doAssert LowEndNotHere in shown(view, on).headLine, $view
+    doAssert LowEndNotHere notin shown(view, Processing()).headLine, $view
+    doAssert LowEndNotHere notin AnalysisWindow(view: view, processing: on).headLine,
+      "the line names filters not on show"
+  doAssert LowEndNotHere notin shown(avVibrator, on).headLine
   doAssert filterLabel(on) == "Filters: restore low frequencies"
   doAssert filterLabel(Processing()) == "Filters: none"
 

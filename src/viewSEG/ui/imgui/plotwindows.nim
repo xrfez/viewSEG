@@ -384,7 +384,7 @@ proc drawIdentity(w: AnalysisWindow; name: string; t: Theme; marks: var Marks) =
   ## Which sweep this is, in one line above the verdict (when it was triggered, controller,
   ## vibrator, the point when the file gives it): a click on it (or on its copy icon) copies it
   ## as a line of text with the file name and the verdict.
-  let words = w.sweep.identityLine
+  let words = w.result.pick.sweep.identityLine
   if words.len == 0: return
   let copy = w.identityCopy
   igPushStyleColor_Vec4(ImGui_Col_Button.cint, vec4(Rgba()))
@@ -612,8 +612,8 @@ proc drawBody(ui: var PlotWindowsUi; st: AppState; w: AnalysisWindow; t: Theme;
       for line in found: wrapped(line, t, em = igGetContentRegionAvail().x / igGetFontSize())
       marks.mark(name & ".findings")
     # a limit the controller tripped is a finding too (told here, not behind the wheel)
-    if w.sweep.limits.card > 0:
-      wrapped("The controller tripped: " & w.sweep.limits.limitsWords, t,
+    if w.result.pick.sweep.limits.card > 0:
+      wrapped("The controller tripped: " & w.result.pick.sweep.limits.limitsWords, t,
         em = igGetContentRegionAvail().x / igGetFontSize())
       marks.mark(name & ".tripped")
       tip(LimitsProbable)
