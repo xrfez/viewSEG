@@ -36,6 +36,22 @@ proc main*() =
     let windows = state.restore(layout.plots, startup = true).spectra
     doAssert windows.len == 1 and windows[0].display.scale == ssLinear
 
+  block keptPhase:
+    let frozen = "(frozen " & file & " (traces 1 1))"
+    let plots = "(plot 1 (view \"envelope\") (options (phaseShow absolute)) " & frozen & ") " &
+      "(plot 2 (view \"cross-correlation\") (options (phaseShow signed))) " &
+      "(plot 3 (view \"vibrator signature\"))"
+    var problems: seq[string] = @[]
+    let layout = readLayout(document(plots), "layout.nif", problems)
+    let saved = readLayout(layoutDocument(layout), "layout.nif", problems)
+    var state: PlotBookState
+    let windows = state.restore(saved.plots, startup = true).plots
+    doAssert problems.len == 0 and windows.len == 3, $problems
+    doAssert windows[0].frozen and windows[0].params.phaseShow == psAbsolute,
+      "the frozen Envelope lost its stored Absolute"
+    doAssert windows[1].params.phaseShow == psSigned and windows[2].params.phaseShow == psFollowed,
+      "kept Signed or missing Followed changed"
+
   block roundTrip:
     let doc = document("(fft 2 (display (scale linear))) " &
       "(fft 7 (frozen " & file & " (record \"FFID 12\") " &

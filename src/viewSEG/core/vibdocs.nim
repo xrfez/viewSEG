@@ -597,7 +597,7 @@ func vibSettingRow(st: AppState; w: AnalysisWindow; setting: VibSetting): Option
     result.change = w.plotChange("plotParams (harmonics: " & HarmonicRange.words & ")")
   of vsPhase:
     result.value = $p.phaseShow
-    result.change = w.plotChange("plotParams (phaseShow: \"Absolute\" or \"Signed\")")
+    result.change = w.plotChange(PhaseShowChange)
   of vsTopFrequency:
     let typed = if planeAt >= 0: st.vibTyped(w) else: p.tops.topOf(RecordedKey)
     result.value = number(if typed.isNaN: (if w.result.band.hz.isNaN: NaN else:

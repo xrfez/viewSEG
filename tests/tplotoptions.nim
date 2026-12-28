@@ -75,6 +75,15 @@ proc main*() =
     let old = readSettings("(settings (version 1) (theme \"x\"))", "settings.nif",
       Settings(), problems)
     doAssert problems.len == 0 and old.plotOptions == PlotOptions(), "an older document"
+    doAssert old.plotOptions.envelope.phaseShow == psFollowed, "a missing Phase uses Followed"
+    let choices = readSettings("(settings (version 1) (plotOptions " &
+      "(envelope (phaseShow absolute)) (correlation (phaseShow signed)) " &
+      "(vibrator (phaseShow followed))))", "settings.nif", Settings(), problems)
+    doAssert problems.len == 0 and choices.plotOptions.envelope.phaseShow == psAbsolute and
+      choices.plotOptions.correlation.phaseShow == psSigned and
+      choices.plotOptions.vibrator.phaseShow == psFollowed, "stored Phase choices changed"
+    let copy = readSettings(settingsDocument(choices), "settings.nif", Settings(), problems)
+    doAssert copy.plotOptions == choices.plotOptions and problems.len == 0, $problems
     let bad = readSettings("""(settings (version 1) (plotOptions
  (spectrogram (windowMs -5.0) (overlap 50.0) (colourMap neon))
  (vibrator (harmonics 40) (reactionMassKg 0.0) (colour 3) (limitsOn true) (limits (phaseDeg 9.0)))

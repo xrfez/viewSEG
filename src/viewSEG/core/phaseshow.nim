@@ -1,34 +1,27 @@
-## How a phase, or a phase difference, is drawn so that it never alternates
-## between -180 and 180: one rule for every plot of one (the envelope's phase
-## against the reference, the correlation's phase difference, the vibrator
-## signature's phase, the spectrum windows' signed picture).
-##
-## A phase is only known modulo a turn, so a difference that sits at 180°
-## (a reversed trace) reads as +180 at one sample and -180 at the next. Two
-## ways to show it:
-## - **Absolute**: the size of the phase, 0 to 180. The sign is the readout's
-##   bracketed value. The default: how far out of phase, whichever way.
-## - **Signed**: each value within ±180° of the curve's circular mean
-##   (processSEG's `circularMeanDeg`), so a reversed trace is a flat line at
-##   180 and the axis reads plain numbers around that centre.
-##
-## The readouts under a plot say which is shown: absolute, the mean of the sizes
-## (`meanText`); signed, the circular mean.
+## Draws phase differences for the Envelope, Cross-correlation and Vibrator windows.
+## A difference is known modulo a turn. Followed starts within 180° of zero and takes
+## the shortest step from the last drawn point. Absolute shows the size within 180°.
+## Signed shows each point within 180° of the curve's circular mean.
 
 import std/[math, strutils]
 import processSEG/fft/spectrum
 
 type
   PhaseShow* = enum
-    ## Which way a phase is shown.
+    ## How a phase difference is drawn, with Followed first and as the default.
+    psFollowed = "Followed"
     psAbsolute = "Absolute"
     psSigned = "Signed"
 
 const
-  PhaseShowTip* = "Absolute: how far out of phase, 0 to 180 degrees, whichever way. " &
+  FollowedGapTip* = "Followed resumes at the nearest turn to the last drawn point. " &
+    "A turn of more than 180 degrees inside a gap cannot be recovered."
+  PhaseShowTip* = "Followed unwraps from the first point within 180 degrees of zero. " &
+    FollowedGapTip & " Absolute shows how far out of phase, 0 to 180 degrees. " &
     "Signed: the phase around its own mean, so a reversed trace is a flat line at 180 " &
     "and not a jump between -180 and 180."
   PhaseShowWords*: array[PhaseShow, string] = [
+    psFollowed: "followed (the bracketed value is within 180 degrees of zero)",
     psAbsolute: "absolute (0 to 180 degrees; the bracketed value is the signed one)",
     psSigned: "signed, within 180 degrees either side of its circular mean"]
 
@@ -52,12 +45,21 @@ func signedAround*(deg: openArray[float64]; centre: float64): seq[float64] =
 
 func shownPhase*(deg: openArray[float64]; mode: PhaseShow):
     tuple[ys, signed: seq[float64]; centre: float64] =
-  ## `deg` as `mode` draws it: `ys`, and the signed value within ±180 of 0 at
-  ## each point (`signed`, for the readout's brackets); `centre` is what Signed
-  ## is around (0 for Absolute).
+  ## `ys` is `deg` drawn as `mode`. `signed` is the same angle within (-180, 180]
+  ## for the readout. `centre` is the circular mean for Signed and zero otherwise.
+  ## Followed starts at the first signed value and steps at most 180° from the last drawn
+  ## point. NaN points leave gaps and do not advance it.
   result.signed = newSeq[float64](deg.len)
   for k, v in deg: result.signed[k] = wrapTurn(v)
   case mode
+  of psFollowed:
+    result.ys = newSeq[float64](deg.len)
+    var last = 0.0
+    for k, v in result.signed:
+      result.ys[k] = v
+      if not v.isNaN:
+        last += wrapTurn(v - last)
+        result.ys[k] = last
   of psAbsolute:
     result.ys = newSeq[float64](deg.len)
     for k, v in result.signed: result.ys[k] = abs(v)
@@ -66,12 +68,12 @@ func shownPhase*(deg: openArray[float64]; mode: PhaseShow):
     result.ys = signedAround(deg, result.centre)
 
 func meanOfPhase*(deg: openArray[float64]; mode: PhaseShow): float64 =
-  ## The mean the readouts say: absolute, of the sizes; signed, the circular
-  ## mean. NaN when there is no number.
+  ## The mean of the wrapped sizes for Absolute and Followed, or the circular mean for
+  ## Signed. NaN when there is no mean.
   case mode
   of psSigned:
     result = circularMeanDeg(deg).meanDeg
-  of psAbsolute:
+  of psAbsolute, psFollowed:
     var sum = 0.0
     var n = 0
     for v in deg:
@@ -84,4 +86,4 @@ func meanText*(deg: openArray[float64]; mode: PhaseShow): string =
   ## "mean 12.3°", "mean \|phase\| 12.3°"; "" when there is none.
   let m = meanOfPhase(deg, mode)
   if m.isNaN: return ""
-  (if mode == psAbsolute: "mean |phase| " else: "mean ") & formatFloat(m, ffDecimal, 1) & "°"
+  (if mode == psSigned: "mean " else: "mean |phase| ") & formatFloat(m, ffDecimal, 1) & "°"

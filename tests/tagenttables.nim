@@ -2947,7 +2947,7 @@ proc main*() =
               $plot & ")") and row{"refused"}.getStr.len == 0, $row
       let initial = st.stateReport(fe, part).body["envelopeOptions"]["options"]
       doAssert initial.len == 12, "the named read must include only the two Envelope windows"
-      check(initial, first, 0, ["Against the reference", "Absolute", "", "off", "", "off"])
+      check(initial, first, 0, ["Against the reference", "Followed", "", "off", "", "off"])
       doAssert initial[1]["available"].getBool and not initial[3]["available"].getBool,
         "the record has no reference trace"
       let edited = st.runCommand(fe, $(%*{"kind": "plot display", "plot": first,
@@ -2956,7 +2956,7 @@ proc main*() =
       doAssert applied and not edited.isError, edited
       let changed = st.stateReport(fe, part).body["envelopeOptions"]["options"]
       check(changed, first, 0, ["Of the trace itself", "Signed", "", "off", "", "on"])
-      check(changed, second, 6, ["Against the reference", "Absolute", "", "off", "", "off"])
+      check(changed, second, 6, ["Against the reference", "Followed", "", "off", "", "off"])
       doAssert not changed[1]["available"].getBool and changed[1]["whyNot"].getStr.len > 0
       doAssert "\"Against the reference\"" in changed[0]["change"].getStr
       doAssert changed[0]["explain"].getStr == PhaseAgainstTips[paSelf] and
@@ -3092,7 +3092,7 @@ proc main*() =
               $plot & ")") and row{"refused"}.getStr.len == 0, $row
       let initial = st.stateReport(fe, part).body["correlationOptions"]["options"]
       doAssert initial.len == 16, "the named read must include only the two Correlation windows"
-      check(initial, first, 0, ["Project's reference: none", "", "off", "250", "Absolute", "",
+      check(initial, first, 0, ["Project's reference: none", "", "off", "250", "Followed", "",
         "off"])
       doAssert initial[7]["id"].getStr.endsWith(".references.area") and
         initial[15]["id"].getStr.endsWith(".references.area"),
@@ -3109,7 +3109,7 @@ proc main*() =
       let changed = st.stateReport(fe, part).body["correlationOptions"]["options"]
       check(changed, first, 0, ["Project's reference: none", "", "off", "40.5", "Signed", "",
         "on"])
-      check(changed, second, 8, ["Project's reference: none", "", "off", "250", "Absolute", "",
+      check(changed, second, 8, ["Project's reference: none", "", "off", "250", "Followed", "",
         "off"])
       doAssert changed[4]["explain"].getStr == PhaseShowTip and
         changed[5]["explain"].getStr == ResetTip and changed[6]["explain"].getStr == FreezeTip
@@ -3532,7 +3532,7 @@ proc main*() =
         doAssert rows.byId(suffix)["change"].getStr.startsWith("command \"plot display\": " &
           "plot (the window's id: " & $id & ")"), suffix
       doAssert rows.byId("harmonics")["value"].getStr == "5" and
-        rows.byId("phase")["value"].getStr == "Absolute" and
+        rows.byId("phase")["value"].getStr == "Followed" and
         rows.byId("limit.avgphase")["value"].getStr == "5" and
         rows.byId("limit.peakforce")["value"].getStr == "120" and
         rows.byId("qcwindow")["value"].getStr == "500", $rows

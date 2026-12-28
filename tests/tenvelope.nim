@@ -4,7 +4,7 @@
 ## ground force 6 degrees ahead of it) and on short signals:
 ##
 ## - a trace against itself is 0 degrees everywhere it is drawn, titled "Phase
-##   against the reference", on a fixed axis of -180 to 180;
+##   against the reference", at the minimum phase height;
 ## - the sample's ground force against its pilot reads about +6 degrees on
 ##   the mean inside the sweep, in the plot's words under it;
 ## - without a reference, or asked "Of the trace itself", the phase is the
@@ -49,14 +49,13 @@ proc main*() =
     let r = envelopeOf(pilot, "pilot", dtMs, 0.0, AnalysisParams(), pilot, "the pilot")
     doAssert r.problem == "", r.problem
     doAssert r.plots.len == 3 and r.plots[1].title == "Phase against the reference"
-    # (the floor lies a little under 0, 4 % of the range: a line at 0 is not on the border)
-    doAssert abs(r.plots[1].yLo - (-0.04 * 185)) < 1e-9 and r.plots[1].yHi == 10,
-      "a flat 0 fits -7.4 to 10°: " & $(r.plots[1].yLo, r.plots[1].yHi)
+    doAssert r.plots[1].yLo == -10 and r.plots[1].yHi == 10,
+      "a flat 0 keeps the minimum phase height: " & $(r.plots[1].yLo, r.plots[1].yHi)
     let ys = r.plots[1].curves[0].ys
     let drawn = ys.finite
     doAssert drawn.len > 1000, $drawn.len & " samples drawn"
     for i in drawn: doAssert ys[i] == 0.0, "sample " & $i & " is " & $ys[i]
-    doAssert "mean |phase| 0.0" in r.plots[1].aside and "largest 0.0" in r.plots[1].aside,
+    doAssert "mean |phase| 0.0" in r.plots[1].aside and "largest |phase| 0.0" in r.plots[1].aside,
       r.plots[1].aside
     doAssert r.plots[2].curves.len == 2 and r.plots[2].curves[1].style == csReference
 
@@ -94,7 +93,7 @@ proc main*() =
     doAssert "mean |phase| 6" in r.plots[1].aside or "mean |phase| 5" in r.plots[1].aside or
       "mean |phase| 7" in r.plots[1].aside, r.plots[1].aside
     # not drawn where the reference is gone: the listen time after the sweep
-    doAssert r.plots[1].yLo >= -0.04 * 185 - 1e-9 and r.plots[1].yHi > 6 and
+    doAssert r.plots[1].yLo >= -10 and r.plots[1].yHi > 6 and
       r.plots[1].yHi <= 185, "the axis holds the drawn values: " & $(r.plots[1].yLo,
       r.plots[1].yHi)
     for i, y in ys:

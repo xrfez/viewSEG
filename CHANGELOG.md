@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+Phase in Vibrator, Envelope and Cross-correlation defaults to **Followed**. It tracks the
+difference through full turns and resumes from the last drawn value after a gap. Absolute
+and Signed remain available. Settings and layouts with a stored choice keep it.
+
 In a continuous record whose traces have their own start times, the status bar now says
 "start" instead of "shot", and the menus say "From this trace on".
 

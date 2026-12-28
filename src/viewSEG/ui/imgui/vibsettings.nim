@@ -46,8 +46,8 @@ proc forget*(ui: var VibSettingsUi; id: int) =
 
 proc phaseShowCombo*(line: ControlLine; name: string; marks: var Marks;
     p: var AnalysisParams; changed: var bool) =
-  ## "Phase: Absolute | Signed": the one rule of `core/phaseshow` for the phase plots.
-  let width = round(igCalcTextSize("Absolute", nil, false, -1).x + igGetFrameHeight() +
+  ## The shared Followed, Absolute and Signed selector for phase plots.
+  let width = round(igCalcTextSize("Followed", nil, false, -1).x + igGetFrameHeight() +
     2 * igGetStyle().FramePadding.x)
   line.follow(textBoxWidth(PhaseLabel, width))
   igAlignTextToFramePadding()

@@ -100,9 +100,10 @@ type
     phaseWithinDb*: float64 = 20.0
       ## cross-correlation: frequency comparisons use the reference band within this many
       ## dB of its peak
-    phaseShow*: PhaseShow = psAbsolute
+    phaseShow*: PhaseShow = psFollowed
       ## envelope (against the reference), correlation, vibrator signature: a phase
-      ## difference shown as its size (0 to 180) or signed around its circular mean
+      ## difference followed point to point, shown as its size (0 to 180), or signed
+      ## around its circular mean
     maxLagMs*: float64 = 250.0 ## cross-correlation: the lags shown, either side of 0
     fileReference*: bool = false
       ## envelope (against the reference), correlation: measured against the record's own
@@ -331,6 +332,17 @@ type
 
 type StopCheck* = proc (): bool {.closure, gcsafe.}
   ## Asked between the steps of a long computation: true to give it up now.
+
+func fitFollowedPhase*(p: var AnalysisPlot; halfHeight: float64) =
+  ## Fits the phase axis to zero and every drawn value, with at least `halfHeight`
+  ## degrees on either side of zero. Gaps do not contribute to the range.
+  var lo, hi = 0.0
+  for c in p.curves:
+    for v in c.ys:
+      lo = min(lo, v)
+      hi = max(hi, v)
+  let pad = (hi - lo) / 20
+  (p.yLo, p.yHi) = (min(-halfHeight, lo - pad), max(halfHeight, hi + pad))
 
 func topText*(reference: string; hz: float64): string =
   ## A typed top frequency as one text for the project's document: "220.0 reference-id".

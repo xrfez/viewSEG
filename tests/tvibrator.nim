@@ -24,6 +24,7 @@
 ## with a limit line drawn, "a limit drawn: ..."; with a reference that has an extent but no measured
 ## point taken as a sweep, `"trace 1, Ref, is not a sweep" in
 ## impulse.problem` (no problem said: every number a dash).
+## The delayed sweep loses turns with Absolute as the default and clips with the old fit.
 
 import std/[complex, math, strutils]
 import parseSEG
@@ -111,7 +112,29 @@ proc main*() =
   let unitRows = @[wave(1, 0), wave(1000, 15, 0.1), wave(30, 10), wave(25, -170)]
   let names = @["trace 1", "trace 2", "trace 3", "trace 4"]
   let inOrder = [vsReference: 0, vsGroundForce: 1, vsMass: 2, vsBaseplate: 3]
-  let params = AnalysisParams(reactionMassKg: Mr, baseplateMassKg: Mb, details: true)
+  let params = AnalysisParams(reactionMassKg: Mr, baseplateMassKg: Mb, details: true,
+    phaseShow: psAbsolute)
+
+  block followedDelay:
+    const Delay = 48
+    var late = newSeq[float32](N)
+    let refSweep = wave(1000, 0)
+    for j in Delay..<N: late[j] = refSweep[j - Delay]
+    let rows = @[unitRows[0], late, unitRows[2], unitRows[3]]
+    let r = vibratorOf(rows, names, inOrder, Dt, AnalysisParams(details: true))
+    doAssert r.problem == "", r.problem
+    let phase = r.plots[0]
+    let gf = phase.curves[0]
+    doAssert abs(gf.ys[530] - gf.ys[70]) > 720, "the vibrator folded a delay"
+    doAssert gf.brackets.len == gf.ys.len, "the vibrator lost its signed readout"
+    for c in phase.curves:
+      for v in c.ys:
+        if not v.isNaN:
+          doAssert v in phase.yLo..phase.yHi, "the vibrator clipped " & c.name
+    let previous = vibratorOf(rows, names, inOrder, Dt,
+      AnalysisParams(details: true, phaseShow: psAbsolute))
+    doAssert r.table == previous.table and r.qc.line == previous.qc.line,
+      "the vibrator changed its judgment with the display mode"
 
   block theLibrarysNumbers:
     let r = vibratorOf(unitRows, names, inOrder, Dt, params)

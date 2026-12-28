@@ -7,7 +7,7 @@
 ## harmonics, masses and limits; the f-k's floor, colour map and Raw; the
 ## envelope's phase against the reference or of the trace itself; for the
 ## envelope, correlation and vibrator signature, whether a phase is shown
-## Absolute or Signed (`phaseshow`). What is not an option is not: which traces,
+## Followed, Absolute or Signed (`phaseshow`). What is not an option is not: which traces,
 ## the vibrator's roles, the f-k's time box (they belong to a file), the frozen
 ## state, the cursor, the axes' zoom. The node orientation has no options.
 ##
@@ -27,13 +27,13 @@ type
 
   CorrelationOptions* = object
     maxLagMs*: float64 = 250.0
-    phaseShow*: PhaseShow = psAbsolute
+    phaseShow*: PhaseShow = psFollowed
 
   VibratorOptions* = object
     reactionMassKg*: float64 = NaN ## NaN: none entered
     baseplateMassKg*: float64 = NaN
     harmonics*: int = 5
-    phaseShow*: PhaseShow = psAbsolute
+    phaseShow*: PhaseShow = psFollowed
     projectReference*: bool = true
     rolesOpen*: bool = false
     details*: bool = false
@@ -55,7 +55,7 @@ type
 
   EnvelopeOptions* = object
     phaseAgainst*: PhaseAgainst = paReference
-    phaseShow*: PhaseShow = psAbsolute
+    phaseShow*: PhaseShow = psFollowed
 
   FkOptions* = object
     floorDb*: float64 = -60.0

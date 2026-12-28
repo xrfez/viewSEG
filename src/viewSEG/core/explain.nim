@@ -97,7 +97,7 @@ type
     binHz*, nyquistHz*: float64 = NaN
     averaged*: int
     picture*: PhasePicture = ppUnwrapped
-    phaseShow*: PhaseShow = psAbsolute ## a phase difference, Absolute or Signed
+    phaseShow*: PhaseShow = psFollowed ## how the phase difference is drawn
     # the analysis windows
     windowMs*: float64 = NaN
     overlap*: float64 = NaN
@@ -312,7 +312,7 @@ func envelopeText(f: ExplainFacts): string =
 
 func showWords(f: ExplainFacts): string =
   ## Which way the phase difference is shown, in words (the option "Phase").
-  "Shown " & PhaseShowWords[f.phaseShow] & "; the Phase drop-down above the plot changes it."
+  "Shown " & PhaseShowWords[f.phaseShow] & ". Use the Phase drop-down to change the display."
 
 func orDefault(text, fallback: string): string =
   if text.len > 0: text else: fallback
@@ -334,9 +334,8 @@ func instPhaseText(f: ExplainFacts): string =
       part("Reading it", "0 means the trace keeps step with the reference; a steady value " &
         "is a steady phase lead (above 0, the trace ahead) or lag; a line that climbs or " &
         "falls is a time shift or a different frequency; scatter means noise."),
-      part("Careful", "A difference is only known to a turn: Absolute shows its size, so it " &
-        "never jumps between -180° and 180°. Signed keeps it around its own mean. The " &
-        "difference has gaps wherever either trace lacks a frequency reading or lies " &
+      part("Careful", FollowedGapTip, "The difference has gaps wherever either trace " &
+        "lacks a frequency reading or lies " &
         "outside the overlap. The shorter trace is zero-padded for the transform."))
   join4(part("Shows", "The trace's own instantaneous phase in degrees (-180 to 180) against " &
       "time in ms."),
@@ -420,8 +419,8 @@ func ratioPhaseText(f: ExplainFacts): string =
     part("Reading it", "A flat line at 0° means no phase difference. A straight slope means " &
       "a time delay (a delay T reads -360° × frequency × T). A flat line at 180° means " &
       "reversed polarity."),
-    part("Careful", "A phase is only known to a turn: Absolute shows its size, so it never " &
-      "jumps between -180° and 180°; Signed keeps it within 180° of its own mean."))
+    part("Careful", FollowedGapTip, "The table uses mean phase size in Followed and Absolute, " &
+      "and the circular mean in Signed."))
 
 func rolesWords(f: ExplainFacts): string =
   if f.live and f.roles.len > 0: "Roles: " & f.roles & "." else: ""
@@ -451,7 +450,8 @@ func vibPhaseText(f: ExplainFacts): string =
     part("Reading it", "A ground force within a few degrees of 0° along the sweep means the " &
       "vibrator follows Ref. A drift means poor control; a steady 180° means the " &
       "polarity is reversed (see Polarity)."),
-    part("Careful", "The values are as recorded, with no calibration. M and B take one " &
+    part("Careful", FollowedGapTip, "The verdict and table use phase sizes within 180°. " &
+      "The values are as recorded, with no calibration. M and B take one " &
       "polarity as a pair, because the baseplate moves against the mass."))
 
 func vibForceText(f: ExplainFacts): string =

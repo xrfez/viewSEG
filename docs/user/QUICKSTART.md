@@ -2889,7 +2889,9 @@ What you see, top down:
    - **Masses: reaction, baseplate** (kg or lb). Optional: with both, the ground force is
      also made from M and B. Take them from the vibrator's data sheet; leave them empty
      otherwise.
-   - **Harmonics to** (2 to 16), drawn with Details. **Phase** (Absolute or Signed).
+   - **Harmonics to** (2 to 16), drawn with Details. **Phase** defaults to Followed,
+     which tracks phase through full turns. Absolute shows the size within 180° and
+     Signed centres the curve around its circular mean. The limits use phase sizes.
    - **Top frequency (Hz).** The sweep's top frequency; distortion counts only the
      harmonics up to it, as the vibrator's own electronics do. It is read from the project
      reference with nothing typed ("(from the reference)" beside it): a generated reference

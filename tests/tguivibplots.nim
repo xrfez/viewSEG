@@ -155,6 +155,9 @@ proc main*() =
     step("details shown", proc (f: FrameInfo) =
       var params = f.core.plots[0].params
       params.details = true
+      # At short heights this fixture's nearly flat pink trace can lie between pixel rows.
+      # Measure the legacy pixel colours on the Absolute axis.
+      params.phaseShow = psAbsolute
       f.apply(Command(kind: ckPlotDisplay, plot: 1, plotParams: params)),
       proc (f: FrameInfo): bool =
         f.core.plots[0].params.details and not f.core.plots[0].waiting)

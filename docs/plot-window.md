@@ -1364,7 +1364,9 @@ right of that line's first row. A change works it out again.
   sample for sample. The amplitude ratio and the phase
   difference are given where the reference's amplitude is within 20 dB of its peak (an
   agent's `phaseWithinDb` sets another figure, above 0 and at most 400). The time shifts
-  shown: ±250 ms at first.
+  shown: ±250 ms at first. The **Phase** selector follows the phase along frequency by
+  default. The phase table uses the mean size within 180° in Followed and Absolute, and
+  the circular mean in Signed.
 - **f-k:** the box's times (**From**, **to**, ms; empty: the traces' ends), the floor and
   the colour map as a spectrogram's, and **Raw** (off at first: through the Seismic
   window's filters, so the effect of a filter shows; on: the plot's filters left out.
@@ -1519,9 +1521,9 @@ right of that line's first row. A change works it out again.
     signal judged. The peak force of GF from M and B can read lower than the vibrator's own
     peak force figure (about 5 % lower at the median on the files reviewed).
   - **What the plots show of the verdict.** The judged ground force alone (Details adds the
-    rest). **Phase**: its phase to the reference, the axis fitted to the curve as drawn (its
-    maximum is never clipped, also signed around a half turn), with Absolute phase the
-    floor a little under 0 so a line at 0 degrees is visible. **Force**: its fundamental
+    rest). **Phase** follows each drawn difference against the reference over sweep time.
+    The axis fits all Followed curves. Absolute puts the floor just below 0 so a flat line
+    at 0° is visible. The table and limits use the size within 180°. **Force**: its fundamental
     and peak, in % of the 100 % force ("Force (% of 100 % force)") when that is set, else as recorded.
     **Frequency**: Ref and the ground force. **Distortion**: its THD. The pieces of the
     sweep (the QC windows) whose mean phase or distortion, or whose peak force, is past the
@@ -1615,8 +1617,17 @@ right of that line's first row. A change works it out again.
   argument. Instantaneous frequency in Hz comes from the envelope-weighted mean of
   phase steps over ±16 samples. It is drawn where the envelope is within 40 dB of its
   peak and phase-step agreement is at least 0.95. Against a reference, phase difference
-  is drawn where the traces overlap and both pass that gate. The note's largest phase
-  difference is the largest magnitude among the values drawn.
+  is drawn where the traces overlap and both pass that gate. In Followed and Absolute,
+  the mean and largest phase in the note are sizes within 180°.
+
+**Phase display.** Followed starts within 180° of zero and takes the shortest step from
+each drawn value to the next. A sweep in step stays flat and a steady delay during a
+sweep gives a slope. Values around 180° can read 170°, 180°, 190°. The readout gives the
+followed value with the signed angle within 180° in brackets. Gated samples leave a gap.
+After a gap the curve resumes at the angle closest to the last point drawn. A turn of
+more than 180° inside the gap cannot be recovered. Absolute shows the size from 0° to
+180°. Signed keeps the curve within 180° of its circular mean. A stored phase choice is
+kept. When there is no stored choice, the default is Followed.
 
 **Drawing an image.** An image view (a spectrogram, an f-k) draws what is in view cut down
 to about the plot's pixels (at most 300 000 cells): each drawn cell is the largest value of

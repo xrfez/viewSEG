@@ -240,10 +240,10 @@ proc envelopeOf*(x: openArray[float32]; name: string; dtMs, t0Ms: float64;
   ##
   ## With a `reference` (and `p.phaseAgainst` `paReference`) the phase plot is
   ## the instantaneous phase difference, trace minus reference, in degrees
-  ## wrapped to -180 to 180 (`wrapDeg`: the argument of the trace's analytic
-  ## signal times the reference's conjugate), where both traces overlap and
-  ## pass the frequency gate. The mean phase and largest drawn magnitude are
-  ## in the plot's `aside` and the note. The frequency plot keeps the trace's
+  ## (the argument of the trace's analytic signal times the reference's conjugate),
+  ## where both traces overlap and pass the frequency gate. `p.phaseShow` sets how
+  ## it is drawn. The mean and largest phase are in the `aside` and the note.
+  ## Followed summaries use the wrapped sizes. The frequency plot keeps the trace's
   ## own, with the reference's dim beside it. The shorter of the two is
   ## zero-padded to the longer. Otherwise the trace's own phase, as ever.
   ## `notUsed` says why a reference given to the window was not used: the result keeps it
@@ -285,42 +285,42 @@ proc envelopeOf*(x: openArray[float32]; name: string; dtMs, t0Ms: float64;
     let ref32 = reference.paddedTo(n)
     var renv, rphase, rfreq = newSeq[float64](n)
     hp.analyticInto(ref32, dtMs, renv, rphase, rfreq, ws, EnvelopeFrequencyOptions)
-    var diff = newSeq[float64](n)
+    var diff = newSeq[float64](x.len)
     var drawn = 0
     # past the end of the shorter one is padding, not signal
     let both = min(x.len, reference.len)
-    for i in 0 ..< n:
+    for i in 0..<diff.len:
       diff[i] = NaN
       if i < both and not freq[i].isNaN and not rfreq[i].isNaN:
         diff[i] = wrapDeg(phase[i] - rphase[i])
         inc drawn
-    # Absolute: the sizes, the signed value in brackets; Signed: around the circular mean,
-    # so a reversed trace is flat at 180
     let shown = shownPhase(diff, p.phaseShow)
-    let centre = shown.centre
-    # the axis fits what is drawn, at least ±10° (of the centre), 0 in view for the sizes
-    var lo, hi = centre
-    var worst = 0.0
-    for d in shown.ys:
-      if not d.isNaN:
-        lo = min(lo, d)
-        hi = max(hi, d)
-        worst = max(worst, abs(d))
-    let pad = max(2.0, (hi - lo) / 20)
-    let (floorAt, ceilAt) = if p.phaseShow == psSigned: (centre - 180, centre + 180)
-                            else: (-0.04 * 185.0, 185.0)
-      # sizes: a half turn is not on the border, and a line at 0 is not on it either
     phasePlot = AnalysisPlot(title: "Phase against the reference", xLabel: "Time (ms)",
       xUnit: "ms", yLabel: "Phase difference (°)", yUnit: "°", xs: times,
-      yLo: max(floorAt, min(lo - pad, centre - 10)),
-      yHi: min(ceilAt, max(hi + pad, centre + 10)),
       curves: @[AnalysisCurve(name: "trace minus reference", ys: shown.ys,
-      brackets: (if p.phaseShow == psAbsolute: shown.signed else: @[]))])
+        brackets: (if p.phaseShow == psSigned: @[] else: shown.signed))])
+    let centre = shown.centre
+    var lo, hi = centre
+    var worst = 0.0
+    for k, v in shown.ys:
+      lo = min(lo, v)
+      hi = max(hi, v)
+      worst = max(worst, abs(if p.phaseShow == psFollowed: shown.signed[k] else: v))
+    if p.phaseShow == psFollowed:
+      phasePlot.fitFollowedPhase(10)
+    else:
+      let pad = max(2.0, (hi - lo) / 20)
+      let (floorAt, ceilAt) = if p.phaseShow == psSigned: (centre - 180, centre + 180)
+                              else: (-0.04 * 185.0, 185.0)
+        # sizes: a half turn is not on the border, and a line at 0 is not on it either
+      phasePlot.yLo = max(floorAt, min(lo - pad, centre - 10))
+      phasePlot.yHi = min(ceilAt, max(hi + pad, centre + 10))
     freqPlot.curves.add AnalysisCurve(name: "reference frequency", ys: rfreq,
       style: csReference)
     var words = "There is no time where both traces pass the frequency gate"
     if drawn > 0:
-      words = meanText(diff, p.phaseShow) & ", largest " &
+      let largest = if p.phaseShow == psFollowed: ", largest |phase| " else: ", largest "
+      words = meanText(diff, p.phaseShow) & largest &
         formatFloat(worst, ffDecimal, 1) & "°"
       phasePlot.aside = "Phase against the reference over the part drawn: " & words
       words = "Over the part drawn, " & words
@@ -457,7 +457,7 @@ proc correlationOf*(signals: openArray[(string, seq[float32])]; reference: seq[f
   for (_, s) in signals:
     if not sameSamples(s, reference): others = true
   result.table = @[@["Trace", "Best match", "Shift (ms)", "Amplitude (dB)",
-    (if p.phaseShow == psAbsolute: "Mean |phase| (°)" else: "Phase, circular mean (°)"),
+    (if p.phaseShow == psSigned: "Phase, circular mean (°)" else: "Mean |phase| (°)"),
     "Rotation (°)"]]
   # Where the reference has its energy: its own spectrum (of its
   # autocorrelation's lag window) within `phaseWithinDb` of its peak;
@@ -532,7 +532,7 @@ proc correlationOf*(signals: openArray[(string, seq[float32])]; reference: seq[f
     ratioPlot.curves.add AnalysisCurve(name: name, ys: ratio)
     let shownDiff = shownPhase(phase, p.phaseShow)
     phasePlot.curves.add AnalysisCurve(name: name, ys: shownDiff.ys,
-      brackets: (if p.phaseShow == psAbsolute: shownDiff.signed else: @[]))
+      brackets: (if p.phaseShow == psSigned: @[] else: shownDiff.signed))
     let meanRatio = ratio.meanOf
     let meanPhase = meanOfPhase(phase, p.phaseShow)
     var row = @[traceName, "-", "-", "-", "-", "-"]
@@ -552,8 +552,8 @@ proc correlationOf*(signals: openArray[(string, seq[float32])]; reference: seq[f
         row[1] = verdictWords(m, shownMs, "")
     if not meanRatio.isNaN: row[3] = signedMs(meanRatio)
     if not meanPhase.isNaN:
-      row[4] = if p.phaseShow == psAbsolute: formatFloat(meanPhase, ffDecimal, 1)
-               else: signedMs(meanPhase)
+      row[4] = if p.phaseShow == psSigned: signedMs(meanPhase)
+               else: formatFloat(meanPhase, ffDecimal, 1)
       if row[4] == "-180.0": row[4] = "180.0" # a mirror image is 180, whichever side it fell
     result.table.add row
   result.plots = @[lagPlot, ratioPlot, phasePlot]

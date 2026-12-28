@@ -86,23 +86,23 @@ The text names the settings in force: your filters, the reference, the units. Th
 
 ## Cross-correlation: phase to the reference
 
-**Shows.** Phase difference in degrees up, against frequency in Hz across: each trace's phase minus the reference's. Shown absolute (0 to 180 degrees; the bracketed value is the signed one); the Phase drop-down above the plot changes it. The plot shows phase after removing each trace's found time shift (a trace with no clear match or no peak is not shifted).
+**Shows.** Phase difference in degrees up, against frequency in Hz across: each trace's phase minus the reference's. Shown followed (the bracketed value is within 180 degrees of zero). Use the Phase drop-down to change the display. The plot shows phase after removing each trace's found time shift (a trace with no clear match or no peak is not shifted).
 
 **Computed from.** The traces chosen. Against the project's reference chosen in References (a stored trace, a generated sweep, or a trace of each record), or, when you pick it in the window, this record's recorded reference or its aux reference (trace identification code 21). The project's reference is taken to start with the trace (a recording delay of either is not allowed for). Drawn where the reference has energy, within 20 dB of its peak. Raw: the plot's filters and a trace's own filter are not applied against a reference, on either side (the raw trace against the raw reference). A reversed polarity and a time shift are applied as set.
 
 **Reading it.** A flat line at 0° means no phase difference. A straight slope means a time delay (a delay T reads -360° × frequency × T). A flat line at 180° means reversed polarity.
 
-**Careful.** A phase is only known to a turn: Absolute shows its size, so it never jumps between -180° and 180°; Signed keeps it within 180° of its own mean.
+**Careful.** Followed resumes at the nearest turn to the last drawn point. A turn of more than 180 degrees inside a gap cannot be recovered. The table uses mean phase size in Followed and Absolute, and the circular mean in Signed.
 
 ## Vibrator signature: phase to the reference
 
-**Shows.** Phase in degrees up, against sweep time in ms across (a point every 10 ms): the signal judged (GF, or GF (M, B)) measured against Ref. Shown absolute (0 to 180 degrees; the bracketed value is the signed one); the Phase drop-down above the plot changes it.
+**Shows.** Phase in degrees up, against sweep time in ms across (a point every 10 ms): the signal judged (GF, or GF (M, B)) measured against Ref. Shown followed (the bracketed value is within 180 degrees of zero). Use the Phase drop-down to change the display.
 
 **Computed from.** The traces of the window's roles. Each signal's phase to Ref where Ref's envelope is within 40 dB of its peak. Raw: the plot's filters and a trace's own filter are not applied against a reference, on either side (the raw trace against the raw reference). A reversed polarity and a time shift are applied as set. A stretch in the error colour is a window past a limit of the verdict.
 
 **Reading it.** A ground force within a few degrees of 0° along the sweep means the vibrator follows Ref. A drift means poor control; a steady 180° means the polarity is reversed (see Polarity).
 
-**Careful.** The values are as recorded, with no calibration. M and B take one polarity as a pair, because the baseplate moves against the mass.
+**Careful.** Followed resumes at the nearest turn to the last drawn point. A turn of more than 180 degrees inside a gap cannot be recovered. The verdict and table use phase sizes within 180°. The values are as recorded, with no calibration. M and B take one polarity as a pair, because the baseplate moves against the mass.
 
 ## Vibrator signature: force
 

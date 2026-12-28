@@ -70,7 +70,7 @@ proc main*() =
     doAssert "This turns once per cycle; choose \"Against the reference\" to compare." in
       env.explainPane(usMetric, 1), "missing own-phase choice"
     let compared = windowOf(avEnvelope, envelopeOf(x, "trace", 2, 0, AnalysisParams(), x, "pilot"))
-    doAssert "Phase against pilot is shown " & PhaseShowWords[psAbsolute] &
+    doAssert "Phase against pilot is shown " & PhaseShowWords[psFollowed] &
       " where both traces pass the frequency gate." in compared.explainPane(usMetric, 1)
     let corr = windowOf(avCorrelation, correlationOf([("trace", x)], x, "pilot", 2,
       AnalysisParams()))

@@ -19,6 +19,8 @@ const
   DensityMapWords* = OptionDoc(id: "map", label: "Colour map",
     explain: "The colour map, as density's")
     ## The colour map selector shared by the density plots.
+  PhaseShowChange* = "plotParams (phaseShow: \"Followed\", \"Absolute\" or \"Signed\")"
+    ## The values accepted by the command that sets the phase display.
   PhaseLabel* = "Phase:" ## The label of a Phase drop-down.
   PhaseAgainstTips*: array[PhaseAgainst, string] = [
     paReference: "The trace's instantaneous phase minus the project's reference's, in " &
@@ -169,8 +171,7 @@ func envelopeRow*(st: AppState; w: AnalysisWindow; option: EnvelopeOption): Opti
       result.value = $w.params.phaseShow
       result.available = againstReference
       if not againstReference: result.whyNot = "Phase is not against the reference"
-      result.change = w.plotChange("plotParams (phaseShow: \"" & $psAbsolute & "\" or \"" &
-        $psSigned & "\")")
+      result.change = w.plotChange(PhaseShowChange)
     else:
       # the shown answer, whether or not a newer one is awaited
       let notUsed = w.result.notUsed
@@ -263,8 +264,7 @@ func correlationRow*(st: AppState; w: AnalysisWindow; option: CorrelationOption)
       result.change = w.plotChange("plotParams (maxLagMs: " & LagMsRange.words & ")")
     of cwShow:
       result.value = $w.params.phaseShow
-      result.change = w.plotChange("plotParams (phaseShow: \"" & $psAbsolute & "\" or \"" &
-        $psSigned & "\")")
+      result.change = w.plotChange(PhaseShowChange)
     else: discard
 
 func showsAreaRecord*(st: AppState; w: AnalysisWindow): bool =

@@ -64,8 +64,8 @@
 ##    (response true)))
 ##  (plotOptions
 ##   (spectrogram (windowMs 128.0) (overlap 75.0) (floorDb -60.0) (colourMap viridis))
-##   (correlation (maxLagMs 250.0) (phaseShow absolute))
-##   (envelope (phaseAgainst reference) (phaseShow absolute))
+##   (correlation (maxLagMs 250.0) (phaseShow followed))
+##   (envelope (phaseAgainst reference) (phaseShow followed))
 ##   (vibrator (reactionMassKg 3500.0) (harmonics 5) (limitsOn false) (limits (phaseDeg 10.0)))
 ##   (fk (floorDb -60.0) (colourMap viridis) (raw false)))
 ##  (tray (icon true) (minimize false))
@@ -149,7 +149,7 @@ const
   PhasePictureNames: array[PhasePicture, string] = ["unwrapped", "magnitude", "signed",
     "delayRemoved"]
   PhaseAgainstNames: array[PhaseAgainst, string] = ["reference", "trace"]
-  PhaseShowNames: array[PhaseShow, string] = ["absolute", "signed"]
+  PhaseShowNames: array[PhaseShow, string] = ["followed", "absolute", "signed"]
   ReadoutNames: array[ReadoutField, string] = ["time", "trace", "channel", "receiver",
     "source", "ffid", "offset", "amplitude", "shotTime", "cursorUtc", "sample", "cdp",
     "inline", "crossline", "sourceXY", "receiverXY", "midpointXY", "sourceZ", "receiverZ",

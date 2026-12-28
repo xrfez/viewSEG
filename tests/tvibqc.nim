@@ -701,7 +701,7 @@ proc fractionalShift() =
 proc zeroPhaseIsClearOfTheBorder() =
   block a_trace_against_itself_is_a_line_at_zero_above_the_floor:
     let x = good().sweepRow
-    let e = envelopeOf(x, "t", 1.0, 0.0, AnalysisParams(), x, "itself", "", true)
+    let e = envelopeOf(x, "t", 1.0, 0.0, AnalysisParams(phaseShow: psAbsolute), x, "itself")
     doAssert e.problem == "", e.problem
     var found = false
     for plot in e.plots:
@@ -737,7 +737,7 @@ proc plotsShowWhatIsJudged() =
     (m.amp, m.phaseDeg) = (1.0, 10.0)
     var b = m
     b.phaseDeg = -170
-    let r = fourRows(spec, m, b, AnalysisParams())
+    let r = fourRows(spec, m, b, AnalysisParams(phaseShow: psAbsolute))
     let phase = r.plots[0]
     # (the floor is a little under 0: a line at 0 is not on the plot's border)
     doAssert phase.yLo < 0 and phase.yLo > -3 and phase.yHi >= 13 and phase.yHi < 40,
@@ -748,7 +748,7 @@ proc plotsShowWhatIsJudged() =
     var dist: seq[string] = @[]
     for c in r.plots[^1].curves: dist.add c.name
     doAssert dist == @["GF THD"], $dist
-    var detailed = AnalysisParams(details: true)
+    var detailed = AnalysisParams(details: true, phaseShow: psAbsolute)
     let all = fourRows(spec, m, b, detailed)
     names = @[]
     for c in all.plots[0].curves: names.add c.name

@@ -32,6 +32,7 @@ import processSEG/fft/hilbert
 import processSEG/vibroseis/[sweepshape, sweeptrack, vibqc]
 from processSEG/vibroseis/sweepedge import lineTopHz, markedTopHz, plausible, roundedTop
 import analysis, signalend, sweepedge, vibalign, vibjudge
+from analysis/plotmodel import fitFollowedPhase
 from ./units import UnitSystem, forceName
 import vibanalysis/[planmatch, sweepfacts]
 
@@ -110,11 +111,10 @@ func addFailing(curves: var seq[AnalysisCurve]; c: AnalysisCurve) =
       return
 
 func phaseCurve(name: string; deg: seq[float64]; mode: PhaseShow): AnalysisCurve =
-  ## A phase to the reference as `mode` shows it (`phaseshow`); Absolute keeps the signed
-  ## value for the readout's brackets.
+  ## Draws the phase to the reference, with the wrapped value for Followed and Absolute.
   let shown = shownPhase(deg, mode)
   result = AnalysisCurve(name: name, ys: shown.ys)
-  if mode == psAbsolute: result.brackets = shown.signed
+  if mode != psSigned: result.brackets = shown.signed
 
 func forceUnit(u: AmplitudeUnit): string =
   if u == auForce: "N" elif u == auRecorded: "as recorded" else: $u
@@ -712,7 +712,9 @@ proc vibratorOf*(rows: openArray[seq[float32]]; names: openArray[string];
     # (a recorded pilot that is not the plan is drawn whatever Details says)
     phase.curves.add phaseCurve(RecordedRef, results[1].tracks[vsGroundForce].phaseDeg,
       p.phaseShow)
-  block fitPhase:
+  if p.phaseShow == psFollowed:
+    phase.fitFollowedPhase(15)
+  else:
     # the axis holds the judged curve as drawn, with a margin (signed, it runs up to a turn
     # either side of its centre); the others may run off it, and the legend says so
     var top = 0.0
