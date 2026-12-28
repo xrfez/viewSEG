@@ -17,6 +17,10 @@
 ## Reading the size without a window on first open caused a nil access.
 ## Without the first height limit the archive lost its lower margin in a short window.
 ## Without selecting the main viewport a detached archive reopened in its own window.
+## Without the fit at open (refarchive.nim, `fitNextWindowIntoMain`) the first open after a
+## start left the archive at 120,187 1250 by 850 past the work area; without its `bringUp`
+## condition the archive snapped back every frame and the move outside did not happen. With the
+## archive's own place at every open (the code before), a reopen at 480,380 went to 120,187.
 
 import support/viewmenu
 import std/[algorithm, assertions, math, monotimes, options, os, strutils]
@@ -308,6 +312,25 @@ proc main*() =
       f.tap("tool.Reference archive")
       result = wait > 8
       if result: f.checkArchive("Reference archive on the toolbar"))
+    step("move the archive inside the main window", proc (f: FrameInfo) =
+      igSetWindowSize_Str(f.windowName("refs").cstring, ImVec2_c(x: 600, y: 400),
+        ImGui_Cond_Always.cint)
+      discard f.moveFloatingWindow("Reference archive", 480, 380), proc (f: FrameInfo): bool =
+      wait > 6 and f.windowPlace("refs").rect == Rect(pos: vec2(480, 380),
+        size: vec2(600, 400)))
+    step("close the archive inside the main window", noop, proc (f: FrameInfo): bool =
+      f.tap("tool.Reference archive")
+      wait > 6 and not f.windowPlace("refs").shown)
+    step("reopen the archive where it was left", noop, proc (f: FrameInfo): bool =
+      f.tap("tool.Reference archive")
+      result = wait > 8
+      if result: doAssert f.windowPlace("refs").rect == Rect(pos: vec2(480, 380),
+        size: vec2(600, 400)), "the archive reopened at " & $f.windowPlace("refs").rect)
+    step("leave a large archive for the next start", proc (f: FrameInfo) =
+      f.resizeWindow(1600, 1000)
+      igSetWindowSize_Str(f.windowName("refs").cstring, ImVec2_c(x: 1250, y: 850),
+        ImGui_Cond_Always.cint), proc (f: FrameInfo): bool =
+      wait > 8 and f.windowPlace("refs").rect.size == vec2(1250, 850))
 
     proc onFrame(f: FrameInfo) =
       inc wait
@@ -326,14 +349,34 @@ proc main*() =
         discard f.savePng(shots / "archive-failed.png")
         f.stop()
 
-    let code = run(RunOptions(openPaths: @[path], windowSize: (1600, 1000), theme: forceDark,
-      persist: true, configDir: some(config), logDir: some(fx.dir / "logs"),
-      indexCacheDir: some(fx.dir / "cache"), userThemeDir: some(fx.dir / "no-user-themes"),
-      onFrame: onFrame))
-    doAssert code == 0, "run() exit code " & $code
-    doAssert failed.len == 0, failed
-    doAssert at == steps.len, "stopped at " & steps[min(at, steps.high)].name
-    echo "tguiarchive: ", steps.len, " steps"
+    proc runSteps() =
+      at = 0
+      started = false
+      wait = 0
+      let code = run(RunOptions(openPaths: @[path], windowSize: (1600, 1000), theme: forceDark,
+        persist: true, configDir: some(config), logDir: some(fx.dir / "logs"),
+        indexCacheDir: some(fx.dir / "cache"), userThemeDir: some(fx.dir / "no-user-themes"),
+        onFrame: onFrame))
+      doAssert code == 0, "run() exit code " & $code
+      doAssert failed.len == 0, failed
+      doAssert at == steps.len, "stopped at " & steps[min(at, steps.high)].name
+
+    runSteps()
+    let firstRun = steps.len
+    # A second start on the same settings: the layout holds the archive's size, and no
+    # window has been drawn for it yet.
+    steps.setLen 0
+    step("the file opens again", noop, proc (f: FrameInfo): bool =
+      f.core.referencesLoaded and f.markOf("plot.data").size.x > 0)
+    step("a main window smaller than the kept archive", proc (f: FrameInfo) =
+      f.resizeWindow(1100, 900)
+      f.moveMainWindow(80, 80), proc (f: FrameInfo): bool = wait > 5)
+    step("the archive's first open after a start", noop, proc (f: FrameInfo): bool =
+      f.tap("tool.Reference archive")
+      result = wait > 8
+      if result: f.checkArchive("The first open after a start"))
+    runSteps()
+    echo "tguiarchive: ", firstRun + steps.len, " steps"
 
 when isMainModule:
   main()

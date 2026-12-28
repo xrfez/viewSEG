@@ -194,7 +194,6 @@ proc resetWindows(ui: var Ui) =
   ui.join.placeAgain()
   ui.memory.placeAgain()
   ui.projectDbs.placeAgain()
-  ui.refs.placeAgain()
   ui.layout.bringWindows(ui.window, ui.core, announce = false)
   ui.say("The windows are back as at a first start.")
 

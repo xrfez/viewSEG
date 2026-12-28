@@ -3,10 +3,11 @@
 
 import std/[algorithm, math, strutils]
 import imguin/cimgui
-import ../../core/[geometry, refdocs, references, screens, state]
+import ../../core/[geometry, refdocs, references, state]
 import ../../view/theme
 import fittext, focus, listkeys, marks, placement, style
 import refoutput
+from windows import fitNextWindowIntoMain
 
 type
   RefSort* = enum
@@ -15,7 +16,6 @@ type
   ArchiveUi* = object    ## The archive window's own state between frames.
     shown: bool
     bringUp: bool
-    placeAgain: bool
     focus: FocusClicks
     sort: RefSort
     descending: bool
@@ -41,10 +41,6 @@ proc open*(ui: var ArchiveUi) =
   ## Opens the archive in the main work area and brings it to the front.
   ui.shown = true
   ui.bringUp = true
-
-proc placeAgain*(ui: var ArchiveUi) {.inline.} =
-  ## Fits the archive at its first place the next time it is drawn.
-  ui.placeAgain = true
 
 proc orderOf(index: ReferenceIndex; sort: RefSort; descending: bool): seq[int] =
   result = newSeq[int](index.entries.len)
@@ -365,20 +361,12 @@ proc drawArchive*(ui: var ArchiveUi; title: string; st: AppState; t: Theme;
   if not ui.shown: return
   let vp = igGetMainViewport()
   let columns = archiveColumns(st.references)
-  igSetNextWindowSize(ImVec2_c(x: min(vp.WorkSize.x - 80, archiveWindowWidth(columns)),
-    y: min(igGetFontSize() * 26, vp.WorkSize.y - 80)), ImGui_Cond_FirstUseEver.cint)
-  if ui.placeAgain or ui.bringUp:
-    let work = Rect(pos: vec2(vp.WorkPos.x, vp.WorkPos.y),
-      size: vec2(vp.WorkSize.x, vp.WorkSize.y))
-    var box = Rect(pos: vec2(work.pos.x + 40, work.pos.y + 40))
-    let win = igFindWindowByName(title.cstring)
-    if win != nil:
-      box.size = vec2(win.SizeFull.x, win.SizeFull.y)
-      box = box.fitOnto(work)
-      igSetNextWindowSize(ImVec2_c(x: box.size.x, y: box.size.y), ImGui_Cond_Always.cint)
-    igSetNextWindowViewport(vp.ID)
-    igSetNextWindowPos(ImVec2_c(x: box.pos.x, y: box.pos.y), ImGui_Cond_Always.cint, ImVec2_c())
-    ui.placeAgain = false
+  let font = igGetFontSize()
+  let first = Rect(pos: vec2(vp.WorkPos.x + 40, vp.WorkPos.y + 40),
+    size: vec2(min(vp.WorkSize.x - 80, archiveWindowWidth(columns)),
+      min(font * 26, vp.WorkSize.y - 80)))
+  igSetNextWindowSize(ImVec2_c(x: first.size.x, y: first.size.y), ImGui_Cond_FirstUseEver.cint)
+  if ui.bringUp: fitNextWindowIntoMain(title, first)
   igSetNextWindowSizeConstraints(ImVec2_c(x: igGetFontSize() * 30, y: igGetFontSize() * 16),
     ImVec2_c(x: 4000, y: 4000), nil, nil)
   if ui.bringUp:

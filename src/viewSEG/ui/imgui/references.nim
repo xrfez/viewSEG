@@ -36,10 +36,6 @@ proc open*(ui: var ReferencesUi) {.inline.} =
   ## Opens the archive window and brings it to the front.
   ui.archive.open()
 
-proc placeAgain*(ui: var ReferencesUi) {.inline.} =
-  ## Asks the archive window to take its first place again next frame.
-  ui.archive.placeAgain()
-
 proc thinPair(xs, ys: seq[float64]): (seq[float64], seq[float64]) =
   ## At most about 4000 points that keep every peak and notch (`extremeBins`).
   if ys.len <= 4000: return (xs, ys)
