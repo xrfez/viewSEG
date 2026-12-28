@@ -694,7 +694,8 @@ before that copy is in place leaves the earlier one. Nothing else writes that co
   closes. A new project starts with no reference selected and no saved roles. Folder QC
   uses the current reference, falling back to the profile's when none is selected.
 - The project document also holds the job's vibrator QC profile (`vibProfile`), when one
-  was taken from a Vibrator window: the six limits, the statistics window, the harmonics,
+  was taken from a Vibrator window: the six pass or fail limits, the same-sweep and delay
+  limits, the statistics window, the harmonics,
    the accelerometer set, the force scale, the project's one 100 % force
    (`forceHundredPct`, used for every vibrator, with `forceHundredUnit`, the accelerometer set
    (`forceHundredSet`) that a pound-counts force was given on, and how and where it was given:
@@ -709,10 +710,11 @@ before that copy is in place leaves the earlier one. Nothing else writes that co
    document, as read, until one is set from a sweep, which writes the one-value form only,
    the target force typed (the drive level), the reference's archive id, the top typed for that
   reference and the name of the file the Vibrator window was showing (`fromFile`, a
-  label only). The profile is kept as the window's settings change. Pending profile change
-  messages are cleared when the project is closed or switched. A document without it has
-  no profile, so a project made earlier opens unchanged. A field inside it that this
-  version does not know is kept and written back. The job's vibrator weights
+  label only). A limit edit in a `.dat`, `.vib` or converter SEG-Y window creates or updates
+  the profile. Open Vibrator windows and the next folder QC run take the project's limits.
+  Pending profile change messages are cleared when the project is closed or switched.
+  A document without it has no profile, so a project made earlier opens unchanged.
+  Fields unknown to this version are kept and written back. The job's vibrator weights
    (`vibWeights`) are stored once, in kilograms: the hold-down, the baseplate mass and
    the reaction mass. A weight not set is left out; a document without the tree has
    none. They are the job's, not a file header's. The job's QC limits (`qcLimits`) are

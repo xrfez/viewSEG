@@ -159,14 +159,16 @@ carries a warning sign.
   ground force polarity chosen for the file's layout, the top frequency typed for its layout
   (against the recorded reference) or the one the project keeps for the stored reference now
   (typed in any Vibrator window on it, a SEG-Y one's too) and the options the file opens with (Reopen with options,
-  for one file or for every file of its kind in the listing). The profile is the authority for
-  the limits, the statistics window and the harmonics: the external converter's SEG-Y is judged
-  with them too, and when a window on such a file would open with other ones (those remembered
-  for a SEG-Y window), its row says "Judged with the project's QC profile limits; a window on
-  this file opens with its own remembered limits". A change made by an agent, or with no
-  project open, is for that run only and is not kept. **View > Grids > Vibrator QC** reads
-  this configuration; until a window has set it, that window says that vibrator signature QC is
-  not configured.
+  for one file or for every file of its kind in the listing).
+- **Limits on a sweep.** With a project open, changing or clearing a QC limit in a `.dat`,
+  `.vib` or converter SEG-Y window updates the project's profile, creating it when needed.
+  When **Reset options** changes a limit, the built-in value goes to the project too. Open
+  Vibrator windows take the new limits, including frozen windows. **View > Grids > Vibrator QC**
+  uses the profile's limits, statistics window and harmonics for both SEG-Y-only and mixed
+  folders. A new converter SEG-Y window opens with your remembered settings. Its folder
+  row says "Judged with the project's QC profile limits; a window on this file opens with its
+  own remembered limits" if those settings differ from the profile's. With no project open, a
+  limit you edit is remembered in your settings. An agent's plot edit is temporary.
 - **Job weights.** The wheel's *Job weights (vibrator QC)* group holds the hold-down, baseplate
   and reaction-mass weights of the job. The boxes show kg or lb according to the Units setting.
   The project stores the weights in kilograms. The boxes are inactive without a project.
@@ -221,8 +223,9 @@ file of a layout with no choice of its own is judged on the recorded ground forc
 it is (`.dat` and `.vib` files included). The made signal's weights and its own 100 % force go
 with every file whichever choice was made. When a converter's window makes
 the project's first profile, the profile takes that window's limits, statistics window and
-harmonics as it shows them (not its 100 % force of the recorded ground force or its drive level,
-which are in that file's terms); after that it writes only the made signal's settings. When the profile keeps 100 % forces for more
+harmonics as it shows them. The 100 % force of the recorded ground force and the drive level
+stay with the user's settings. Later edits to the limits, judge, masses or made signal's 100 %
+force update those fields in the profile. When the profile keeps 100 % forces for more
 than one vibrator and the ground force is made, one line in the window, and one above the folder
 QC's rows, says that the made signal uses that one set for every vibrator.
 

@@ -44,6 +44,8 @@
 ##
 ## With EndChild inside the Files child condition, narrowing the main window from
 ## 1920 to 742 pixels at height 720 aborts when the file list is clipped.
+## With converter limits left out of the profile update, typing 9 in Limits...
+## on the SEG-Y sweep changes the window but leaves the project at 40.
 ##
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24"`.
 
@@ -61,7 +63,7 @@ from viewSEG/core/vibqcdocs import CancelListingWhy, NoRunGoing, UserChoiceWhy, 
 import viewSEG/ui/imgui/app
 import viewSEG/remote/tools
 import viewSEG/view/vibfolderwords
-import utils/[fixtures, sigfiles, waiting]
+import utils/[fixtures, sigfiles, vibfiles, waiting]
 
 const Samples = 6000
 
@@ -979,6 +981,54 @@ proc main*() =
         f.need("cancel", NoRunGoing)
         f.need("files", UserChoiceWhy)
     step("with the window closed, the read follows a command's run", closedRun, closedRead)
+
+    let converted = fx.vibFourSegy()
+    var converterBase = -1
+    proc openConverter(f: FrameInfo) =
+      f.apply Command(kind: ckShowFile, panel: MainPanel, path: converted)
+    proc converterShown(f: FrameInfo): bool =
+      let panel = f.core.findPanel(MainPanel)
+      let at = f.core.shownFile(panel)
+      if at >= 0:
+        if f.core.sessions[at].path == converted and f.core.panels[panel].laidOut:
+          converterBase = f.core.sessions[at].base
+          result = true
+    step("the converter's SEG-Y is shown", openConverter, converterShown)
+    step("the converter's Vibrator window", proc (f: FrameInfo) =
+      f.apply(Command(kind: ckOpenPlot, plotView: avVibrator, plotTraces: @[converterBase])),
+        vibShown)
+    let phaseBox = "qc box Average phase ≤"
+    step("Limits on the converter's window", proc (f: FrameInfo) =
+      f.click(f.markOf(f.plotMark("limits")).centre), proc (f: FrameInfo): bool =
+      f.markOf(f.plotMark(phaseBox)).size.x > 0)
+    step("focus the average phase limit", proc (f: FrameInfo) =
+      f.click(f.markOf(f.plotMark(phaseBox)).centre), proc (f: FrameInfo): bool = f.typing)
+    step("move to the start of the limit", proc (f: FrameInfo) =
+      f.pressKey(skHome, true)
+      f.pressKey(skHome, false), proc (f: FrameInfo): bool = wait > 3)
+    step("select the limit", proc (f: FrameInfo) =
+      f.pressKey(skEnd, true, {smShift})
+      f.pressKey(skEnd, false), proc (f: FrameInfo): bool = wait > 3)
+    step("type 9 in the average phase limit", proc (f: FrameInfo) =
+      f.typeText("9"), proc (f: FrameInfo): bool = wait > 3)
+    step("the converter's average phase limit is kept", proc (f: FrameInfo) =
+      f.pressKey(skEnter, true), proc (f: FrameInfo): bool =
+      f.pressKey(skEnter, false)
+      if not f.typing:
+        doAssert f.core.plots[0].params.qc.avgPhaseDeg == 9,
+          "the average phase box gave " & $f.core.plots[0].params.qc.avgPhaseDeg
+        doAssert f.core.project.doc.vibProfile.limits.avgPhaseDeg == 9,
+          "the popup's converter limit did not reach the project"
+        result = true)
+    step("close Limits", proc (f: FrameInfo) =
+      f.pressKey(skEscape, true)
+      f.pressKey(skEscape, false), proc (f: FrameInfo): bool =
+      f.markOf(f.plotMark(phaseBox)).size.x == 0)
+    step("the converter's settings wheel", openWheel, proc (f: FrameInfo): bool =
+      f.markOf(f.plotMark("reset")).size.x > 0)
+    step("Reset options keeps the built-in limit for the project", proc (f: FrameInfo) =
+      f.click(f.markOf(f.plotMark("reset")).centre), proc (f: FrameInfo): bool =
+      f.core.project.doc.vibProfile.limits.avgPhaseDeg == QcLimits().avgPhaseDeg)
 
     var at = 0
     var started = false

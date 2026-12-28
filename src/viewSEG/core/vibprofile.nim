@@ -134,7 +134,8 @@ const OneSetOfWeights* = "One set of weights for the project: the folder QC uses
 func sameFloat(x, y: float64): bool {.inline.} =
   x == y or (x.isNaN and y.isNaN)
 
-func sameLimits(a, b: QcLimits): bool =
+func sameLimits*(a, b: QcLimits): bool =
+  ## Compares every QC limit, treating two unset values as equal.
   sameFloat(a.avgPhaseDeg, b.avgPhaseDeg) and
     sameFloat(a.peakPhaseDeg, b.peakPhaseDeg) and
     sameFloat(a.avgDistortionPct, b.avgDistortionPct) and

@@ -17,6 +17,9 @@ when viewSEG can confirm the same traces. A correlated copy stays on screen whil
 raw file is reopened. When the new copy is ready, the panel keeps its filter and the
 selection moves if both copies came from the same raw traces.
 
+Limits set or cleared on a converter's SEG-Y sweep now update the project and its open
+Vibrator windows. Folder QC uses them even in a folder of SEG-Y sweeps alone.
+
 Phase in Vibrator, Envelope and Cross-correlation defaults to **Followed**. It tracks the
 difference through full turns and resumes from the last drawn value after a gap. Gaps
 at least a pixel wide stay open when curves are reduced to fit the screen. Older settings

@@ -341,25 +341,25 @@ proc main*() =
       var p = st.plots[w].params
       (p.qc.avgPhaseDeg, p.harmonics) = (3.0, 7)
       st.change(w, p)
-      doAssert not st.project.doc.hasVibProfile, "a limit of a converter's window made a profile"
+      doAssert st.project.doc.hasVibProfile, "the converter's limit did not start a profile"
       p = st.plots[w].params
       (p.reactionMassKg, p.baseplateMassKg, p.forceHundredWeighted) = (Wm, Wb, 1000.0)
       p.roles.judge = joWeighted
       st.change(w, p)
-      doAssert st.project.doc.hasVibProfile, "the converter's weights did not reach the project"
       let kept = st.project.doc.vibProfile
       doAssert kept.madeReactionKg == Wm and kept.madeBaseplateKg == Wb and
-        kept.forceHundredWeighted == 1000 and kept.judge == joWeighted, $kept
+        kept.forceHundredWeighted == 1000 and kept.judge == joWeighted,
+        "the converter's weights did not reach the project: " & $kept
       # the first profile is the window's as it shows it: no limit nobody chose
       doAssert kept.limits.avgPhaseDeg == 3 and kept.harmonics == 7 and kept.fromFile == "a.sgy",
         $kept
       doAssert kept.forceHundredPct.isNaN and kept.targetPct.isNaN and
         kept.olderHundreds.len == 0, "a SEG-Y window's own 100 % force or drive level"
-      # once there is a profile, a converter's window writes only the made signal's settings
+      # a later limit edit updates the profile alongside the made signal's settings
       p = st.plots[w].params
       p.qc.avgPhaseDeg = 4.0
       st.change(w, p)
-      doAssert st.project.doc.vibProfile.limits.avgPhaseDeg == 3
+      doAssert st.project.doc.vibProfile.limits.avgPhaseDeg == 4
       # a new window of a converter's file takes the project's set, not the kind's last masses
       var settings = st.settings
       (settings.plotOptions.vibrator.reactionMassKg,
