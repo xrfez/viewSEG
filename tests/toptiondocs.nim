@@ -881,14 +881,12 @@ proc main*() =
     const window = staticRead("../src/viewSEG/ui/imgui/spectrumwindow.nim").replace("\r\n", "\n")
     for (o, widget) in [("soDb", "igRadioButton_Bool("), ("soLinear", "igRadioButton_Bool("),
         ("soLog", "igCheckbox("), ("soRaw", "igCheckbox("), ("soProcessed", "lockedCheck("),
-        ("soResponse", "lockedCheck("), ("soPhase", "lockedCheck("),
+        ("soResponse", "lockedCheck("),
         ("soTime", "igCheckbox("), ("soReset", "igSmallButton((")]:
       let name = o[2 .. ^1].toLowerAscii & "Row"
       doAssert ("let " & name & " = row(" & o & ")") in window and
         (widget & name & ".label") in window and ("tip(" & name & ".explain)") in window,
         "Spectrum must draw the " & o & " label and tip from its option row"
-    doAssert "igBeginCombo(\"##phase picture\", ($d.phasePicture).cstring" in window and
-      "tip(row(soPhasePicture).explain)" in window
     doAssert "drawFreeze(name, row(soFreeze).explain," in window
     const chrome = staticRead("../src/viewSEG/ui/imgui/chrome.nim")
     doAssert "style.ItemSpacing.x + igCalcTextSize(FreezeLabel," in chrome and
@@ -1056,8 +1054,8 @@ proc main*() =
     var order: seq[string]
     for r in rows: order.add r.id
     doAssert order == ["spectrum.0.db", "spectrum.0.linear", "spectrum.0.log", "spectrum.0.raw",
-      "spectrum.0.processed", "spectrum.0.response", "spectrum.0.phase",
-      "spectrum.0.phase.picture", "spectrum.0.time", "spectrum.0.freeze", "spectrum.1.db",
+      "spectrum.0.processed", "spectrum.0.response", "spectrum.0.time", "spectrum.0.freeze",
+      "spectrum.1.db",
       "spectrum.1.linear", "spectrum.1.log", "spectrum.1.raw", "spectrum.1.processed",
       "spectrum.1.response",
       "spectrum.1.time", "spectrum.1.reset", "spectrum.1.freeze"],
@@ -1097,8 +1095,6 @@ proc main*() =
       "Through the plot's filters: 4-8-60-80 Hz", "the Processed row says what it went through"
     doAssert filteredRows.rowOf("spectrum.1.response").whyNot ==
       "The plot has no pass band or notch to draw", "the Response row says why it is locked"
-    doAssert not rows.rowOf("spectrum.0.phase").available and
-      rows.rowOf("spectrum.0.phase").whyNot == "The phase is drawn for the spectrum of one trace"
     doAssert "is frozen on (100 to 350 ms)" in rows.rowOf("spectrum.1.time").explain,
       "a frozen window's tip names its time"
     doAssert rows.rowOf("spectrum.0.time").explain ==
@@ -1108,8 +1104,6 @@ proc main*() =
       "frozen (true or false)" in rows.rowOf("spectrum.1.freeze").change
     doAssert rows.rowOf("spectrum.1.freeze").value == "on"
     doAssert rows.rowOf("spectrum.1.reset").refused.len > 0
-    doAssert "Magnitude" in rows.rowOf("spectrum.0.phase.picture").change
-    doAssert rows.rowOf("spectrum.0.phase.picture").value == "Unwrapped"
 
   block fkControlWords:
     const labels = ["From", "to", "floor", "Colour map", "Raw", ResetLabel, FreezeLabel]

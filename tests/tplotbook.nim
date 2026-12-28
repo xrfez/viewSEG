@@ -1,4 +1,5 @@
 ## Without reading the project's plots node, the FFT descriptions do not round-trip.
+## Without passing over a kept display's retired phase entries, "an old kept window" has lines.
 ## Without the id, repeat, entry-count, byte and run checks, invalid descriptions are admitted.
 ## Without ordered FFT runs, a saved pick can repeat or move backwards through its traces.
 ## Without clearing the warning on unfreeze, the next unkeepable pick goes unreported.
@@ -25,6 +26,15 @@ proc notices(problems: seq[string]; message: string): int =
 proc main*() =
   let path = absolutePath("shot.sgy")
   let file = "(file " & nifString(path) & ")"
+  block oldKeptWindow: # an FFT window kept with the entries of the retired phase curve
+    var problems: seq[string] = @[]
+    let layout = readLayout(document("(fft 2 (display (scale linear) (phase false) " &
+      "(phasePicture unwrapped)))"), "layout.nif", problems)
+    doAssert problems.len == 0, "an old kept window: " & $problems
+    var state: PlotBookState
+    let windows = state.restore(layout.plots, startup = true).spectra
+    doAssert windows.len == 1 and windows[0].display.scale == ssLinear
+
   block roundTrip:
     let doc = document("(fft 2 (display (scale linear))) " &
       "(fft 7 (frozen " & file & " (record \"FFID 12\") " &

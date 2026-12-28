@@ -2484,18 +2484,7 @@ dB both are on one scale, 0 dB at the larger peak of the two (a filter's cut sho
 the gap between them), and the line of words says which amplitude that is ("0 dB =
 amplitude 0.000142 (raw peak)"): each window has a 0 dB of its own, so two windows
 compare by it; linear, in the file's sample units. The frequency axis can be
-logarithmic (0 Hz is then left out). The live Spectrum panel offers Phase for one trace (degrees
-from the window's first sample, drawn under the amplitude). The picture is
-**Unwrapped** at first; **Magnitude 0-180** (absolute value, axis fixed 0 to 180),
-**Signed +-180** and **Delay removed** are the other choices, kept with the window's
-other choices. The Unwrapped and Delay removed pictures are unwrapped on a grid 4 times finer
-than the bins (the trace zero-padded to 4 times the FFT's length) and read at the bins,
-so arrivals past half the FFT's length unwrap correctly. Where the amplitude is more than 60 dB below that curve's peak the phase is
-not drawn, and the unwrap does not run across the gap. The readout gives the phase as
-drawn and, unless the picture is signed, the signed value in brackets; Delay removed
-also says the delay in ms. A sweep's phase climbs steeply because its delay grows with
-frequency; for vibrator QC, read the phase against the recorded reference in the vibrator signature
-plot. **Phase** is drawn unticked while the spectrum is not of one trace, the choice kept.
+logarithmic (0 Hz is then left out).
 
 **The filter's response.** Under the curves, a thin faint line over a fainter shade
 (the pass band reads as a lit area behind the data, which is drawn over it), the gain
@@ -2549,7 +2538,7 @@ unticked). That time is read on the Seismic window's time axis, which starts at 
 for every trace (the first seismic trace's start time, as the plot draws them), so a trace
 recorded with a delay is cut where the plot shows it, not at its own start time. The live panel is over the visible time by default. How a window shows its
 spectrum (dB or linear, the axis, the curves and the time) is kept. A new FFT window starts
-as the last one changed. The live panel also keeps its phase settings.
+as the last one changed.
 
 **Reading it: the cursor.** As the Seismic window's cursor: the pointer over the plot
 puts the cursor at the nearest frequency, on the curve nearest the pointer, with a dot on

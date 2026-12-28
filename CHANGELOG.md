@@ -6,6 +6,11 @@ If a Start time sort cannot read a trace header, the plot keeps its previous ord
 Messages gives the read error. The sort can be tried again. Output reports the error
 for that file and removes the partial file. Traces without a start time still sort last.
 
+The Spectrum window shows the amplitude alone, which takes the whole height: the Phase tick,
+the choice of its picture and the phase curve are gone, also from the agent's options. Phase
+is still shown where it is measured against something: Compare two traces, the envelope and
+the vibrator windows. Settings and projects saved before open as before.
+
 Under Xwayland, viewSEG follows the desktop's display scale for each screen,
 including fractional scales and changes while the program is open. A desktop that
 answers slowly at the start is followed as soon as it answers.
@@ -88,7 +93,7 @@ On large records the program draws with less work: the strip above the plot no l
 every trace in every frame to say which have their own filter, a reversal or a shift.
 
 FFT windows keep the recorded trace and amplitude plots between frames. The Spectrum
-panel keeps its amplitude and phase plots. Their curves take a new theme's colours at once.
+panel keeps its amplitude plot. Their curves take a new theme's colours at once.
 
 Selected toolbar and plot icon buttons keep their usual icon and label colours.
 A soft fill and a thin outline show which buttons are on, including Freeze.
@@ -98,7 +103,7 @@ a trace is at most 80 pixels wide when all are shown in a fitted view, and they 
 middle. Zooming in goes as far as before, and panning and scrolling stay within the record.
 
 The FFT window shows the recorded trace above the amplitude curve, which fills the rest
-of the window. Phase and its picture are available in the live Spectrum panel. The
+of the window. The
 Spectrogram is available under New plot.
 
 Detached plots and panels keep drawing when the main window is covered or on another

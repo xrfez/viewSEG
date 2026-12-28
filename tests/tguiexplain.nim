@@ -723,8 +723,8 @@ proc main*() =
       # the line as the window draws it: the summary, then its filters
       f.checkNote("fft 1", "FFT", w.summaryText &
         (if w.filterText.len > 0: " · " & w.filterText else: ""),
-        [f.core.explainSpectrum(w, false)])
-      f.core.explainSpectrum(f.core.spectra[1], false), "explain-spectrum.png")
+        [f.core.explainSpectrum(w)])
+      f.core.explainSpectrum(f.core.spectra[1]), "explain-spectrum.png")
     hover("fft 1.trace.explain", proc (f: FrameInfo): string =
       explainFftTrace(f.core.spectra[1]))
     step("the FFT window closes", proc (f: FrameInfo) =
@@ -736,7 +736,7 @@ proc main*() =
       f.core.spectra[0].shown and not f.core.spectra[0].waiting and
         f.markOf("spectrum.explain").size.x > 0)
     hover("spectrum.explain", proc (f: FrameInfo): string =
-      f.core.explainSpectrum(f.core.spectra[0], false))
+      f.core.explainSpectrum(f.core.spectra[0]))
     step("View > Windows", noop, viewReady("Windows", "menu.window.spectrum"))
     click("menu.window.spectrum")
     step("the Spectrum panel closes", noop, proc (f: FrameInfo): bool =

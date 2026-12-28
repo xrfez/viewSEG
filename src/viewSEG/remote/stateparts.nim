@@ -902,13 +902,9 @@ proc spectrumJson(w: SpectrumWindow; units: UnitSystem; limit: int): JsonNode =
                  "heldHz": toJson(w.cursorHz), "curve": w.cursor.y,
                  "curveName": $w.cursorCurve, "raw": sp.raw.atBin(k),
                  "processed": sp.processed.atBin(k)}
-  var display = toJson(w.display)
-  if w.id != LiveSpectrum:
-    display.delete("phase")
-    display.delete("phasePicture")
   result = %*{"id": w.id, "title": w.title, "live": w.id == LiveSpectrum,
     "onScreen": (if w.id == LiveSpectrum: w.shown else: true), "frozen": w.frozen,
-    "display": display, "of": $w.chosen, "file": w.file, "record": w.record,
+    "display": toJson(w.display), "of": $w.chosen, "file": w.file, "record": w.record,
     "traces": clipped(w.traces, limit), "traceCount": w.traces.len, "filters": w.filters,
     "waiting": w.waiting, "requests": w.asks,
     "spectrum": {"asked": sp.asked, "averaged": sp.averaged, "killed": sp.killed,

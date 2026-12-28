@@ -323,8 +323,8 @@ proc main*() =
         processing: Band, filterPlace: fpAfter)
       let turnedOwn = st.open(@[base + 97])
       let filteredOwn = st.open(@[base + 98])
-      doAssert st.spectra[turnedOwn].spectrum.rawPhase == turnedRule.rawPhase,
-        "the reversed trace's phase did not follow its rule"
+      doAssert st.spectra[turnedOwn].spectrum.reverseNote == turnedRule.reverseNote and
+        "reversed" in turnedRule.reverseNote, "the reversed trace did not follow its rule"
       doAssert st.spectra[turnedOwn].spectrum.raw == turnedRule.raw
       doAssert st.spectra[filteredOwn].spectrum.raw == filteredRule.raw,
         "the rule's filter did not reach the spectrum"
@@ -332,8 +332,8 @@ proc main*() =
         on: false)
       let unturned = st.open(@[base + 97])
       doAssert st.spectra[unturned].spectrum.raw == turnedRule.raw and
-        st.spectra[unturned].spectrum.rawPhase != turnedRule.rawPhase,
-        "reversing changes the phase only"
+        st.spectra[unturned].spectrum.reverseNote == "",
+        "reversing changed the amplitude, or the words stayed"
     raw.close()
     st.shutdown()
 

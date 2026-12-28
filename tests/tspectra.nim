@@ -10,7 +10,7 @@
 ##   never at 0 Hz on a logarithmic axis), a window's plot and words; which of
 ##   a plot's traces its filters reach;
 ## - an FFT window of one trace peaks on the sine's bin, at its amplitude,
-##   from 0 Hz to Nyquist, with the sine's phase there, and says what it is
+##   from 0 Hz to Nyquist, and says what it is
 ##   of; of the selection, the
 ##   average of its traces, counted;
 ## - a killed trace changes neither the average nor its count (the loud
@@ -510,10 +510,6 @@ proc main*() =
       doAssert sp.raw.peakBin == SpectrumSineBin, "the sine peaks in bin " & $sp.raw.peakBin
       doAssert abs(sp.raw[SpectrumSineBin] - 1) < 0.05, "its amplitude: " & $sp.raw[SpectrumSineBin]
       doAssert sp.processed.len == 0 and sp.filters == "" # no filters on the plot
-      # one trace: its phase too, a sine's -90 degrees on its bin (from the window's start)
-      doAssert sp.rawPhase.len == sp.raw.len and abs(sp.rawPhase[SpectrumSineBin] + 90) < 3,
-        "the sine's phase: " & $sp.rawPhase[SpectrumSineBin]
-      doAssert sw.hasPhase and sw.phasePlot(builtinTheme(tmLight)).curves.len == 1
       doAssert sp.read == 1 and sp.fromMs == 0 and sp.toMs == float64(SpectrumSamples - 1) * DtMs
       let plot = sw.spectrumPlot(builtinTheme(tmLight))
       doAssert plot.curves.len == 1 and plot.curves[0].name == "raw" and
@@ -529,7 +525,6 @@ proc main*() =
       eight = st.spectra[w].spectrum
       doAssert eight.averaged == 8 and st.spectra[w].title.startsWith("FFT 2: 8 traces")
       doAssert eight.read == 7, "trace 1 was at hand: " & $eight.read
-      doAssert eight.rawPhase.len == 0, "an average has no phase"
       # the power average: the RMS of the traces' own amplitudes
       var each: seq[Spectrum]
       for t in ids:
@@ -1251,7 +1246,7 @@ proc main*() =
       let p = five.answer(@[five.sessions[0].base])
       template pilot: untyped = five.spectra[p]
       doAssert pilot.spectrum.processed.len == 0 and pilot.spectrum.filtered == 0 and
-        pilot.spectrum.passedBy == 1 and pilot.spectrum.processedPhase.len == 0,
+        pilot.spectrum.passedBy == 1,
         "a pilot the filters passed by has a processed curve: " & $pilot.spectrum.filtered
       doAssert pilot.filterText == "not processed: the auxiliary trace is not filtered: " &
         "Filters > Filter the Aux traces too is off (the plot's filters: notch 60 Hz)",

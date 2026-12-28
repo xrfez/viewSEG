@@ -38,6 +38,8 @@
 ## back in `resetDisplayOverSite`. Rejecting 0 or keeping it as an amplitude also failed.
 ## Writing a negative Fixed amplitude verbatim failed `invalidFixedAmplitude`.
 ## `clearedVibratorOverSite` fails when the vibrator's setupOpen is not written.
+## With the retired phase entries' `discard` left out, `retiredSpectrumPhase` found "(phase) in
+## (live) is not a setting this version knows".
 ## Refusing empty offsets, zero sectors or zero tolerance made a saved file report problems.
 ## Dropping the lower bounds accepted one sector or too small a tolerance.
 ## The old fold bin reader reported obsolete sizes, and the writer emitted both keys.
@@ -103,10 +105,9 @@ proc everyFieldSet(): Settings =
     quality: QualityView(folder: "/jobs/line 8", subfolders: true, untold: ukShot),
     hideKilled: true, itemThreads: 3, recordsAgeDays: 30, amplitudeIn: aiPhysical,
     spectrum: SpectrumOptions(window: SpectrumDisplay(scale: ssLinear, logFrequency: true,
-      time: stVisible, raw: false, processed: false, response: false, phase: true,
-      phasePicture: ppSigned),
+      time: stVisible, raw: false, processed: false, response: false),
       live: SpectrumDisplay(scale: ssLinear, logFrequency: true, time: stWhole, raw: false,
-      processed: false, response: false, phase: true, phasePicture: ppDelayRemoved)),
+      processed: false, response: false)),
     tray: TrayOptions(icon: false, minimize: true),
     plotOptions: PlotOptions(
       spectrogram: SpectrogramOptions(windowMs: 64, overlap: 50, floorDb: -80,
@@ -329,6 +330,15 @@ proc main*() =
       let c = cleaned(t)
       doAssert c[0].map.positionTolerance == kept and c[1] == 0, $given & ": " &
         $c[0].map.positionTolerance
+
+  block retiredSpectrumPhase: # entries an older build wrote are passed over without a line
+    var problems: seq[string]
+    let s = readSettings("(settings (version 1) (spectrum (live (phase true) " &
+      "(phasePicture signed) (scale linear))))", "settings.nif", Settings(), problems)
+    doAssert problems.len == 0, "the retired phase entries were diagnosed: " & $problems
+    doAssert s.spectrum.live.scale == ssLinear, "the entry beside the old ones was lost"
+    let saved = settingsDocument(s)
+    doAssert "(phase " notin saved and "phasePicture" notin saved, "settings wrote the phase"
 
   block retiredFilters:
     # Filters there are no more ("offsetOff", "midpointOff") are passed over without a line;

@@ -70,7 +70,6 @@ import viewSEG/core/[analysis, breakmodel, colourmaps, components, coords, crsde
   nif, noisearea,
   stationmoves,
   outputtext,
-  phasepicture,
   jobs, plotoptions, project, qualityjobs, recordingkind, state, tracerules, treatas]
 import viewSEG/core/records/[schema, travelnames]
 import viewSEG/core/store/db
@@ -164,12 +163,10 @@ const Reached = {
   "componentColours": "component colours",
   "spectrum.window.scale": "open spectrum", "spectrum.window.logFrequency": "open spectrum",
   "spectrum.window.time": "open spectrum", "spectrum.window.raw": "open spectrum",
-  "spectrum.window.processed": "open spectrum", "spectrum.window.phase": "",
+  "spectrum.window.processed": "open spectrum",
   "spectrum.window.response": "open spectrum",
-  "spectrum.window.phasePicture": "",
   "spectrum.live.response": "spectrum display",
-  "spectrum.live.phasePicture": "spectrum display",
-  "spectrum.live.phase": "spectrum display", "spectrum.live.scale": "spectrum display",
+  "spectrum.live.scale": "spectrum display",
   "spectrum.live.logFrequency": "spectrum display", "spectrum.live.time": "spectrum display",
   "spectrum.live.raw": "spectrum display", "spectrum.live.processed": "spectrum display",
   # a signature file's force scale: set in the Vibrator window's Setup, no agent command
@@ -285,9 +282,8 @@ const
     processed: false, response: false)
     ## an FFT window shown otherwise than by default
   LiveShown = SpectrumDisplay(scale: ssLinear, logFrequency: true, time: stWhole, raw: false,
-    processed: false, response: false, phase: true, phasePicture: ppMagnitude)
-    ## the live panel shown otherwise than by default (its phase picture is
-    ## not the default, unwrapped)
+    processed: false, response: false)
+    ## the live panel shown otherwise than by default
 
 const PlotShown = AnalysisParams(windowMs: 64, overlap: 50, floorDb: -80, colourMap: cmGrey,
   maxLagMs: 100, fkRaw: true, phaseAgainst: paSelf,
@@ -574,28 +570,9 @@ proc main*() =
       st.agent(%*{"kind": "headers shown", "inspect": ["trace headers", "trace samples"]})
       doAssert st.inspection.answer.traces.len == 1, "the Headers window's reader read nothing"
       st.agent(%*{"kind": "headers shown", "inspect": []})
-      var fftShow = toJson(FftShown)
-      fftShow.delete("phase")
-      fftShow.delete("phasePicture")
-      st.agent(%*{"kind": "open spectrum", "spectrumShow": fftShow})
+      st.agent(%*{"kind": "open spectrum", "spectrumShow": toJson(FftShown)})
       doAssert st.spectra.len == 2 and st.spectra[1].spectrum.averaged == 1,
         "the agent's FFT window: " & $st.spectra.len
-      for kind in ["open spectrum", "spectrum display"]:
-        for show in [%*{"phase": true}, %*{"phase": false}, %*{"phasePicture": "Unwrapped"}]:
-          var applied = false
-          var request = %*{"kind": kind, "spectrumShow": show}
-          if kind == "spectrum display": request["spectrum"] = %st.spectra[1].id
-          let answer = st.runCommand(fe, $request, applied)
-          doAssert not applied and "live Spectrum panel" in answer,
-            "FFT accepted a phase option: " & answer
-      let reply = parseJson(st.stateReport(fe, """{"parts": ["spectra"]}"""))
-      let spectra = parseJson(reply["content"][0]["text"].getStr)["spectra"]
-      let fftDisplay = spectra[1]["display"]
-      doAssert not (fftDisplay.hasKey("phase") or fftDisplay.hasKey("phasePicture")),
-        "FFT state offers phase fields"
-      let liveDisplay = spectra[0]["display"]
-      doAssert liveDisplay.hasKey("phase") and liveDisplay.hasKey("phasePicture"),
-        "the live Spectrum state lost its phase fields"
       st.agent(%*{"kind": "spectrum panel"})
       doAssert st.spectra[0].shown and st.spectra[0].spectrum.averaged > 0
       st.agent(%*{"kind": "spectrum display", "spectrum": 0, "spectrumShow": toJson(LiveShown),

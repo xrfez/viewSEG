@@ -8,13 +8,13 @@
 ## response; then the whole trace or the time the plot showed),
 ## with Freeze, a pin at the right of the first row. Then what the spectrum
 ## is of and what was left out, the plots, and what the pointer reads. The FFT
-## places the recorded waveform above its amplitude spectrum. The live panel offers phase.
+## places the recorded waveform above its amplitude spectrum.
 ## The windows read `core` and issue `Command`s: `ckSpectrumDisplay` for a
 ## control, `ckCloseSpectrum` when an FFT window is closed,
 ## `ckSpectrumPanel` when the live panel comes on screen or leaves it (it
 ## works only while on screen).
 
-import std/[math, sequtils, strutils, tables]
+import std/[math, tables]
 import imguin/cimgui
 import ../../core/[explain, optiondocs, spectrumdocs, state]
 export responseTip
@@ -34,19 +34,15 @@ type
     plot: CurvePlot
     made: int ## times it was made (tests)
 
-  KeptPlots = object
-    amplitude, phase: KeptPlot
-
   SpectrumPlotWork* = object
     ## Counts of how often the plots were built.
-    amplitude*, phase*, trace*: int
+    amplitude*, trace*: int
 
   SpectraUi* = object
     ## The spectrum windows' state between frames.
     strips: Table[int, FftStripsUi]       ## only the floating FFT windows
     plots: Table[int, CurvePlotUi]        ## per window id
-    phase: CurvePlotUi                    ## the live panel's phase plot
-    kept: Table[int, KeptPlots]           ## per window id
+    kept: Table[int, KeptPlot]            ## per window id: its amplitude plot
     readout*: Table[int, string]          ## per window id: what the pointer read last frame (tests)
     readAt*: Table[int, int]              ## per window id: the bin it read; -1 for none (tests)
     widths: Table[int, array[4, float32]] ## per window id: the control groups, as drawn last frame
@@ -145,24 +141,6 @@ proc drawControls(w: SpectrumWindow; name: string; t: Theme;
     if lockedCheck(responseRow.label, d.response, responseRow.available, name & ".response",
         marks): changed = true
     tip(responseRow.explain)
-    if w.id == LiveSpectrum:
-      igSameLine(0, -1)
-      let phaseRow = row(soPhase)
-      if lockedCheck(phaseRow.label, d.phase, phaseRow.available, name & ".phase",
-          marks): changed = true
-      tip(phaseRow.explain)
-      igSameLine(0, -1)
-      let pictureW = round(igCalcTextSize("Magnitude 0-180", nil, false, -1).x +
-        igGetFrameHeight() + 2 * igGetStyle().FramePadding.x)
-      igSetNextItemWidth(pictureW)
-      if igBeginCombo("##phase picture", ($d.phasePicture).cstring, 0):
-        for v in PhasePicture:
-          if igSelectable_Bool(($v).cstring, v == d.phasePicture, 0, ImVec2_c(x: 0, y: 0)) and
-              v != d.phasePicture:
-            (d.phasePicture, changed) = (v, true)
-        igEndCombo()
-      marks.mark(name & ".phase picture")
-      tip(row(soPhasePicture).explain)
   group(2):
     let timeRow = row(soTime)
     var visible = d.time == stVisible
@@ -269,9 +247,9 @@ proc drawBody(ui: var SpectraUi; st: AppState; w: SpectrumWindow; t: Theme; mark
   marks.mark(name & ".summary")
   drawFilterAux(st, w, name, marks, res)
   let current = plotKey(w, t)
-  discard ui.kept.hasKeyOrPut(w.id, KeptPlots())
-  keep(ui.kept[w.id].amplitude, current, w.spectrumPlot(t))
-  template p: untyped = ui.kept[w.id].amplitude.plot
+  discard ui.kept.hasKeyOrPut(w.id, KeptPlot())
+  keep(ui.kept[w.id], current, w.spectrumPlot(t))
+  template p: untyped = ui.kept[w.id].plot
   let lineH = igGetTextLineHeightWithSpacing()
   let avail = igGetContentRegionAvail()
   template sp: untyped = w.spectrum
@@ -280,10 +258,9 @@ proc drawBody(ui: var SpectraUi; st: AppState; w: SpectrumWindow; t: Theme; mark
   # The live panel's view stays where the user left it for new data; an FFT
   # window's axes follow new data and every option (`view/axisfit`).
   let live = w.id == LiveSpectrum
-  let key = (if live: $w.display.scale & $w.display.logFrequency & $w.display.phasePicture
+  let key = (if live: $w.display.scale & $w.display.logFrequency
     else: $w.display) & $p.isEmpty & $sp.nfft & $sp.binHz &
     (if w.display.scale == ssLinear and live: $sp.gen else: "")
-  let phased = live and w.display.phase and w.hasPhase
   let gap = igGetStyle().ItemSpacing.y
   let h = max(80'f32, avail.y - lineH)
   const TraceMin = 118'f32
@@ -295,26 +272,10 @@ proc drawBody(ui: var SpectraUi; st: AppState; w: SpectrumWindow; t: Theme; mark
     ui.strips.mgetOrPut(w.id, FftStripsUi()).drawTrace(w, t, name & ".trace",
       ImVec2_c(x: avail.x, y: traceH), marks)
   let o = ui.plots.mgetOrPut(w.id, CurvePlotUi()).drawCurvePlot(name, p, t,
-    ImVec2_c(x: avail.x, y: (if not live: spectrumH
-    elif phased: round(h * 0.6) else: h)), key, marks, w.cursor,
+    ImVec2_c(x: avail.x, y: (if live: h else: spectrumH)), key, marks, w.cursor,
     follow = not live)
-  explainMenu(name & ".explain", o.plotPos, t, marks, st.explainSpectrum(w, false))
+  explainMenu(name & ".explain", o.plotPos, t, marks, st.explainSpectrum(w))
   var text = p.readoutText(o.reading)
-  if phased:
-    keep(ui.kept[w.id].phase, current, w.phasePlot(t))
-    template q: untyped = ui.kept[w.id].phase.plot
-    var held = PlotCursor()
-    if w.cursor.held:
-      # found by a loop: `mapIt` would copy the kept curves in every frame
-      held = PlotCursor(held: true, x: w.cursor.x)
-      for i in 0 ..< q.curves.len:
-        if q.curves[i].name == $w.cursorCurve: held.y = i
-    let po = ui.phase.drawCurvePlot(name & ".phase", q, t,
-      ImVec2_c(x: avail.x, y: max(60'f32, h - round(h * 0.6) - gap)),
-      key, marks, held, follow = false)
-    explainMenu(name & ".explain 2", po.plotPos, t, marks, st.explainSpectrum(w, true))
-    if po.hovered: text = q.readoutText(po.reading)
-    elif q.aside.len > 0 and text.find(q.aside) < 0: text.add "   " & q.aside
   if aligned: ImPlot_EndAlignedPlots()
   if w.cursor.held and text.len > 0: text = HeldNote & text
   ui.readout[w.id] = text
@@ -386,12 +347,11 @@ proc drawFfts*(ui: var SpectraUi; st: AppState; t: Theme; scale: float32; marks:
     ui.widths.del id
 
 func workOf*(ui: SpectraUi; id: int): SpectrumPlotWork =
-  ## Counts how often window `id`'s amplitude, phase and recorded trace plots were
+  ## Counts how often window `id`'s amplitude and recorded trace plots were
   ## built, with zero for each absent plot.
   result = SpectrumPlotWork()
   if id in ui.kept:
-    result.amplitude = ui.kept[id].amplitude.made
-    result.phase = ui.kept[id].phase.made
+    result.amplitude = ui.kept[id].made
   if id in ui.strips:
     result.trace = ui.strips[id].made
 

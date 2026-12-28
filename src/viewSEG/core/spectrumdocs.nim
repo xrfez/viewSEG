@@ -1,12 +1,12 @@
 ## The Spectrum window's control words and the named `spectrumOptions` read. One table gives
 ## each control's label and tooltip to the window (the live panel and the FFT windows share
-## the table; phase is the live panel's) and to the agent, with the value, availability and
+## the table) and to the agent, with the value, availability and
 ## the command that sets it. A window's rows carry its ID: "spectrum.0.db" is the live
 ## panel's dB button,
 ## "spectrum.2.db" the second FFT window's. The words that depend on the window (what the
 ## plot's filters do, the time a frozen window is on) are made here from the window itself.
 
-import command, optiondocs, phasepicture, spectra, state, valuetext
+import command, optiondocs, spectra, state, valuetext
 
 type
   SpectrumOption* = enum ## A control of a spectrum window, in draw order.
@@ -16,8 +16,6 @@ type
     soRaw
     soProcessed
     soResponse
-    soPhase
-    soPhasePicture
     soTime
     soReset
     soFreeze
@@ -48,8 +46,6 @@ const
       explain: "The trace with its own filter, before the plot's filters"),
     soProcessed: OptionDoc(id: "processed", label: "Processed"),
     soResponse: OptionDoc(id: "response", label: "Response"),
-    soPhase: OptionDoc(id: "phase", label: "Phase"),
-    soPhasePicture: OptionDoc(id: "phase.picture", label: "Phase picture"),
     soTime: OptionDoc(id: "time", label: "Visible time"),
     soReset: OptionDoc(id: "reset"),
     soFreeze: OptionDoc(id: "freeze", label: FreezeLabel, explain: FreezeTip),
@@ -87,12 +83,6 @@ func responseTip*(w: SpectrumWindow): string =
   elif w.spectrum.response.len > 0:
     "The filters reached none of these traces: their response is not drawn"
   else: "The plot has no pass band or notch to draw"
-
-func phaseTip(w: SpectrumWindow): string =
-  # The Phase box's tooltip.
-  if w.hasPhase:
-    "The phase of this trace, under its amplitude. " & PhaseHelp
-  else: "The phase is drawn for the spectrum of one trace"
 
 func timeTip(w: SpectrumWindow): string =
   # The Visible time box's tooltip; a frozen FFT window names the time it is frozen on.
@@ -137,16 +127,6 @@ func spectrumRow*(w: SpectrumWindow; o: SpectrumOption): OptionDoc =
     result.available = w.spectrum.hasResponse
     result.value = onOff(d.response and result.available)
     change = "response: true or false)"
-  of soPhase:
-    result.explain = w.phaseTip
-    result.available = w.hasPhase
-    result.value = onOff(d.phase and result.available)
-    change = "phase: true or false)"
-  of soPhasePicture:
-    result.explain = phasePictureTip(d.phasePicture)
-    result.value = $d.phasePicture
-    change = "phasePicture: \"" & $ppUnwrapped & "\", \"" & $ppMagnitude & "\", \"" &
-      $ppSigned & "\" or \"" & $ppDelayRemoved & "\")"
   of soTime:
     result.explain = w.timeTip
     result.value = onOff(d.time == stVisible)
@@ -177,12 +157,10 @@ func auxOffered*(st: AppState; w: SpectrumWindow): bool =
     result = k >= 0 and st.panels[k].layers.len > 0 and not st.panels[k].layers[0].processing.aux
 
 func spectrumRows*(st: AppState; w: SpectrumWindow): seq[OptionDoc] =
-  ## The controls window `w` draws, in draw order. Phase and Phase picture are live-panel
-  ## controls. Reset is for FFT windows and the Aux button appears while offered.
+  ## The controls window `w` draws, in draw order. Reset is for FFT windows and the Aux
+  ## button appears while offered.
   for o in SpectrumOption:
-    if (o != soReset or w.id != LiveSpectrum) and
-        (o notin {soPhase, soPhasePicture} or w.id == LiveSpectrum) and
-        (o != soAux or st.auxOffered(w)):
+    if (o != soReset or w.id != LiveSpectrum) and (o != soAux or st.auxOffered(w)):
       result.add w.spectrumRow(o)
 
 proc spectrumDocs*(st: AppState): seq[OptionDoc] =

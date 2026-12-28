@@ -129,12 +129,10 @@ proc main*() =
       var st = initAppState()
       defer: st.shutdown()
       st.open(fx.tracesSegy("offset.sgy", [y]))
-      let w = st.fft(@[st.sessions[0].base], SpectrumDisplay(phase: true))
+      let w = st.fft(@[st.sessions[0].base], SpectrumDisplay())
       let sw = st.spectra[w]
       let amplitude = sw.spectrumPlot(EverforestDark)
-      let phase = sw.phasePlot(EverforestDark)
-      doAssert amplitude.curves.len == 1 and phase.curves.len == 1,
-        "a one-trace FFT must draw amplitude and phase"
+      doAssert amplitude.curves.len == 1, "a one-trace FFT must draw its amplitude"
       let db = amplitude.curves[0].ys
       var top = 0
       for k in 0..<db.len:
@@ -142,27 +140,6 @@ proc main*() =
       doAssert abs(amplitude.xs[top] - 97.65625) < 1.5, "the peak is at " & $amplitude.xs[top]
       doAssert db[0] < -30, "the direct current reads " & $db[0] & " dB"
       doAssert "mean removed" notin sw.summaryText, sw.summaryText
-
-    block lateArrivalPhase:
-      var spike = newSeq[float32](1000)
-      spike[700] = 1 # 1400 ms at 2 ms
-      let path = fx.tracesSegy("spike.sgy", [spike])
-      var st = initAppState()
-      st.open(path)
-      let base = st.sessions[0].base
-      for picture in [ppUnwrapped, ppDelayRemoved]:
-        let w = st.fft(@[base], SpectrumDisplay(phase: true, phasePicture: picture))
-        let sw = st.spectra[w]
-        let plot = sw.phasePlot(EverforestDark)
-        let ys = plot.curves[0].ys
-        if picture == ppUnwrapped:
-          let k = int(round(100.0 / sw.spectrum.binHz))
-          let want = -360.0 * 1.4 * float64(k) * sw.spectrum.binHz
-          doAssert abs(ys[k] - want) < 5, "unwrapped at " & $(float64(k) * sw.spectrum.binHz) &
-            " Hz: " & $ys[k] & ", want " & $want
-        else:
-          doAssert "delay 1400.0 ms" in plot.aside or "delay 1399.9" in plot.aside or
-            "delay 1400.1" in plot.aside, "the delay: " & plot.aside
 
     block fkOrderIsTheShownOrder:
       # A dipping 30 Hz event (12.5 ms a trace) on 8 traces 25 m apart, channel 1 .. 8.
@@ -254,25 +231,6 @@ proc main*() =
       var top = 0.0
       for a in st.spectra[w].spectrum.raw: top = max(top, a)
       doAssert top > 0.3, "the frozen window cut the wrong time: peak " & $top
-
-    block unwrappedHasEveryBinThatIsDrawn:
-      # A tone between bins: each bin with a signed value also has an Unwrapped point.
-      var rows: seq[seq[float32]]
-      var x = newSeq[float32](1000)
-      for j in 0 ..< 1000:
-        x[j] = float32(3 * cos(2 * PI * 49.07 * float64(j) * 0.002) +
-          0.01 * sin(float64(j) * float64(j)))
-      let path = fx.tracesSegy("between.sgy", [x])
-      var st = initAppState()
-      st.open(path)
-      let w = st.fft(@[st.sessions[0].base], SpectrumDisplay(phase: true))
-      let curve = st.spectra[w].phasePlot(EverforestDark).curves[0]
-      var drawn = 0
-      for k in 0 ..< curve.ys.len:
-        if not curve.brackets[k].isNaN:
-          inc drawn
-          doAssert not curve.ys[k].isNaN, "bin " & $k & " has a signed value but no Unwrapped point"
-      doAssert drawn > 20
 
     block agentGetsTheNarrowNotchWarning:
       # 4 s of record: 1/T is 0.25 Hz; an agent's notch of 0.1 Hz gets the popover's warning

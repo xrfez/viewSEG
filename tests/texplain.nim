@@ -31,7 +31,6 @@
 ## match" in the correlation's text, "a match under 0.3 is said never to be clear".
 ## With the Envelope's note "choose a reference to compare." alone, "the note's "choose a
 ## reference to compare" is in the Explain of pane 1".
-## With phase Explain restored for an FFT window, "Explain offers phase for the FFT window".
 
 import std/[assertions, json, math, options, os, sets, strutils]
 import parseSEG
@@ -83,7 +82,6 @@ proc main*() =
     doAssert "Frequency uses " & EnvelopeFrequencyMethod & ". It is drawn where " &
       EnvelopeFrequencyGate & "." in explain(pkInstFrequency)
     doAssert "both traces pass the frequency gate" in explain(pkInstPhase, f)
-    doAssert PhaseHelp in explain(pkSpectrumPhase)
     let frames = explain(pkSpectrogram, ExplainFacts(count: 2))
     for words in ["Each trace's mean is removed first.", "power average", "largest amplitude",
         "Hann"]:
@@ -140,15 +138,7 @@ proc main*() =
       for k in v.viewKinds:
         doAssert kindOfPane(v, "") in v.viewKinds
         doAssert explain(k).len > 0
-    doAssert kindsOfSpectrum().len == 2
-    var w = SpectrumWindow(id: 1, display: SpectrumDisplay(phase: true),
-      spectrum: Spectrum(rawPhase: @[0.0], averaged: 1))
-    doAssert $pkSpectrumPhase notin w.explainSpectrumWindow(usMetric),
-      "Explain offers phase for the FFT window"
-    w.id = LiveSpectrum
-    doAssert $pkSpectrumPhase in w.explainSpectrumWindow(usMetric),
-      "Explain lost the live panel's phase"
-
+    doAssert kindsOfSpectrum() == @[pkSpectrum]
 
   block the_panes_of_real_results_are_the_kinds_of_their_views:
     let dt = 2.0
@@ -228,7 +218,7 @@ proc main*() =
     # the phase's picture
     for p in PhasePicture:
       f.picture = p
-      doAssert PhaseMeaning[p] in explain(pkSpectrumPhase, f), $p
+      doAssert PhaseMeaning[p] in explain(pkComparePhase, f), $p
     # the reference
     f = ExplainFacts(live: true, reference: "chirp 8-80 Hz (FFID 1)", lagMs: 120)
     let against = explain(pkCorrelation, f)
@@ -359,8 +349,7 @@ proc main*() =
       for i in 0 ..< report["spectra"].len:
         let text = report["spectra"][i]["explain"].getStr
         doAssert text.startsWith("Shows: "), text
-        doAssert text == st.explainSpectrum(st.spectra[i], false) or
-          text.startsWith(st.explainSpectrum(st.spectra[i], false)), "spectrum " & $i
+        doAssert text == st.explainSpectrum(st.spectra[i]), "spectrum " & $i
       discard st.shutdown()
 
   echo "texplain: ok"

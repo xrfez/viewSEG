@@ -454,9 +454,6 @@ proc applyCommand(state: var AppState; fe: Frontend; arguments: string;
   var c = newCommand(kind)
   state.prefill(first, c)
   decodeFields(n, c, problems)
-  if (kind == ckSpectrum or (kind == ckSpectrumDisplay and c.spectrum != LiveSpectrum)) and
-      (n{"spectrumShow", "phase"} != nil or n{"spectrumShow", "phasePicture"} != nil):
-    problems.add "Phase and Phase picture are available in the live Spectrum panel."
   if problems.len > 0: return refused(problems)
   if kind in {ckEdit, ckOwnFilter, ckTimeShift} and not n.hasKey("edited"):
     c.edited = state.selectedIn(c.panel)

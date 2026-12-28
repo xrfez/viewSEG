@@ -110,27 +110,19 @@ proc main*() =
           if distance(f.readPixel(x, y), old) <= 10: inc left
       doAssert left < 100, "the raw curve keeps the old theme's colour: " & $left & " pixels"
       true)
-    step("the live panel of one trace, with phase", proc (f: FrameInfo) =
+    step("the live panel of one trace", proc (f: FrameInfo) =
       f.apply(Command(kind: ckCloseSpectrum, spectrum: 1))
       f.apply(Command(kind: ckSelect, traces: @[f.core.sessions[0].base + 1], mode: smReplace))
       f.apply(Command(kind: ckSpectrumPanel, onScreen: true, origin: coAgent))
       f.apply(Command(kind: ckSpectrumDisplay, spectrum: LiveSpectrum,
-        spectrumShow: SpectrumDisplay(phase: true))),
-      proc (f: FrameInfo): bool = f.markOf("spectrum.phase.data").size.x > 0 and
+        spectrumShow: SpectrumDisplay())),
+      proc (f: FrameInfo): bool = f.markOf("spectrum.data").size.x > 0 and
         not f.core.spectra[0].waiting)
     step("live settled", noop, after(10))
     step("live counted", proc (f: FrameInfo) = was = f.made(LiveSpectrum), after(20))
-    step("the phase made once", noop, proc (f: FrameInfo): bool =
-      doAssert was.phase > 0 and f.made(LiveSpectrum) == was,
+    step("the live plot made once", noop, proc (f: FrameInfo): bool =
+      doAssert was.amplitude > 0 and f.made(LiveSpectrum) == was,
         "live made again: " & $was & " to " & $f.made(LiveSpectrum)
-      true)
-    step("another phase picture", proc (f: FrameInfo) =
-      var d = f.core.spectra[0].display
-      d.phasePicture = ppSigned
-      f.apply(Command(kind: ckSpectrumDisplay, spectrum: LiveSpectrum, spectrumShow: d)),
-      after(3))
-    step("made for the picture", noop, proc (f: FrameInfo): bool =
-      doAssert f.made(LiveSpectrum).phase > was.phase, "the phase is the old picture's"
       true)
 
     proc onFrame(f: FrameInfo) =

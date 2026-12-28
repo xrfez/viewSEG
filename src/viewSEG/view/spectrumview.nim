@@ -8,7 +8,7 @@
 ## what was left out, over which time.
 
 import std/[math, sequtils, strutils]
-import ../core/[orientation, phasepicture, spectra]
+import ../core/[orientation, spectra]
 import curveplot, theme
 
 const
@@ -24,7 +24,7 @@ func curveColours*(t: Theme): array[3, Rgba] =
 
 type
   PlotKey* = object
-    ## The window and theme inputs used by its amplitude and phase plots.
+    ## The window and theme inputs used by its amplitude plot.
     gen: uint64           ## identifies the spectrum answer
     display: SpectrumDisplay
     waiting, traced: bool ## with `problem`, what an empty plot's note says
@@ -32,7 +32,7 @@ type
     colours: array[3, Rgba]
 
 func plotKey*(w: SpectrumWindow; t: Theme): PlotKey =
-  ## The key of `w`'s amplitude and phase plots in theme `t`.
+  ## The key of `w`'s amplitude plot in theme `t`.
   PlotKey(gen: w.spectrum.gen, display: w.display, waiting: w.waiting,
     traced: w.traces.len > 0, problem: w.spectrum.problem, colours: curveColours(t))
 
@@ -111,44 +111,6 @@ func spanInk*(t: Theme): Rgba =
   ## The lines on the recorded trace at the ends of the samples that entered the FFT: the
   ## theme's highlight, apart from the trace's accent, readable on the plot's background.
   readable(withAlpha(t.roles[rlHighlight], 255), t.roles[rlPlotBackground], InkContrast)
-
-func phasePlot*(w: SpectrumWindow; t: Theme; along = saX): CurvePlot =
-  ## A one-trace window's phase, in degrees against frequency, its raw and
-  ## processed curves as its amplitude plot draws them, in the picture the
-  ## window asks for. Below `PhaseFloorDb` of that curve's peak the phase
-  ## is left out. Magnitude is drawn on a fixed 0 to 180 axis.
-  template sp: untyped = w.spectrum
-  let picture = w.display.phasePicture
-  result = CurvePlot(xLabel: "Frequency (Hz)", xUnit: "Hz", yLabel: "Phase (degrees)",
-    yUnit: "deg", logX: w.display.logFrequency, along: along)
-  if picture == ppMagnitude: (result.yFloor, result.yCeil) = (0.0, 180.0)
-  if not w.hasPhase: return
-  result.xs = newSeq[float64](sp.rawPhase.len)
-  for k in 0 ..< sp.rawPhase.len: result.xs[k] = float64(k) * sp.binHz
-  let colours = curveColours(t)
-  var named: seq[tuple[name: string; ms: float64]] = @[]
-  template addPhase(called: string; wrapped, level: seq[float64]; finer: FinePhase; ink: Rgba) =
-    if wrapped.len > 0:
-      var drawn = drawnPhase(wrapped, shownAbove(level, PhaseFloorDb), result.xs, picture)
-      if picture in {ppUnwrapped, ppDelayRemoved} and finer.phase.len > 0:
-        # unwrapped on the finer grid, then read at the bins
-        var fineHz = newSeq[float64](finer.phase.len)
-        for j in 0 ..< fineHz.len: fineHz[j] = float64(j) * sp.binHz / float64(PhaseStep)
-        let onFine = drawnPhase(finer.phase, shownAbove(finer.amp, PhaseFloorDb, level), fineHz, picture)
-        drawn = (ys: onFine.ys.atBins(wrapped.len), signed: drawn.signed,
-          delayMs: onFine.delayMs)
-      var curve = Curve(name: called, colour: ink, ys: drawn.ys)
-      if picture != ppSigned: curve.brackets = drawn.signed
-      result.curves.add curve
-      if picture == ppDelayRemoved: named.add (called, drawn.delayMs)
-  if w.display.raw: addPhase("raw", sp.rawPhase, sp.raw, sp.rawFine, colours[0])
-  if w.display.processed and sp.processedPhase.len > 0:
-    addPhase("processed", sp.processedPhase, sp.processed, sp.processedFine, colours[1])
-  var said: seq[string] = @[]
-  for d in named:
-    if not d.ms.isNaN:
-      said.add (if named.len > 1: d.name & " " else: "") & delayWords(d.ms)
-  if said.len > 0: result.aside = said.join("   ")
 
 func timeText(sp: Spectrum): string =
   if sp.fromMs.isNaN: "" else: valueText(sp.fromMs) & " to " & valueText(sp.toMs) & " ms"

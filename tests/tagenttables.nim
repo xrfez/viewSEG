@@ -3878,7 +3878,7 @@ proc main*() =
     doAssert not named.isError, "the named spectrumOptions part was refused"
     let rows = named.body["spectrumOptions"]["options"]
     let expected = st.spectrumDocs
-    doAssert rows.len == 10 and rows.len == expected.len, "the named read dropped a Spectrum row"
+    doAssert rows.len == 8 and rows.len == expected.len, "the named read dropped a Spectrum row"
     for i, row in rows.elems:
       let doc = expected[i]
       doAssert row["id"].getStr == doc.id and row["label"].getStr == doc.label, doc.id
@@ -3913,9 +3913,6 @@ proc main*() =
       for id in 0..2:
         let prefix = "spectrum." & $id & "."
         for suffix in first: expected.add prefix & suffix
-        if id == 0:
-          expected.add prefix & "phase"
-          expected.add prefix & "phase.picture"
         expected.add prefix & "time"
         if id != 0: expected.add prefix & "reset"
         expected.add prefix & "freeze"

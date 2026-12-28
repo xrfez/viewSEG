@@ -1,4 +1,4 @@
-## Phase pictures for FFT and Compare: phase unwrapped along frequency (the
+## Phase pictures for Compare: phase unwrapped along frequency (the
 ## default), the absolute value, the signed value within ±180°, or that line
 ## with its best straight line taken off (a pure time delay).
 ##
@@ -23,7 +23,7 @@ type
 
 const
   PhaseFloorDb* = -60.0
-    ## A spectrum window draws no phase where the amplitude is below this,
+    ## No phase is drawn where the amplitude is below this,
     ## relative to that spectrum's peak: there the phase is noise.
   PhaseHelp* = "A sweep's phase climbs steeply because its delay grows with " &
     "frequency (a linear sweep is a parabola); for vibrator QC, read the phase " &

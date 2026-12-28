@@ -35,7 +35,6 @@ type
     ## of a reference's window, and each pane of Compare.
     pkSeismic = "Seismic plot"
     pkSpectrum = "Spectrum: amplitude"
-    pkSpectrumPhase = "Spectrum: phase"
     pkSpectrogram = "Spectrogram"
     pkEnvelope = "Envelope: amplitude and envelope"
     pkInstPhase = "Envelope: instantaneous phase"
@@ -269,19 +268,6 @@ func spectrumText(f: ExplainFacts): string =
       "drop shows a missing band; a narrow spike (50 or 60 Hz and its multiples) is power-line " &
       "noise; a processed curve under the raw one shows what your filters remove."),
     part("Careful", f.binHz.hzGap, "Averaging many traces hides a single bad one."))
-
-func spectrumPhaseText(f: ExplainFacts): string =
-  join4(part("Shows", "Phase in degrees up, against frequency in Hz across, for one trace.",
-      PhaseMeaning[f.picture]),
-    part("Computed from", "The same window, filters and trace as the amplitude above it; " &
-      "phase is measured from the window's first sample, and drawn only where the amplitude is " &
-      "within " & num(-PhaseFloorDb) & " dB of that curve's peak.", f.filterClause,
-      f.editsClause),
-    part("Reading it", "A straight slope means a pure time delay; a flat line means none. " &
-      PhaseHelp),
-    part("Careful", "Move the window's start and every slope changes: compare phase only " &
-      "between plots cut the same way. Where there is no line the amplitude is too small for " &
-      "the phase to mean anything."))
 
 func spectrogramText(f: ExplainFacts): string =
   let frame = if known(f.windowMs): num(f.windowMs) & " ms frames" else: "Hann frames of the " &
@@ -691,7 +677,6 @@ func explain*(kind: PlotKind; f = ExplainFacts()): string =
   case kind
   of pkSeismic: f.seismic
   of pkSpectrum: f.spectrumText
-  of pkSpectrumPhase: f.spectrumPhaseText
   of pkSpectrogram: f.spectrogramText
   of pkEnvelope: f.envelopeText
   of pkInstPhase: f.instPhaseText
@@ -817,7 +802,7 @@ func factsOf*(w: SpectrumWindow; units: UnitSystem): ExplainFacts =
     filters: (if sp.processed.len > 0: sp.filters else: ""), own: sp.ownNote,
     reversal: sp.reverseNote, shift: sp.shiftNote, db: w.display.scale == ssDb,
     logFrequency: w.display.logFrequency, wholeTrace: w.display.time == stWhole,
-    fftWindow: w.id != LiveSpectrum, picture: w.display.phasePicture,
+    fftWindow: w.id != LiveSpectrum,
     averaged: sp.averaged, binHz: sp.binHz,
     nyquistHz: (if sp.dtMs > 0: 500.0 / sp.dtMs else: NaN))
   for c in w.drawnCurves: result.curves.incl c
@@ -829,9 +814,9 @@ func factsOf*(w: SpectrumWindow; units: UnitSystem): ExplainFacts =
   if sp.processed.len == 0 and sp.filters.len > 0:
     result.skipped = "the filters reached none of these traces"
 
-func explainSpectrum*(w: SpectrumWindow; units: UnitSystem; phase: bool): string =
-  ## What the amplitude plot of `w` (or its phase plot) tells you.
-  explain(if phase: pkSpectrumPhase else: pkSpectrum, w.factsOf(units))
+func explainSpectrum*(w: SpectrumWindow; units: UnitSystem): string =
+  ## What the amplitude plot of `w` tells you.
+  explain(pkSpectrum, w.factsOf(units))
 
 func explainFftTrace*(w: SpectrumWindow): string =
   ## What the waveform at the top of an FFT window shows.
@@ -845,15 +830,12 @@ func explainFftTrace*(w: SpectrumWindow): string =
     part("Careful", "The spectrum can average several traces. The waveform shows one."))
 
 func explainSpectrumWindow*(w: SpectrumWindow; units: UnitSystem): string =
-  ## What every plot `w` draws tells you, each under its name: the agents'
-  ## `explain`. Includes phase while the live panel draws it.
-  result = explainSpectrum(w, units, false)
-  if w.id == LiveSpectrum and w.display.phase and w.hasPhase:
-    result.add "\n\n" & $pkSpectrumPhase & "\n" & explainSpectrum(w, units, true)
+  ## The agents' `explain` of window `w`: what its amplitude plot tells you.
+  explainSpectrum(w, units)
 
 func kindsOfSpectrum*(): seq[PlotKind] =
   ## The plots available in the live Spectrum panel, top first.
-  @[pkSpectrum, pkSpectrumPhase]
+  @[pkSpectrum]
 
 func seismicFacts*(st: AppState; k: int): ExplainFacts =
   ## The settings of the Seismic (or Aux) window shown by panel `k`.
@@ -971,9 +953,9 @@ func compareFacts*(st: AppState): ExplainFacts =
 func explainCompare*(st: AppState; kind: PlotKind): string =
   explain(kind, st.compareFacts)
 
-func explainSpectrum*(st: AppState; w: SpectrumWindow; phase: bool): string =
-  ## What window `w`'s amplitude plot (or its phase plot) tells you now.
-  explainSpectrum(w, st.settings.units, phase)
+func explainSpectrum*(st: AppState; w: SpectrumWindow): string =
+  ## What window `w`'s amplitude plot tells you now.
+  explainSpectrum(w, st.settings.units)
 
 func explainPane*(st: AppState; w: AnalysisWindow; pane: int): string =
   ## What pane `pane` of analysis window `w` tells you now.

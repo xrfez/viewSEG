@@ -24,16 +24,6 @@ The text names the settings in force: your filters, the reference, the units. Th
 
 **Careful.** The window's length sets the frequency step: a short window cannot show low frequencies. Averaging many traces hides a single bad one.
 
-## Spectrum: phase
-
-**Shows.** Phase in degrees up, against frequency in Hz across, for one trace. The phase followed along frequency without jumps: a delay is a straight slope, a sweep a curve.
-
-**Computed from.** The same window, filters and trace as the amplitude above it; phase is measured from the window's first sample, and drawn only where the amplitude is within 60 dB of that curve's peak. Through the filters set in the Seismic window, if any are on. A trace's own filter, a reversed polarity and a time shift are applied as set.
-
-**Reading it.** A straight slope means a pure time delay; a flat line means none. A sweep's phase climbs steeply because its delay grows with frequency (a linear sweep is a parabola); for vibrator QC, read the phase against the recorded reference in the vibrator signature plot.
-
-**Careful.** Move the window's start and every slope changes: compare phase only between plots cut the same way. Where there is no line the amplitude is too small for the phase to mean anything.
-
 ## Spectrogram
 
 **Shows.** Time in ms across, frequency in Hz up; the colour is the amplitude in dB below the largest amplitude in the picture (0 dB is the brightest cell). One cell is one frame and one frequency bin.

@@ -56,9 +56,7 @@ import processSEG/pipeline
 import processSEG/fft/spectrum
 import processSEG/filter/[design, edges]
 import processSEG/core/[rows, types, workspace]
-import edits, geophonefix, panels, phasepicture, plotcursor, processing, viewport
-
-export phasepicture
+import edits, geophonefix, panels, plotcursor, processing, viewport
 
 export plotcursor
 
@@ -83,9 +81,6 @@ type
     raw*: bool = true       ## the raw curve is drawn
     processed*: bool = true ## the curve through the filters is drawn
     response*: bool = true  ## the filters' own response is drawn (when there are some)
-    phase*: bool            ## a one-trace spectrum's phase is drawn under its amplitude
-    phasePicture*: PhasePicture = ppUnwrapped
-      ## which picture of that phase is drawn (unwrapped by default)
 
   SpectrumCurve* = enum
     ## A curve of a spectrum window's plot, in the order drawn (`drawnCurves`).
@@ -99,11 +94,6 @@ type
     soTrace = "trace"            ## the trace under the pointer
     soSelection = "selection"    ## the selected traces
     soVisible = "visible traces" ## the traces the plot shows
-
-  FinePhase* = object
-    ## The amplitude and the phase (degrees) of one trace on a finer grid than
-    ## the spectrum's bins.
-    amp*, phase*: seq[float64]
 
   FftTrace* = object
     ## The first trace used by an FFT window, with its recorded samples.
@@ -124,14 +114,6 @@ type
     processed*: seq[float64]
       ## per bin, of the traces through the filters (`filtered`); empty when
       ## there are none, they reach no trace, or they cannot run
-    rawPhase*, processedPhase*: seq[float64]
-      ## of a spectrum of one trace: per bin, its phase in degrees (-180 to
-      ## 180, from the window's first sample); empty for several traces
-    rawFine*, processedFine*: FinePhase
-      ## the same on a grid `PhaseStep` times finer (the trace zero-padded), where
-      ## the phase is unwrapped: between bins the phase of energy arriving after
-      ## half the FFT's length steps more than half a turn, so on the bins alone
-      ## the unwrap folds it the wrong way; every `PhaseStep`th point is a bin
     asked*: int ## traces asked about
     averaged*: int ## traces averaged
     killed*: int ## left out: killed
@@ -247,15 +229,10 @@ type
   SpectrumSum* = object
     ## The power average of many traces' spectra, block by block.
     sum: SpectrumAccumulator[float32] ## the power sum (processSEG's)
-    plan: SpectrumPlan[float32]       ## for the phase of one window: `PhaseStep` times finer
     ws: Workspace
 
 const
-  PhaseStep* = 4
-    ## the phase's grid is this many times finer than the bins (the trace
-    ## zero-padded to `PhaseStep` times the FFT's length) so arrivals late in
-    ## the window unwrap correctly
-  LiveSpectrum* = 0 ## the live panel's id
+  LiveSpectrum* = 0        ## the live panel's id
   MaxSpectrumTraces* = 4096
     ## traces a spectrum averages at most: more chosen are taken evenly
   MaxSpectrumSamples* = 32 * 1024 * 1024
@@ -396,10 +373,6 @@ func filterText*(w: SpectrumWindow): string =
   if sp.shiftNote.len > 0: result.add ". " & sp.shiftNote
   if w.processing.geophone.on: result.add ". " & LowEndNotHere
 
-func hasPhase*(w: SpectrumWindow): bool {.inline.} =
-  ## Whether `w` has a phase to draw: a spectrum of one trace.
-  w.spectrum.rawPhase.len > 0
-
 func auxUnfiltered*(w: SpectrumWindow): bool {.inline.} =
   ## Whether auxiliary traces of `w`'s spectrum were left unfiltered because
   ## the plot's Aux toggle is off (a click can tick it).
@@ -536,33 +509,13 @@ proc initSpectrumSum*(dtMs: float64; windowLen: int; nfft = 0): SpectrumSum =
   ## positive and finite, or an `nfft` shorter than the window.
   result = SpectrumSum(sum: initSpectrumAccumulator(float32, dtMs, windowLen, nfft = nfft),
     ws: initWorkspace())
-  result.plan = initSpectrumPlan(float32, dtMs, windowLen, nfft = PhaseStep * result.sum.nfft)
   result.ws.reserve(result.sum.workspaceSize)
-  result.ws.reserve(result.plan.workspaceSize)
 
 proc add*(s: var SpectrumSum; b: RowBlock[float32]; meta: ChunkMeta; firstCol: int): int =
   ## Adds the spectra of the window from `firstCol` of `b`'s live rows;
   ## the rows it used (dead, auxiliary, failed rows, rows with a sample
   ## that is not a number in the window, or none in it, are left out).
   s.sum.add(b, meta, firstCol, s.ws)
-
-proc phaseOf*(s: var SpectrumSum; x: openArray[float32]): FinePhase =
-  ## The amplitude and the phase of one window of a trace (`x`, up to the
-  ## window's length), in degrees, on the grid `PhaseStep` times finer than
-  ## the bins (processSEG's `amplitudeInto`): bin `k` is point `PhaseStep·k`.
-  var amp, phase = newSeq[float32](s.plan.bins)
-  s.plan.amplitudeInto(x, amp, phase, s.ws)
-  result = FinePhase(amp: newSeq[float64](amp.len), phase: newSeq[float64](phase.len))
-  for k, p in phase:
-    result.amp[k] = float64(amp[k])
-    result.phase[k] = float64(p) * 180 / PI
-
-func atBins*(fine: openArray[float64]; bins: int): seq[float64] =
-  ## The values of a grid `PhaseStep` times finer at the spectrum's `bins`
-  ## bins: every `PhaseStep`th point.
-  if fine.len == 0: return
-  result = newSeq[float64](bins)
-  for k in 0 ..< bins: result[k] = fine[min(k * PhaseStep, fine.high)]
 
 func used*(s: SpectrumSum): int {.inline.} = s.sum.used
   ## The rows summed so far.

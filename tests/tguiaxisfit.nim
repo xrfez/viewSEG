@@ -6,8 +6,6 @@
 ##   amplitude axis holds the new curve and the curve fills a good part of it
 ##   (it stayed at the first trace's limits);
 ## - the same window set to dB, then back: the curve lies inside its limits;
-## - the live Spectrum panel, its phase picture changed: the phase plot's
-##   limits hold the new curve;
 ## - a vibrator signature window, its highest harmonic changed: every plot's
 ##   limits hold its curves;
 ## - the live Spectrum panel's limits stay as they were when its data
@@ -21,7 +19,7 @@
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
 
 import std/[math, monotimes, options, os, strutils]
-import viewSEG/core/[analysis, geometry, phasepicture, spectra, state, viewport]
+import viewSEG/core/[analysis, geometry, spectra, state, viewport]
 import viewSEG/view/[analysisview, curveplot, spectrumview, theme]
 import viewSEG/ui/imgui/[app, curveplot as uiplot]
 import utils/[fixtures, waiting]
@@ -162,24 +160,6 @@ proc main*() =
           doAssert axisLimitsOf("spectrum") == live,
             "the live panel's limits moved with its data: " & $live & " then " &
             $axisLimitsOf("spectrum"))
-    step("unwrapped Spectrum phase", proc (f: FrameInfo) =
-      var display = f.core.spectra[0].display
-      display.phase = true
-      f.apply(Command(kind: ckSpectrumDisplay, spectrum: LiveSpectrum, spectrumShow: display)),
-      proc (f: FrameInfo): bool =
-        result = f.markOf("spectrum.phase.data").size.x > 0
-        if result:
-          doAssert f.markOf("spectrum.phase").size.x > 0, "the live Phase tick is missing"
-          doAssert f.markOf("spectrum.phase picture").size.x > 0, "the live Phase picture is missing")
-    step("magnitude Spectrum phase", proc (f: FrameInfo) =
-      var display = f.core.spectra[0].display
-      display.phasePicture = ppMagnitude
-      f.apply(Command(kind: ckSpectrumDisplay, spectrum: LiveSpectrum, spectrumShow: display)),
-      proc (f: FrameInfo): bool =
-        result = f.core.spectra[0].display.phasePicture == ppMagnitude and
-          not f.core.spectra[0].waiting and f.markOf("spectrum.phase.data").size.x > 0
-        if result:
-          fits("spectrum.phase", f.core.spectra[0].phasePlot(f.theme), "the phase picture", 0.0))
     step("settle", noop, after(5))
     step("no id conflict", noop, proc (f: FrameInfo): bool =
       doAssert not f.idConflict

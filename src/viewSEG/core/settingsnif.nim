@@ -58,9 +58,9 @@
 ##  (recordsAgeDays 365)
 ##  (spectrum
 ##   (window (scale db) (logFrequency false) (time whole) (raw true) (processed true)
-##    (response true) (phase false) (phasePicture unwrapped))
+##    (response true))
 ##   (live (scale db) (logFrequency false) (time visible) (raw true) (processed true)
-##    (response true) (phase false) (phasePicture unwrapped)))
+##    (response true)))
 ##  (plotOptions
 ##   (spectrogram (windowMs 128.0) (overlap 75.0) (floorDb -60.0) (colourMap viridis))
 ##   (correlation (maxLagMs 250.0) (phaseShow absolute))
@@ -143,8 +143,6 @@ const
   HeaderColumnNames: array[HeaderColumn, string] = ["description", "name", "bytes", "offset"]
   SpectrumScaleNames: array[SpectrumScale, string] = ["db", "linear"]
   SpectrumTimeNames: array[SpectrumTime, string] = ["whole", "visible"]
-  PhasePictureNames: array[PhasePicture, string] = ["unwrapped", "magnitude", "signed",
-    "delayRemoved"]
   PhaseAgainstNames: array[PhaseAgainst, string] = ["reference", "trace"]
   PhaseShowNames: array[PhaseShow, string] = ["absolute", "signed"]
   ReadoutNames: array[ReadoutField, string] = ["time", "trace", "channel", "receiver",
@@ -167,7 +165,7 @@ func persistedNames*(): seq[seq[string]] =
     @TimeGainNames, @ScopeNames,
     @StatNames, @LengthNames, @FieldNames, @ReadoutNames, @SeverityNames, @HeadersTabNames,
     @TraceTabNames, @HeaderColumnNames, @SpectrumScaleNames, @SpectrumTimeNames,
-    @PhasePictureNames, @PhaseAgainstNames, @PhaseShowNames, @TableScopeNames, @UnitNames,
+    @PhaseAgainstNames, @PhaseShowNames, @TableScopeNames, @UnitNames,
     @OutputRevisionNames, @UntoldKindNames, @PdfPaperNames, @AgentLevelNames]
 
 # ----------------------------------------------------------------- writing --
@@ -307,8 +305,6 @@ proc spectrumDisplay*(w: var NifWriter; tag: string; d: SpectrumDisplay) =
   w.value("raw", d.raw)
   w.value("processed", d.processed)
   w.value("response", d.response)
-  w.value("phase", d.phase)
-  w.choice("phasePicture", PhasePictureNames[d.phasePicture])
   w.close()
 
 const
@@ -1077,8 +1073,7 @@ proc spectrumDisplay(r: var Reading; n: NifNode; d: var SpectrumDisplay) =
     elif k.isTree("raw"): r.flag(k, d.raw)
     elif k.isTree("processed"): r.flag(k, d.processed)
     elif k.isTree("response"): r.flag(k, d.response)
-    elif k.isTree("phase"): r.flag(k, d.phase)
-    elif k.isTree("phasePicture"): r.choice(k, PhasePictureNames, d.phasePicture)
+    elif k.isTree("phase") or k.isTree("phasePicture"): discard # retired: no phase is drawn
     else: r.unknown(k, n.tag)
 
 proc readSpectrumDisplay*(n: NifNode; name: string;

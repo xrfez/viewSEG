@@ -1,8 +1,7 @@
 ## A reversed trace is reversed in every graph, with no option to leave it
 ## out (`samples/land/shots.sgy`, `samples/vib/vib_uncorrelated.sgd`):
 ##
-## - reversing one trace moves that trace's FFT phase and instantaneous
-##   phase by 180 degrees, turns its correlation peak into a trough of the
+## - reversing one trace moves that trace's instantaneous phase by 180 degrees, turns its correlation peak into a trough of the
 ##   same size, and leaves the amplitude spectrum, the envelope, the
 ##   spectrogram and the neighbours alone;
 ## - the window names it ("Trace 2: reversed", "N traces are reversed");
@@ -18,11 +17,7 @@
 ## undone or redone; a frozen one does not. A correlation's chosen reference
 ## stays as stored, so reverse-all of the traces flips the coefficient.
 ##
-## Seen to fail: with the sign flip left out of `filtered` and the spectrum
-## reader's raw curve, "the phase spectrum did not move 180 degrees". Leaving
-## it out of `applyOwnQc` does not fail that check (the amplitude flags use
-## the absolute mean). With reverse-all left out of `effectivelyReversed`,
-## "reverse-all did not move 180 degrees in phase". With no plot window asked
+## Seen to fail: with no plot window asked
 ## when reverse-all is undone, "an open window did not ask again when
 ## reverse-all was undone".
 
@@ -38,16 +33,11 @@ proc angDiff(a, b: float64): float64 =
   while d <= -180: d += 360
   d
 
-proc shifted180(before, after: openArray[float64]; amp: openArray[float64] = @[]): tuple[n, ok: int] =
-  ## How many finite pairs moved by 180 degrees. With `amp`, only where it
-  ## is at least 5 % of its peak (a quiet bin's phase is noise).
-  var peak = 0.0
-  for a in amp:
-    if not a.isNaN: peak = max(peak, a)
+proc shifted180(before, after: openArray[float64]): tuple[n, ok: int] =
+  ## How many finite pairs moved by 180 degrees.
   let m = min(before.len, after.len)
   for i in 0 ..< m:
     if before[i].isNaN or after[i].isNaN: continue
-    if amp.len > 0 and (i >= amp.len or amp[i].isNaN or amp[i] < peak * 0.05): continue
     inc result.n
     if abs(abs(angDiff(after[i], before[i])) - 180) < 2: inc result.ok
 
@@ -147,9 +137,7 @@ proc main*() =
     let beforeTile = st.tiles(0).lastTile.copyTile
     let neigh = st.spectrumOf(@[base])
     let plain = st.spectrumOf(@[base + 1])
-    let plainPhase = st.spectra[plain].spectrum.rawPhase
     let plainAmp = st.spectra[plain].spectrum.raw
-    doAssert plainPhase.len > 8, "a one-trace spectrum has no phase"
     let spec = st.openPlot(avSpectrogram, @[base + 1])
     let specBefore = st.plots[spec].result.image.values
     # the trace's own phase (a reference chosen below would make it a difference)
@@ -178,9 +166,6 @@ proc main*() =
     doAssert st.settle(st.spectra[plain].asks >= 2 and not st.spectra[plain].waiting)
     let filtered = st.spectra[plain].spectrum
     doAssert closeSeq(plainAmp, filtered.raw, 1e-4), "the amplitude spectrum changed"
-    let sp = shifted180(plainPhase, filtered.rawPhase, plainAmp)
-    doAssert sp.n > 8 and sp.ok > sp.n * 9 div 10, "the phase spectrum did not move 180 degrees: " &
-      $sp.ok & " of " & $sp.n
     doAssert "Trace 2: reversed" in st.spectra[plain].filterText, st.spectra[plain].filterText
     doAssert st.settle(st.plots[spec].result.gen == st.plots[spec].asked and not st.plots[spec].waiting)
     doAssert st.plots[spec].result.image.values.meanAbs(specBefore) < 0.05,
@@ -305,7 +290,6 @@ proc main*() =
     doAssert st.settle(st.answered)
     let beforeTile = st.tiles(0).lastTile.copyTile
     let spec = st.spectrumOf(@[base + 1])
-    let plainPhase = st.spectra[spec].spectrum.rawPhase
     let plainAmp = st.spectra[spec].spectrum.raw
     # the trace's own phase (a reference chosen below would make it a difference)
     let env = st.openPlot(avEnvelope, @[base + 1], AnalysisParams(phaseAgainst: paSelf))
@@ -329,9 +313,6 @@ proc main*() =
       "the plot did not reverse every trace"
     doAssert closeSeq(plainAmp, st.spectra[spec].spectrum.raw, 1e-4),
       "reverse-all changed the amplitude spectrum"
-    let sp = shifted180(plainPhase, st.spectra[spec].spectrum.rawPhase, plainAmp)
-    doAssert sp.n > 8 and sp.ok > sp.n * 9 div 10,
-      "reverse-all did not move 180 degrees in phase: " & $sp.ok & " of " & $sp.n
     doAssert saysAll(st.spectra[spec].filterText), st.spectra[spec].filterText
     doAssert not listsTraces(st.spectra[spec].filterText), st.spectra[spec].filterText
     doAssert closeSeq(envBefore, st.plots[env].result.plots[0].curves[1].ys, 1e-3),
@@ -357,16 +338,12 @@ proc main*() =
       "an open window did not ask again when reverse-all was undone"
     doAssert "reversed" notin st.spectra[spec].filterText, st.spectra[spec].filterText
     doAssert st.plots[env].reverseLine.len == 0, st.plots[env].reverseLine
-    doAssert closeSeq(plainPhase, st.spectra[spec].spectrum.rawPhase, 1e-3),
-      "undo of reverse-all did not put the phase back"
     # redo asks again
     let asksS2 = st.spectra[spec].asks
     st.apply Command(kind: ckRedoEdit, panel: MainPanel)
     doAssert st.settle(st.spectra[spec].asks > asksS2 and not st.spectra[spec].waiting),
       "an open window did not ask again when reverse-all was redone"
     doAssert saysAll(st.spectra[spec].filterText), st.spectra[spec].filterText
-    let sp2 = shifted180(plainPhase, st.spectra[spec].spectrum.rawPhase, plainAmp)
-    doAssert sp2.n > 8 and sp2.ok > sp2.n * 9 div 10, "redo of reverse-all did not flip the phase"
     st.shutdown()
 
   block reverseAllCancels:
@@ -376,7 +353,6 @@ proc main*() =
     doAssert st.settle(st.sessions.len == 1 and st.panel(MainPanel).laidOut)
     let base = st.sessions[0].base
     let spec = st.spectrumOf(@[base + 1])
-    let plainPhase = st.spectra[spec].spectrum.rawPhase
     let plainAmp = st.spectra[spec].spectrum.raw
     # the trace's own phase (a reference chosen below would make it a difference)
     let env = st.openPlot(avEnvelope, @[base + 1], AnalysisParams(phaseAgainst: paSelf))
@@ -393,8 +369,6 @@ proc main*() =
     st.reverseAll(true)
     doAssert st.settle(not st.spectra[spec].waiting and not st.plots[env].waiting and
       not st.plots[corr].waiting)
-    doAssert closeSeq(plainPhase, st.spectra[spec].spectrum.rawPhase, 1e-3),
-      "reverse-all did not cancel the per-trace reversal in the spectrum"
     doAssert closeSeq(plainAmp, st.spectra[spec].spectrum.raw, 1e-4),
       "the cancelled reversal changed the amplitude"
     doAssert "Trace 2: reversed" notin st.spectra[spec].filterText, st.spectra[spec].filterText
@@ -453,24 +427,19 @@ proc main*() =
     st.shutdown()
 
   block liveReverseAll:
-    ## The live panel uses the same flip, and asks again unless frozen.
+    ## The live panel says so, and asks again unless frozen.
     var st = initAppState()
     st.apply Command(kind: ckShowFile, panel: MainPanel, path: land)
     doAssert st.settle(st.sessions.len == 1 and st.panel(MainPanel).laidOut)
     let base = st.sessions[0].base
     st.apply Command(kind: ckSelect, traces: @[base + 1], mode: smReplace)
     st.apply Command(kind: ckSpectrumPanel, onScreen: true)
-    doAssert st.settle(st.spectra[0].asks > 0 and st.spectra[0].spectrum.rawPhase.len > 8 and
+    doAssert st.settle(st.spectra[0].asks > 0 and st.spectra[0].spectrum.raw.len > 8 and
       not st.spectra[0].waiting)
-    let before = st.spectra[0].spectrum.rawPhase
-    let amp = st.spectra[0].spectrum.raw
     let asks0 = st.spectra[0].asks
     st.reverseAll(true)
     doAssert st.settle(st.spectra[0].asks > asks0 and not st.spectra[0].waiting),
       "the live panel did not ask again when reverse-all was set"
-    let moved = shifted180(before, st.spectra[0].spectrum.rawPhase, amp)
-    doAssert moved.n > 8 and moved.ok > moved.n * 9 div 10,
-      "the live panel did not move 180 degrees: " & $moved.ok & " of " & $moved.n
     doAssert saysAll(st.spectra[0].filterText), st.spectra[0].filterText
     st.apply Command(kind: ckSpectrumDisplay, spectrum: 0, spectrumShow: st.spectra[0].display,
       frozen: true)

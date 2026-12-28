@@ -2998,8 +2998,7 @@ trace of the file, but not both). Each trace's own filter is applied
 and is the raw curve; the processed
 curve runs the layer's filters only (`filterPipeline`, shown raw or not) on whole traces,
 then cuts the window, so a window inside a trace never sees the filters' edges. An own
-filter that runs instead of the plot's leaves the plot's filters off that trace. The answer (`Spectrum`: amplitudes per bin, raw and processed, and a
-one-trace spectrum's phase) is plain seqs, moved through the inbox. The frontend turns a
+filter that runs instead of the plot's leaves the plot's filters off that trace. The answer (`Spectrum`: amplitudes per bin, raw and processed) is plain seqs, moved through the inbox. The frontend turns a
 window into a `CurvePlot` (`view/spectrumview`: dB on one reference for both curves, or
 linear) and draws it with `ui/imgui/curveplot`, a plot of named curves over one axis that
 can be drawn turned (`CurvePlot.along`), for the vibrator analysis's plots too.
@@ -3079,7 +3078,7 @@ ones in its next `ckView`; zoomed in, nothing new is read.
 | `traceFieldColumnInto`, then `sortOrder` (a sorted view) | job | A `seq[int]` selection |
 | `rowsOf(list)` keys, then `sortOrder` (a panel's order, `core/sorting`) | panel reader, while it holds the file | Positions: a `seq[int]` of trace numbers |
 | `pool.pickInto`, `fitBreakLine`, `traceAmplitudeInto`, `recordAmplitude`, `windowSnrInto`, `windowPowersInto`, `unitSnrDb`, `traceRolesInto`, `recordCompleteness`, `addFold`, `preplotFold` | job | The caller's seqs; a `FoldMap` (moved, never copied) |
-| `initSpectrumPlan`, `averageAmplitudeInto`, `amplitudeInto`, `toDbInto` | spectrum reader (`toDbInto` on the UI thread, per frame, over a window's bins) | The caller's `amp`, `phase`, `db` |
+| `averageAmplitudeInto`, `toDbInto` | spectrum reader (`toDbInto` on the UI thread, per frame, over a window's bins) | The caller's `amp`, `db` |
 | `bruteStackInto`, `finishBruteStack`, `writeStack` | background job | The job owns the accumulator and section. Its reply carries a path and summary. |
 | `writeHeaderPatch`; `openEditor(move f)`, `release(move ed)` | job (the editor: exclusive) | A patch file; the editor owns the file until `release` |
 

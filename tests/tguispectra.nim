@@ -31,8 +31,8 @@
 ## hidden did not happen"; with the toolbar's FFT dispatch left out of the
 ## app, "a click on FFT with no selection opens an empty window did not happen".
 ##
-## With the FFT Phase tick restored, "the FFT offers a Phase tick".
-## With phase plot eligibility restored, "a stored Phase setting drew an FFT phase plot".
+## With the Phase tick restored, "the FFT offers a Phase tick", "the live panel offers a
+## Phase tick".
 ## With the FFT asking the analysis reader, "opening an FFT started an analysis reader".
 ## Seen to fail with the original amplitude-only window: "the FFT trace strip is missing".
 ## With a 365-pixel minimum height, "the small FFT clips its readout".
@@ -134,17 +134,6 @@ proc main*() =
       privateAccess(AppState)
       doAssert f.core.analysisReader.isNil, "opening an FFT started an analysis reader"
       true)
-    step("a stored Phase setting still draws the amplitude curve", proc (f: FrameInfo) =
-      var display = f.core.spectra[1].display
-      display.phase = true
-      f.apply(Command(kind: ckSpectrumDisplay, spectrum: 1, spectrumShow: display)),
-      proc (f: FrameInfo): bool =
-        doAssert f.markOf("fft 1.phase.data").size.x == 0,
-          "a stored Phase setting drew an FFT phase plot"
-        f.markOf("fft 1.data").size.x > 0)
-    step("restore the FFT display settings", proc (f: FrameInfo) =
-      f.apply(Command(kind: ckSpectrumDisplay, spectrum: 1, spectrumShow: SpectrumDisplay())),
-      after(3))
     step("freeze at the right, time after the curves", noop, proc (f: FrameInfo): bool =
       let win = f.markOf("fft 1")
       let pin = f.markOf("fft 1.freeze")
@@ -310,6 +299,9 @@ proc main*() =
     step("of the visible traces", noop, proc (f: FrameInfo): bool =
       doAssert f.core.spectra[0].chosen == soVisible
       doAssert f.core.spectra[0].traces.len == f.panel.layout.traces
+      doAssert f.markOf("spectrum.phase").size.x == 0, "the live panel offers a Phase tick"
+      doAssert f.markOf("spectrum.phase picture").size.x == 0,
+        "the live panel offers a Phase picture"
       doAssert f.core.spectra[0].spectrum.trace.samples.len == 0,
         "the live Spectrum computed an FFT waveform"
       true)

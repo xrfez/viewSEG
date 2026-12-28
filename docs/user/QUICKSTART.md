@@ -2806,17 +2806,10 @@ are on one scale (0 dB at the larger peak, whose amplitude the window's line of 
 gives, so that two windows compare); **Linear** shows the amplitude itself (a sine of
 amplitude A reads A). **Log frequency** spreads the low frequencies out. **Visible time**
 takes the spectrum over the time the plot shows, instead of the whole trace (frozen,
-over the time it was frozen on). In the live Spectrum panel, **Phase** draws a single trace’s phase under its amplitude. The picture is **Unwrapped** at first (the phase joined up
-along frequency); **Magnitude 0-180** (the absolute value, on a fixed 0 to 180 axis),
-**Signed +-180** and **Delay removed** are the other choices. Where the amplitude is
-more than 60 dB below the peak the phase is left out, so the noise outside a sweep's
-band is not drawn. A sweep's phase climbs steeply because its delay grows with
-frequency; for vibrator QC, read the phase against the recorded reference in the vibrator signature
-plot. The **Freeze** pin sits at the right of the first row in both windows. Its tooltip is "Freeze:
+over the time it was frozen on). The **Freeze** pin sits at the right of the first row in both windows. Its tooltip is "Freeze:
 keep these traces while the plot moves on". Point at the plot: the line under it reads
-the frequency and each curve's level, and, when the phase picture is not the signed
-one, the signed value in brackets. The wheel zooms, a drag pans, a double click shows
-it all again. Change an option that changes the curve (dB or linear, the phase picture, a
+the frequency and each curve's level. The wheel zooms, a drag pans, a double click shows
+it all again. Change an option that changes the curve (dB or linear, a
 window length ...) and both axes fit the new curve, even over a zoom; step to another
 trace and an axis you have not zoomed fits it, one you have zoomed stays. (The live Spectrum
 panel keeps your view when its data changes.) The window's line of words says how many traces were averaged and what
@@ -2827,7 +2820,7 @@ spectrum of the selection in the record on show, or of the traces in view when n
 is selected, over the time it shows, updated as you pan, zoom, select, change record or
 file, or move a filter's slider. A selection left in another record does not keep it
 there. The line is three groups: the scale (**dB**, **Linear**, **Log
-frequency**), the curves (**Raw**, **Processed**, **Response**, **Phase**) and **Visible
+frequency**), the curves (**Raw**, **Processed**, **Response**) and **Visible
 time**; groups wrap whole. The **Freeze** pin, at the right of the first row, keeps the
 traces and the file it shows; the line under the controls names them. Unfreezing follows
 at once. It costs nothing while it is hidden
