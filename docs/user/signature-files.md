@@ -177,8 +177,9 @@ carries a warning sign.
   this file opens with its own remembered limits". A change made by an agent, or with no
   project open, is for that run only and is not kept. **View > Grids > Vibrator QC** reads
   this configuration and names any setup that blocks a run. Open or create a project,
-  then open a signature file in **View > Analysis > Vibrator signature** and set a limit
-  in **Limits...** to start the project's profile.
+  then open a `.dat` or `.vib` file in **View > Analysis > Vibrator signature** and set a limit
+  in **Limits...** to start the project's profile. On a converted SEG-Y file a limit does not
+  start it; entering or changing a mass does, with the limits its window holds then.
 - **Job weights.** The wheel's *Job weights (vibrator QC)* group holds the hold-down, baseplate
   and reaction-mass weights of the job. The boxes show kg or lb according to the Units setting.
   The project stores the weights in kilograms. The boxes are inactive without a project.

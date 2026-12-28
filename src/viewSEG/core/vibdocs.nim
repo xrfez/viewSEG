@@ -10,6 +10,7 @@
 import std/[math, sequtils, strutils]
 import agentlevel, analysis, optiondocs, phaseshow, plotdocs, plotoptions, spectrumdocs,
   state, units
+from vibfolderconf import ChooseArchived
 from vibfolderqc import FolderRow
 from vibanalysis import shownHundredProblem
 
@@ -510,38 +511,64 @@ func forceScaleLabel*(kind: SignatureKind): string =
   if kind == sgVib: "Force scale: accelerometer constant" else: "Force scale: counts per lbf"
 
 func setupHint(row: FolderRow): string =
-  const Plot = "In Vibrator signature, "
-  const OpenSweep = "Open a sweep in Vibrator signature. In the settings wheel, "
-  const SetFromSweep = "enter " & vibSettingWords(vsTargetForce).label & " and press " &
-    vibSettingWords(vsSetHundred).label & "."
-  const SetHundred = "100 % force needs a value. " & OpenSweep & SetFromSweep
+  ## Where to set what kept `row` from being judged, for a file of its kind; "" when nothing
+  ## is missing.
+  const EnterTarget = "enter " & vibSettingWords(vsTargetForce).label
+  const SetFromSweep = EnterTarget & " and press " & vibSettingWords(vsSetHundred).label & "."
+  const ForcePrefix = "the force limits are not judged: "
+  let sweep = case row.kind
+    of sgDat: "a .dat sweep"
+    of sgVib: "a .vib sweep"
+    of sgNone: "a converted SEG-Y sweep"
+  let openSweep = "Open " & sweep & " in Vibrator signature. In the settings wheel, "
+  let setHundred = "100 % force needs a value. " & openSweep & SetFromSweep
+  result = ""
   if row.problem.startsWith("no Ref:"):
     result = "Choose a stored sweep in View > Grids > Reference archive."
     if row.kind == sgNone:
-      result.add " To use the file's reference, assign Ref in Vibrator signature > Roles."
-  elif row.sentence.startsWith("NOT JUDGED: no limit could be judged") and
-      row.measures.len > 0 and row.measures.allIt(it.bound.isNaN):
-    result = "QC limits are off. " & Plot & "set a limit in " & vibWords(voLimits).label
-  elif row.forceWhy.len > 0 and not row.sentence.startsWith("NOT JUDGED: no window"):
-    const ForcePrefix = "the force limits are not judged: "
+      result.add " To use the file's reference, open the file in Vibrator signature and " &
+        "assign " & vibWords(voRef).label & " in " & vibWords(voRoles).label & "."
+  elif row.problem.startsWith("the project's reference ") and
+      "is no longer in the archive" in row.problem:
+    result = ChooseArchived.capitalizeAscii
+  elif "NOT JUDGED: no window" in row.sentence:
+    # (a recorded ground force always has a polarity line)
+    if row.kind == sgNone and row.polarity.len == 0:
+      result = "The file has no ground force to judge. Open it in Vibrator signature and " &
+        "assign " & vibWords(voGroundForce).label & " in " & vibWords(voRoles).label &
+        ", or assign " & vibWords(voMass).label & " and " & vibWords(voBaseplate).label &
+        " there and enter both masses under Masses in the settings wheel."
+  elif "NOT JUDGED: no limit could be judged" in row.sentence and row.measures.len > 0 and
+      row.measures.allIt(it.bound.isNaN):
+    result = "QC limits are off. Open a .dat or .vib file in Vibrator signature and set a " &
+      "limit in " & vibWords(voLimits).label
+    if row.kind == sgNone:
+      result.add " Limits set on a converted SEG-Y file stay with its window."
+  elif row.forceWhy.len > 0 and row.measures.anyIt(not it.measured.isNaN):
+    # (a dead ground force gives no 100 % force: there is nothing to set for it)
     case row.forceWhy
     of ForcePrefix & "no counts-per-pound scale is set",
         ForcePrefix & "no accelerometer constant is set":
-      result = Plot & "open the settings wheel and expand " &
-        vibSettingWords(vsAdvanced).label & " to set " & forceScaleLabel(row.kind) &
-        ". To set 100 % force from a sweep, " & SetFromSweep
+      result = setHundred & " Or expand " & vibSettingWords(vsAdvanced).label &
+        " there and set " & forceScaleLabel(row.kind)
+      result.add(if row.kind == sgDat: ", with " & vibSettingWords(vsTargetForce).label &
+          " entered too." else: ".")
     of ForcePrefix & "no drive level is set":
-      result = "Target force is missing. " & OpenSweep & SetFromSweep
+      result = "Target force is missing. " & openSweep & EnterTarget & "."
+    of ForcePrefix & "no 100 % force is set for the ground force made from mass and baseplate":
+      result = "100 % force for the made ground force needs a value. " & openSweep &
+        "choose " & judgeShown(joWeighted) & " under Ground force, " & SetFromSweep
     of ForcePrefix & "this file holds no target force",
         ForcePrefix & "the header gives no hold-down weight":
-      result = SetHundred
-    of ForcePrefix & "no 100 % force is set for the ground force made from mass and baseplate":
-      result = "100 % force for the made ground force needs a value. " & OpenSweep &
-        "choose " & judgeShown(joWeighted) & " under Ground force, " & SetFromSweep
+      result = setHundred
     else:
-      if row.forceWhy.startsWith(ForcePrefix & "no 100 % force") or
-          row.forceWhy.startsWith(ForcePrefix & "the typed 100 % force does not apply"):
-        result = SetHundred
+      if row.forceWhy.startsWith(ForcePrefix & "no 100 % force"):
+        result = setHundred
+      elif row.forceWhy.startsWith(ForcePrefix & "the typed 100 % force does not apply"):
+        # the project has one 100 % force: only in pounds does it fit both kinds
+        result = openSweep & SetFromSweep & " It replaces the project's one " &
+          "100 % force. For a folder of .dat and .vib files, first set the force scale on a " &
+          "file of each kind (" & vibSettingWords(vsAdvanced).label & ")."
 
 func folderSentence*(row: FolderRow): string =
   ## The report sentence, with setup directions when a missing setting blocked judgment.

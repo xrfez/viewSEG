@@ -5,6 +5,8 @@
 ## is rescaled. The Results columns name the electronics number, vibrator number, time
 ## and the shot log's FFID and source point, and a shot log's row is never guessed.
 ## With the setup directions omitted, the sentence and CSV only carry the original verdict.
+## With the polarity line not asked, a file whose ground force gave no measurement was told to
+## assign the GF role it has.
 ##
   ## Seen to fail: with the measure columns untitled, `textAndCsv` does not
   ## find "Average phase (°)". With the totals always saying "files" and
@@ -24,6 +26,7 @@ import parseSSDAT
 import parseSSVIB
 import viewSEG/core/[jobs, project, reportrun, settings, shotfollow, shotlog, signatures, sigjudge,
   sigtypes, state, sweepinfo, units, vibfolderconf, vibfolderjobs, vibfolderqc, vibjudge, vibprofile]
+from viewSEG/core/vibdocs import folderSentence
 import viewSEG/view/vibfolderwords
 import utils/[fixtures, sigfiles, waiting]
 
@@ -56,12 +59,14 @@ proc main*() =
 
   block setupInReport:
     const verdict = "NOT JUDGED: no limit could be judged"
+    let phase = @[FolderMeasure(limit: qlAvgPhase, measured: 1, bound: NaN),
+      FolderMeasure(limit: qlAvgForce, measured: NaN, bound: 90)]
     let noForce = FolderRow(path: "a.sgy", verdict: qvNotJudged, outcome: foJudged,
-      sentence: verdict, forceWhy: "the force limits are not judged: no 100 % force is " &
+      measures: phase, sentence: verdict, forceWhy: "the force limits are not judged: no 100 % force is " &
         "typed for a SEG-Y file's recorded ground force (the project's 100 % force is a " &
         "signature file's, in another unit)")
     let noMadeForce = FolderRow(path: "made.sgy", verdict: qvNotJudged, outcome: foJudged,
-      sentence: verdict, forceWhy: "the force limits are not judged: no 100 % force is set " &
+      measures: phase, sentence: verdict, forceWhy: "the force limits are not judged: no 100 % force is set " &
         "for the ground force made from mass and baseplate")
     let noRef = FolderRow(path: "b.sgy", outcome: foProblem,
       problem: "no Ref: give the trace that holds the recorded reference that role")
@@ -75,12 +80,14 @@ proc main*() =
       let table = FolderTable(rows: @[row])
       doAssert words in sentenceOf(row), sentenceOf(row)
       doAssert words in resultsCsv(table), resultsCsv(table)
-    doAssert "Vibrator signature > Roles" in sentenceOf(noRef), sentenceOf(noRef)
+    doAssert "assign Ref in Roles" in sentenceOf(noRef), sentenceOf(noRef)
     var fixedRoles = noRef
     fixedRoles.kind = sgVib
     doAssert "Roles" notin sentenceOf(fixedRoles), sentenceOf(fixedRoles)
     var noMeasurements = noForce
     noMeasurements.sentence = "NOT JUDGED: no window of the sweep's flat part has a measurement"
+    doAssert "assign GF in Roles" in sentenceOf(noMeasurements), sentenceOf(noMeasurements)
+    noMeasurements.polarity = "Ground force against the reference: unclear"
     doAssert sentenceOf(noMeasurements) == noMeasurements.sentence, sentenceOf(noMeasurements)
     var enabledLimit = noLimits
     enabledLimit.measures = @[FolderMeasure(limit: qlAvgPhase, bound: 5)]
@@ -103,11 +110,11 @@ proc main*() =
     var table = FolderTable(problems: @["No 100 % force: the force limits are not judged."],
       rows: @[row("keep.dat", foJudged, qvPass, sentence = "PASS"),
         row("drop.dat", foJudged, qvFail, sentence = "FAIL")])
-    let kept = filtered(table, "keep")
+    let kept = filtered(table, "keep", folderSentence)
     doAssert kept.rows.len == 1 and kept.rows[0].path == "keep.dat"
     doAssert kept.totals.passed == 1 and kept.totals.files == 1
     doAssert kept.problems == table.problems
-    let all = filtered(table, "")
+    let all = filtered(table, "", folderSentence)
     doAssert all.rows.len == 2 and all.totals.files == 2
 
   block weightsAreWords:

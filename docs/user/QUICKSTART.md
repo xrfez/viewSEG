@@ -860,7 +860,10 @@ statistics window, the harmonics, the accelerometer set, the force scale, the 10
 drive level, the top frequency and the limits, and the job's weights when set. You set all of
 this in a Vibrator signature window (**View > Analysis > Vibrator signature**, on a signature file):
 it is kept in the project as you set it, with no button. If a project or its QC profile
-is missing, the window names what to set and **Run** stays inactive. The job's three weights (hold-down, baseplate, reaction mass) are in that
+is missing, the window names what to set and **Run** stays inactive. A limit set on a converted
+SEG-Y file stays with that window. With only such files, set the limits there first, then enter or
+change **Reaction mass** in the settings wheel: this starts the profile with those limits. To change
+the project's limits later, open a `.dat` or `.vib` file. The job's three weights (hold-down, baseplate, reaction mass) are in that
 window's settings wheel. When anything a run shown was judged with changes afterwards (a setting
 in a Vibrator window, the polarity or the ground force chosen for a file layout, a top frequency
 typed in any Vibrator window, a file reopened with other options), the window says "The settings
@@ -869,7 +872,7 @@ changed since this run."
 The reference line says which is in force: a stored sweep ("Project's reference: <name> (a stored
 sweep)"), or each file's own recorded reference, which is what you get when you choose a
 reference that is a trace of the record ("<name> is a trace of the record") or none at all.
-When the chosen stored reference is not in the archive, or the references are still being
+When the chosen stored reference, or its file, is not in the archive, or the references are still being
 read, the window says so and **Run** waits; to measure against each file's recorded reference,
 choose a reference that is a trace of the record (**View > Grids > Reference archive**).
 
@@ -916,8 +919,9 @@ project that cannot be written is not opened, so its QC settings are not changed
 Every file gives its own 100 % force where it can: a `.dat` from its target force (needs the
 counts-per-pound scale and the drive level), a `.vib` from its header's hold-down weight (needs
 the accelerometer constant). A hold-down the window cannot show as a number gives none, and the
-note says unavailable. When a missing setting prevents judging the force limits, the file's
-sentence says where to set it. If the other limits pass, its Verdict reads
+note says unavailable. When a missing setting prevents judging a file, its sentence says where
+to set it and on which kind of file. The project has one 100 % force: for a folder of `.dat` and
+`.vib` files, set the force scale of each kind first, then the 100 % force. If the other limits pass, its Verdict reads
 "pass (force not judged)", the totals say "N with force not judged", and a line above the
 table says that some force limits were not judged.
 

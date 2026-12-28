@@ -18,6 +18,7 @@
 import std/[os, strutils, tables]
 import imguin/cimgui
 from explainmenu import TipWidth
+from ../../core/vibdocs import folderSentence
 import ../../core/[filesystem, jobs, reportrun, state, vibfolderconf, vibfolderjobs, vibfolderqc,
   vibqcdocs]
 import ../../view/vibfolderwords
@@ -418,7 +419,7 @@ proc reversedRows(rows: seq[FolderRow]): seq[FolderRow] =
 proc viewOf(ui: VibFolderUi): FolderTable =
   result = sortedBy(ui.table, [ui.sortCol])
   if ui.sortDown: result.rows = reversedRows(result.rows)
-  result = filtered(result, bufText(ui.filterBuf))
+  result = filtered(result, bufText(ui.filterBuf), folderSentence)
 
 proc showRows*(ui: var VibFolderUi; rows: seq[FolderRow]) =
   ## Shows `rows` as the results, without a run. For tests.
@@ -743,8 +744,10 @@ proc drawVibFolder*(ui: var VibFolderUi; title: string; st: var AppState;
     ui.changed = ui.have and settingsChangedKept(st.fileList.scanning, ui.changed,
       ui.ranLines, ui.ranKey, config, st.choicesAt(ui.ranPaths))
     drawConfig(config, if ui.have: ui.ranLines else: @[], ui.changed, marks)
-    if ui.status.len > 0 and ui.status != NothingChosen:
+    if ui.status.len > 0 and ui.status != NothingChosen and
+        not (ui.status == Ready and config.blocked.len > 0):
       igTextUnformatted(ui.status.cstring, nil)
+      marks.mark("vibfolder.status " & ui.status)
     if ui.capped and not ui.listing:
       igTextUnformatted(CappedNote.cstring, nil)
       marks.mark("vibfolder.capped")

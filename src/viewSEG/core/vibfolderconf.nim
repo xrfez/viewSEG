@@ -8,14 +8,21 @@ import analysis, openchoice, project, references, settings, state, vibfolderqc, 
 
 const
   NeedProject = "Open or create a project in Project (Open project... or New project...)."
-  NeedProfile = "Set a vibrator QC profile. Open a signature file, choose " &
-    "View > Analysis > Vibrator signature, then use Limits... to set a limit."
+  # A limit set on a converted SEG-Y's window stays with the window; a mass typed there starts
+  # the profile, with the limits the window holds at that moment.
+  NeedProfile = "Set a vibrator QC profile. Open a .dat or .vib file, choose " &
+    "View > Analysis > Vibrator signature, then use Limits... to set a limit.\n" &
+    "With converted SEG-Y files only, open one there, set the limits in Limits... first, then " &
+    "enter or change Reaction mass in the settings wheel: the profile starts with these " &
+    "limits. To change them later, open a .dat or .vib file."
 
   StillListing* = "The folder is still being listed: run again when the listing is done."
   ReferencesLoading* = "The references are being read."
-  ReferenceMissing* = "The project's reference is not in the archive: choose one " &
-    "(View > Grids > Reference archive). To measure against each file's recorded reference, " &
-    "choose one that is a trace of the record (View > Grids > Reference archive)."
+  ChooseArchived* = "choose one (View > Grids > Reference archive). To measure against " &
+    "each file's recorded reference, choose one that is a trace of the record " &
+    "(View > Grids > Reference archive)."
+    ## What to do when the project's reference, or its file, is gone.
+  ReferenceMissing* = "The project's reference is not in the archive: " & ChooseArchived
 
 type
   ReferenceState* = enum
@@ -24,7 +31,7 @@ type
     rfStored   ## a stored sweep of the archive
     rfRecorded ## a reference that is a trace of the record: each file's recorded reference
     rfLoading  ## the archive is still being read: not known yet
-    rfMissing  ## the chosen reference is not in the archive
+    rfMissing  ## the chosen reference, or its file, is not in the archive
 
   VibQcConfig* = object
     ## What a run uses. Copied out of `AppState`, so a job never reads the state.
@@ -47,7 +54,8 @@ func referenceChoice*(loaded: bool; index: ReferenceIndex; home, id: string): tu
     reference: FolderReference; name: string; state: ReferenceState] =
   ## The archive entry `id` names: its name, how it is measured against, and, for a
   ## stored sweep, where its file is. A trace of the record (a rule for a trace of each record) has no
-  ## file: each file's recorded reference is used, and the entry's name says so.
+  ## file: each file's recorded reference is used, and the entry's name says so. An entry whose
+  ## file was gone when the archive was last read is `rfMissing`.
   result.state = rfNone
   if id.len == 0: return
   if not loaded:
@@ -60,7 +68,7 @@ func referenceChoice*(loaded: bool; index: ReferenceIndex; home, id: string): tu
       if e.isPilot:
         result.state = rfRecorded
         result.reference = FolderReference(name: e.name, recorded: true)
-      elif not (e.file.len == 0 or home.len == 0):
+      elif not (e.missing or e.file.len == 0 or home.len == 0):
         result.state = rfStored
         let span = storedSpan(e)
         result.reference = FolderReference(path: home / e.file, name: e.name,

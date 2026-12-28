@@ -31,6 +31,8 @@
 ## any stage unlike the shown one (not only a later one), the step holding the run's record
 ## behind its job's end fails with "a stale record ticked the file again: 3 of 3" on every run.
 ##
+## With "Ready." drawn whatever is missing, "ready with no profile".
+##
 ## Every control's tooltip is the words the named read `vibratorQcOptions` gives it (a greyed
 ## Run excepted: its tooltip is the window's own reason). With the Filter tooltip a literal,
 ## "the filter tooltip is the named read's did not happen".
@@ -463,6 +465,7 @@ proc main*() =
       doAssert f.markNames("vibfolder.chosen Folder: ").len == 1
       doAssert f.markOf("vibfolder.tick good.dat").size.x > 0, "good.dat was not ticked"
       doAssert f.markOf("vibfolder.run.disabled").size.x == 0, "Run is disabled"
+      doAssert f.markOf("vibfolder.status Ready.").size.x > 0, $f.markNames("vibfolder.status ")
       true
     step("Folder... lists that folder only", chooseFolder, folderChosen)
 
@@ -1040,6 +1043,30 @@ proc main*() =
       f.apply Command(kind: ckVibProfile, vibProfile: profile)
       f.click(f.markOf(f.plotMark("reset")).centre), proc (f: FrameInfo): bool =
       sameLimits(f.core.project.doc.vibProfile.limits, QcLimits()))
+
+    # Files listed in a project with no QC profile: what is missing is said, and no "Ready.".
+    let bare = fx.dir / "bare"
+    step("a project with no QC profile", proc (f: FrameInfo) =
+      f.apply(Command(kind: ckNewProject, projectPath: bare)),
+      proc (f: FrameInfo): bool = f.core.project.dir == bare)
+    viewStep("the window is shown again", "Grids", "menu.window.vibfolder", proc (
+        f: FrameInfo): bool =
+      awVibFolder notin f.hiddenWindows and f.markOf("vibfolder.tab Files").size.x > 0)
+    step("its Files tab", proc (f: FrameInfo) =
+      f.click(f.markOf("vibfolder.tab Files").centre),
+      proc (f: FrameInfo): bool =
+        result = f.markOf("vibfolder.folder").size.x > 0
+        if not result and wait mod 8 == 0: f.click(f.markOf("vibfolder.tab Files").centre))
+    step("files listed with no profile are not ready", chooseFolder,
+      proc (f: FrameInfo): bool =
+      if f.markOf("vibfolder.ready").size.x == 0 or
+          f.markOf("vibfolder.file good.dat").size.x == 0: return false
+      doAssert f.markNames("vibfolder.blocked Set a vibrator QC profile").len == 1
+      doAssert f.markNames("vibfolder.blocked With converted SEG-Y files only").len == 1
+      doAssert f.markOf("vibfolder.run.disabled").size.x > 0, "Run is enabled"
+      doAssert f.markNames("vibfolder.status ").len == 0,
+        "ready with no profile: " & $f.markNames("vibfolder.status ")
+      true)
 
     var at = 0
     var started = false

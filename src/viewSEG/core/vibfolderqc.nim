@@ -290,8 +290,8 @@ proc sortedBy*(table: FolderTable; columns: openArray[FolderColumn]): FolderTabl
   for k, i in order: ordered[k] = rows[i]
   result.rows = ordered
 
-func haystack(row: FolderRow): string =
-  result = row.path & "\n" & $row.kind & "\n" & row.pair & "\n" & row.sentence &
+func haystack(row: FolderRow; sentence: string): string =
+  result = row.path & "\n" & $row.kind & "\n" & row.pair & "\n" & sentence &
     "\n" & row.polarity & "\n" & row.extraPolarity & "\n" & row.problem & "\n" &
     $row.verdict & "\n" & $row.outcome & "\n" & row.shot.ffid & "\n" & row.shot.line &
     "\n" & row.shot.point & "\n" & row.forceWhy
@@ -301,17 +301,19 @@ func haystack(row: FolderRow): string =
   for w in row.extraWarnings: result.add '\n'; result.add w
   for w in row.weightWords: result.add '\n'; result.add w
 
-proc filtered*(table: FolderTable; text: string): FolderTable =
+proc filtered*(table: FolderTable; text: string;
+    sentence: proc (row: FolderRow): string {.nimcall, noSideEffect.}): FolderTable =
   ## The rows whose path, electronics or vibrator number, FFID, source line or point,
   ## kind, pair, verdict, outcome, sentence, polarity, problem, force reason, warnings
-  ## or weight notes contain `text`, ignoring case. Totals are of the rows kept.
+  ## or weight notes contain `text`, ignoring case. `sentence` gives a row's sentence as it is
+  ## shown. Totals are of the rows kept.
   ## The profile's problems stay. Empty `text` keeps every row.
   result = table
   if text.len > 0:
     let want = text.toLowerAscii
     var kept: seq[FolderRow] = @[]
     for row in table.rows:
-      if want in haystack(row).toLowerAscii: kept.add row
+      if want in haystack(row, sentence(row)).toLowerAscii: kept.add row
     result.rows = kept
   result.totals = totalsOf(result.rows)
 
