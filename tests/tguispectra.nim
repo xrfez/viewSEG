@@ -35,7 +35,7 @@
 ## Phase tick".
 ## With the FFT asking the analysis reader, "opening an FFT started an analysis reader".
 ## Seen to fail with the original amplitude-only window: "the FFT trace strip is missing".
-## With a 365-pixel minimum height, "the small FFT clips its readout".
+## With the FFT curve's least height at 110 pixels, "the small FFT squeezes a plot".
 ## With waveform preparation enabled for the live panel, "the live Spectrum computed an FFT
 ## waveform". With the analysis span shaded over the whole trace too, "the whole trace is marked". Without
 ## the lines at its ends, or with them under the trace, "no line at the span's start in
@@ -390,12 +390,14 @@ proc main*() =
       let readout = f.markOf("fft 1.readout")
       doAssert win.size.x in 500'f32..525'f32 and win.size.y in 450'f32..470'f32,
         "the FFT did not reach its minimum size: " & $win.size
-      doAssert min(top.size.y, curve.size.y) >= 28,
-        "the small FFT has no room for a plot: " & $(top.size.y, curve.size.y)
-      doAssert not igFindWindowByName("###fft-1").ScrollbarY and readout.size.y > 0 and
-        readout.pos.y + readout.size.y <= win.pos.y + win.size.y,
-        "the small FFT clips its readout: " & $(igFindWindowByName("###fft-1").ScrollMax.y,
-          readout, win)
+      # six text lines of waveform and eight of spectrum (15 pixels each at 100 %);
+      # they do not fit at this size, so the window scrolls to its readout
+      doAssert top.size.y >= 6 * 15 and curve.size.y >= 8 * 15,
+        "the small FFT squeezes a plot: " & $(top.size.y, curve.size.y)
+      let scroll = igFindWindowByName("###fft-1").ScrollMax.y
+      doAssert readout.size.y > 0 and
+        readout.pos.y + readout.size.y - scroll <= win.pos.y + win.size.y,
+        "the small FFT's readout is out of reach: " & $(scroll, readout, win)
       true)
     proc spanLinesDrawn(f: FrameInfo; t: Theme): bool =
       ## False until the strip is drawn in theme `t`. Then checks the line at each end of the

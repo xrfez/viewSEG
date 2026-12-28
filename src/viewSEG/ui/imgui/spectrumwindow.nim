@@ -262,11 +262,12 @@ proc drawBody(ui: var SpectraUi; st: AppState; w: SpectrumWindow; t: Theme; mark
     else: $w.display) & $p.isEmpty & $sp.nfft & $sp.binHz &
     (if w.display.scale == ssLinear and live: $sp.gen else: "")
   let gap = igGetStyle().ItemSpacing.y
-  let h = max(80'f32, avail.y - lineH)
-  const TraceMin = 118'f32
-  const CurveMin = 110'f32
-  let traceH = max(TraceMin, round((h - gap) * 0.4))
-  let spectrumH = max(CurveMin, h - gap - traceH)
+  # A panel too low for its words and these least heights scrolls.
+  let curveMin = curves.plotMinHeight(8, curves.legendRowHeight())
+  let traceMin = curves.plotMinHeight(6, curves.xLabelHeight()) # (six: a waveform, with a title)
+  let h = max(curveMin, avail.y - lineH)
+  let traceH = max(traceMin, round((h - gap) * 0.4))
+  let spectrumH = max(curveMin, h - gap - traceH)
   let aligned = not live and ImPlot_BeginAlignedPlots(name.cstring, true)
   if not live:
     ui.strips.mgetOrPut(w.id, FftStripsUi()).drawTrace(w, t, name & ".trace",

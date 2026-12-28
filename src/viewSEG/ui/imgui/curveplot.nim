@@ -132,6 +132,17 @@ proc xLabelHeight*(): float32 =
   ## Height in pixels of one row of tick labels or an axis title, including padding.
   igGetTextLineHeight() + ImPlot_GetStyle().LabelPadding.y
 
+proc legendRowHeight*(): float32 =
+  ## Height in pixels a row of the legend takes outside the plotting area.
+  let style = ImPlot_GetStyle()
+  igGetTextLineHeight() + 2 * (style.LegendInnerPadding.y + style.LegendPadding.y)
+
+proc plotMinHeight*(lines: int; above: float32): float32 =
+  ## The least frame height of a plot that keeps `lines` text lines of data area, with
+  ## `above` pixels over it (a title or a legend row) and x tick labels and title under it.
+  float32(lines) * igGetTextLineHeight() + above + 2 * xLabelHeight() +
+    2 * ImPlot_GetStyle().PlotPadding.y
+
 proc topLegendMinHeight*(): float32 =
   ## Minimum frame height without bottom labels. Allow for the legend, its gap, one
   ## line of axis clearance and two lines for the data.

@@ -41,7 +41,7 @@ from explainmenu import TipWidth, setWrappedTooltip
 from parseSEG import SeismicKind, skSegy, skSegd, skSeg2, skUnknown
 import ../../core/[headersdocs, state]
 import ../../view/[byteview, headerviews, theme]
-import chrome, focus, fonts, headerstable, menus, style
+import chrome, fittext, focus, fonts, headerstable, menus, style
 from windows import awHeaders, beginClosable
 
 type
@@ -205,6 +205,11 @@ proc drawSummary(ui: var HeadersUi; st: AppState; fonts: Fonts; t: Theme; marks:
   # it), and the tables in one scrolled child.
   const flags = ImGui_TableFlags_RowBg.cint or ImGui_TableFlags_BordersInnerV.cint
   if igBeginChild_Str("##summary", ImVec2_c(x: 0, y: 0), 0, 0):
+    # The labels take at most half of the table and leave a value ten characters.
+    let room = igGetContentRegionAvail().x
+    let padding = 2 * igGetStyle().CellPadding.x
+    let labelColumn = max(igGetFontSize(), min(min(labelWidth + igGetFontSize(),
+      floor(room / 2) - padding), room - 2 * padding - textWidth("0000000000")))
     igPushItemFlag(ImGui_ItemFlags_NoTabStop.cint, true) # the lines are no stops of Tab
     var open = false
     for i, l in lines:
@@ -219,7 +224,7 @@ proc drawSummary(ui: var HeadersUi; st: AppState; fonts: Fonts; t: Theme; marks:
           open = igBeginTable(cstring("##section" & $i), 2, flags, ImVec2_c(x: 0, y: 0), 0)
           if open:
             igTableSetupColumn("What", ImGui_TableColumnFlags_WidthFixed.cint,
-              labelWidth + igGetFontSize(), 0)
+              labelColumn, 0)
             igTableSetupColumn("Value", ImGui_TableColumnFlags_WidthStretch.cint, 0, 1)
         if open:
           igPushID_Int(cint(i))
@@ -227,10 +232,14 @@ proc drawSummary(ui: var HeadersUi; st: AppState; fonts: Fonts; t: Theme; marks:
           discard igTableNextColumn()
           igPushStyleColor_Vec4(ImGui_Col_Text.cint, vec4(t.roles[rlTextDim]))
           # (drawn as picked while its menu is open, as it was under the pointer)
-          if igSelectable_Bool(l.label.cstring, ui.picked == i or igIsPopupOpen_Str("##copy", 0),
+          let label = shortenEnd(l.label, labelColumn)
+          if igSelectable_Bool((label & "###label").cstring,
+              ui.picked == i or igIsPopupOpen_Str("##copy", 0),
               ImGui_SelectableFlags_SpanAllColumns.cint, ImVec2_c(x: 0, y: 0)) and ui.focus.acts:
             ui.picked = i
           igPopStyleColor(1)
+          if label != l.label and igIsItemHovered(ImGui_HoveredFlags_ForTooltip.cint):
+            setWrappedTooltip(l.label.cstring)
           copyMenu("##copy", l.value, lines)
           if igIsItemFocused() and igIsKeyPressed_Bool(ImGui_Key_C, false) and
               igGetIO_Nil().KeyCtrl:

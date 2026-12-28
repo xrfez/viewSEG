@@ -2887,7 +2887,8 @@ frequency**), the curves (**Raw**, **Processed**, **Response**) and **Visible
 time**; groups wrap whole. The **Freeze** pin, at the right of the first row, keeps the
 traces and the file it shows; the line under the controls names them. Unfreezing follows
 at once. It costs nothing while it is hidden
-or behind another tab.
+or behind another tab. A spectrum window, this panel or an FFT window, too low for its
+words and plots scrolls; the plots are not squeezed to fit.
 
 ## Filling in the Vibrator window
 
@@ -3100,7 +3101,8 @@ holds, read-only, in four tabs:
   viewSEG shows, then the record shown (what tells it apart: FFID,
   source, receiver) with its counts (traces, seismic, auxiliary, dead, missing: the
   Records window's), and for SEG-D that record's channel sets. A unit you chose by hand
-  in Project > Survey > Import survey is said as such.
+  in Project > Survey > Import survey is said as such. A label too long for a narrow window
+  is cut; point at it to read it whole.
 - **File headers:** a tab per header block, as the format has them. SEG-Y: **Text** (the
   textual header's 40 lines of 80 characters), **Binary** (the binary header's fields) and
   **Extended** (the extended textual headers, when the file has them), and a tape label or

@@ -16,6 +16,10 @@ Distortion counts the harmonics up to 200 Hz, or up to the sweep's top where tha
 higher; before, only up to the top. A sweep that ends below 200 Hz (8-110 Hz, say) shows a
 higher distortion than before, and its verdict may change.
 
+At a large interface size the Spectrum panel and the FFT windows keep their plots tall
+enough to read, and scroll when there is no room. In **Headers > Summary** a long label no
+longer squeezes its value: it is cut, and shown whole when you point at it.
+
 The Spectrogram opens on one trace when nothing is selected and no trace is under the pointer.
 It uses the first shown trace that is neither killed nor marked dead, or the first shown trace
 if all are killed or dead. Selecting several traces shows their power average.
