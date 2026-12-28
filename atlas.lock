@@ -9,7 +9,7 @@
     "processSEG": {
       "dir": "$deps/processSEG",
       "url": "https://github.com/xrfez/processSEG",
-      "commit": "7dba270ad5895fc8e8537ebabd62a8b16e2359e0",
+      "commit": "1c74c4aa0c9ec3052ca58e81da6c8154bc967ac1",
       "version": ""
     },
     "Arraymancer": {
@@ -171,7 +171,7 @@
       "",
       "requires \"nim >= 2.4.2\"",
       "requires \"https://github.com/xrfez/parseSEG >= 0.32.0\"",
-      "requires \"https://github.com/xrfez/processSEG >= 0.23.0\"",
+      "requires \"https://github.com/xrfez/processSEG >= 0.24.0\"",
       "requires \"https://github.com/xrfez/nimJPEGio >= 0.6.0\"",
       "requires \"https://github.com/xrfez/nimDeflate >= 0.6.0\"",
       "requires \"https://github.com/xrfez/nimPDFio >= 0.1.0\"",
