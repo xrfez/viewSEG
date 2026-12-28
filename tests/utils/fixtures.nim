@@ -408,6 +408,22 @@ proc wideShotSegy*(fx: Fixtures): string =
     w.writeTrace(k, buf)
   w.checkClose()
 
+proc wideSurveySegy*(fx: Fixtures): string =
+  ## Three shot records of 1080 traces, 750 samples per trace at 2 ms.
+  result = fx.dir / "wide-survey.sgy"
+  if not fileExists(result):
+    var w = openSeismicWriter(result, SegyOutputOptions(traceSorting: 1))
+    var buf = newSeq[float32](750)
+    for shot in 1..3:
+      for channel in 1..1080:
+        var k = initTraceKeys()
+        (k.record, k.channel) = (float64(shot), float64(channel))
+        (k.t0Ms, k.intervalUs, k.status) = (0.0, 2000.0, tsLive)
+        for i in 0..<buf.len:
+          buf[i] = surveySample(shot - 1, channel, i)
+        w.writeTrace(k, buf)
+    w.checkClose()
+
 proc longSpreadSegy*(fx: Fixtures): string =
   ## One shot record of `LongSpread` traces, channel 1 .. `LongSpread`, each
   ## a 25 Hz sine.

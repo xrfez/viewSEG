@@ -65,6 +65,10 @@ checks on private files when a folder `exampleFiles/` exists (its untracked
 `names.cfg` maps a neutral key to each file; `tests/privatefiles.example.cfg`
 says what each key needs), and skips them otherwise.
 
+`tguiedits` uses a generated land survey when the local land record is absent.
+It holds a plot read while the pointer settles over the zoomed view and prints
+the last frames' tile, pointer and selection state if it times out.
+
 ## Packaging
 
 `nim package` builds both release binaries (x86-64-v3, static SDL3; the Windows one as

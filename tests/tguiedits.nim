@@ -26,10 +26,11 @@
 ##   (remembered, back at the next run) is shown there in brackets;
 ## - the file is never changed.
 ##
-## With the private land record present (local only), the time from a key to
-## the new picture is measured, zoomed in on 40 traces, and with
-## `VIEWSEG_SCREENSHOTS=<dir>` that record is saved with one trace killed and
-## one reversed (`edits-land.png`, `edits-land-density.png`).
+## The time from a key to the new picture is measured on a 40-trace zoom.
+## The synthetic survey holds the reader beyond the first 11 frames of the zoom.
+## With the local land record and `VIEWSEG_SCREENSHOTS=<dir>`, the test saves
+## the zoomed view with one trace killed and one reversed (`edits-land.png`,
+## `edits-land-density.png`).
 ##
 ## Seen to fail: with the wiggle shader drawing killed traces (its collapse
 ## left out: a flat line at the baseline), "killed: 350 pixels of the
@@ -41,19 +42,22 @@
 ## header's row of edits left out, "no mark of the edit over trace 10";
 ## with the status bar not saying the edits, "the status bar does not say
 ## killed"; with the row drawing what is shown only, "the agent's kill is
-## not marked as for the session only".
+## not marked as for the session only". Restoring the frame-11 pointer move
+## leaves the pointer outside the plot and fails with "timed 0 of 6 keys"
+## when the zoom's tile arrives after that frame.
 ##
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
 ##
-## Runs alone: it measures the time from a key to the new picture (on
-##   the private land record, where exampleFiles/ holds it).
+## Runs alone: it measures the time from a key to the new picture.
 
 import std/[algorithm, math, monotimes, options, os, sequtils, strutils, tables, times]
+from imguin/cimgui import igFindWindowByName, igFocusWindow, igGetIO_Nil, igGetMainViewport,
+  igGetMousePos
 import viewSEG/core/[geometry, state]
 import viewSEG/view/plotink
 import viewSEG/ui/imgui/app
 import privatefiles
-import utils/[fixtures, plotref, waiting, tilefixtures]
+import utils/[faultyfs, fixtures, plotref, waiting, tilefixtures]
 
 type
   Step = object
@@ -163,13 +167,17 @@ proc negated(after, before: Shot; trace: int): bool =
 # measured; with `VIEWSEG_SCREENSHOTS=<dir>` the record is saved with one
 # trace killed and one reversed: docs/images/ holds the committed ones.
 
-proc landSurvey(path: string) =
+proc landSurvey(path: string; slowRead = false) =
   ## Opens `path` in a 1600 × 1000 window zoomed in on 40 traces, presses K
   ## and R over two traces in turn, timing each from the key to the frame
   ## that draws the new picture, and leaves one trace killed and one
   ## reversed for the screenshots.
-  let dir = getEnv("VIEWSEG_SCREENSHOTS")
-  const keys = [(skK, 1012), (skK, 1012), (skR, 1020), (skR, 1020), (skK, 1012), (skR, 1020)]
+  type InputStep = enum
+    isAim, isHover, isSelect, isClear
+  let dir = if slowRead: "" else: getEnv("VIEWSEG_SCREENSHOTS")
+  const
+    Zoom = Viewport(traces: Span(lo: 999.5, hi: 1039.5), timeMs: Span(lo: 400, hi: 1000))
+    Keys = [(skK, 1012), (skK, 1012), (skR, 1020), (skR, 1020), (skK, 1012), (skR, 1020)]
   var stage = 0
   var wait = 0
   var since = getMonoTime() # when the stage began
@@ -181,59 +189,112 @@ proc landSurvey(path: string) =
   var frames: seq[int]
   var pressFrame = 0
   var saved = 0
-  var focused = false
+  var input = isAim
+  var held = false
+  var recent: array[4, string]
   var fromHeld = 0 # pictures made from the samples the reader held
   proc onFrame(f: FrameInfo) =
     let k = f.core.findPanel(MainPanel)
     let p = f.core.panels[k]
+    template tiles: untyped = f.core.tiles(k)
     inc wait
-    template next(n, frames: int) = (stage, wait, since) = (n, frames, getMonoTime())
+    let mouse = igGetMousePos()
+    let origin = igGetMainViewport().Pos
+    let scale = igGetIO_Nil().DisplayFramebufferScale
+    let pointer = vec2((mouse.x - origin.x) * scale.x, (mouse.y - origin.y) * scale.y)
+    let plot = f.markOf("plot.data")
+    let drawn = f.tracePanel.drawnView
+    var answered = false
+    var tileGen = 0'u64
+    if tiles.len > 0:
+      tileGen = tiles.lastTile.request.gen
+      answered = not p.pending.isEmpty and p.pending.gen == p.requestGen and
+        tiles.lastTile.request == p.pending
+    let pick = f.pick
+    template selection: untyped = f.core.selection
+    recent[f.index mod recent.len] = "frame " & $f.index & " stage " & $stage & " wait " &
+      $wait & " input " & $input & " queued " & $f.inputWaiting & " key " & $press &
+      " laidOut " & $p.laidOut & " tiles " & $tiles.len & " tileGen " & $tileGen &
+      " pending " & $p.pending.gen & "/" & $p.requestGen & " answered " & $answered &
+      " selection " & $selection.selected & " hover " & $selection.hover &
+      " pick " & $(pick.inside, pick.found, pick.position, pick.trace) &
+      " pointer " & $pointer & " plot " & $plot & " held " & $held
+    proc stopWithFrames() =
+      for i in 1..recent.len:
+        echo "tguiedits: ", recent[(f.index + i) mod recent.len]
+      if held: faultyfs.release(path)
+      f.stop()
+    if f.index == 0: f.moveMouse(vec2(4, 4))
+    template next(n: int) = (stage, wait, since) = (n, 0, getMonoTime())
     proc screen(position: int): Vec2 =
-      let at = p.view.screenAt(f.markOf("plot.data"), DataPoint(x: float64(position), tMs: 640))
+      let at = drawn.screenAt(plot, DataPoint(x: float64(position), tMs: 640))
       vec2(round(at.x), round(at.y))
+    proc pressEdit() =
+      gen = p.requestGen
+      drawnAt = f.tracePanel.imagesDrawn
+      f.pressKey(Keys[press][0], true)
+      f.pressKey(Keys[press][0], false)
+      pressedAt = getMonoTime()
+      pressFrame = f.index
+      next 2
     case stage
     of 0:
-      if p.laidOut and p.layout.traces > 0:
+      if p.laidOut and p.layout.traces > 0 and (not slowRead or tiles.len > 0):
+        # Give the plot focus so the later click selects the trace.
+        igFocusWindow(igFindWindowByName("###plot"), 0)
+        if slowRead:
+          # A different record forces a read even if the first record is cached.
+          fault(path, fkHang, {foMapped})
+          held = true
+          f.apply Command(kind: ckGather, panel: MainPanel, gather: 1)
         var v = p.view
-        (v.traces, v.timeMs) = (Span(lo: 999.5, hi: 1039.5), Span(lo: 400, hi: 1000))
+        (v.traces, v.timeMs) = (Zoom.traces, Zoom.timeMs)
         f.showView(v)
-        next 1, 0
-    of 1: # the view drawn: the pointer over the first trace, then a key
-      template tiles: untyped = f.core.tiles(k)
-      if wait > 10 and tiles.len > 0 and tiles[tiles.high].request == p.pending and
-          not p.pending.isEmpty and p.pending.gen == p.requestGen:
-        if press == keys.len:
-          next 3, 0
-        elif wait == 11:
-          f.moveMouse(screen(keys[press][1]))
-        elif not focused: # a click gives the plot the keys; Esc takes the selection away
-          if wait == 14:
-            f.pressMouse(screen(keys[press][1]), true)
-            f.pressMouse(screen(keys[press][1]), false)
-          if wait == 18:
+        next 1
+    of 1:
+      # Hold the first answer past the former pointer move at frame 11.
+      if held and wait > 11 and hung() > 0:
+        echo "tguiedits: releasing reader at wait ", wait, ", tiles ", tiles.len,
+          ", pointer over plot ", pick.inside, ", pick found ", pick.found
+        faultyfs.release(path)
+        held = false
+      if press == Keys.len:
+        next 3
+      else:
+        let position = Keys[press][1]
+        let picked = answered and pick.found and pick.position == position
+        case input
+        of isAim:
+          if drawn.sameSpans(Zoom):
+            f.moveMouse(screen(position))
+            input = isHover
+        of isHover:
+          if picked:
+            if press == 0:
+              f.pressMouse(screen(position), true)
+              f.pressMouse(screen(position), false)
+              input = isSelect
+            else:
+              pressEdit()
+        of isSelect:
+          if selection.selected.len > 0:
             f.pressKey(skEscape, true)
             f.pressKey(skEscape, false)
-          if wait > 22 and f.core.selection.selected.len == 0: (focused, wait) = (true, 11)
-        elif wait > 16 and f.pick.found:
-          gen = p.requestGen
-          drawnAt = f.tracePanel.imagesDrawn
-          f.pressKey(keys[press][0], true)
-          f.pressKey(keys[press][0], false)
-          pressedAt = getMonoTime()
-          pressFrame = f.index
-          next 2, 0
+            input = isClear
+        of isClear:
+          if selection.selected.len == 0 and picked:
+            pressEdit()
     of 2: # the new picture: a tile made after the key, drawn
-      template tiles: untyped = f.core.tiles(k)
-      if p.requestGen > gen and tiles.len > 0 and tiles[tiles.high].request.gen == p.requestGen and
-          tiles[tiles.high].request == p.pending and f.tracePanel.imagesDrawn > drawnAt:
+      if p.requestGen > gen and answered and f.tracePanel.imagesDrawn > drawnAt:
         times.add (getMonoTime() - pressedAt).inMicroseconds.float64 / 1000
         frames.add f.index - pressFrame
         if tiles[tiles.high].cached: inc fromHeld
         inc press
-        next 1, 10 # the pointer to the next key's trace
+        input = isAim
+        next 1
       elif overdue(wait, 300, since):
         echo "tguiedits: key ", press, " brought no new picture"
-        f.stop()
+        stopWithFrames()
     of 3: # one trace killed and one reversed: the screenshots
       if dir.len == 0:
         f.stop()
@@ -249,20 +310,21 @@ proc landSurvey(path: string) =
         if f.savePng(dir / "edits-land-density.png"): inc saved
         f.stop()
     else: discard
-    if overdue(f.index, 5000, since): f.stop()
+    if overdue(f.index, 5000, since): stopWithFrames()
   let tmp = getTempDir() / ("viewseg-editshot-" & $getCurrentProcessId())
   let code = run(RunOptions(openPaths: @[path], windowSize: (1600, 1000),
     theme: forceDark, indexCacheDir: some(tmp), userThemeDir: some(tmp / "no-user-themes"),
     onFrame: onFrame))
   removeDir(tmp)
   doAssert code == 0, "run() exit code " & $code
-  doAssert times.len == keys.len, "timed " & $times.len & " of " & $keys.len & " keys"
+  doAssert times.len == Keys.len, "timed " & $times.len & " of " & $Keys.len & " keys"
+  doAssert not held, "the zoom read was never held"
   var sorted = times
   sorted.sort()
   echo "tguiedits: land survey, key to new picture (ms): ", times.mapIt(it.formatFloat(ffDecimal,
     1)).join(", "), "; median ", sorted[sorted.len div 2].formatFloat(ffDecimal, 1),
     "; frames ", frames, "; ", fromHeld, " made from the samples held"
-  doAssert fromHeld == keys.len, "an edit read the file"
+  doAssert fromHeld == Keys.len, "an edit read the file"
   if dir.len > 0:
     doAssert saved == 2, "the screenshots were not saved"
     echo "tguiedits: saved ", dir / "edits-land.png", ", ", dir /
@@ -569,6 +631,10 @@ proc main*() =
   if example.len > 0:
     if getEnv("VIEWSEG_SCREENSHOTS").len > 0: createDir(getEnv("VIEWSEG_SCREENSHOTS"))
     landSurvey(example)
+  else:
+    install()
+    withFixtures fx:
+      landSurvey(fx.wideSurveySegy(), slowRead = true)
 
 when isMainModule:
   main()
