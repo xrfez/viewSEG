@@ -17,10 +17,11 @@
 ## Reading the size without a window on first open caused a nil access.
 ## Without the first height limit the archive lost its lower margin in a short window.
 ## Without selecting the main viewport a detached archive reopened in its own window.
-## Without the fit at open (refarchive.nim, `fitNextWindowIntoMain`) the first open after a
-## start left the archive at 120,187 1250 by 850 past the work area; without its `bringUp`
-## condition the archive snapped back every frame and the move outside did not happen. With the
-## archive's own place at every open (the code before), a reopen at 480,380 went to 120,187.
+## Without the fit at open (refarchive.nim, `fitNextWindowIntoMain`) the detached archive
+## reopened from the toolbar stayed at 1220,180, 1250 by 850, outside the main window; without
+## its `fitOnOpen` condition the archive snapped back every frame and the move outside did not
+## happen. With the archive's own place at every open (the code before), a reopen at 480,380
+## went to 120,187.
 ## Without raising the kept size to the new font minimum before fitting it, reopening a
 ## 600 by 400 archive at 480,380 leaves it beyond the right edge after the font grows.
 

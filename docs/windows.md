@@ -30,8 +30,10 @@ usual minimum size to fit a short or narrow main window. A window that cannot be
 as the work area, such as Generate a reference in a low main window, stands with its
 top left corner inside the work area, its title bar in reach. It may still be a window
 of its own. Reset leaves closed floating windows where they were. The Reference archive
-opens where you left it, fitted into the work area each time you open it. Import survey opens
-at its first place again after a Reset. Dear ImGui places menus and tooltips independently.
+opens where you left it, fitted into the work area each time you open it; one that is open
+already stays where it is, also outside the main window, when References in a correlation
+window brings it forward. Import survey, File memory and Project databases open at their
+first place again after a Reset. Dear ImGui places menus and tooltips independently.
 Bring all windows onto this screen names what it brought in the Messages window,
 the main window too if it had to move. Loading a layout while the windows wait for
 the main window ends the wait, and the layout's places stand.

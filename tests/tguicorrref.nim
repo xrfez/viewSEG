@@ -1,12 +1,15 @@
 ## The Correlation window, headless, on samples/ only: the two reference
-## buttons are gone, References opens the archive, and choosing another
-## reference changes an unfrozen window but not a frozen one.
+## buttons are gone, References opens the archive, and References leaves an open
+## archive where it stands. Choosing another reference changes an unfrozen window
+## but not a frozen one.
 ##
 ## Seen to fail: with the old buttons still drawn, "new plot 1.reference
 ## selected" had a size. With the none control still marked fromfile,
-## "References opens" did not happen.
+## "References opens" did not happen. With the archive fitted at every `open`, also when
+## it is open already, "References moved the open archive to" 954,300 from 1700,300.
 
 import std/[math, monotimes, options, os]
+import imguin/cimgui
 import viewSEG/core/[geometry, references, state]
 import viewSEG/ui/imgui/app
 import utils/[fixtures, waiting]
@@ -101,6 +104,31 @@ proc main*() =
       if f.markOf("references").size.x == 0: discard f.clickMark("new plot 1.references")
       f.markOf("references").size.x > 0 and f.markOf("references.none").size.x > 0 and
         f.markOf("references.fromfile").size.x == 0)
+
+    proc outside(f: FrameInfo) {.closure.} =
+      doAssert f.moveFloatingWindow("Reference archive", 1700, 300), "no archive"
+
+    step("the open archive stands outside the main window", outside, proc (f: FrameInfo): bool =
+      wait > 6 and f.windowPlace("refs").apart)
+
+    proc unfocus(f: FrameInfo) {.closure.} = igSetWindowFocus_Str(nil)
+
+    step("References leaves an open archive where it stands", unfocus, proc (f: FrameInfo): bool =
+      if wait == 3:
+        doAssert f.markOf("references.focused").size.x == 0, "the archive kept the focus"
+      if wait <= 5: discard f.clickMark("new plot 1.references")
+      result = wait > 12
+      if result:
+        let archive = f.windowPlace("refs")
+        doAssert archive.apart and archive.rect.pos == vec2(1700, 300),
+          "References moved the open archive to " & $archive.rect
+        doAssert f.markOf("references.focused").size.x > 0,
+          "References did not bring the open archive to the front")
+
+    proc gather(f: FrameInfo) {.closure.} = f.bringAllWindows()
+
+    step("the archive is back inside", gather, proc (f: FrameInfo): bool =
+      wait > 6 and not f.windowPlace("refs").apart)
 
     step("the first reference is chosen", noop, proc (f: FrameInfo): bool =
       if f.core.chosenReference != first: discard f.clickMark("references.use.0")

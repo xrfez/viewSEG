@@ -16,6 +16,7 @@ type
   ArchiveUi* = object    ## The archive window's own state between frames.
     shown: bool
     bringUp: bool
+    fitOnOpen: bool      ## fit the kept placement on the first frame after opening from closed
     focus: FocusClicks
     sort: RefSort
     descending: bool
@@ -38,7 +39,9 @@ proc `shown=`*(ui: var ArchiveUi; value: bool) {.inline.} =
   ui.shown = value
 
 proc open*(ui: var ArchiveUi) =
-  ## Opens the archive in the main work area and brings it to the front.
+  ## Brings the archive to the front. Opened from closed it comes up where it was left,
+  ## fitted into the main work area; one that is open already stays where it is.
+  ui.fitOnOpen = ui.fitOnOpen or not ui.shown
   ui.shown = true
   ui.bringUp = true
 
@@ -366,7 +369,8 @@ proc drawArchive*(ui: var ArchiveUi; title: string; st: AppState; t: Theme;
     size: vec2(min(vp.WorkSize.x - 80, archiveWindowWidth(columns)),
       min(font * 26, vp.WorkSize.y - 80)))
   let least = vec2(font * 30, font * 16)
-  if ui.bringUp: fitNextWindowIntoMain(title, first, some(least))
+  if ui.fitOnOpen: fitNextWindowIntoMain(title, first, some(least))
+  ui.fitOnOpen = false
   igSetNextWindowSizeConstraints(ImVec2_c(x: least.x, y: least.y),
     ImVec2_c(x: 4000, y: 4000), nil, nil)
   if ui.bringUp:
