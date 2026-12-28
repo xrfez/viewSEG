@@ -29,6 +29,11 @@
 ## Gathering before an oversized main window arrived left the FFT on the remaining
 ## screen outside the main window's work area.
 ## Excluding all popups from gathering left About outside the main window after Reset.
+## Without the corner step after a gather, "Generate a reference", too high for the work
+## area, stood at x 490 instead of the work area's left edge, 80. With that step for two
+## frames only, its new desktop window's late report put it back there. With only the height
+## compared, About stood lower than the corner of a main window too narrow for it. With `Size`
+## for `SizeFull`, floating panels that can be made smaller went to the corner too.
 ## Without the pointer's return, "pointer did not return from a place away from every
 ## window's center".
 ## With a held button skipping the entry as before, "an entry under a held button was
@@ -717,6 +722,73 @@ proc resetAbout() =
       onFrame: onFrame, maxFrames: 50)
     doAssert run(opts) == 0 and checked, "the detached About box was not checked"
 
+proc cornerTooLarge(menu, item, id: string; width, height: int; apart: bool) =
+  ## The dialog `id` cannot be as small as the work area of a main window of `width` by
+  ## `height`. `apart`: that window cannot hold it either, so it stays a window of its own.
+  ## A floating group of panels starts larger than the work area too, but can be made smaller.
+  withFixtures fx:
+    var checked = 0
+    proc workArea(): Rect =
+      let vp = igGetMainViewport()
+      Rect(pos: vec2(vp.WorkPos.x, vp.WorkPos.y), size: vec2(vp.WorkSize.x, vp.WorkSize.y))
+    proc panels(): Rect =
+      let host = igFindWindowByName("###files").RootWindowDockTree
+      Rect(pos: vec2(host.Pos.x, host.Pos.y), size: vec2(host.Size.x, host.Size.y))
+    proc atCorner(f: FrameInfo; command: string) =
+      let work = workArea()
+      let win = igFindWindowByName(cstring("###" & id))
+      let place = f.windowPlace(id)
+      let where = command & " put " & id & " at " & $place.rect & ", the work area is " & $work
+      doAssert place.shown, id & " is not shown"
+      doAssert place.rect.size.x > work.size.x or place.rect.size.y > work.size.y, where
+      doAssert place.apart == apart, where
+      doAssert place.rect.pos == work.pos, where
+      let bar = Rect(pos: place.rect.pos, size: vec2(place.rect.size.x, win.TitleBarHeight))
+      doAssert bar.size.y > 0 and bar.inside(f.screens[0]), where
+      inc checked
+    proc onFrame(f: FrameInfo) =
+      case f.index
+      of 1:
+        f.resizeWindow(width, height)
+        f.moveMainWindow(80, 20)
+      of 5: f.clickMenu("menu." & menu)
+      of 9: f.clickMenu("menu." & item)
+      of 15:
+        doAssert f.moveFloatingWindow(item.strip(chars = {'.'}), 1200, 100), "no " & id
+        floatTogether(["map", "files"], vec2(1200, 100), vec2(700, 1000))
+      of 20:
+        doAssert f.windowPlace(id).apart and f.windowPlace("files").apart,
+          id & " or the panels did not detach"
+        doAssert panels().size.y > workArea().size.y, "the panels are not too high"
+        f.bringAllWindows()
+      of 32:
+        f.atCorner("Bring all")
+        let (group, work) = (panels(), workArea())
+        doAssert not f.windowPlace("files").apart and group.inside(work),
+          "Bring all left the panels outside the work area: " & $group
+        doAssert group.size.x == work.size.x or group.pos.x > work.pos.x,
+          "Bring all moved the panels further than needed: " & $group
+        doAssert f.moveFloatingWindow(item.strip(chars = {'.'}), 1200, 100), "no " & id
+        f.moveMainWindow(-3000, 20)
+      of 38:
+        doAssert f.mainWindowRect.pos.x == -3000, "the main window did not leave the screen"
+        f.pressKey(skCtrl, true, {smCtrl})
+        f.pressKey(skShift, true, {smCtrl, smShift})
+      of 41:
+        f.pressKey(skR, true, {smCtrl, smShift})
+        f.pressKey(skR, false, {smCtrl, smShift})
+      of 44:
+        f.pressKey(skShift, false, {smCtrl})
+        f.pressKey(skCtrl, false)
+      of 58:
+        f.atCorner("Reset")
+        f.stop()
+      else: discard
+    let opts = RunOptions(windowSize: (1100, 900), configDir: some(fx.dir / "config"),
+      logDir: some(fx.dir / "logs"), userThemeDir: some(fx.dir / "no-user-themes"),
+      onFrame: onFrame, maxFrames: 70)
+    doAssert run(opts) == 0 and checked == 2, "the too large " & id & " was not checked"
+
 proc drawNewPartOutside() =
   var checked = false
   withFft((1500, 900), proc (f: FrameInfo; at: int) =
@@ -859,6 +931,10 @@ proc main*() =
     moveOverMainWindow()
     resetOffScreen()
     resetAbout()
+    # too high for the main window; for its work area only; too wide only
+    cornerTooLarge("Project", "Generate a reference...", "generate-reference", 1100, 900, true)
+    cornerTooLarge("Project", "Generate a reference...", "generate-reference", 1100, 1040, false)
+    cornerTooLarge("Help", "About viewSEG", "about", 600, 1000, true)
     drawNewPartOutside()
     checkMap()
     keepFftOutside()

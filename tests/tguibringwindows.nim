@@ -12,6 +12,9 @@
 ## or narrowed it to its minimum width. When the requested place never arrives, the frame
 ## limit must gather into the reported work area and finish, so a later detachment stays out.
 ## Keeping the FFT's usual minimum height made it detach after gathering into a short window.
+## With a waiting gather kept when a layout was loaded, "the gather overruled the loaded
+## layout". With the main window alone off the screen the log said "Every window is on this
+## screen already.". A gather not ended by its result reported again in the next frames.
 ##
 ## Needs a display: run under the tester, which gives each file its own.
 
@@ -117,6 +120,38 @@ proc main*() =
       let fft = f.windowPlace("fft-1")
       doAssert fft.apart and fft.rect.size.y > shortHeight, "the detached FFT kept the lower minimum"
       f.bringAllWindows(), after(5))
+    step("main window off the screen again", proc (f: FrameInfo) =
+      f.moveMainWindow(-2000, 80), after(5))
+    step("the FFT stays on the screen", proc (f: FrameInfo) =
+      doAssert(f.moveFloatingWindow("FFT", 1000, 180), "no FFT window"), after(5))
+    var outside: Rect
+    step("load it while the gather waits", proc (f: FrameInfo) =
+      let fft = f.windowPlace("fft-1")
+      doAssert fft.apart and fft.rect.inside(f.screens[0]), "the FFT is not on the remaining screen"
+      outside = fft.rect
+      f.bringAllWindows()
+      f.arrangeWindows(f.layoutText), after(12))
+    step("the loaded layout's place stands", proc (f: FrameInfo) =
+      doAssert f.mainWindowRect.inside(f.screens[0]), "Bring all left the main window off screen"
+      let fft = f.windowPlace("fft-1")
+      doAssert fft.apart and fft.rect == outside,
+        "the gather overruled the loaded layout: " & $fft.rect & ", saved at " & $outside
+      f.bringAllWindows(), after(5))
+    step("only the main window off the screen", proc (f: FrameInfo) =
+      doAssert not f.windowPlace("fft-1").apart, "Bring all left the FFT outside"
+      f.moveMainWindow(-3000, 80), after(5))
+    var logged = 0
+    step("bring the main window alone", proc (f: FrameInfo) =
+      doAssert f.mainWindowRect.pos == vec2(-3000, 80), "the main window did not move off screen"
+      logged = f.core.log.len
+      f.bringAllWindows(), after(6))
+    step("the main window is named", proc (f: FrameInfo) =
+      doAssert f.core.log.len == logged + 1, "Bring all did not log one line"
+      doAssert f.core.log[f.core.log.len - 1].text == "Brought onto this screen: the main window.",
+        "Bring all did not name the main window: " & f.core.log[f.core.log.len - 1].text
+      f.bringAllWindows()
+      doAssert(f.core.log[f.core.log.len - 1].text == "Every window is on this screen already.",
+        "Bring all moved a window again: " & f.core.log[f.core.log.len - 1].text), after(2))
     step("use coordinates local to the main window", proc (f: FrameInfo) =
       f.keepInMainWindow(), after(4))
     step("gather immediately in local coordinates", proc (f: FrameInfo) =
@@ -127,7 +162,11 @@ proc main*() =
       doAssert f.core.log.len == before + 1,
         "Bring all waited with the viewport in local coordinates"
       doAssert(f.core.log[before].text.startsWith("Brought onto this screen:"),
-        "Bring all did not log the moved windows"), after(2))
+        "Bring all did not log the moved windows")
+      logged = f.core.log.len, after(5))
+    step("the result is logged once", proc (f: FrameInfo) =
+      doAssert(f.core.log.len == logged, "a finished gather reported again: " &
+        f.core.log[f.core.log.len - 1].text), after(2))
 
     var at = 0
     var started = false

@@ -532,11 +532,10 @@ proc windowNames(): seq[string] =
 
 proc floatingWindows(): seq[(ptr ImGuiWindow, string)] =
   ## Movable floating windows and modal dialogs from `windowNames`. A tab in a floating
-  ## dock tree stands for the whole tree. Transient popups, menus and tooltips stay out.
+  ## dock tree stands for the whole tree. Menus and other transient popups need no check:
+  ## Dear ImGui keeps no settings for them, so `windowNames` never has them.
   const excluded = ImGui_WindowFlags_ChildWindow.cint or
     ImGui_WindowFlags_Tooltip.cint or ImGui_WindowFlags_NoMove.cint
-  const popup = ImGui_WindowFlags_Popup.cint
-  const modal = ImGui_WindowFlags_Modal.cint
   const noInputs = ImGui_WindowFlags_NoInputs.cint # (a combination: all of its bits)
   for name in windowNames():
     var win = igFindWindowByName(("###" & name).cstring) # a window named by its ID alone
@@ -545,8 +544,7 @@ proc floatingWindows(): seq[(ptr ImGuiWindow, string)] =
       let top = if win.DockIsActive and win.RootWindowDockTree != nil: win.RootWindowDockTree
                 else: win
       let flags = top.Flags
-      let transient = (flags and popup) != 0 and (flags and modal) == 0
-      if not transient and (flags and excluded) == 0 and (flags and noInputs) != noInputs and
+      if (flags and excluded) == 0 and (flags and noInputs) != noInputs and
           not ($win.Name).startsWith("##"):
         var known = false
         for (w, _) in result:
@@ -556,6 +554,7 @@ proc floatingWindows(): seq[(ptr ImGuiWindow, string)] =
 proc bringAllInto*(area: Rect): seq[string] =
   ## Fits movable floating windows and modal dialogs wholly into `area`, shrinking them to
   ## fit. Reattaches detached windows to the main viewport and returns the names moved.
+  ## One with a larger least size takes that back when next drawn: see `cornerTooLarge`.
   let main = cast[ptr ImGuiViewportP](igGetMainViewport())
   for (win, name) in floatingWindows():
     let r = win.rectOf
@@ -568,6 +567,16 @@ proc bringAllInto*(area: Rect): seq[string] =
       igSetWindowViewport(win, main)
       result.add name
   if result.len > 0: changed()
+
+proc cornerTooLarge*(area: Rect) =
+  ## Puts every floating window still larger than `area` with its top left corner, and so
+  ## its title bar, at `area`'s. For the frames after `bringAllInto`: only what cannot be
+  ## smaller is still larger then.
+  for (win, _) in floatingWindows():
+    # Unlike `Size`, `SizeFull` has a size just set before the window is drawn with it.
+    if win.SizeFull.x > area.size.x or win.SizeFull.y > area.size.y:
+      igSetWindowPos_WindowPtr(win, ImVec2_c(x: area.pos.x, y: area.pos.y),
+        ImGui_Cond_Always.cint)
 
 proc moveFloating*(titlePart: string; x, y: float32): bool =
   ## Puts the window whose title holds `titlePart` at (`x`, `y`) in the desktop's coordinates,

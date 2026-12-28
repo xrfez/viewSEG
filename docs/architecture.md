@@ -2692,8 +2692,9 @@ appended to the session log and flushed by the UI thread at once (`ui/imgui/asse
   *Bring all windows onto this screen* moves the main window wholly onto its screen and
   every floating window (the analysis and FFT windows, the reference archive, About, the
   dialogs, and any window that became an OS window of its own) wholly into the main
-  window's work area, smaller when larger than it; the windows are found from Dear ImGui's
-  own list of the windows it keeps settings for (`windows.floatingWindows`), not from a
+  window's work area, smaller when larger than it (one whose least size is larger stands
+  at the work area's top left corner: `windows.cornerTooLarge`); the windows are found
+  from Dear ImGui's own list of the windows it keeps settings for (`windows.floatingWindows`), not from a
   list of ours, so a new kind of window is covered; each
   window's entry shows, hides or brings it forward. A window a layout does not name (one
   a later build added) is docked as a tab beside its neighbours of the default layout,

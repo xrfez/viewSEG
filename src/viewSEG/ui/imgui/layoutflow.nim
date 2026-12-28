@@ -16,7 +16,9 @@ import icons, marks, messages, placement, style, windows
 type
   Gather = object
     target: Rect
-    frames: int
+    mainMoved: bool ## the main window was asked to move to `target`
+    frames: int     ## checks left for the main window to arrive at `target`
+    corners: int    ## checks left, once gathered, for windows that did not get small enough
     announce: bool
 
   LayoutFlow* = object
@@ -37,7 +39,7 @@ type
     layoutDone: bool                           ## the docking layout has been built
 
 const
-  CheckFrames = 8 ## frames after a layout's arrival to look for windows off screen
+  CheckFrames = 8 ## frames after a layout's arrival or a gather to look for misplaced windows
   GatherFrames = 4
     ## Give the desktop a few frames to report the main window's new place.
   plotId = "plot" ## the main plot window's ImGui ID: "###plot"
@@ -119,6 +121,11 @@ proc placeMain(lay: var LayoutFlow; window: ptr SDL_Window): Rect =
       discard SDL_SetWindowPosition(window, cint(result.pos.x), cint(result.pos.y))
       lay.placed = true
 
+proc workArea(): Rect =
+  ## The main window's work area, in Dear ImGui's coordinates.
+  let vp = igGetMainViewport()
+  Rect(pos: vec2(vp.WorkPos.x, vp.WorkPos.y), size: vec2(vp.WorkSize.x, vp.WorkSize.y))
+
 proc gatherWhenPlaced(lay: var LayoutFlow; core: var AppState; expired: bool) =
   let vp = igGetMainViewport()
   let target = lay.gather.target
@@ -127,9 +134,12 @@ proc gatherWhenPlaced(lay: var LayoutFlow; core: var AppState; expired: bool) =
     (not desktopCoords or vec2(vp.Pos.x, vp.Pos.y) == target.pos)
   # ImGui translates windows in its main viewport when it sees the move.
   if atTarget or expired:
-    let moved = bringAllInto(Rect(pos: vec2(vp.WorkPos.x, vp.WorkPos.y),
-      size: vec2(vp.WorkSize.x, vp.WorkSize.y)))
+    var moved = if lay.gather.mainMoved: @["the main window"] else: @[]
+    moved.add bringAllInto(workArea())
     lay.gather.frames = 0
+    # One check is not enough: a window of the desktop's own that is new reports the place
+    # it was made at some frames later, and Dear ImGui puts the window back there.
+    lay.gather.corners = CheckFrames
     if lay.gather.announce:
       core.report(severityOf(mlInfo), "",
         if moved.len > 0: "Brought onto this screen: " & moved.join(", ") & "."
@@ -139,9 +149,13 @@ proc bringWindows*(lay: var LayoutFlow; window: ptr SDL_Window; core: var AppSta
     announce = true) =
   ## Places the main window on its screen, then brings floating windows into its work area.
   ## Uses the reported viewport when the move arrives, or the current work area after four
-  ## frame checks. `announce` reports the result of gathering in the log.
+  ## frame checks. A window that cannot be as small as the work area ends at its top left
+  ## corner. A layout loaded meanwhile ends the wait (`arrange`). `announce` names what
+  ## was brought in the log, the main window too when it was asked to move.
+  let was = mainRect(window)
   let target = lay.placeMain(window)
-  lay.gather = Gather(target: target, frames: GatherFrames, announce: announce)
+  lay.gather = Gather(target: target, mainMoved: target != was, frames: GatherFrames,
+    announce: announce)
   lay.gatherWhenPlaced(core, expired = false)
 
 proc noteDisplayGone*(lay: var LayoutFlow) =
@@ -157,6 +171,9 @@ proc offScreenCheck*(lay: var LayoutFlow; window: ptr SDL_Window; core: var AppS
   if lay.gather.frames > 0:
     dec lay.gather.frames
     lay.gatherWhenPlaced(core, expired = lay.gather.frames == 0)
+  elif lay.gather.corners > 0:
+    dec lay.gather.corners
+    cornerTooLarge(workArea())
   if lay.checkPlaces > 0 and not core.layoutPending(lay.layoutLoads):
     dec lay.checkPlaces
     let (screens, primary) = screensNow()
@@ -296,12 +313,14 @@ proc arrange*(lay: var LayoutFlow; wins: var WindowsUi; text: string) =
   ## hidden too: `windows`); between frames. Text without the dockspace's
   ## arrangement leaves the default one to be built; a window it does not
   ## name is docked beside its neighbours, and after the next frame a
-  ## window it puts off every screen is brought onto the main window's.
+  ## window it puts off every screen is brought onto the main window's. A
+  ## gather that still waits (`bringWindows`) is dropped: the layout came later.
   igClearIniSettings()
   igLoadIniSettingsFromMemory(text.cstring, csize_t(text.len))
   windowsArranged()
   lay.layoutDone = "[Docking]" in text and "DockSpace" in text
   wins.arranged(text, lay.layoutDone)
+  lay.gather = Gather()
   lay.checkPlaces = CheckFrames
 
 proc followLayouts*(lay: var LayoutFlow; wins: var WindowsUi; core: var AppState) =

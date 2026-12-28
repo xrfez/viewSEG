@@ -3247,7 +3247,7 @@ Use the **Window** menu to arrange panels.
 | Window menu | What it does |
 |---|---|
 | **Reset the windows** (Ctrl+Shift+R) | restores the default docking layout and brings floating windows into the main window; Aux, Missing traces, Trace quality, Vibrator QC and Output stay closed until asked; the main window is brought onto a screen if it is off every one |
-| **Bring all windows onto this screen** | every floating window (plots, FFT, the reference archive, About, the dialogs), also those you dragged out of the main window, wherever they are (another screen, a screen that is gone, past a screen's edge): wholly into the main window, made smaller when larger; and the main window itself, wholly onto its screen |
+| **Bring all windows onto this screen** | every floating window (plots, FFT, the reference archive, About, the dialogs), also those you dragged out of the main window, wherever they are (another screen, a screen that is gone, past a screen's edge): wholly into the main window, made smaller when larger (one that cannot be made small enough stands with its title bar at the top left corner, below the menu bar); and the main window itself, wholly onto its screen |
 | **Icon in the tray**, **Minimize to the tray** | whether viewSEG's icon is in the system tray, and whether minimizing hides the main window there |
 | Wide plot, Side by side, Plot and map | the presets that ship with viewSEG |
 | Load, Save layout as..., Import layout..., Export layout... | your own layouts: saved under a name, loaded again, written to a file and read from one |
