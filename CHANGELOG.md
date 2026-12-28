@@ -23,10 +23,6 @@ leave fullscreen. If the desktop does not grant fullscreen, the window is ordina
 it has been shown for two seconds without a break, and a move is saved again; a quit
 before that keeps the saved place.
 
-Seismic marks flagged traces below the display header in the Map's colours. Hover a mark
-to read its findings or click to select its trace. **Flags of this record...** in the
-Seismic Filters popover opens the shared record filters.
-
 Seismic gives flagged traces their own row below the display header, with triangles in the
 Map's colours and full-height bars for dense views. Point near a mark to read its findings
 or click to select its trace. **Flags of this record...** in the Seismic Filters popover
