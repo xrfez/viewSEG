@@ -2967,6 +2967,10 @@ a seismic trace only), then its own filter. The chip names
 each, and a shift is named under the chips ("A, shifted +8 ms"). A reference from the archive stays as stored, with neither. The slots are for
 this run only: they are not saved in the settings or in a project.
 
+A window that is open when you quit opens again with its project, at its saved place and
+size, with the same alignment, Difference, time window and phase picture. Both slots are
+then empty, and each says how to fill it. A window closed at the quit stays closed.
+
 The top of the window names the two traces, each in its own colour, "A: file, trace N,
 from-to s" and the same for B, with Swap, Clear A, Clear B and Clear both. A is the
 theme's accent, B its second series colour, and every curve of that slot uses that

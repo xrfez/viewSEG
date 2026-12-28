@@ -2425,6 +2425,10 @@ record name, the window stays empty and says the file changed. Frozen windows on
 correlated views or gathers, and frozen picks too large to keep, come back following
 the plot. Messages names each window that will come back following.
 
+The project also keeps whether the Compare window is open, with its display options
+(Difference, the shifts, Match, Flip, the time window and the phase picture). It comes back
+at its saved place with both slots empty.
+
 The top strip shows the recorded waveform of the first trace used in the spectrum, and the
 amplitude curve is below it. When the FFT uses part of the trace, a line marks each end of
 that analysis span and the time between is lightly shaded.

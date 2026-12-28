@@ -11,10 +11,11 @@
 ## Without clearing legacy options on read, a sweep can take the user's weighted force.
 ## Without saving the force's source with the window, the file and drive it was set at are lost.
 ## Without fitting options in the byte budget, the reader skips every window.
+## Without counting the compare entry in that budget, the reader skips every window.
 
 import std/[assertions, math, options, os, sequtils, strutils]
 import viewSEG/core/app/plotbook
-import viewSEG/core/[analysis, layouts, log, processing, spectra]
+import viewSEG/core/[analysis, compare, layouts, log, processing, spectra]
 
 proc document(plots: string): string =
   "(layout (version 1) (imgui \"arrangement\") (plots " & plots & "))"
@@ -182,12 +183,15 @@ proc main*() =
     doAssert plots[2].params.forceHundredPct == 4000 and plots[2].params.targetPct == 65
     var log = initMessageLog()
     let spectra = @[SpectrumWindow(id: LiveSpectrum)]
-    doAssert not state.update(spectra, plots, log), "a restore changed the project's entries"
+    doAssert not state.update(spectra, plots, none(CompareOptions),
+      log), "a restore changed the project's entries"
     doAssert plots[1].params.targetPct == 100, "an entry without a drive lost the built-in one"
     plots[1].forces = foSignature
-    doAssert state.update(spectra, plots, log), "a change of owner alone was lost"
+    doAssert state.update(spectra, plots, none(CompareOptions),
+      log), "a change of owner alone was lost"
     plots[2].forces = foSignature
-    doAssert state.update(spectra, plots, log), "a followed sweep did not change the entry"
+    doAssert state.update(spectra, plots, none(CompareOptions),
+      log), "a followed sweep did not change the entry"
     let saved = layoutDocument(Layout(plots: state.book))
     doAssert saved.count("(forces signature)") == 2, "wrong number of signature owners"
     doAssert "4000" in saved and saved.count("(targetPct") == 3,
@@ -199,7 +203,8 @@ proc main*() =
     doAssert back[2].forces == foSignature and back[3].forces == foUser, "lost force owner"
     doAssert again.len == 0 and back[2].params.forceHundredPct == 4000 and
       back[2].params.targetPct == 65, $again
-    doAssert not second.update(spectra, back, log), "a restore changed the project's entries"
+    doAssert not second.update(spectra, back, none(CompareOptions),
+      log), "a restore changed the project's entries"
 
     let extra = readLayout(document("(plot 1 " & vibrator & "(forces signature) " &
       "(options (targetPct 65) (forceHundredPct 4000) (forceHundredWeighted 5000))) (plot 2 " &
@@ -230,18 +235,18 @@ proc main*() =
     var window = SpectrumWindow(id: 1, file: "shot.sgy", path: path, frozen: true)
     for t in countup(0, 512, 2): window.traces.add t
     var windows = @[SpectrumWindow(id: LiveSpectrum), window]
-    doAssert state.update(windows, @[], log)
-    doAssert not state.update(windows, @[], log)
+    doAssert state.update(windows, @[], none(CompareOptions), log)
+    doAssert not state.update(windows, @[], none(CompareOptions), log)
     windows[1].display.scale = ssLinear
-    doAssert state.update(windows, @[], log)
+    doAssert state.update(windows, @[], none(CompareOptions), log)
     doAssert log.len == 1, "repeated the fallback message"
     let saved = layoutDocument(Layout(plots: state.book))
     doAssert "(frozen" notin saved, "more than 256 runs were written"
     doAssert "(fft 1" in saved and "(scale linear)" in saved
     windows[1].frozen = false
-    discard state.update(windows, @[], log)
+    discard state.update(windows, @[], none(CompareOptions), log)
     windows[1].frozen = true
-    discard state.update(windows, @[], log)
+    discard state.update(windows, @[], none(CompareOptions), log)
     doAssert log.len == 2, "a second freeze did not report that the pick cannot be kept"
 
   block writerBytes:
@@ -249,7 +254,8 @@ proc main*() =
     var log = initMessageLog()
     let large = path & "x".repeat(256 * 1024)
     doAssert state.update(@[SpectrumWindow(id: LiveSpectrum),
-      SpectrumWindow(id: 1, path: large, frozen: true, traces: @[0])], @[], log)
+      SpectrumWindow(id: 1, path: large, frozen: true, traces: @[0])], @[], none(CompareOptions),
+        log)
     let saved = layoutDocument(Layout(plots: state.book))
     doAssert "(fft 1" in saved and "(frozen" notin saved, "the writer exceeded the plots budget"
     doAssert log.len == 1
@@ -261,7 +267,7 @@ proc main*() =
     let plots = @[AnalysisWindow(id: 1, view: avVibrator,
       params: AnalysisParams(tops: @[TopFrequency(reference: large, hz: 80)])),
       AnalysisWindow(id: 2, view: avSpectrogram, params: AnalysisParams(windowMs: 256))]
-    doAssert state.update(@[SpectrumWindow(id: LiveSpectrum)], plots, log)
+    doAssert state.update(@[SpectrumWindow(id: LiveSpectrum)], plots, none(CompareOptions), log)
     let saved = layoutDocument(Layout(imgui: "arrangement", plots: state.book))
     var notes: seq[string] = @[]
     let copy = readLayout(saved, "layout.nif", notes)
@@ -269,5 +275,22 @@ proc main*() =
       "large settings prevented the plot windows from loading"
     let windows = state.restore(copy.plots, startup = true)
     doAssert windows.plots[1].params.windowMs == 256 and log.len == 1
+
+  block compareBytes:
+    proc saved(record: int; compare: Option[CompareOptions]): string =
+      var state: PlotBookState
+      var log = initMessageLog()
+      discard state.update(@[SpectrumWindow(id: LiveSpectrum), SpectrumWindow(id: 1,
+        path: path, record: "x".repeat(record), frozen: true, traces: @[0])], @[], compare, log)
+      layoutDocument(Layout(imgui: "a", plots: state.book))
+    var lo = 0 # the longest record a frozen window alone can keep
+    var hi = 256 * 1024
+    while lo < hi:
+      let mid = (lo + hi + 1) div 2
+      if "(frozen" in saved(mid, none(CompareOptions)): lo = mid
+      else: hi = mid - 1
+    var notes: seq[string] = @[]
+    let copy = readLayout(saved(lo, some(CompareOptions())), "layout.nif", notes)
+    doAssert copy.plots.len == 2 and notes.len == 0, $notes
 
 when isMainModule: main()

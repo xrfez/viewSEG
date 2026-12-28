@@ -1,7 +1,8 @@
-## Descriptions of the project's plot windows in layout.nif.
+## Descriptions of the project's plot windows in layout.nif: the FFT and analysis
+## windows, and the compare window's display options while it is open.
 
 import std/[math, options, os]
-import ../[analysis, log, nif, plotoptions, processing, settingsnif, spectra, viewport]
+import ../[analysis, compare, log, nif, plotoptions, processing, settingsnif, spectra, viewport]
 from ../analysis/plotnames import MaxPlotTraces
 from ../panels import MainPanel
 
@@ -42,6 +43,7 @@ type
   PlotBook* = object
     ## The descriptions in a project's (plots) node.
     windows: seq[KeptWindow]
+    compare: Option[CompareOptions] ## `some`: the compare window is open
 
   WindowStamp = object
     # A frozen pick keeps its file indices even if reopening gives it new session IDs.
@@ -60,12 +62,22 @@ type
     skipAtStart: bool
 
 func len*(book: PlotBook): int {.inline.} =
-  ## The number of window descriptions in the book.
-  book.windows.len
+  ## The number of window descriptions in the book, the compare window's included.
+  book.windows.len + ord(book.compare.isSome)
+
+func same(a, b: Option[CompareOptions]): bool =
+  ## Equality in which a time that is not typed (NaN) equals itself.
+  result = a.isSome == b.isSome
+  if result and a.isSome:
+    for x, y in fields(a.get, b.get):
+      when x is float64:
+        result = result and (x == y or (x.isNaN and y.isNaN))
+      else:
+        result = result and x == y
 
 func `==`*(a, b: PlotBook): bool =
   ## Whether both books describe the same windows in the same order.
-  a.windows == b.windows
+  a.windows == b.windows and same(a.compare, b.compare)
 
 func hasFile(f: FrozenPick): bool {.inline.} = f.runs.len > 0
 
@@ -132,11 +144,17 @@ proc writeWindow(w: var NifWriter; window: KeptWindow) =
     w.close()
   w.close()
 
+proc writeCompare(w: var NifWriter; options: CompareOptions) =
+  w.open("compare")
+  w.compareDisplay("display", options)
+  w.close()
+
 proc writePlots*(w: var NifWriter; book: PlotBook) =
   ## Writes a (plots) node when the book has windows.
   if book.len > 0:
     w.open("plots")
     for window in book.windows: w.writeWindow(window)
+    if book.compare.isSome: w.writeCompare(book.compare.get)
     w.close()
 
 proc say(problems: var seq[string]; name: string; n: NifNode; text: string) =
@@ -288,8 +306,17 @@ proc readEntry(n: NifNode; name: string; kind: KeptPlotKind; id: int;
   else:
     problems.say(name, n, "An analysis window needs a known view; skipped.")
 
+proc readCompare(n: NifNode; name: string; problems: var seq[string]): CompareOptions =
+  result = CompareOptions()
+  for setting in n.kids:
+    if setting.isTree("display"):
+      result = readCompareDisplay(setting, name, problems)
+    else:
+      problems.say(name, setting, "Unknown compare window setting; skipped.")
+
 proc readPlots*(n: NifNode; name: string; problems: var seq[string]): PlotBook {.raises: [].} =
-  ## Reads up to 32 windows of each kind from a (plots) node of up to 256 KiB.
+  ## Reads up to 32 windows of each kind, and the compare window, from a (plots)
+  ## node of up to 256 KiB.
   ## Invalid entries are skipped and recoverable problems are appended to `problems`.
   if n.isTree("plots"):
     var w = initNifWriter(breakDepth = -1)
@@ -325,6 +352,11 @@ proc readPlots*(n: NifNode; name: string; problems: var seq[string]): PlotBook {
             if passed.isSome:
               ids[kind].incl number
               result.windows.add passed.get
+      elif c.isTree("compare"):
+        if result.compare.isSome:
+          problems.say(name, c, "The compare window is repeated; skipped.")
+        else:
+          result.compare = some(readCompare(c, name, problems))
       else:
         problems.say(name, c, "Unknown kind of plot window; skipped.")
 
@@ -394,10 +426,16 @@ func description(w: AnalysisWindow): KeptWindow =
     fileReference: w.view in {avCorrelation, avEnvelope} and w.params.fileReference,
     accelSet: w.shownSet, forces: w.forces)
 
-proc kept(spectra: seq[SpectrumWindow]; plots: seq[AnalysisWindow]; state: PlotBookState;
-    log: var MessageLog): PlotBook =
+proc kept(spectra: seq[SpectrumWindow]; plots: seq[AnalysisWindow];
+    compare: Option[CompareOptions]; state: PlotBookState; log: var MessageLog): PlotBook =
   # Reserve space for every window's settings before adding frozen traces.
+  result = PlotBook(compare: compare)
   var used = "(plots)".len
+  if compare.isSome:
+    var w = initNifWriter(breakDepth = -1)
+    let mark = w.text.len
+    w.writeCompare(compare.get)
+    used += w.text.len - mark
   forPlotWindows(spectra, plots, i, w):
     let window = w.description
     used += window.writtenBytes
@@ -432,11 +470,14 @@ proc skipStartupPlots*(state: var PlotBookState; skip: bool) =
   state.skipAtStart = skip
 
 proc restore*(state: var PlotBookState; book: sink PlotBook; startup: bool):
-    tuple[spectra: seq[SpectrumWindow]; plots: seq[AnalysisWindow]] =
+    tuple[spectra: seq[SpectrumWindow]; plots: seq[AnalysisWindow];
+      compare: Option[CompareOptions]] =
   ## Makes the project's empty windows in their saved order, skipping the live Spectrum panel.
+  ## `compare`: the options the compare window opens with; `none`: it was not open.
   let skip = startup and state.skipAtStart
   state = PlotBookState(book: book)
   if not skip:
+    result.compare = state.book.compare
     for window in state.book.windows:
       let f = window.frozen
       let frozen = f.hasFile
@@ -483,10 +524,12 @@ func stamp(w: AnalysisWindow): WindowStamp =
     accelSet: w.shownSet, forces: w.forces)
 
 proc update*(state: var PlotBookState; spectra: seq[SpectrumWindow]; plots: seq[AnalysisWindow];
-    log: var MessageLog): bool =
+    compare: Option[CompareOptions]; log: var MessageLog): bool =
   ## Derives the book after a list, option or freeze change, using stamps before reading traces.
+  ## `compare` holds the compare window's options while it is open.
   let count = max(spectra.len - 1, 0) + plots.len
-  var changed = state.stamps.len != count or state.book.len != count
+  var changed = state.stamps.len != count or state.book.windows.len != count or
+    not same(compare, state.book.compare)
   if not changed:
     var at = 0
     block checking:
@@ -496,7 +539,7 @@ proc update*(state: var PlotBookState; spectra: seq[SpectrumWindow]; plots: seq[
           break checking
         inc at
   if changed:
-    let book = kept(spectra, plots, state, log)
+    let book = kept(spectra, plots, compare, state, log)
     state.stamps.setLen 0
     var said: typeof(state.said)
     forPlotWindows(spectra, plots, i, w):

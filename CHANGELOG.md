@@ -72,6 +72,10 @@ changing a plot option no longer copies the sweep's force and drive into your se
 and a force typed into a signature file's window that shows no trace yet stays out of them.
 Starting with `--reset-windows` discards the saved windows and gives the count in Messages.
 
+Projects also reopen the Compare window if it was open, with its display options. Its two
+slots are empty. A shift you typed stays when both slots are cleared, instead of turning
+into 0 ms.
+
 The **Compare two traces** toolbar button opens or closes the Compare window and lights up
 while it is open. It follows Node orientation and shares its icon with the menu and window.
 

@@ -127,12 +127,13 @@ proc noteStartReset*(lay: var LayoutFlow; on: bool) =
 
 func everyWindow(core: AppState): seq[string] =
   ## The ImGui IDs of the windows that can be outside the main window: the
-  ## docked ones, the "Import survey" window and the FFT and analysis windows.
+  ## docked ones, the "Import survey" window, Compare and the FFT and analysis windows.
   for w in AppWindow: result.add $w
   result.add "join"
   result.add "memory"
   result.add "shortcuts"
   result.add "settings"
+  result.add "compare"
   for w in core.spectra:
     if w.id != LiveSpectrum: result.add "fft-" & $w.id
   for w in core.plots: result.add "newplot-" & $w.id

@@ -1,8 +1,9 @@
 ## The compare window's state: the two traces held for comparison, how B is
-## aligned, the picture of both, and the jobs that copy the slots. Session
-## only, not saved.
+## aligned, the picture of both, and the jobs that copy the slots. A project
+## keeps whether the window is open and its display options (`plotbook`); the
+## slots and the picture are never saved.
 
-import std/[math]
+import std/[math, options]
 import ../command, ../compare, ../comparejobs, ../inbox, ../jobs, ../log
 
 type
@@ -122,6 +123,23 @@ proc setCompareWindow*(c: var CompareState; jobs: var Jobs; inbox: var Inbox;
     log: var MessageLog; cmd: Command) =
   ## Opens or closes the compare window as `cmd` says. The slots stay.
   c.compareOpen = cmd.compareOpen
+
+proc restoreCompare*(c: var CompareState; jobs: var Jobs; inbox: var Inbox;
+    log: var MessageLog; kept: CompareOptions) =
+  ## Opens the compare window with the options its project kept. The slots stay.
+  c.compareOptions = kept
+  c.compareOpen = true
+  c.refreshCompare(jobs, inbox, log) # its arrival makes the window show the options
+
+proc dropCompare*(c: var CompareState) =
+  ## Closes the compare window, empties its slots and sets its options as built in, when
+  ## its project is left. Late answers of the old slots and picture are dropped.
+  c = CompareState(compareRevision: c.compareRevision + 1, compareGen: c.compareGen,
+    comparePicGen: c.comparePicGen + 1)
+
+func keptCompare*(c: CompareState): Option[CompareOptions] =
+  ## The options to keep with the project; `none` while the window is closed.
+  if c.compareOpen: result = some(c.compareOptions)
 
 proc fillCompare(slot: var CompareSlot; n: CompareNews) =
   slot.waiting = false

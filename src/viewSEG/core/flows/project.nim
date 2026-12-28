@@ -8,7 +8,8 @@
 import std/[importutils, monotimes, options, os, sequtils, strutils, tables, times]
 import ../[agentlevels, appstate, command, inbox, jobs, log, project, projectjobs, session,
   survey, threads, vibprofile]
-import ../app/[browsedrop, cmpgathers, crsstate, dbfind, jobcountsstate, lifecycle, listsync,
+import ../app/[browsedrop, cmpgathers, comparestate, crsstate, dbfind, jobcountsstate, lifecycle,
+  listsync,
   namedfiles, newprojectattempt, plotbook,
   shotimport, shottable,
   surveycount, surveydoor, surveydraft, surveystate, vibchoices]
@@ -296,7 +297,7 @@ proc saveSettings*(state: var AppState; first = false) =
 proc keepPlots(state: var AppState) =
   ## Marks the project layout for saving when its plot descriptions changed.
   if state.inProject:
-    if state.plotBook.update(state.spectra, state.plots(), state.log):
+    if state.plotBook.update(state.spectra, state.plots(), state.compare.keptCompare, state.log):
       inc state.layoutRev
       state.layoutAt = getMonoTime()
 
@@ -564,6 +565,7 @@ proc useArchive(state: var AppState; folder: string) =
 
 proc resetProjectWindows(state: var AppState) =
   state.clearProjectPlots()
+  state.compare.dropCompare()
   state.plotBook = PlotBookState()
   if state.windows != WindowBook() or state.keptWindows != WindowBook():
     state.windows = WindowBook()

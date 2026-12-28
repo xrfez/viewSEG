@@ -400,6 +400,7 @@ proc pictureOf*(a, b: CompareSlot; opt: CompareOptions): ComparePicture =
   result.phasePicture = opt.phasePicture
   if not a.filled and not b.filled:
     result.note = "Set a trace as A and one as B."
+    result.appliedShiftMs = NaN # none: a typed shift stays as typed
     return
   if not a.filled or a.samples.len == 0:
     result.note = "Set a trace as A."

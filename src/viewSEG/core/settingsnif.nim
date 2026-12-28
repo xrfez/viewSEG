@@ -87,8 +87,8 @@
 import std/[math, strutils]
 from std/fenv import maximumPositiveValue
 from missingpdf import MissingPdfPaper
-import agentlevels, analysis, breakmodel, foldsplit, geometry, geophonefix, itempool, join, log,
-    nif, noisearea, outputrevision, panels,
+import agentlevels, analysis, breakmodel, compare, foldsplit, geometry, geophonefix, itempool, join,
+    log, nif, noisearea, outputrevision, panels,
   plotoptions, readout, scales, settings, tracetable, units
 
 export nif
@@ -305,6 +305,19 @@ proc spectrumDisplay*(w: var NifWriter; tag: string; d: SpectrumDisplay) =
   w.value("raw", d.raw)
   w.value("processed", d.processed)
   w.value("response", d.response)
+  w.close()
+
+proc compareDisplay*(w: var NifWriter; tag: string; o: CompareOptions) =
+  ## Writes the compare window's display options in a tree named `tag`. A time that
+  ## is not typed (NaN, or not finite) is left out.
+  w.open(tag)
+  w.value("difference", o.difference)
+  w.value("shiftPeak", o.shiftPeak)
+  w.value("matchRms", o.matchRms)
+  w.value("flip", o.flip)
+  for (name, ms) in [("shiftMs", o.shiftMs), ("fromMs", o.fromMs), ("toMs", o.toMs)]:
+    if abs(ms) < Inf: w.value(name, ms)
+  w.choice("phasePicture", PhasePictureNames[o.phasePicture])
   w.close()
 
 const
@@ -1091,6 +1104,24 @@ proc ranged(r: var Reading; n: NifNode; range: SettingRange; x: var float64) =
   if v.isNaN: return # not a number: said already
   if range.allows(v): x = v
   else: r.unusable(n.kids[0], n.tag, "a number " & range.words)
+
+proc readCompareDisplay*(n: NifNode; name: string;
+    problems: var seq[string]): CompareOptions {.raises: [].} =
+  ## Reads the compare window's display options. An option that is missing, unknown
+  ## or out of range is as built in; the last two are appended to `problems`.
+  var r = Reading(name: name)
+  result = CompareOptions()
+  for k in n.kids:
+    if k.isTree("difference"): r.flag(k, result.difference)
+    elif k.isTree("shiftPeak"): r.flag(k, result.shiftPeak)
+    elif k.isTree("matchRms"): r.flag(k, result.matchRms)
+    elif k.isTree("flip"): r.flag(k, result.flip)
+    elif k.isTree("shiftMs"): r.ranged(k, TimeMsRange, result.shiftMs)
+    elif k.isTree("fromMs"): r.ranged(k, TimeMsRange, result.fromMs)
+    elif k.isTree("toMs"): r.ranged(k, TimeMsRange, result.toMs)
+    elif k.isTree("phasePicture"): r.choice(k, PhasePictureNames, result.phasePicture)
+    else: r.unknown(k, n.tag)
+  problems.add r.problems
 
 proc readOptions(r: var Reading; k: NifNode; view: AnalysisView; o: var PlotOptions) =
   case view

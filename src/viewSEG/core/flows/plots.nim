@@ -30,7 +30,7 @@ import ../[agentlevels, analysis, analysisreader, appstate, command, coordreport
   edits, filelist, filesystem, firstbreaks, inbox, jobs, join, log, panels, pathlist, project,
   references, selection, session, settings, signatures, spectra, spectrumreader, stationmoves,
   traceids, tracerules, vibjudge, vibprofile, watch]
-import ../app/[messagefile, plotbook, surveystate, vibchoices]
+import ../app/[comparestate, messagefile, plotbook, surveystate, vibchoices]
 from ../analysis/plotnames import MaxPlotTraces
 from ../plotoptions import applied
 from ../reads/files import checkingWords, chosenReference, editsAt, editsChecking, gatherOf,
@@ -61,10 +61,12 @@ proc clearProjectPlots*(state: var AppState) =
   state.plots.setLen 0
 
 proc restoreProjectPlots*(state: var AppState; book: sink PlotBook; startup: bool) =
-  ## Makes the project's empty plot windows before the frontend applies its arrangement.
+  ## Makes the project's empty plot windows, and opens the compare window if it was open,
+  ## before the frontend applies its arrangement.
   state.clearProjectPlots()
   var restored = state.plotBook.restore(book, startup)
-  let dropped = state.plotBook.book.len - restored.spectra.len - restored.plots.len
+  let dropped = state.plotBook.book.len - restored.spectra.len - restored.plots.len -
+    ord(restored.compare.isSome)
   if dropped > 0:
     state.log.add(sevInfo, "project", "--reset-windows dropped " & $dropped &
       (if dropped == 1: " saved plot window." else: " saved plot windows."))
@@ -72,6 +74,8 @@ proc restoreProjectPlots*(state: var AppState; book: sink PlotBook; startup: boo
   for w in restored.plots.mitems: w.since = state.plotGen + 1
   state.spectra.add restored.spectra
   state.plots = move restored.plots
+  if restored.compare.isSome:
+    state.compare.restoreCompare(state.jobs, state.inbox, state.log, restored.compare.get)
 
 proc restoreProblem[W: SpectrumWindow | AnalysisWindow](w: var W;
     status: SpectrumRestore; problem: string) =
