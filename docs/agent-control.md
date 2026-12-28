@@ -1291,9 +1291,9 @@ SNR tested against the project's minimum and those strictly below it. Both are n
 none were tested. The `summary` gives the same counts for the whole side, `minSnrDb` as
 applied at submission (null when unset) and `snrNote` with the result or why it is absent.
 `summary.noisyNote` gives the same explanation as the window and CSV: the scan's limit, the
-noisy, tested and total counts, and the traces left out near the source (with the area setting,
-"area set automatically" for Automatic), outside the template, at no station, killed, and the
-rest as "not judged". It is "" when the scan read no seismic trace. `side` is the side with more
+noisy, tested and total counts, and the traces left out near the source ("near the receiver"
+in a receiver gather; with the area setting, "area set automatically" for Automatic), outside
+the template, at no station, killed, and the rest as "not judged". It is "" when the scan read no seismic trace. `side` is the side with more
 traces, those left out counted too.
 When the folder and other scan inputs match but the minimum differs, `note` says
 "Minimum SNR changed. Run again." and the run has an empty `rows` array and no `summary`.
