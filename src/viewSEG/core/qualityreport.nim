@@ -556,10 +556,11 @@ func noisyNote*(t: Totals; side: StationSide): string =
     let inArea = t.weakTested - t.noisyTested
     let dead = t.counts[qfHeaderDead] + t.counts[qfAllZero]
     let other = t.traces - t.killed - dead - t.weakTested
-    result = "Noisy traces are those " & noisyWords(t.outlierZ) &
-      ", compared with the tested traces of the same record and sensor type. Of " & $all &
-      " traces, tested: " & $t.noisyTested & ", noisy: " & $t.noisy & "."
-    var reasons = @[$inArea & " near the " & near & " (area: " &
+    result = "A trace is called noisy when its level in dB is more than " & zText(t.outlierZ) &
+      " times the usual spread above the middle level of the tested traces of the same record " &
+      "and sensor type. Unrotated motion traces of a node share one level. Of " & $all &
+      " traces, " & $t.noisyTested & " were tested and " & $t.noisy & " were noisy. "
+    var reasons = @[$inArea & " near the " & near & " (area " &
       areaSettingWords(t.area, unit, domain) & ")"]
     if t.outside > 0: reasons.add $t.outside & " outside the template"
     if t.noStation > 0: reasons.add $t.noStation & " at no station"
@@ -568,7 +569,8 @@ func noisyNote*(t: Totals; side: StationSide): string =
     if other > 0:
       reasons.add $other & " not judged (unusable samples, sensor or station unknown, " &
         "incomplete node, or a record the test could not judge)"
-    result.add " Not tested: " & reasons.join("; ") & "."
+    result.add "The test left out " & $(all - t.noisyTested) & " (" & reasons.join(", ") &
+      "). Change the area in Project > Program settings."
 
 proc stationsCsv*(rows: openArray[StationRow]): string =
   ## A header and one line per station. Fields are quoted per RFC 4180.

@@ -45,6 +45,10 @@
 ## With paragraph spacing between each figure the fourth station dropped out of view.
 ## Without the SNR statistics, File lost the unchecked message. Omitting the check against
 ## the scan minimum left Folder without its warning on setting, changing or clearing it.
+## Removing the noisy CSV comment fails the shared note assertion in either export.
+## Bypassing the noisy rendering loses the wrapped explanation. Removing the height check
+## makes the DC offset heading unreachable. An extra tooltip label beside an existing
+## Noisy count fails the hover-target check.
 ## Leaving the SNR comments out of either CSV lost the applied limit or the reason.
 ## With the unfiltered station table, the File tab showed clean stations by default.
 ## Removing the mode from the cache key kept All from showing clean stations. Removing the
@@ -52,7 +56,7 @@
 ## scope check described an empty filter as a match. Without the close reset, All stayed on.
 
 import support/viewmenu
-import std/[assertions, json, math, monotimes, options, os, strutils]
+import std/[assertions, json, math, monotimes, options, os, strutils, times]
 import parseSEG
 from processSEG/qc/amplitude import AmplitudeParams
 import viewSEG/core/[geometry, jobs, noisearea, settings, state]
@@ -444,13 +448,18 @@ proc main*() =
           csv[2] == "# Low SNR not checked. Set Minimum SNR (dB) " &
           "in Project > Project settings... > QC limits.",
           "SNR export comments"
-      doAssert totals[4].endsWith(",,,") and rows[5].endsWith(",,")
-      doAssert rows[3] == "# Station rows: all stations (no text filter)", rows[3]
-      doAssert rows[4].startsWith("line,point,lacking components,files lacking,seen,killed,bad,"),
-          rows[0]
-      doAssert rows[5].startsWith("40,1,2,2,2,0,2,"), rows[5]
-      doAssert rows[6].startsWith("90,1,,0,2,0,0,"), rows[6]
-      doAssert rows.len == 11 and rows[10] == "", $rows
+      let note = f.markNames("quality.stat A trace is called noisy")
+      doAssert note.len == 1, "missing Folder explanation"
+      for csv in [rows, totals]:
+        doAssert csv[3] == "# " & note[0]["quality.stat ".len..^1],
+          "missing noisy CSV comment: " & csv[3]
+      doAssert totals[5].endsWith(",,,") and rows[6].endsWith(",,")
+      doAssert rows[4] == "# Station rows: all stations (no text filter)", rows[4]
+      doAssert rows[5].startsWith("line,point,lacking components,files lacking,seen,killed,bad,"),
+        rows[0]
+      doAssert rows[6].startsWith("40,1,2,2,2,0,2,"), rows[6]
+      doAssert rows[7].startsWith("90,1,,0,2,0,0,"), rows[7]
+      doAssert rows.len == 12 and rows[11] == "", $rows
       doAssert asked == @[dkExportQuality], "asked for " & $asked
       true
     step("Export CSV... writes the stations", exportCsv, exported)
@@ -528,8 +537,8 @@ proc main*() =
       result = fileExists(filteredCsv) and f.has("quality.exported " & Written)
       if result:
         let rows = readFile(filteredCsv).splitLines
-        doAssert rows[3] == "# Station rows: all stations matching \"100\"", $rows
-        doAssert rows[5].startsWith("100,1,") and rows.len == 7, $rows)
+        doAssert rows[4] == "# Station rows: all stations matching \"100\"", $rows
+        doAssert rows[6].startsWith("100,1,") and rows.len == 8, $rows)
     step("All stays on while looking at another result", showAll,
       proc (f: FrameInfo): bool =
       f.markNames("quality.station ") == @["quality.station 100 1 2 0 0 0 - 0"])
@@ -692,7 +701,16 @@ proc main*() =
         doAssert f.has("quality.mode With a problem (3)") and f.has("quality.mode All (3)"),
           $f.markNames("quality.mode ")
         doAssert f.markNames("quality.station ").len == 3, $f.markNames("quality.station ")
+        let note = f.markNames("quality.stat A trace is called noisy")
+        doAssert note.len == 1 and "near the receiver" in note[0], $note
     step("the other side shows the receiver gather's sources", chooseSources, sourcesShown)
+    let sourceCsv = fx.dir / "out" / "sources.csv"
+    step("the source-side export explains its noisy count", exportTo("quality.export", sourceCsv),
+      proc (f: FrameInfo): bool =
+      result = fileExists(sourceCsv) and f.has("quality.exported " & Written)
+      if result:
+        let rows = readFile(sourceCsv).splitLines
+        doAssert rows[0] == "# Source stations" and "near the receiver" in rows[3], $rows)
     step("set a minimum with the sources side selected", proc (f: FrameInfo) =
       f.apply(Command(kind: ckQcLimits, qcSetSnr: true, qcMinSnrDb: 6)),
       proc (f: FrameInfo): bool = f.has("quality.message " & StaleMinimum))
@@ -727,8 +745,35 @@ proc main*() =
         doAssert f.has("quality.counts 64 traces") and noisyCountShown(f),
           $f.markNames("quality.counts ") & " " & $f.markNames("quality.stat ") &
           " " & $f.markNames("quality.message ")
+        doAssert f.has("quality.noisy full"), "missing wrapped File explanation"
         return true
       false)
+    let fileCsv = fx.dir / "out" / "file.csv"
+    step("the File export explains its noisy count", exportTo("quality.export", fileCsv),
+      proc (f: FrameInfo): bool =
+      result = fileExists(fileCsv) and f.has("quality.exported " & Written)
+      if result:
+        let rows = readFile(fileCsv).splitLines
+        doAssert "area set to a radius of 300" in rows[3], $rows)
+    var originalSize: (int, int)
+    step("the noisy shot's table is available", proc (f: FrameInfo) =
+      originalSize = f.windowSize
+      showAll(f), proc (f: FrameInfo): bool = f.has("quality.header Line"))
+    step("a short window keeps the noisy explanation in a tooltip", proc (f: FrameInfo) =
+      f.resizeWindow(900, 780), proc (f: FrameInfo): bool =
+      result = f.windowSize == (900, 780)
+      if result:
+        doAssert f.has("quality.noisy compact"), "missing compact noisy explanation"
+        let count = f.markNames("quality.stat Noisy: ")
+        doAssert count.len == 1 and f.markOf(count[0]) == f.markOf("quality.noisy compact"),
+          "compact explanation must use the Noisy count as its hover target"
+        doAssert f.has("quality.header Line") and f.markNames("quality.station ").len > 0,
+          "small window lost the station table")
+    step("the wrapped explanation returns when there is room", proc (f: FrameInfo) =
+      f.resizeWindow(originalSize[0], originalSize[1]), proc (f: FrameInfo): bool =
+      f.windowSize == originalSize and f.has("quality.noisy full"))
+    step("restore the problem-station list", showProblems, proc (f: FrameInfo): bool =
+      wait >= 4)
     step("switch to Folder to measure the same shot", folderTab, proc (f: FrameInfo): bool =
       if not f.has("quality.folderbutton") and wait mod 8 == 4: folderTab(f)
       f.has(StaleInputs) and f.has("quality.folderpath " & noiseFolder))
@@ -916,7 +961,9 @@ proc main*() =
       result = not folderOn and f.has("quality.ready") and f.has("quality.counts 64 traces")
       if result:
         doAssert f.markNames("quality.stat Noisy: ").len == 0,
-          "File still shows the old noisy-trace count")
+          "File still shows the old noisy-trace count"
+        let notes = f.markNames("quality.stat A trace is called noisy")
+        doAssert notes.len == 1 and "0 were tested" in notes[0], $notes)
 
     # Missing traces and Trace quality share one preview of the file shown
     let planX = fx.dir / "plan.x"

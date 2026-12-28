@@ -124,15 +124,15 @@ func noisyWords*(outlierZ: float64): string =
 func areaSettingWords*(s: NoiseSettings; unit: string; domain: GatherDomain): string =
   ## The exclusion area the user's choice `s` asks for, near the source or, for
   ## `gdCommonReceiver`, the receiver. `unit` names the radius's length unit; "" when not
-  ## known. What each record got is `areaWords`.
+  ## known. The phrase follows "area", and `areaWords` gives what each record got.
   let near = domain.pointWord
   case s.choice
   of ncAuto: "set automatically for each record"
-  of ncTime: "a time of " & number(s.edgeMs) & " ms on the first-break model"
+  of ncTime: "set to a time of " & zText(s.edgeMs) & " ms on the first-break model"
   of ncRadius:
-    "a radius of " & number(s.radius) &
+    "set to a radius of " & zText(s.radius) &
       (if unit.len > 0: " " & unit else: " in the offsets' length unit")
-  of ncSteps: plural(s.steps, "station", "stations") & " either side of the " & near
+  of ncSteps: "set to " & plural(s.steps, "station", "stations") & " either side of the " & near
 
 func areaWords*(n: NoiseSummary): string =
   ## Which rule set the exclusion area, and why not the others, in plain

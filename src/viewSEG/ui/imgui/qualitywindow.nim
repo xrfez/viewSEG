@@ -330,7 +330,7 @@ proc consider(ui: var QualityUi; st: var AppState): FolderDisplay =
 
 proc startExport*(ui: var QualityUi; st: AppState; path: string) =
   ## Writes the CSV asked for when Export CSV... was clicked: all text-filter matches, and
-  ## the statistics beside it when asked. Both files state the scan minimum and SNR result.
+  ## the statistics beside it when asked. Both files explain the noisy count and SNR result.
   ## `path` gains ".csv" when it has no extension.
   ## A file the scan read, one open in viewSEG, or one of the project's own (`exportTaken`)
   ## is not written: the window says so, and the file is left as it was.
@@ -356,7 +356,8 @@ proc startExport*(ui: var QualityUi; st: AppState; path: string) =
     if normalizedPath(dest) in ask.taken or normalizedPath(beside) in ask.taken:
       raise newException(IOError, ExportIsData)
     let head = "# " & ask.side.stationNoun & " stations\n# Minimum SNR (dB)," &
-      minimumText(ask.minSnrDb) & "\n# " & ask.totals.snrNote(ask.minSnrDb) & "\n"
+      minimumText(ask.minSnrDb) & "\n# " & ask.totals.snrNote(ask.minSnrDb) & "\n# " &
+      ask.totals.noisyNote(ask.side) & "\n"
     let scope = if ask.filter.isEmptyOrWhitespace: "all stations (no text filter)"
       else: "all stations matching " & escape(ask.filter)
     writeCsv(dest, head & "# Station rows: " & scope & "\n" & stationsCsv(ask.rows))
@@ -571,10 +572,31 @@ proc drawScan(ui: var QualityUi; st: AppState; folderTab: bool; display: FolderD
     marks.mark("quality.subtotal " & subtotal)
   # Keep the figures together as lines of one text block, leaving room for the table.
   igPushStyleVar_Vec2(ImGui_StyleVar_ItemSpacing.cint, ImVec2_c(x: igGetStyle().ItemSpacing.x))
-  for line in statisticLines(report.totals, side, folderTab, r.minSnrDb):
-    igTextUnformatted(line.cstring, nil)
-    marks.mark("quality.stat " & line)
-    tip(FiguresTip)
+  let lines = statisticLines(report.totals, side, folderTab, r.minSnrDb)
+  let noisy = report.totals.noisyNote(side)
+  let avail = igGetContentRegionAvail()
+  # Leave room for the export and filter controls, the table header and several rows.
+  let reserve = igGetTextLineHeight() * float32(lines.len - 1 + 12)
+  for line in lines:
+    if line == noisy:
+      let height = igCalcTextSize(line.cstring, nil, false, max(1'f32, avail.x)).y
+      if height + reserve <= avail.y:
+        igPushTextWrapPos(0)
+        igTextDisabled("%s", line.cstring)
+        igPopTextWrapPos()
+        marks.mark("quality.noisy full")
+        marks.mark("quality.stat " & line)
+      else:
+        # Reuse the Noisy line as the hover target when it was drawn.
+        if report.totals.noisyTested == 0:
+          igTextDisabled("How the noisy count was made")
+        marks.mark("quality.noisy compact")
+        marks.mark("quality.stat " & line)
+        tip(line)
+    else:
+      igTextUnformatted(line.cstring, nil)
+      marks.mark("quality.stat " & line)
+      tip(FiguresTip)
   igPopStyleVar(1)
   let exportWhy = if report.totals.traces == 0: QualityNoTraces else: ""
   igBeginDisabled(exportWhy.len > 0)

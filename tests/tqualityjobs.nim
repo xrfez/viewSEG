@@ -32,6 +32,7 @@
 ## With noisy and weak judgments skipped for gathers crossing a sample block boundary,
 ## `noisy_and_weak_totals_span_sample_blocks` found zero tested and zero outliers.
 
+## Removing the area or unit assignment from the scan totals loses the 250.5 feet note.
 ## Dropping the minimum or including equality lost the count of three low traces.
 ## Counting absent measurements tested a receiver gather with no first breaks.
 ## Ignoring an unset limit tested a shot with no minimum.
@@ -39,8 +40,9 @@
 import std/[algorithm, assertions, math, os, strutils, tables]
 import parseSEG
 import processSEG/qc/amplitude
-import viewSEG/core/[cutfile, edits, filesystem, firstbreakjobs, jobs, noisearea, qualityjobs,
-  qualityreport, recordingkind, reportside, settings, state]
+import viewSEG/core/[cutfile, edits, filesystem, firstbreakjobs, jobs, noisearea,
+  qualityjobs,
+  qualityreport, recordingkind, reportside, settings, state, surveyunit]
 import utils/[faultyfs, fixtures, kindfiles, noisefiles, waiting]
 
 proc state(jobs: Jobs; id: JobId): JobState = jobs.info(id).get.state
@@ -51,7 +53,7 @@ proc forcing(paths: openArray[string]; kind: RecordingKind): Table[string, Recor
 
 proc run(paths: seq[string]; edits: Table[string, FileEdits]; cacheDir = "";
     forced = initTable[string, RecordingKind](); kind = some(rkShotGather);
-    untold = ukNotChecked; folderRun = false):
+    untold = ukNotChecked; folderRun = false; noise = NoiseSettings(); join = QualityJoin()):
     tuple[st: JobState; sink: QualitySink; error: string] =
   ## Scans `paths`. The files these tests write are small, with traces that repeat a
   ## receiver and files of one receiver and one source, so each is set as a shot gather
@@ -59,8 +61,8 @@ proc run(paths: seq[string]; edits: Table[string, FileEdits]; cacheDir = "";
   let forced = if forced.len == 0 and kind.isSome: paths.forcing(kind.get) else: forced
   let jobs = initJobs()
   let sink = QualitySink()
-  let work = scanQuality(paths, edits, addr sink[], cacheDir, NoiseSettings(), forced, untold,
-    folderRun)
+  let work = scanQuality(paths, edits, addr sink[], cacheDir, noise, forced, untold,
+    folderRun, join = join)
   let id = jobs.submit(qualitySpec(paths), work)
   doAssert waitUntil(jobs.state(id) in {jsDone, jsFailed, jsCancelled}),
     "the scan did not finish: " & $jobs.state(id)
@@ -630,14 +632,31 @@ proc main*() =
       let tested = report.totals.noisyTested
       let inArea = report.totals.weakTested - tested
       let note = report.totals.noisyNote(ssReceivers)
-      doAssert "(robust z over 3.5)" in note and "Of " & $report.totals.traces &
-        " traces, tested: " & $tested & ", noisy: 4. Not tested: " & $inArea &
-        " near the source (area: set automatically for each record)" in note and
+      doAssert "more than 3.5 times the usual spread" in note and
+        "Of " & $report.totals.traces & " traces, " & $tested &
+        " were tested and 4 were noisy." in note and
+        $inArea & " near the source (area set automatically for each record)" in note and
         tested + inArea == report.totals.traces, note
       doAssert stationsCsv(report.stations).splitLines[0].endsWith(
         ",noisy,tested (weak),weak,tested (SNR),low SNR")
       doAssert totalsCsv(report.totals).splitLines[1].endsWith(",4," &
         $report.totals.weakTested & ",1,0,0,0,0,0,0,,,")
+
+  block the_scan_keeps_the_area_and_unit_in_its_note:
+    withFixtures fx:
+      let shot = fx.noisyShot("area.sgy")
+      let got = run(@[shot], initTable[string, FileEdits](),
+        noise = NoiseSettings(choice: ncRadius, radius: 250.5),
+        join = QualityJoin(positionUnit: suFeet))
+      doAssert got.st == jsDone, got.error
+      let note = got.sink.result.receivers.totals.noisyNote(ssReceivers)
+      doAssert "area set to a radius of 250.5 feet" in note, note
+      let noArea = run(@[shot], initTable[string, FileEdits](),
+        noise = NoiseSettings(choice: ncRadius, radius: 50))
+      doAssert noArea.st == jsDone, noArea.error
+      let totals = noArea.sink.result.receivers.totals
+      doAssert totals.noisyTested == NoisyTraces and totals.weakTested == NoisyTraces, $totals
+      doAssert "0 near the source" in totals.noisyNote(ssReceivers), totals.noisyNote(ssReceivers)
 
   block a_trace_not_tested_leaves_its_cells_empty:
     withFixtures fx:

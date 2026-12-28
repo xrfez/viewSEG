@@ -13,6 +13,9 @@
 ## Omitting the SNR columns left both CSV headers short. Removing the unmeasured case
 ## gave a tested count where the report should say SNR not measured.
 ## Leaving any one finding out of stationHasProblem missed it in problem_rows.
+## The old wording fails the plain-language explanation. Omitting it from the summary
+## fails the check immediately after the Noisy figure. Adding an empty explanation
+## for a report without traces fails the empty-note check.
 ## With `noisyNote`'s dead traces not taken from the unjudged, or its near side fixed to
 ## the source, `the_noisy_note_accounts_for_every_trace` failed on its words.
 
@@ -353,24 +356,30 @@ proc main*() =
       unit: suMetres)
     t.counts[qfHeaderDead] = 1
     t.counts[qfAllZero] = 2
-    const Rest = "; 3 outside the template; 1 at no station; 2 killed; 3 dead or all zero; " &
+    const Rest = ", 3 outside the template, 1 at no station, 2 killed, 3 dead or all zero, " &
       "2 not judged (unusable samples, sensor or station unknown, incomplete node, or a " &
-      "record the test could not judge)."
-    doAssert t.noisyNote(ssReceivers) == "Noisy traces are those whose RMS is far above " &
-      "the others' (robust z over 6), compared with the tested traces of the same record " &
-      "and sensor type. Of 24 traces, tested: 10, noisy: 4. Not tested: 3 near the source " &
-      "(area: a radius of 250 metres)" & Rest, t.noisyNote(ssReceivers)
+      "record the test could not judge))."
+    let note = t.noisyNote(ssReceivers)
+    doAssert note.startsWith("A trace is called noisy when its level in dB is more than " &
+      "6 times the usual spread above the middle level"), note
+    doAssert "Of 24 traces, 10 were tested and 4 were noisy. The test left out 14 (" &
+      "3 near the source (area set to a radius of 250 metres)" & Rest in note, note
+    let lines = statisticLines(t, ssReceivers, false)
+    let noisy = lines.find("Noisy: 4 of 10 tested (40%)")
+    doAssert noisy >= 0 and lines[noisy + 1] == note, "no explanation beside Noisy"
     t.unit = suNotGiven
-    doAssert "3 near the receiver (area: a radius of 250 in the offsets' length unit)" in
+    doAssert "3 near the receiver (area set to a radius of 250 in the offsets' length unit)" in
       t.noisyNote(ssSources), t.noisyNote(ssSources)
     let none = Totals(traces: 2, killed: 2, outlierZ: 3.5).noisyNote(ssReceivers)
-    doAssert none.endsWith("Of 2 traces, tested: 0, noisy: 0. Not tested: 0 near the " &
-      "source (area: set automatically for each record); 2 killed."), none
+    doAssert "Of 2 traces, 0 were tested and 0 were noisy." in none and
+      "0 near the source (area set automatically for each record), 2 killed)." in none, none
     t.area = NoiseSettings(choice: ncSteps, steps: 8)
-    doAssert "(area: 8 stations either side of the receiver)" in t.noisyNote(ssSources),
+    doAssert "(area set to 8 stations either side of the receiver)" in t.noisyNote(ssSources),
       t.noisyNote(ssSources)
     let all = Totals(traces: 1, noisyTested: 1, weakTested: 1).noisyNote(ssReceivers)
-    doAssert all.endsWith("(area: set automatically for each record)."), all
+    doAssert "The test left out 0 (0 near the source " &
+      "(area set automatically for each record))." in all, all
+    doAssert "" notin statisticLines(Totals(), ssReceivers, false), "empty noisy note"
     doAssert Totals().noisyNote(ssReceivers) == "", "no traces, no note"
 
   block the_statistics_lines_in_words:
@@ -387,6 +396,7 @@ proc main*() =
       "Bad traces: 2 (50% of the measured)",
       "Receiver stations with a bad trace: 2 of 4 (50%)",
       "Dead: 1, all zero: 1, constant: 1, clipped: 0, spiky: 0, DC offset: 0, not finite: 0",
+      t.noisyNote(ssReceivers),
       "Low SNR not checked. Set Minimum SNR (dB) in Project > Project settings... > QC limits."],
       $statisticLines(t, ssReceivers, true)
     doAssert statisticLines(t, ssSources, false)[0] == "Source stations in the file: 4"

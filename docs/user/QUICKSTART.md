@@ -746,7 +746,11 @@ bad. Each comes after the traces tested for it, **Tested (noisy)** and **Tested 
 trace inside the exclusion area is tested for weak but not for noisy, as on the map.
 Killed, dead and auxiliary traces, a record that could not be read and one the test cannot
 judge are tested for neither. A Noisy or Weak cell is empty where no trace was tested for
-it. The scan judges the samples as recorded, with your kills and noise settings, but
+it. The summary beside **Noisy** gives the scan's loudness limit, the area setting and
+counts by reason for traces left out, even when none could be tested. If the summary is
+shortened, hover over the **Noisy** count or **How the noisy count was made** for the
+full explanation.
+The scan judges the samples as recorded, with your kills and noise settings, but
 without the per-trace filters, reversals or shifts the map applies to the record shown.
 
 **Tested (SNR)** counts traces tested at each station. **Low SNR** counts the ones below
@@ -815,7 +819,8 @@ records database and its copy, imported shot-log and survey files, and the proje
 `-statistics` before the extension.
 
 Both CSVs include the SNR columns. Their comments give the minimum in dB when you
-started the scan and the result for the whole side.
+started the scan and the result for the whole side. Both also give the summary's noisy
+explanation for the whole side, including traces left out of testing.
 
 ## Vibrator QC of a folder
 

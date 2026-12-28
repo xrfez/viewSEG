@@ -153,10 +153,11 @@ func wholeLine*(t: Totals; side: StationSide): string =
 func statisticLines*(t: Totals; side: StationSide; folder: bool;
     minSnrDb = none(float64)): seq[string] =
   ## One line for each figure, worded for what is counted, in the words of the column
-  ## headers. Counts are traces except the stations. Killed is not bad. The noisy and weak
-  ## lines only when some trace was tested for them, the component line only when the data
-  ## has more than one component, the lines of the traces left out at no station and of the
-  ## records measured whole only when there are some (`noStationLine`, `wholeLine`). Includes
+  ## headers. Counts are traces except the stations. Killed is not bad. Noisy and weak
+  ## counts appear when some trace was tested for them. The noisy explanation also accounts
+  ## for untested traces. The component line appears when the data has more than one
+  ## component. Traces left out at no station and records measured whole have lines when
+  ## there are some (`noStationLine`, `wholeLine`). Includes
   ## the SNR result against the scan minimum, or why it was unavailable.
   let noun = side.stationNoun
   let where = if folder: "the files" else: "the file"
@@ -180,6 +181,8 @@ func statisticLines*(t: Totals; side: StationSide; folder: bool;
   if t.noisyTested > 0:
     result.add "Noisy: " & $t.noisy & " of " & $t.noisyTested & " tested (" &
       percentOf(t.noisy, t.noisyTested) & "%)"
+  let note = t.noisyNote(side)
+  if note.len > 0: result.add note
   if t.weakTested > 0:
     result.add "Weak: " & $t.weak & " of " & $t.weakTested & " tested (" &
       percentOf(t.weak, t.weakTested) & "%)"

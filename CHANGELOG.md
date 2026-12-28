@@ -23,6 +23,9 @@ restart. Windows keep their places and sizes. The Window menu keeps the choice o
 computer. Agents can set it for the session with `size`. In a narrow window, **»**
 at the end of the menu bar opens the menus that do not fit.
 
+Trace quality explains how a trace is called noisy and accounts for traces left out of
+the test in the File and Folder summaries and both CSVs.
+
 The File and Folder tabs of Trace quality open on stations with problems. The buttons show
 the problem and total counts, and **All** brings back the complete list in one click. A clean
 result says how many stations were measured. The station CSV header records the text filter.

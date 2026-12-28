@@ -35,6 +35,7 @@
 ## `filesOf` there, "a pending layout save escaped the final flush".
 
 ## Without the comparison to the current minimum the old summary survived a limit change.
+## The old RMS wording fails the named run summary explanation check.
 ## Without SNR in the run summary, the unchecked scan lost its reason and null counts.
 ## With the minimum as the only comparison, changing the folder, subfolders, unknown kind,
 ## forced kind, station moves or exclusion radius served the earlier reading.
@@ -48,6 +49,7 @@ import parseSEG
 import viewSEG/core/[analysis, jobs, qualityjobs, qualityreport, reportdocs, reportrun, settings,
   state, stationmoves, vibfolderconf, vibfolderjobs]
 from viewSEG/core/flows/records import listsEditProblem
+from viewSEG/core/missingreport import ssReceivers
 import viewSEG/remote/tools
 import viewSEG/ui/imgui/vibfolderwindow
 import viewSEG/view/[qualitywords, vibfolderwords]
@@ -421,8 +423,8 @@ proc main*() =
           "null SNR"
       doAssert summary["minSnrDb"].kind == JNull
       let noisy = summary{"noisyNote"}.getStr
-      doAssert noisy.startsWith("Noisy traces are those whose RMS is far above") and
-        " near the source (area: " in noisy, noisy
+      doAssert noisy == QualitySink(st.folderRun(frQuality).sink).result.receivers.totals
+        .noisyNote(ssReceivers) and noisy.startsWith("A trace is called noisy"), noisy
       let report = QualitySink(st.folderRun(frQuality).sink).result.receivers
       doAssert first["total"].getInt == report.stations.len and report.stations.len > 1
       doAssert first["rows"].len == 1 and first["next"].getInt == 1, $first
