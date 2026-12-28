@@ -1,6 +1,6 @@
 ## Descriptions of the project's plot windows in layout.nif.
 
-import std/[math, options, os]
+import std/[math, options, os, sequtils]
 import ../[analysis, log, nif, plotoptions, processing, settingsnif, spectra, viewport]
 from ../analysis/plotnames import MaxPlotTraces
 from ../panels import MainPanel
@@ -34,6 +34,9 @@ type
     display: SpectrumDisplay
     view: AnalysisView
     options: PlotOptions
+      # A NaN drive or 100 % force of a vibrator window is not in the entry.
+    fileReference: bool
+    accelSet: Option[AccelSet]
     frozen: FrozenPick
 
   PlotBook* = object
@@ -46,6 +49,7 @@ type
     kind: KeptPlotKind
     display: SpectrumDisplay
     frozen: bool
+    accelSet: Option[AccelSet] # a followed file can change it without a display command
 
   PlotBookState* = object
     ## The last derived book and the window settings it was derived from.
@@ -53,6 +57,9 @@ type
     stamps: seq[WindowStamp]
     said: array[KeptPlotKind, set[1..max(MaxSpectrumWindows, MaxAnalysisWindows) + 1]]
     skipAtStart: bool
+    # The vibrator windows from the project's entries, and what `fillForces` gave them.
+    restored: set[1..MaxAnalysisWindows + 1]
+    userForce, userDrive: float64
 
 func len*(book: PlotBook): int {.inline.} =
   ## The number of window descriptions in the book.
@@ -79,6 +86,14 @@ proc writeWindow(w: var NifWriter; window: KeptWindow) =
     w.add $window.view
     w.close()
     w.writePlotOptions(window.options, window.view)
+    if window.fileReference:
+      w.open("fileReference")
+      w.ident "true"
+      w.close()
+    if window.accelSet.isSome:
+      w.open("accelSet")
+      w.ident $window.accelSet.get
+      w.close()
   let f = window.frozen
   if f.hasFile:
     w.open("frozen")
@@ -128,6 +143,10 @@ func readChosen(n: NifNode): SpectrumOf =
     if n.kids[0].kind == nkIdent:
       for choice, name in ChosenNames:
         if n.kids[0].text == name: return choice
+
+func identText(n: NifNode): string =
+  if n.kids.len == 1:
+    if n.kids[0].kind == nkIdent: result = n.kids[0].text
 
 func atomText(n: NifNode): string =
   if n.kids.len == 1:
@@ -213,6 +232,11 @@ proc readFrozen(n: NifNode; name: string; window: KeptWindow;
     problems.say(name, n, "Invalid frozen " & plot &
       " file or trace runs; the window follows the plot.")
 
+func readAccelSet(n: NifNode): Option[AccelSet] =
+  let name = n.identText
+  for accelSet in AccelSet:
+    if name == $accelSet: return some(accelSet)
+
 func readView(n: NifNode): Option[AnalysisView] =
   let name = n.atomText
   for view in AnalysisView:
@@ -227,6 +251,7 @@ proc readEntry(n: NifNode; name: string; kind: KeptPlotKind; id: int;
       if setting.isTree("view"): view = readView(setting)
   if kind == kpFft or view.isSome:
     window.view = view.get(avSpectrogram)
+    var hasDrive = false
     for i in 1..<n.kids.len:
       let setting = n.kids[i]
       if setting.isTree("frozen"):
@@ -235,8 +260,16 @@ proc readEntry(n: NifNode; name: string; kind: KeptPlotKind; id: int;
         window.display = readSpectrumDisplay(setting, name, problems)
       elif kind == kpAnalysis and setting.isTree("options"):
         window.options = readPlotOptions(setting, name, window.view, problems)
+        hasDrive = setting.kids.anyIt(it.isTree("targetPct"))
+      elif window.view in {avCorrelation, avEnvelope} and setting.isTree("fileReference") and
+          setting.identText in ["true", "false"]:
+        window.fileReference = setting.identText == "true"
+      elif window.view == avVibrator and setting.isTree("accelSet") and
+          setting.readAccelSet.isSome:
+        window.accelSet = setting.readAccelSet
       elif not (kind == kpAnalysis and setting.isTree("view")):
         problems.say(name, setting, "Unknown " & PlotNames[ord(kind)] & " window setting; skipped.")
+    if window.view == avVibrator and not hasDrive: window.options.vibrator.targetPct = NaN
     result = some(window)
   else:
     problems.say(name, n, "An analysis window needs a known view; skipped.")
@@ -333,18 +366,33 @@ template forPlotWindows*(spectra, plots, index, window, body: untyped) =
     template window: untyped = plots[index]
     body
 
-func description(w: SpectrumWindow): KeptWindow =
+func description(w: SpectrumWindow; state: PlotBookState): KeptWindow =
   KeptWindow(id: w.id, kind: kpFft, display: w.display)
 
-func description(w: AnalysisWindow): KeptWindow =
-  KeptWindow(id: w.id, kind: kpAnalysis, view: w.view, options: w.optionsOf)
+func shownSet(w: AnalysisWindow): Option[AccelSet] =
+  if w.view == avVibrator and (w.sweep.given or w.params.accelSet == asA):
+    result = some(w.params.accelSet)
 
-proc kept(spectra: seq[SpectrumWindow]; plots: seq[AnalysisWindow]; old: PlotBook;
+func description(w: AnalysisWindow; state: PlotBookState): KeptWindow =
+  result = KeptWindow(id: w.id, kind: kpAnalysis, view: w.view, options: w.optionsOf,
+    fileReference: w.view in {avCorrelation, avEnvelope} and w.params.fileReference,
+    accelSet: w.shownSet)
+  if w.id in state.restored and w.traces.len == 0:
+    # What the entry lacked stays out of it until the window has traces or the user sets it.
+    let had = state.book.windows[state.book.entry(kpAnalysis, w.id)]
+    template options: untyped = result.options.vibrator
+    if had.accelSet.get(asB) == w.params.accelSet: result.accelSet = had.accelSet
+    if had.options.vibrator.forceHundredPct.isNaN and options.forceHundredPct == state.userForce:
+      options.forceHundredPct = NaN
+    if had.options.vibrator.targetPct.isNaN and options.targetPct == state.userDrive:
+      options.targetPct = NaN
+
+proc kept(spectra: seq[SpectrumWindow]; plots: seq[AnalysisWindow]; state: PlotBookState;
     log: var MessageLog): PlotBook =
   # Reserve space for every window's settings before adding frozen traces.
   var used = "(plots)".len
   forPlotWindows(spectra, plots, i, w):
-    let window = w.description
+    let window = w.description(state)
     used += window.writtenBytes
     result.windows.add window
   if used > PlotsBytes:
@@ -360,7 +408,7 @@ proc kept(spectra: seq[SpectrumWindow]; plots: seq[AnalysisWindow]; old: PlotBoo
   forPlotWindows(spectra, plots, i, w):
     if w.frozen:
       var window = result.windows[at]
-      window.frozen = keptFrozen(w, old)
+      window.frozen = keptFrozen(w, state.book)
       if window.frozen.hasFile:
         let extra = window.writtenBytes - result.windows[at].writtenBytes
         if used + extra <= PlotsBytes:
@@ -404,10 +452,42 @@ proc restore*(state: var PlotBookState; book: sink PlotBook; startup: bool):
         if window.view == avFk:
           params.fkFromMs = f.fkFrom.get(NaN)
           params.fkToMs = f.fkTo.get(NaN)
+        params.fileReference = window.fileReference
+        params.accelSet = window.accelSet.get(asB)
+        if window.view == avVibrator: state.restored.incl window.id
         result.plots.add AnalysisWindow(id: window.id, panel: MainPanel, view: window.view,
           params: params, frozen: frozen, restore: restore, path: f.path, file: file,
           record: f.record, first: first, chosenCount: count, processing: f.processing,
           result: AnalysisResult(view: window.view, problem: problem, awaiting: not frozen))
+
+proc fillForces*(state: var PlotBookState; plots: var seq[AnalysisWindow];
+    user: VibratorOptions) =
+  ## Gives restored vibrator windows the drive and the 100 % force of `user` where the
+  ## project's entry has none. The entry stays without them while the window is empty and
+  ## holds them unchanged.
+  (state.userForce, state.userDrive) = (user.forceHundredPct, user.targetPct)
+  for w in plots.mitems:
+    if w.id in state.restored:
+      if w.params.forceHundredPct.isNaN: w.params.forceHundredPct = user.forceHundredPct
+      if w.params.targetPct.isNaN: w.params.targetPct = user.targetPct
+
+func toRemember*(state: PlotBookState; w: AnalysisWindow; now: AnalysisParams;
+    user: PlotOptions): AnalysisParams =
+  ## The options for the user's settings to remember when `now` is set on `w`, which still
+  ## holds its old ones: `now`, except on a restored vibrator window. While that is empty,
+  ## each option `now` leaves as it was is `user`'s, and once it has shown a sweep, so are the
+  ## 100 % force and the drive.
+  result = now
+  if w.id in state.restored:
+    if w.traces.len == 0: result = user.vibrator.withChanges(w.params, now)
+    if w.sweep.given:
+      (result.forceHundredPct, result.targetPct) = (user.vibrator.forceHundredPct,
+        user.vibrator.targetPct)
+
+func keptSet*(book: PlotBook; id: int): Option[AccelSet] =
+  ## The accelerometer set in the entry of analysis window `id`, if it has one.
+  let i = book.entry(kpAnalysis, id)
+  if i >= 0: result = book.windows[i].accelSet
 
 func resolveTraces*(book: PlotBook; kind: KeptPlotKind; id, traceCount: int): seq[int] =
   ## The kept file indices in window order, or empty if a run exceeds the file's bounds.
@@ -422,7 +502,8 @@ func stamp(w: SpectrumWindow): WindowStamp =
     revision: w.freezeApplies)
 
 func stamp(w: AnalysisWindow): WindowStamp =
-  WindowStamp(kind: kpAnalysis, id: w.id, frozen: w.frozen, revision: w.optionsRevision)
+  WindowStamp(kind: kpAnalysis, id: w.id, frozen: w.frozen, revision: w.optionsRevision,
+    accelSet: w.shownSet)
 
 proc update*(state: var PlotBookState; spectra: seq[SpectrumWindow]; plots: seq[AnalysisWindow];
     log: var MessageLog): bool =
@@ -438,13 +519,16 @@ proc update*(state: var PlotBookState; spectra: seq[SpectrumWindow]; plots: seq[
           break checking
         inc at
   if changed:
-    let book = kept(spectra, plots, state.book, log)
+    let book = kept(spectra, plots, state, log)
     state.stamps.setLen 0
     var said: typeof(state.said)
+    var restored: typeof(state.restored)
     forPlotWindows(spectra, plots, i, w):
       let at = state.stamps.len
       let kind = book.windows[at].kind
       state.stamps.add w.stamp
+      # A closed window's ID can go to a new one, which did not come back with the project.
+      if kind == kpAnalysis and w.id in state.restored: restored.incl w.id
       if w.frozen:
         if w.id in state.said[kind]:
           said[kind].incl w.id
@@ -453,5 +537,6 @@ proc update*(state: var PlotBookState; spectra: seq[SpectrumWindow]; plots: seq[
             " cannot be kept frozen. It will follow the plot when the project opens again.")
           said[kind].incl w.id
     state.said = said
+    state.restored = restored
     result = book != state.book
     if result: state.book = book

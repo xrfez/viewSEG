@@ -4,10 +4,19 @@
 ## Without waiting for edits, the restored analysis request misses a remembered kill.
 ## Without waiting for the archive, a frozen correlation cannot use its reference.
 ## Without opening a signature pick with its file and project, its roles and force are lost.
+## Without a waiting pick's guard, an option set on it asks for a closed file and says it is busy.
+## Without the record's own reference in the project's entry, a correlation comes back against
+## the project's.
+## Without the accelerometer set in the entry, set A's followed window comes back on set B; with
+## set A taken wherever its codes are, a pick of all a `.vib`'s traces moves off set B.
+## Without leaving a sweep's force and drive out of the entry, or filling them from the settings,
+## a window that was on a `.dat` measures a SEG-Y record with no force and 100 %.
+## With every option of an empty window remembered, a click on Details puts the window's old
+## values over the user's.
 
 import std/[assertions, math, options, os, sequtils, strutils]
-import viewSEG/core/[layouts, plotoptions, project, state]
-import utils/[fixtures, sigfiles, steps, waiting]
+import viewSEG/core/[layouts, persist, plotoptions, project, settings, state]
+import utils/[fixtures, sigfiles, steps, vibfiles, waiting]
 
 const
   Spectrogram = AnalysisParams(windowMs: 256)
@@ -20,6 +29,28 @@ proc start(config: string): AppState =
   result = initAppState()
   result.rememberFilesIn(config)
   result.keepLayoutsIn(config, [])
+
+proc open(config, project: string): AppState =
+  ## The program started on `project`, with the settings of `config`.
+  result = start(config)
+  result.keepSettingsIn(config, loadSettings(config / SettingsFileName))
+  result.openStartupProject(some(project), coWindow, @[])
+  doAssert result.settle(result.project.dir == project and result.referencesLoaded)
+
+proc create(config, project: string): AppState =
+  result = start(config)
+  result.keepSettingsIn(config, loadSettings(config / SettingsFileName))
+  result.apply Command(kind: ckNewProject, projectPath: project)
+  doAssert result.settle(result.project.dir == project)
+
+proc change(st: var AppState; w: int; params: AnalysisParams; frozen: bool) =
+  # The command owns its options: `params` may be the window's own, which `apply` replaces.
+  var cmd = Command(kind: ckPlotDisplay, plot: st.plots[w].id, plotFrozen: frozen)
+  cmd.plotParams = params
+  st.apply cmd
+
+proc answered(st: AppState): bool =
+  st.plots.allIt(not it.waiting and it.result.gen > 0)
 
 proc show(st: var AppState; path: string) =
   st.apply Command(kind: ckShowFile, panel: MainPanel, path: path)
@@ -87,6 +118,12 @@ proc main*() =
       doAssert st.plots.mapIt(it.id) == @[1, 2, 3, 4, 5, 6], "a closed analysis plot came back"
       doAssert st.sessions.len == 0 and st.plots.allIt(it.asks == 0 and it.traces.len == 0),
         "startup read data for an analysis plot"
+      var waiting = st.plots[1].params
+      waiting.floorDb = -48
+      st.change(1, waiting, frozen = true)
+      doAssert st.plots[1].asks == 0 and not toSeq(st.log.items).anyIt("busy" in it.text),
+        "an option set on a waiting f-k asked for its file"
+      keptOptions[1].fk.floorDb = -48
       doAssert st.plots.mapIt(it.params.optionsOf(it.view)) == keptOptions
       doAssert st.plots[0].params.windowMs == 256 and not st.plots[0].frozen
       doAssert st.plots[0].result.problem == awaitingWords(avSpectrogram)
@@ -114,6 +151,7 @@ proc main*() =
       doAssert base > 0 and st.plots[1].traces == picks.mapIt(base + it) and st.plots[1].asks == 1
       doAssert st.plots[1].processing == Filters and st.plots[1].killed == @[Local[1]],
         "the frozen f-k lost its filters or today's edits"
+      doAssert st.plots[1].params.floorDb == -48, "the waiting f-k lost the option set on it"
 
       st.apply Command(kind: ckClosePlot, plot: 1)
       st.apply Command(kind: ckOpenProject, projectPath: otherProject)
@@ -238,5 +276,237 @@ proc main*() =
       doAssert st.plots[0].params.roles == roles, "the signature's roles were not worked out"
       doAssert st.plots[0].params.forceHundredPct == 900 and st.plots[0].params.targetPct == 80,
         "the signature lost its project's force or drive level"
+
+    block ownReference:
+      let project = fx.dir / "OwnReference"
+      let four = fx.vibFourSegy
+      var names: seq[string] = @[]
+      block:
+        var st = create(config, project)
+        defer: st.shutdown()
+        st.show(four)
+        for own in [true, false]:
+          for view in [avCorrelation, avEnvelope]:
+            for frozen in [false, true]:
+              let params = AnalysisParams(fileReference: own)
+              st.apply Command(kind: ckOpenPlot, plotView: view, plotTraces: @[1],
+                plotParams: params)
+              st.change(st.plots.high, params, frozen)
+        doAssert st.settle(st.answered)
+        names = st.plots.mapIt(it.reference)
+        doAssert names[0..3].allIt("auxiliary trace 1" in it) and
+          names[4..7].allIt("auxiliary" notin it), $names
+      doAssert readFile(project / ProjectLayoutName).count("(fileReference true)") == 4
+      doAssert "fileReference" notin readFile(config / SettingsFileName)
+      var st = open(config, project)
+      defer: st.shutdown()
+      doAssert st.plots.mapIt(it.params.fileReference) ==
+        @[true, true, true, true, false, false, false, false],
+        "the choice of the record's own reference did not come back"
+      st.show(four)
+      doAssert st.settle(st.answered)
+      doAssert st.plots.mapIt(it.reference) == names, $st.plots.mapIt(it.reference)
+
+    block accelerometerSet:
+      let project = fx.dir / "Sets"
+      let sweep = vibFile(fx.dir / "data", "0007.VIB")
+      let layout = project / ProjectLayoutName
+      const Sets = [asB, asA, asA, asB, asB]
+      var tables: seq[seq[seq[string]]] = @[]
+      block:
+        var st = create(config, project)
+        defer: st.shutdown()
+        st.show(sweep)
+        doAssert st.sessions[0].len == 13
+        for traces in [toSeq(0..12), @[0], @[0], @[0], @[0, 4, 5, 6]]:
+          st.apply Command(kind: ckOpenPlot, plotView: avVibrator, plotTraces: traces)
+        for w, accelSet in Sets:
+          var params = st.plots[w].params
+          params.accelSet = accelSet
+          st.change(w, params, frozen = w != 2)
+        doAssert st.settle(st.answered)
+        doAssert st.plots.mapIt(it.params.accelSet) == @Sets
+        doAssert st.plots[0].traces.len == 13, "the window does not hold both sets"
+        tables = st.plots.mapIt(it.result.table)
+        doAssert tables[0] != tables[1], "the sets cannot be told apart"
+      let saved = readFile(layout)
+      doAssert saved.count("(accelSet A)") == 2 and saved.count("(accelSet B)") == 3
+      block restored:
+        var st = open(config, project)
+        defer: st.shutdown()
+        doAssert st.plots[2].params.accelSet == asA, "the followed window lost set A"
+        st.show(sweep)
+        doAssert st.settle(st.answered)
+        doAssert st.plots.mapIt(it.params.accelSet) == @Sets, $st.plots.mapIt(it.params.accelSet)
+        doAssert st.plots.mapIt(it.result.table) == tables
+        st.show(datFile(fx.dir / "data", "0044_20010203T040508.789000000Z.dat"))
+        doAssert st.settle(st.answered and st.plots[2].params.accelSet == asB)
+        st.shutdown()
+        doAssert readFile(layout).count("(accelSet A)") == 1,
+          "the project kept set A for a window that moved to a `.dat`"
+      block withoutTheSet:
+        writeFile(layout, saved.multiReplace(("(accelSet A)", ""), ("(accelSet B)", "")))
+        var st = open(config, project)
+        defer: st.shutdown()
+        st.show(sweep)
+        doAssert st.settle(st.answered)
+        doAssert st.plots.mapIt(it.params.accelSet) == @[asB, asA, asB, asB, asA],
+          "an entry without the set took " & $st.plots.mapIt(it.params.accelSet)
+
+    block forceSettings:
+      let four = fx.vibFourSegy
+      let sweep = datFile(fx.dir / "data", "0043_20010203T040507.789000000Z.dat")
+      let settingsFile = config / SettingsFileName
+      var saved = ""
+      func user(st: AppState): VibratorOptions = st.settings.plotOptions.vibrator
+      proc has(p: AnalysisParams; force, drive: float64): bool =
+        p.forceHundredPct == force and p.targetPct == drive
+      for frozen in [false, true]:
+        let project = fx.dir / "Force" & $frozen
+        let layout = project / ProjectLayoutName
+        block:
+          var st = create(config, project)
+          defer: st.shutdown()
+          st.show(four)
+          st.apply Command(kind: ckOpenPlot, plotView: avVibrator, plotTraces: @[0])
+          var params = st.plots[0].params
+          params.harmonics = 9
+          (params.forceHundredPct, params.targetPct, params.details) = (5000.0, 70.0, false)
+          params.tops = @[TopFrequency(reference: "one", hz: 90)]
+          st.change(0, params, frozen = false)
+          st.apply Command(kind: ckClosePlot, plot: 1)
+          st.show(sweep)
+          st.apply Command(kind: ckOpenPlot, plotView: avVibrator,
+            plotTraces: @[st.sessions[^1].base])
+          doAssert st.settle(st.answered)
+          st.change(0, st.plots[0].params, frozen)
+          doAssert st.user.forceHundredPct == 5000 and st.user.targetPct == 70
+        saved = readFile(settingsFile)
+        doAssert "(forceHundredPct 5000" in saved and "(targetPct 70" in saved
+        let kept = readFile(layout)
+        doAssert "(forceHundredPct" notin kept and "(targetPct" notin kept,
+          "the project kept a sweep's force or drive as the user's"
+
+        block unchanged:
+          var st = open(config, project)
+          defer: st.shutdown()
+          doAssert st.plots[0].params.has(5000, 70), "the empty window lacks the user's values"
+          st.shutdown()
+          doAssert readFile(layout) == kept, "a start alone changed the project's entry"
+
+        block click:
+          # The user's settings moved on while the project was closed.
+          writeFile(settingsFile, saved.multiReplace(("(harmonics 9)",
+            "(harmonics 7) (setupOpen true) (reactionMassKg 3000.0)"),
+            ("(peakPhaseDeg 10.0)", "(peakPhaseDeg 12.0)"),
+            ("(top \"one\" 90.0)", "(top \"one\" 90.0) (top \"two\" 60.0)")))
+          var st = open(config, project)
+          defer: st.shutdown()
+          let before = st.user
+          doAssert before.harmonics == 7 and before.tops.len == 2 and before.setupOpen and
+            before.reactionMassKg == 3000 and before.qc.peakPhaseDeg == 12
+          doAssert st.plots[0].params.harmonics == 9 and not st.plots[0].params.setupOpen
+          var params = st.plots[0].params
+          params.details = true
+          st.change(0, params, frozen)
+          var expected = before
+          expected.details = true
+          doAssert PlotOptions(vibrator: st.user) == PlotOptions(vibrator: expected),
+            "Details in the empty window changed other settings: " & $st.user
+          params.tops = params.tops.withTop("one", 80)
+          params.qc.avgPhaseDeg = 11
+          (params.setupOpen, params.setupSet) = (false, true)
+          st.change(0, params, frozen)
+          expected.tops = expected.tops.withTop("one", 80)
+          expected.qc.avgPhaseDeg = 11
+          (expected.setupOpen, expected.setupSet) = (false, true)
+          doAssert PlotOptions(vibrator: st.user) == PlotOptions(vibrator: expected), $st.user
+          params.tops = params.tops.withTop("one", NaN)
+          st.change(0, params, frozen)
+          expected.tops = expected.tops.withTop("one", NaN)
+          doAssert st.user.tops == expected.tops, "a cleared top frequency stayed"
+          st.shutdown()
+          let now = readFile(settingsFile)
+          doAssert "(forceHundredPct 5000" in now and "(targetPct 70" in now and
+            "(harmonics 7)" in now
+          doAssert "(forceHundredPct" notin readFile(layout)
+
+        block shown:
+          doAssert "(accelSet B)" in kept
+          writeFile(layout, kept.replace("(accelSet B)", "(accelSet A)")) # a `.dat` has no set A
+          writeFile(settingsFile, saved.multiReplace(("5000", "6000")))
+          var st = open(config, project)
+          defer: st.shutdown()
+          st.show(sweep)
+          doAssert st.settle(st.answered)
+          doAssert st.plots[0].params.forceHundredPct.isNaN and st.plots[0].params.targetPct.isNaN,
+            "the sweep was judged by the user's SEG-Y force"
+          doAssert st.plots[0].params.accelSet == asB, "a `.dat` was judged on set A"
+          st.show(four)
+          if frozen: st.change(0, st.plots[0].params, frozen = false)
+          doAssert st.settle(st.answered and not st.plots[0].sweep.given)
+          doAssert st.plots[0].params.has(6000, 70), "a SEG-Y record lacks the user's force"
+          st.shutdown()
+          doAssert "(forceHundredPct 6000" in readFile(layout),
+            "the project lacks the force the SEG-Y record is measured with"
+        writeFile(layout, kept)
+        writeFile(settingsFile, saved)
+
+      let project = fx.dir / "Forcefalse"
+      let layout = project / ProjectLayoutName
+      let kept = readFile(layout)
+      block segyFirst:
+        writeFile(settingsFile, saved.replace("(harmonics 9)", "(harmonics 7)"))
+        var st = open(config, project)
+        defer: st.shutdown()
+        st.show(four)
+        doAssert st.settle(st.answered)
+        doAssert st.plots[0].params.has(5000, 70), "a first SEG-Y record lacks the user's force"
+        var shown = st.plots[0].params
+        shown.details = true
+        st.change(0, shown, frozen = false)
+        doAssert st.user.harmonics == 9 and st.user.details and
+          st.user.forceHundredPct == 5000 and st.user.targetPct == 70,
+          "a restored window with traces does not remember its options as any other"
+        st.shutdown()
+        doAssert "(forceHundredPct 5000" in readFile(layout),
+          "the project lacks the force the SEG-Y record is measured with"
+
+      block reusedId:
+        writeFile(layout, kept)
+        writeFile(settingsFile, saved)
+        var st = open(config, project)
+        defer: st.shutdown()
+        st.show(four)
+        st.apply Command(kind: ckClosePlot, plot: 1)
+        st.apply Command(kind: ckOpenPlot, plotView: avVibrator,
+          plotParams: AnalysisParams(harmonics: 4, targetPct: 60))
+        doAssert st.plots[0].id == 1 and st.plots[0].traces.len == 0
+        var params = st.plots[0].params
+        params.details = true
+        st.change(0, params, frozen = false)
+        doAssert st.user.harmonics == 4 and st.user.targetPct == 60,
+          "a new window with a restored one's id was taken for it"
+
+      block closedSweep:
+        writeFile(layout, kept)
+        writeFile(settingsFile, saved)
+        var st = open(config, project)
+        defer: st.shutdown()
+        st.show(sweep)
+        doAssert st.settle(st.answered)
+        var params = st.plots[0].params
+        (params.forceHundredPct, params.targetPct) = (900.0, 80.0)
+        params.forceHundredUnit = "counts"
+        st.change(0, params, frozen = false)
+        doAssert st.settle(st.answered)
+        st.apply Command(kind: ckClose, file: st.sessions[0].id)
+        doAssert st.sessions.len == 0 and st.plots[0].traces.len > 0 and
+          st.plots[0].params.has(900, 80)
+        params = st.plots[0].params
+        params.details = true
+        st.change(0, params, frozen = false)
+        doAssert st.user.details and st.user.forceHundredPct == 5000 and st.user.targetPct == 70,
+          "a closed sweep's force went into the user's settings"
 
 when isMainModule: main()

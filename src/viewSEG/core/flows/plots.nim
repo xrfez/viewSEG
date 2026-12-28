@@ -671,6 +671,7 @@ proc restoreProjectPlots*(state: var AppState; book: sink PlotBook; startup: boo
   for w in restored.spectra.mitems: w.since = state.spectrumGen + 1
   for w in restored.plots.mitems: w.since = state.plotGen + 1
   state.spectra.add restored.spectra
+  state.plotBook.fillForces(restored.plots, state.settings.plotOptions.vibrator)
   state.plots = move restored.plots
 
 proc restoreProblem[W: SpectrumWindow | AnalysisWindow](w: var W;
@@ -734,7 +735,7 @@ template attachWindow(state: var AppState; w, i, window: untyped) =
   when typeof(window) is SpectrumWindow: state.attachRestored(w, i, kpFft)
   else: state.attachRestored(w, i, kpAnalysis)
 
-proc attachRestoredFfts*(state: var AppState; i: int) =
+proc attachRestoredPlots*(state: var AppState; i: int) =
   ## At file registration, attaches frozen FFT and analysis windows waiting for that file.
   forPlotWindows(state.spectra, state.plots, w, window):
     if window.restore in {srWaiting, srBusy} and samePath(window.path, state.sessions[i].path):
@@ -1695,10 +1696,14 @@ proc askRestoredPlot(state: var AppState; w, i: int; traces: seq[int]): bool =
   let params = pw.params
   pw.traces = traces.mapIt(it + s.base)
   if pw.view == avVibrator:
+    pw.params.accelSet = asB
+    if s.signature.kind == sgVib:
+      let (hasSetA, _) = s.codeRolesIn(traces, VibRoles(), asA)
+      let (hasSetB, _) = s.codeRolesIn(traces, VibRoles(), asB)
+      pw.params.accelSet = state.plotBook.book.keptSet(pw.id).get(
+        if hasSetA and not hasSetB: asA else: asB)
     if s.isSignature:
       let profile = state.vibProfileInEffect
-      let (hasSetA, _) = s.codeRolesIn(traces, VibRoles(), asA)
-      pw.params.accelSet = if s.signature.kind == sgVib and hasSetA: asA else: asB
       pw.params.seedHundred(profile)
       pw.params.targetPct = if state.hasVibProfileInEffect: profile.targetPct else: NaN
     pw.params.roles = state.rolesOf(s, traces, pw.params.roles, s.name, pw.params.accelSet)
@@ -2242,6 +2247,7 @@ proc showPlot*(state: var AppState; cmd: Command) =
   # A restored pick can change display options while it waits for its file or edits.
   let changed = pw.restore == srNone and measured != pw.params
   let hundredWas = state.oneHundred
+  var remembered = state.plotBook.toRemember(pw, cmd.plotParams, state.settings.plotOptions)
   pw.params = params
   if signature and state.inProject and keeps(cmd.origin):
     # what the user sets on a signature window is the project's vibrator QC profile: one
@@ -2294,7 +2300,6 @@ proc showPlot*(state: var AppState; cmd: Command) =
   # what the user set becomes what a new window of the kind opens with
   # (a signature file's typed 100 % force belongs to its window: never remembered for the kind)
   # (nor its drive level: a new window of a signature file opens with none typed)
-  var remembered = cmd.plotParams
   if signature:
     remembered.forceHundredPct = state.settings.plotOptions.vibrator.forceHundredPct
     remembered.targetPct = state.settings.plotOptions.vibrator.targetPct

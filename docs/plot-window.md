@@ -1110,7 +1110,14 @@ the first trace's record name has changed, the window stays empty and says why.
 
 viewSEG recalculates results once traces are available. Held cursors and plot zoom start
 at their defaults.
-The vibrator signature works out the roles and the file's 100 % force when its traces come.
+A cross-correlation or an envelope measured against the record's own reference is measured
+against it again. One measured against the project's reference uses the reference the project
+has today, also when it is frozen: a correlation's plot title and an envelope's bar name it.
+The vibrator signature works out the roles and the file's 100 % force when its traces come,
+and judges the accelerometer set it judged before. A 100 % force and a drive level that came
+from a signature file are not saved with the window: until it shows a file it has those of
+your settings. An option changed while a restored vibrator window is empty changes that one
+option in your settings and no other.
 A pick on a correlated view or a gather comes back following, as does a pick that is too
 large to save. Messages names each window that will come back following.
 
@@ -1382,8 +1389,8 @@ right of that line's first row. A change works it out again.
     has code 21. The button uses that whole trace as the reference
     without storing it in the archive, and the same button switches back to the project's
     reference. It is never chosen for you: with no project's reference a correlation says
-    so and offers the button. The choice is the window's, not an option remembered for new
-    windows.
+    so and offers the button. The choice is the window's, kept with it in the project, not
+    an option remembered for new windows.
   - **Polarity.** GF as recorded, reversed, or **automatic** (reversed when its mean
     phase to the reference is past ±90°: wiring). M and B take one polarity, together
     (the baseplate moves against the mass: one reversed alone would make their force a

@@ -33,7 +33,7 @@ from ../reads/survey import chosenSignature, derivedShown, ended, importing, inc
   listedSurvey, madeWith,
   marksKey, originIndex, projectAuxMarks, stationMoves
 import base
-from plots import askAgain, askReopenedPlot, attachRestoredFfts, findPlot, plotsUse, resample
+from plots import askAgain, askReopenedPlot, attachRestoredPlots, findPlot, plotsUse, resample
 from survey as flowSurvey import checkRecords, loaded, loadSurvey, readPositions, startJoin
 
 privateAccess(AppState)
@@ -858,7 +858,7 @@ proc noteRead(state: var AppState; s: Session; job: JobId) =
 
 proc registerOpened(state: var AppState; s: sink Session) =
   state.sessions.add s
-  state.attachRestoredFfts(state.sessions.high)
+  state.attachRestoredPlots(state.sessions.high)
 
 proc adoptOpened*(state: var AppState; s: sink Session; job: JobId) =
   ## Take an opened or prepared file into the session. Show the requested gather,

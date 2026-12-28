@@ -31,7 +31,8 @@ Projects reopen their FFT windows at their saved positions and sizes, with their
 choices. A frozen FFT fills when you open its file again.
 
 Projects reopen their FFT, spectrogram, envelope, cross-correlation, vibrator signature,
-f-k and node orientation windows at their saved positions and sizes, with their options.
+f-k and node orientation windows at their saved positions and sizes, with their options,
+a correlation's or an envelope's own reference and a vibrator signature's accelerometer set.
 A frozen window fills when you open its file again. Starting with `--reset-windows`
 discards these saved windows and gives the count in Messages.
 

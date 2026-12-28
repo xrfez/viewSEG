@@ -4,11 +4,14 @@
 ## Without clearing the warning on unfreeze, the next unkeepable pick goes unreported.
 ## Without separate limits and IDs, valid analysis entries are lost beside FFTs.
 ## Without validating analysis picks, overlapping runs or an invalid f-k bound get through.
+## Without the reference choice and the accelerometer set in an entry, both come back as built in.
+## With a missing drive read as 100 %, or what the settings filled in written, a project's entry
+## holds values its user never gave it.
 ## Without fitting options in the byte budget, the reader skips every window.
 
 import std/[assertions, math, options, os, sequtils, strutils]
 import viewSEG/core/app/plotbook
-import viewSEG/core/[analysis, layouts, log, processing, spectra]
+import viewSEG/core/[analysis, layouts, log, plotoptions, processing, spectra]
 
 proc document(plots: string): string =
   "(layout (version 1) (imgui \"arrangement\") (plots " & plots & "))"
@@ -120,6 +123,49 @@ proc main*() =
     doAssert not windows.plots[3].frozen, "overlong analysis traces were kept"
     doAssert problems.notices("known view") == 1 and problems.notices("repeated") == 1 and
       problems.notices("Invalid f-k time bound") == 1, $problems
+
+  block windowChoices:
+    var problems: seq[string] = @[]
+    let vibrator = "(view \"" & $avVibrator & "\") "
+    let layout = readLayout(document(
+      "(plot 1 (view \"" & $avCorrelation & "\") (options) (fileReference true)) " &
+      "(plot 2 " & vibrator & "(options (details true)) (accelSet A)) " &
+      "(plot 3 " & vibrator & "(options (targetPct 65) (forceHundredPct 4000)) (accelSet B)) " &
+      "(plot 4 " & vibrator & "(accelSet C)) " &
+      "(plot 5 (view \"" & $avSpectrogram & "\") (fileReference true) (accelSet A)) " &
+      "(plot 6 (view \"" & $avEnvelope & "\") (fileReference yes))"), "layout.nif", problems)
+    doAssert problems.notices("Unknown Analysis window setting") == 4, $problems
+    var state: PlotBookState
+    var plots = state.restore(layout.plots, startup = true).plots
+    doAssert plots.mapIt(it.params.fileReference) == @[true, false, false, false, false, false]
+    doAssert plots.mapIt(it.params.accelSet) == @[asB, asA, asB, asB, asB, asB]
+    doAssert [2, 3, 4].mapIt(state.book.keptSet(it)) == [some(asA), some(asB), none(AccelSet)]
+    state.fillForces(plots, VibratorOptions(forceHundredPct: 5000, targetPct: 70))
+    doAssert plots[1..3].mapIt(it.params.forceHundredPct) == @[5000.0, 4000, 5000]
+    doAssert plots[1..3].mapIt(it.params.targetPct) == @[70.0, 65, 70]
+    doAssert plots[0].params.forceHundredPct.isNaN, "a correlation was given a force"
+    var log = initMessageLog()
+    let spectra = @[SpectrumWindow(id: LiveSpectrum)]
+    doAssert not state.update(spectra, plots, log), "a restore changed the project's entries"
+    plots[1].params.forceHundredPct = 900
+    inc plots[1].optionsRevision
+    doAssert state.update(spectra, plots, log)
+    let saved = layoutDocument(Layout(plots: state.book))
+    doAssert "(forceHundredPct 900" in saved and "5000" notin saved and "(targetPct 70" notin saved,
+      "the entry does not hold the one value set in the window"
+    (plots[2].params.forceHundredPct, plots[2].params.targetPct) = (5000.0, 70.0)
+    (plots[3].params.targetPct, plots[3].params.accelSet) = (90.0, asA)
+    for w in 2..3: inc plots[w].optionsRevision
+    doAssert state.update(spectra, plots, log)
+    let set = layoutDocument(Layout(plots: state.book))
+    doAssert "(forceHundredPct 5000" in set and "(targetPct 70" in set and "(targetPct 90" in set,
+      "a value set in an empty window is not in its entry"
+    doAssert set.count("(accelSet A)") == 2, "the set chosen in an empty window is not in its entry"
+    plots.add AnalysisWindow(id: 7, view: avVibrator)
+    doAssert state.update(spectra, plots, log)
+    plots[^1].params.forceHundredPct = 5000
+    inc plots[^1].optionsRevision
+    doAssert state.update(spectra, plots, log), "a new window's force was taken for a filled one"
 
   block mixedCount:
     var problems: seq[string] = @[]
