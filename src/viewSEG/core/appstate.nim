@@ -22,7 +22,7 @@ from app/reopenchoices import ReopenChoice
 import app/[browsedrop, cmpgathers, comparestate, crsstate, dbfind, defaultproject,
   gatheredits,
   gathersources, jobcountpoll, jobcountsstate, layoutreads, leaveask, listsync, mapcounts, mapfold,
-  messagefile, namedfiles, pickstate, plotchoices,
+  messagefile, namedfiles, newprojectattempt, pickstate, plotchoices,
   projectdbs, recordspage, refindexask, relaunch, reportruns, shotimport, shottable, surveygrids,
   rulechanges, surveydoor, surveydraft, surveypreview, surveystate, vibchoices]
 
@@ -524,6 +524,7 @@ type
       ## the fields of each shown file, as read for the maps' load now in force
     project: ProjectState
       ## the project open, if any (`dir` "" for none)
+    newProjectAttempt: NewProjectAttempt
     earlier: Table[string, seq[FileRecord]]
       ## per open file (by path): what is remembered about earlier outputs of
       ## its name, other files whose edits are not its own

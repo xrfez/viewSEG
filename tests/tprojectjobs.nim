@@ -1,3 +1,4 @@
+## Without publishing project job and validation refusals, Create had no answer to read.
 ## Survey import is ordered and a second survey request is refused while it runs.
 ## Returning normally after a rejected transaction left its Jobs entry marked done.
 ## Announcing an already-reported job failure again produced duplicate Messages entries.
@@ -8,14 +9,15 @@
 ## its old options, units and files: the reopen rebuilt the committed survey without the
 ## import's line naming. A list of held files that cannot be read is said, not taken.
 
-import std/[json, monotimes, options, os, sequtils, strutils]
+import std/[assertions, json, monotimes, options, os, sequtils, strutils]
 import viewSEG/core/[filesystem, join, state, surveyunit]
 from viewSEG/core/projectjobs import lookPlace
+from viewSEG/core/outputbatch import BatchAsk, outputBatchSpec
 import viewSEG/core/records/schema
 import viewSEG/core/store/db
 import viewSEG/remote/tools
 import viewSEG/view/joblist
-import utils/[fixtures, records, waiting]
+import utils/[faultyfs, fixtures, records, waiting]
 
 template settle(st: var AppState; cond: untyped): bool =
   waitUntil((discard st.drainInbox(); st.persist(); cond) and
@@ -36,6 +38,98 @@ proc checkJobLists(st: AppState; job: JobInfo) =
     it["state"].getStr == "failed" and it["error"].getStr == job.error), $jobs
 
 proc main*() =
+  block newProjectOutcome:
+    withFixtures fx:
+      var st = initAppState()
+      defer: st.shutdown()
+      st.rememberFilesIn(fx.dir / "config")
+      let occupied = fx.dir / (when defined(windows): "LAND" else: "land")
+      let land = fx.dir / "land"
+      createDir(occupied)
+      writeFile(occupied / "notes.txt", "keep")
+      st.apply Command(kind: ckNewProject, projectPath: land, newProjectAttempt: 1)
+      doAssert st.settle(st.jobs.active.len == 0)
+      let refused = st.newProjectOutcome(1)
+      doAssert refused.isSome, "New project had no answer for a non-empty folder"
+      doAssert "is not empty: a project is made" in refused.get, refused.get
+      doAssert st.log[st.log.len - 1].text == refused.get
+      doAssert readFile(occupied / "notes.txt") == "keep"
+
+      let other = fx.dir / "Other"
+      createDir(other)
+      writeFile(other / "notes.txt", "keep")
+      st.apply Command(kind: ckNewProject, origin: coAgent, projectPath: other)
+      doAssert st.settle(st.jobs.active.len == 0)
+      st.apply Command(kind: ckNewProject, origin: coAgent)
+      doAssert st.newProjectOutcome(1) == refused, "an agent replaced the window's answer"
+
+      st.apply Command(kind: ckNewProject, newProjectAttempt: 2)
+      doAssert st.newProjectOutcome(2) == some("no folder was named for the project")
+      st.apply Command(kind: ckNewProject, projectPath: land, projectName: "bad:name",
+        newProjectAttempt: 3)
+      doAssert "the project's name cannot be" in st.newProjectOutcome(3).get("")
+
+      let retry = fx.dir / "Retry"
+      st.apply Command(kind: ckNewProject, projectPath: retry, newProjectAttempt: 4)
+      doAssert st.newProjectOutcome(4).isNone and st.newProjectOutcome(1).isNone,
+        "the old refusal survived a new attempt"
+      doAssert st.settle(st.project.dir == retry and st.jobs.active.len == 0)
+      doAssert st.newProjectOutcome(4) == some(""), "the made project had no success answer"
+      doAssert st.newProjectOutcome(1).isNone, "an old draft saw the new draft's answer"
+      st.answerLeave(false)
+      doAssert st.newProjectOutcome(4) == some(""), "Cancel replaced a finished answer"
+
+      st.apply Command(kind: ckNewProject, projectPath: retry, newProjectAttempt: 5)
+      doAssert st.settle(st.jobs.active.len == 0)
+      doAssert "already" in st.newProjectOutcome(5).get(""), "existing project refusal was lost"
+
+      faultyfs.install()
+      defer:
+        setFsHook(nil)
+        setIoHook(nil)
+      let blocked = fx.dir / "Blocked"
+      for (attempt, op) in [(6, foOpen), (7, foWrite)]:
+        faultyfs.fault(blocked, fkFail, {op})
+        st.apply Command(kind: ckNewProject, projectPath: blocked, newProjectAttempt: attempt)
+        doAssert st.settle(st.jobs.active.len == 0)
+        let reason = st.newProjectOutcome(attempt).get("")
+        doAssert reason.len > 0 and st.log[st.log.len - 1].text == reason,
+          "the filesystem refusal was not available to the window"
+      faultyfs.release(blocked)
+
+      faultyfs.fault(land, fkHang, {foList})
+      st.apply Command(kind: ckNewProject, projectPath: land, newProjectAttempt: 8)
+      doAssert waitUntil(faultyfs.hung() > 0), "the first creation did not reach the disk"
+      st.apply Command(kind: ckNewProject, projectPath: blocked, newProjectAttempt: 9)
+      let busy = st.newProjectOutcome(9)
+      faultyfs.release(land)
+      doAssert "ask again once" in busy.get(""), "a busy Create had no refusal"
+      doAssert st.settle(st.jobs.active.len == 0)
+      doAssert st.newProjectOutcome(9) == busy, "the older job replaced a newer answer"
+
+      st.askBeforeLeaving(true)
+      var gate: Gate
+      defer: gate.open()
+      proc holdOutput(ctx: JobContext) {.gcsafe.} =
+        {.cast(gcsafe).}: gate.waitAt(ctx)
+      discard st.jobs.submit(outputBatchSpec(BatchAsk(destRoot: fx.dir / "out")), holdOutput)
+      st.apply Command(kind: ckNewProject, projectPath: blocked, newProjectAttempt: 10)
+      doAssert st.leaveAsking and st.newProjectOutcome(10).isNone
+      st.answerLeave(false)
+      doAssert st.newProjectOutcome(10) == some("Project creation was cancelled."),
+        "dismissing the leave confirmation left Create disabled"
+
+      st.apply Command(kind: ckNewProject, projectPath: land / "Nested", dataFolders: @[land],
+        newProjectAttempt: 11)
+      doAssert "inside its data folder" in st.newProjectOutcome(11).get("")
+
+      gate.open()
+      doAssert st.settle(st.jobs.active.len == 0)
+      st.relaunchOnProjectChange(true)
+      st.apply Command(kind: ckNewProject, projectPath: fx.dir / "Restart", newProjectAttempt: 12)
+      doAssert st.settle(st.relaunchWanted)
+      doAssert st.newProjectOutcome(12) == some(""), "creation for restart had no success answer"
+
   block foreignRelativePlace:
     withFixtures fx:
       let job = fx.dir / "Job"

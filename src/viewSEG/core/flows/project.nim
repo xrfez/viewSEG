@@ -9,7 +9,7 @@ import std/[importutils, monotimes, options, os, sequtils, strutils, tables, tim
 import ../[agentlevels, appstate, command, inbox, jobs, log, project, projectjobs, session,
   survey, threads, vibprofile]
 import ../app/[browsedrop, cmpgathers, crsstate, dbfind, jobcountsstate, lifecycle, listsync,
-  namedfiles,
+  namedfiles, newprojectattempt,
   shotimport, shottable,
   surveycount, surveydoor, surveydraft, surveystate, vibchoices]
 from ../panels import NoPanel
@@ -101,13 +101,16 @@ proc openProject*(state: var AppState; dir: string; by: CommandOrigin; make = fa
   ## it with `make`, or with `orMake` if the document is missing. `leaving` is the
   ## command that leaves the open project: it may be held or refused first.
   template p: untyped = state.project
+  let attempt = if leaving.isSome: leaving.get.newProjectAttempt else: 0
   let disposition = projectOpenRequest(by, state.agentLevel, busy = p.job != NoJob,
     sameDir = p.dir == dir, make = make, inProject = p.dir.len > 0, restarts = state.relaunch.on)
   case disposition
   of odBusy:
-    state.log.add(sevWarning, "project", "The project " & p.jobDir.untitled & " is being " &
+    let reason = "The project " & p.jobDir.untitled & " is being " &
       "opened; " & dir.untitled & " is not " & (if make: "made" else: "opened") &
-      ": ask again once " & p.jobDir.untitled & " is open.")
+      ": ask again once " & p.jobDir.untitled & " is open."
+    state.log.add(sevWarning, "project", reason)
+    state.newProjectAttempt.finish(attempt, reason)
     return
   of odAlreadyOpen:
     state.log.add(sevInfo, "project", "The project " & p.doc.name & " is open already.")
@@ -131,6 +134,7 @@ proc openProject*(state: var AppState; dir: string; by: CommandOrigin; make = fa
       state.recordsHome)
   p.job = state.jobs.submit(JobSpec(title: (if make: "Make the project " else:
     "Open the project ") & dir.untitled, lane: jlInteractive, showWaitingRemove: not make), work)
+  state.newProjectAttempt.follow(attempt, p.job)
   (p.jobDir, p.jobBy, p.useSurvey) = (dir, by, useSurvey)
   if disposition == odMakeForRelaunch: state.relaunch.makeFor(p.job, state.log)
 
@@ -146,15 +150,22 @@ proc openDefault*(state: var AppState; by: CommandOrigin) =
 proc newProject*(state: var AppState; cmd: Command) =
   ## Makes a project with the window arrangement in effect and the first entry for each
   ## data folder. Takes the filters in effect and, when requested, the presets. Opens the
-  ## project or requests a restart after creation.
+  ## project or requests a restart after creation. Answers a numbered window submission
+  ## with the creation outcome.
+  let attempt = cmd.newProjectAttempt
+  state.newProjectAttempt.begin(attempt)
   if cmd.projectPath.len == 0:
-    state.ignore(cmd, "no folder was named for the project")
+    let reason = "no folder was named for the project"
+    state.ignore(cmd, reason)
+    state.newProjectAttempt.finish(attempt, reason)
     return
   let dir = canonical(cmd.projectPath)
   let name = if not cmd.projectName.isEmptyOrWhitespace: cmd.projectName.strip else: dir.untitled
   let why = projectNameProblem(name)
   if why.len > 0:
-    state.ignore(cmd, "the project's name cannot be \"" & name & "\": " & why)
+    let reason = "the project's name cannot be \"" & name & "\": " & why
+    state.ignore(cmd, reason)
+    state.newProjectAttempt.finish(attempt, reason)
     return
   var data: seq[string] = @[]
   for d in cmd.dataFolders:
@@ -164,8 +175,10 @@ proc newProject*(state: var AppState; cmd: Command) =
   if data.len == 0 and state.files.folder.len > 0: data.add state.files.folder
   for d in data:
     if dir.isInside(d):
-      state.log.add(sevWarning, "project", "A project cannot be made inside its data folder " &
-        d & ": data folders are never written to. Choose another place.")
+      let reason = "A project cannot be made inside its data folder " &
+        d & ": data folders are never written to. Choose another place."
+      state.log.add(sevWarning, "project", reason)
+      state.newProjectAttempt.finish(attempt, reason)
       return
   let np = NewProject(name: name, data: data, arrangement: state.arrangement,
     presets: (if cmd.takePresets: state.livePresets else: @[]),
@@ -875,20 +888,26 @@ proc takeOpened*(state: var AppState; m: sink Msg; dropOldJoins: DropOldJoins) =
   let outcome = openOutcome(news.failure, news.refusal, sentence, news.lock.locked, made)
   case outcome
   of ooFailed:
-    state.openFailed(state.projectGap.failureWords(dir, news.failure, news.created), not isDefault)
+    let reason = state.projectGap.failureWords(dir, news.failure, news.created)
+    state.newProjectAttempt.finish(m.job, reason)
+    state.openFailed(reason, not isDefault)
     return
   of ooRefused:
+    state.newProjectAttempt.finish(m.job, news.refusal)
     state.openFailed(news.refusal, not isDefault, refused = true)
     return
   of ooRefuse, ooUnlockAndRefuse:
     if outcome == ooUnlockAndRefuse: state.releaseOpenLock(dir, news.lock)
+    state.newProjectAttempt.finish(m.job, sentence)
     state.openFailed(sentence, not isDefault, refused = true)
     return
   of ooRelaunch:
+    state.newProjectAttempt.finish(m.job, "")
     state.releaseOpenLock(dir, news.lock)
     state.relaunch.made(dir, news.doc.name, by, state.log)
     return
-  of ooAdopt: discard
+  of ooAdopt:
+    state.newProjectAttempt.finish(m.job, "")
   let action = switchDisposition(state.inProject, news.created, restoreUser = false,
     switchRecords = false)
   state.adoptProject(news, by, action, isDefault, dropOldJoins)
@@ -967,8 +986,9 @@ proc endProjectWork*(state: var AppState; job: JobInfo): bool =
     p.job = NoJob
     discard state.relaunch.tookMade(job.id)
     state.projectGap.answered()
-    state.openFailed(state.projectGap.failureWords(p.jobDir, reason),
-      not state.projectGap.isDefault(p.jobDir))
+    let sentence = state.projectGap.failureWords(p.jobDir, reason)
+    state.newProjectAttempt.finish(job.id, sentence)
+    state.openFailed(sentence, not state.projectGap.isDefault(p.jobDir))
   elif job.id == p.surveyJob:
     p.surveyJob = NoJob
     if job.state in {jsFailed, jsCancelled}:

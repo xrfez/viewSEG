@@ -5,6 +5,9 @@
 An agent's `wait` no longer says idle before the result of a job that has just ended is
 shown: after a shot log import it could answer before the shot table was listed.
 
+New project keeps the draft open while creation runs. If creation is refused, the window
+shows the reason and lets you try again with the same fields.
+
 A start that fails for want of OpenGL 3.3, at any step, now begins with what to do: update
 the graphics driver, or start viewSEG on the computer itself and not in a remote session. A
 crash file is no longer left empty when the program is ended while that message is open.

@@ -476,6 +476,8 @@ type
       ## Set by the window's "Overwrite index" for a `ckStoreReference` or
       ## `ckGenerateReference` whose archive index cannot be read or is damaged:
       ## a new index holding that reference replaces it. Ignored for an agent.
+    newProjectAttempt*: int
+      ## The New project window submission to answer. Zero requests no window reply.
     stopsWork*: bool
       ## A project change the user agreed to, knowing it stops writing work: it is
       ## not asked about again. No agent sets it.

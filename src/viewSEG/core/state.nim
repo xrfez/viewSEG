@@ -133,7 +133,7 @@ import command
 import app/agentoptions
 import app/[browsedrop, namedfiles]
 import app/comparestate
-import app/leaveask
+import app/[leaveask, newprojectattempt]
 import app/jobcountsstate
 import app/[reopenchoices, reportruns, shottable]
 import app/defaultproject
@@ -319,6 +319,7 @@ export readSettings.settings, readSettings.sensors, readSettings.outputPatternsI
   readSettings.outputTextInEffect, readSettings.outputBinariesInEffect,
   readSettings.outputBinaryInEffect, readSettings.vibWeightsInEffect, readSettings.keptSettings,
   readSettings.defaultSettings
+export readProject.newProjectOutcome
 export readProject.spsRunning, readProject.spsOutcome, readProject.spsOutcomeRevision,
   readProject.spsWritten, readProject.recordingWhy, readProject.vendorFieldsBusy,
   readProject.recordingBusy, readProject.cutRunning, readProject.cutOutcome,
@@ -2346,6 +2347,7 @@ proc answerLeave*(state: var AppState; goOn: bool) =
   ## carried out, which stops the writing work (survey work is waited for);
   ## without it nothing changes.
   let held = state.leaveAsk.answer(goOn)
+  state.newProjectAttempt.answerLeave(if held.isSome: held.get.newProjectAttempt else: 0)
   if held.isSome: state.apply(held.get)
 
 proc openDefaultProject*(state: var AppState; then: openArray[Command] = []) =

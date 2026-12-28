@@ -31,6 +31,8 @@ type
     making*: bool             ## the New project window
     bringUp: bool
     placeAgain: bool
+    attempt: int
+    submitted: bool
     name: array[128, char]
     place*: string            ## where the project folder is made (its parent)
     data*: seq[string]        ## its data folders
@@ -73,8 +75,9 @@ proc openSensors*(ui: var ProjectUi) =
   ui.sensorsAsked = 3 # the window is laid out before the scroll can reach the section
 
 proc startNew*(ui: var ProjectUi; place, folder: string) =
-  ## Shows the New project window with a place and data folder to start from.
+  ## Shows a fresh New project draft with a starting place and data folder.
   ui.making = true
+  ui.submitted = false
   ui.bringUp = true
   ui.place = place
   ui.data = if folder.len > 0: @[folder] else: @[]
@@ -128,8 +131,8 @@ proc dim(t: Theme; text: string) =
   igTextWrapped("%s", text.cstring)
   igPopStyleColor(1)
 
-proc drawNew(ui: var ProjectUi; title: string; st: AppState; t: Theme; marks: var Marks;
-    res: var ProjectOutput) =
+proc drawNew(ui: var ProjectUi; title, refusal: string; waiting: bool; t: Theme;
+    marks: var Marks; res: var ProjectOutput) =
   if ui.bringUp and not ui.shown:
     igSetWindowFocus_Str(title.cstring)
   let vp = igGetMainViewport()
@@ -146,6 +149,7 @@ proc drawNew(ui: var ProjectUi; title: string; st: AppState; t: Theme; marks: va
     t.dim("A folder of its own for this job: what you do to its files, its survey (imported " &
       "once, never again), its filters, presets and windows. Copy the folder to hand the job " &
       "over. Data folders are never written to.")
+    igBeginDisabled(waiting)
     igTextUnformatted(rows[npName].label.cstring, nil)
     marks.mark("newproject.name.label")
     igSameLine(igGetFontSize() * 7, -1)
@@ -200,12 +204,21 @@ proc drawNew(ui: var ProjectUi; title: string; st: AppState; t: Theme; marks: va
     if make.button("", "newproject.make", marks) and ui.focus.acts:
       # The arrangement as it is now: the frontend reports a change a frame after it.
       res.commands.add Command(kind: ckLayout, arrangement: $igSaveIniSettingsToMemory(nil))
+      inc ui.attempt
       res.commands.add Command(kind: ckNewProject, projectPath: dir, projectName: name,
-        dataFolders: ui.data, takePresets: ui.takePresets)
-      ui.making = false
+        dataFolders: ui.data, takePresets: ui.takePresets, newProjectAttempt: ui.attempt)
+      ui.submitted = true
+    igEndDisabled()
     igSameLine(0, -1)
-    if rows[npCancel].button("##newproject", "newproject.cancel", marks):
+    let escape = igIsWindowFocused(ImGui_FocusedFlags_RootAndChildWindows.cint) and
+      igIsKeyPressed_Bool(ImGui_Key_Escape, false)
+    if rows[npCancel].button("##newproject", "newproject.cancel", marks) or escape:
       ui.making = false
+    if refusal.len > 0:
+      igPushTextWrapPos(igGetCursorPosX() + igGetFontSize() * 42)
+      igTextColored(vec4(t.roles[rlWarning]), "%s", refusal.cstring)
+      marks.mark("newproject.refusal:" & refusal)
+      igPopTextWrapPos()
     ui.focus.settle()
   igEnd()
   if not open: ui.making = false
@@ -783,7 +796,12 @@ proc drawProjectWindows*(ui: var ProjectUi; projectTitle, newTitle: string; st: 
   let earlier = if shown >= 0: st.earlierOf(st.sessions[shown].path).len else: 0
   if earlier > ui.earlierSeen: ui.open() # an earlier output said: shown where it can be acted on
   ui.earlierSeen = earlier
-  if ui.making: ui.drawNew(newTitle, st, t, marks, result)
+  if ui.making:
+    let outcome = if ui.submitted: st.newProjectOutcome(ui.attempt) else: none(string)
+    if outcome == some(""):
+      ui.making = false
+    else:
+      ui.drawNew(newTitle, outcome.get(""), ui.submitted and outcome.isNone, t, marks, result)
   if ui.shown:
     if ui.bringUp: igSetWindowFocus_Str(projectTitle.cstring)
     ui.drawProject(projectTitle, st, t, marks, result, notice)

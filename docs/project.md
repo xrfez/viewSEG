@@ -1308,8 +1308,11 @@ temporary filter edits. New always starts with a fitted first-break model.
 Raw starts off on a fresh layer. Creation runs as a job. When a project is already open,
 viewSEG starts again in the new project as for Open project below. The new project starts
 with no files open or survey loaded. With no project open, the new project opens in place.
-A data folder selected twice is kept once, with its first spelling. If New is
-refused, one sentence says why and the current project stays open.
+A data folder selected twice is kept once, with its first spelling. After clicking
+**Make the project**, the fields and that button are disabled until the job answers. The window closes on success. If
+creation is refused, the reason appears in the window and in Messages. The draft stays
+ready to edit and try again. The title-bar X, Esc and Cancel close the window while
+creation continues. If it is then refused, Messages keeps the reason.
 The window's labels and tooltips come from the same table as the agent's
 `projectOptions` rows `project.new.name`, `.place`, `.remove`, `.adddata`, `.presets`,
 `.make` and `.cancel`. The rows are always listed with empty values. Remove and Cancel

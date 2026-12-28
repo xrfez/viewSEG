@@ -30,7 +30,7 @@ import ../vendormaps
 import parseSEG
 import std/strutils
 import std/os
-import ../app/leaveask
+import ../app/[leaveask, newprojectattempt]
 import ../app/defaultproject
 import ../filelist
 import ../session
@@ -45,6 +45,10 @@ privateAccess(ProjectState)
 privateAccess(CatalogHold)
 privateAccess(Overlay)
 
+
+func newProjectOutcome*(state: AppState; attempt: int): Option[string] {.inline.} =
+  ## The New project window answer, empty on success and absent while unanswered.
+  state.newProjectAttempt.outcome(attempt)
 
 func memoryList*(state: AppState): lent MemoryList {.inline.} =
   ## What the File memory window lists (`ckFileMemory` reads it again).

@@ -1,3 +1,6 @@
+## Closing New project on Create hid the refusal for a non-empty folder.
+## Leaving draft controls active let a second click edit or resubmit a pending draft.
+## Removing Escape handling left New project open while its job was running.
 ## Projects in the running frontend, headless, driven by real clicks on the
 ## menus and the project's windows, the system's folder dialogs answered by
 ## the test (`RunOptions.dialogs`), with the settings in a folder of the
@@ -46,7 +49,7 @@
 ## Apply note or separate row wording, the pick marks read as edits that Apply copies.
 ## Using the raw unit as the combo preview loses the draft label.
 ## Without the confirmed row's marks wording, its pick marks read as edits in the same list.
-import std/[assertions, json, math, monotimes, options, os, strutils, times]
+import std/[assertions, json, math, monotimes, options, os, sequtils, strutils, times]
 import imguin/cimgui
 from viewSEG/core/project import ProjectFileName, documentOf
 from viewSEG/core/projectdocs import sensorDocs, spUnit
@@ -55,6 +58,7 @@ import parseSEG
 import viewSEG/core/[geometry, layouts, persist, settingsnif, state, stationmoves, tracerules]
 from viewSEG/core/edits import EditLists, teKilled
 from viewSEG/core/identity import quickIdentity
+from viewSEG/core/filesystem import foList, setFsHook, setIoHook
 import viewSEG/core/app/listsync
 from viewSEG/core/records/pickstore import PickMark, psUser, writePicks
 from viewSEG/core/records/schema import RecordsAppId, Migrations
@@ -64,7 +68,7 @@ import viewSEG/core/store/db
 from viewSEG/remote/tools import Frontend, stateReport
 import viewSEG/ui/imgui/[app, projectwindow]
 import viewSEG/view/theme
-import utils/[fixtures, listprojects, records, waiting]
+import utils/[faultyfs, fixtures, listprojects, records, waiting]
 
 type
   Step = object
@@ -329,7 +333,7 @@ proc main*() =
     earlierTooltips(outputsFx)
 
   withFixtures fx:
-    let field = fx.dir / "field"
+    let field = fx.dir / "land"
     createDir(field)
     let record = field / "stations-only.sgd"
     moveFile(fx.stationsSegd(), record)
@@ -362,7 +366,7 @@ proc main*() =
         let r = f.markOf(mark)
         if r.size.x > 0 and wait mod 6 == 3: f.click(r.centre)
         then(f))
-    let dir = places / "field"
+    let dir = places / "land"
     let opts = RunOptions(openPaths: @[record], windowSize: (1400, 900), theme: forceDark,
       persist: true, configDir: some(config), logDir: some(fx.dir / "logs"),
       indexCacheDir: some(fx.dir / "cache"), userThemeDir: some(fx.dir / "no-user-themes"),
@@ -383,6 +387,7 @@ proc main*() =
       proc (f: FrameInfo): bool =
       result = f.markOf("newproject.presets").size.x > 0
       if result:
+        doAssert f.markNames("newproject.refusal:").len == 0, "a fresh draft showed a refusal"
         doAssert f.markOf("newproject.survey").size.x == 0,
           "the New project window offers the survey loaded now"
         if getEnv("VIEWSEG_SCREENSHOTS").len > 0:
@@ -396,6 +401,94 @@ proc main*() =
         doAssert mark == Expected, "Unexpected tooltip mark: " & mark
         return true
       result = false)
+    let occupied = places / (when defined(windows): "LAND" else: "land")
+    createDir(occupied)
+    writeFile(occupied / "notes.txt", "keep")
+    var refusalFrames = 0
+    step("a refused Create keeps New project open", noop, proc (f: FrameInfo): bool =
+      if f.core.log.toSeq.anyIt("is not empty: a project is made" in it.text):
+        doAssert f.projectWindows.making, "New project closed on a refused Create"
+        for mark in f.markNames("newproject.refusal:"):
+          doAssert "is not empty: a project is made" in mark, mark
+          doAssert f.projectWindows.place == places and f.projectWindows.data == @[field] and
+            f.projectWindows.takePresets
+          inc refusalFrames
+          if refusalFrames >= 3:
+            let screenshots = getEnv("VIEWSEG_SCREENSHOTS")
+            if screenshots.len > 0: discard f.savePng(screenshots / "new-project-refusal.png")
+            result = true
+      else:
+        let r = f.markOf("newproject.make")
+        if r.size.x > 0 and wait mod 6 == 3: f.click(r.centre))
+
+    proc refusals(f: FrameInfo): int =
+      for line in f.core.log:
+        if "is not empty: a project is made" in line.text: inc result
+
+    proc dismissPending(how: string) =
+      var before: int
+      step("another Create waits for the job", proc (f: FrameInfo) =
+        before = f.refusals()
+        faultyfs.install()
+        faultyfs.fault(occupied, fkHang, {foList})
+        # On Windows the requested spelling differs from the occupied folder's.
+        if occupied != dir: faultyfs.fault(dir, fkHang, {foList})
+        f.click(f.markOf("newproject.make").centre), proc (f: FrameInfo): bool =
+        doAssert f.projectWindows.making, "Create closed New project before the job answered"
+        result = faultyfs.hung() > 0 and f.markNames("newproject.refusal:").len == 0)
+      step("a pending draft cannot be edited or submitted", proc (f: FrameInfo) =
+        f.click(f.markOf("newproject.name").centre), proc (f: FrameInfo): bool =
+        doAssert not f.typing, "the name field took focus during creation"
+        f.click(f.markOf("newproject.make").centre)
+        result = true)
+      if how == "Escape":
+        step("Escape in the plot leaves New project open", proc (f: FrameInfo) =
+          igSetWindowFocus_Str("###plot")
+          f.pressKey(skEscape, true)
+          f.pressKey(skEscape, false), proc (f: FrameInfo): bool =
+          doAssert f.projectWindows.making, "Escape in the plot closed New project"
+          igSetWindowFocus_Str("###newproject")
+          result = true)
+      step(how & " closes New project during creation", proc (f: FrameInfo) =
+        case how
+        of "Escape":
+          f.pressKey(skEscape, true)
+          f.pressKey(skEscape, false)
+        of "Cancel":
+          f.click(f.markOf("newproject.cancel").centre)
+        else:
+          let r = f.markOf("newproject")
+          let halfBar = igFindWindowByName("###newproject").TitleBarHeight / 2
+          f.click(vec2(r.pos.x + r.size.x - halfBar, r.pos.y + halfBar)),
+          proc (f: FrameInfo): bool =
+        doAssert f.core.log.toSeq.allIt("is not made: ask again once" notin it.text),
+          "Create resubmitted while the job was running"
+        if wait >= 12:
+          doAssert not f.projectWindows.making, how & " left New project open"
+        if not f.projectWindows.making:
+          doAssert faultyfs.hung() > 0, "closing New project stopped the job"
+          faultyfs.release(dir)
+          if occupied != dir: faultyfs.release(occupied)
+          setFsHook(nil)
+          setIoHook(nil)
+          result = true)
+      step("the finished refusal appears in Messages", noop, proc (f: FrameInfo): bool =
+        result = f.refusals() > before
+        if result:
+          doAssert not f.projectWindows.making and f.markNames("newproject.refusal:").len == 0)
+      menu("", "New project...", @[], proc (f: FrameInfo): bool =
+        result = f.projectWindows.making
+        if result:
+          doAssert f.markNames("newproject.refusal:").len == 0,
+            "reopening New project showed an old refusal")
+      press("newproject.place", @[places], proc (f: FrameInfo): bool =
+        f.projectWindows.place == places)
+
+    for dismissal in ["Escape", "Cancel", "X"]: dismissPending(dismissal)
+
+    step("the folder is cleared for the next try", proc (f: FrameInfo) =
+      removeFile(occupied / "notes.txt")
+      removeDir(occupied), proc (f: FrameInfo): bool = true)
     # NewFramePost sees the release before Make is drawn. The previous frame's report has
     # already run, and this frame's report runs after Make applies its commands.
     var makeFrame: FrameInfo # the hook borrows this until the layout check starts
@@ -413,7 +506,8 @@ proc main*() =
       let r = f.markOf("newproject.make")
       if r.size.x > 0 and wait mod 6 == 3: f.click(r.centre)
       result = f.core.inProject and f.core.project.dir == dir and
-        f.windowTitle == "viewSEG - field")
+        f.windowTitle == "viewSEG - land"
+      if result: doAssert not f.projectWindows.making, "the made project left New project open")
     proc stopWatchingMake(f: FrameInfo) =
       igRemoveContextHook(igGetCurrentContext(), releaseHook)
     proc layoutIsNow(f: FrameInfo): bool =
