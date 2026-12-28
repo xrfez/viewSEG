@@ -111,8 +111,10 @@ proc openIndex(path: string; progress: Progress; cache: string; choice: OpenChoi
   result = IndexedFile(file: opened, size: fs.getFileSize(path), modified: modified,
     leapRead: if before == after: before else: -1)
 
-proc adopt(opened: sink IndexedFile; path: string; choice: OpenChoice): Session =
-  result = newSession(path, opened.file, opened.size, opened.modified, choice)
+proc adopt(opened: sink IndexedFile; path: string; choice: OpenChoice;
+    progress: Progress): Session =
+  result = newSession(path, opened.file, opened.size, opened.modified, choice,
+    progress = progress)
   result.noteLeapRead(opened.leapRead)
 
 proc openSession*(path: string; progress: Progress = nil; cache = "";
@@ -130,7 +132,7 @@ proc openSession*(path: string; progress: Progress = nil; cache = "";
   ## That ends: a file is opened again only at a look that finds it as the
   ## look before did, so not while it keeps changing.
   ## The session remembers unknown start delays and uses zero for them.
-  openIndex(path, progress, cache, choice).adopt(path, choice)
+  openIndex(path, progress, cache, choice).adopt(path, choice, progress)
 
 proc openScanSession*(path, cacheDir: string; progress: Progress): Session =
   ## Opens a file for a scan, reading a current index from `cacheDir`. After a walk,
@@ -146,7 +148,7 @@ proc openScanSession*(path, cacheDir: string; progress: Progress): Session =
         opened.file.saveIndex(index)
     except ValueError, IOError, OSError:
       discard
-  result = opened.adopt(path, OpenChoice())
+  result = opened.adopt(path, OpenChoice(), progress)
 
 func endsEarly*(f: SeismicFile): bool =
   ## Whether the file ended before a structure it announces was complete when
@@ -208,7 +210,7 @@ proc openCached(path: string; ctx: JobContext; to: Poster; cache: string; budget
       opened.file.saveCache(path, cache, budget, to, ctx.id)
       ctx.checkCancelled()
   ctx.setPhase "reading the records and headers"
-  result = opened.adopt(path, choice)
+  result = opened.adopt(path, choice, progress)
   ctx.checkCancelled()
 
 proc openWork*(path: string; to: Poster; cache = "";

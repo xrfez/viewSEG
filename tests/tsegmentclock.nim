@@ -15,6 +15,8 @@
 ## Treating an unplaced channel as a receiver, accepting invalid starts, or
 ## reading a SEG-Y map at open also failed the respective tests below.
 ## Reusing one GPS offset across a leap second changed a recorded instant.
+## With the slice's own GPS conversion its start inside a leap second was not the keys'.
+## Without the catch, a number past int64 raised.
 ## Taking the column's first unit for both records shifted the second record's starts.
 
 import std/[algorithm, assertions, math, options, os, sets, strutils, tables]
@@ -24,8 +26,8 @@ from parseSEG/model/traceindex import mindex
 import parseSEG/segd/blocks
 import processSEG
 import processSEG/continuous/slice
-import viewSEG/core/[correlateview, cutgather, cutgatherjobs, edits, filejobs, jobs, outputjobs, ownstarts,
-  panels, recordingkind, segmentclock, session, shotlog, state, vendormaps]
+import viewSEG/core/[correlateview, cutgather, cutgatherjobs, edits, filejobs, jobs, outputjobs,
+  ownstarts, panels, recordingkind, segmentclock, session, shotlog, state, vendormaps]
 from viewSEG/core/unknownstart import takeStarts
 from utils/kindfiles import spec, writeSpecs, writeSegySpecs, writeMultiplexed
 from utils/reopenfiles import writeSeg2
@@ -198,7 +200,7 @@ proc main*() =
       var unplaced = openSeismic(path, keys = true)
       defer: unplaced.close()
       for k in unplaced.mindex.keys.mitems: k.channel = 1
-      unplaced.takeOwnStarts(gps)
+      doAssert not unplaced.takeOwnStarts(gps)
       doAssert unplaced.traceKeys(1).firstSampleUs == some(BaseUs),
         "an unplaced channel took a vendor start"
 
@@ -217,7 +219,9 @@ proc main*() =
       defer: segy.close()
       doAssert startFieldDeclared(segy, load.registry)
       var reads = 0
-      segy.takeOwnStarts(load.registry, proc () = inc reads)
+      doAssert not segy.takeOwnStarts(load.registry, proc (done, total: int64): bool =
+        inc reads
+        true)
       doAssert reads == 0, "the SEG-Y map read trace headers"
 
     block correlatedViewKeepsItsRawKeys:
@@ -236,12 +240,21 @@ proc main*() =
       publishVendors(gps)
       defer: publishVendors(VendorRegistry())
       let path = rec / "outside-clock-range.sgd"
-      makeRecording(path, [gpsOf(segStart(0)), -1'i64, gpsOf(segStart(2)), high(int64)])
+      makeRecording(path, [gpsOf(segStart(0)), -1'i64, gpsOf(segStart(2)), high(int64),
+        7_258_118_400_000_000'i64 - 1])
       let s = openSession(path)
       defer: discard s.close()
       doAssert s.file.traceKeys(2).firstSampleUs == some(segStart(2))
       doAssert s.file.traceKeys(1).firstSampleUs.isNone, "a negative vendor start was used"
-      doAssert s.file.traceKeys(3).firstSampleUs.isNone, "a vendor start after 2200 was used"
+      for i in 3 .. 4:
+        doAssert s.file.traceKeys(i).firstSampleUs.isNone, "a vendor start after 2200 was used"
+      doAssert not s.filePtr[].takeOwnStarts(gps), "the same starts again were a change"
+
+    block aNumberPastInt64IsNoStart:
+      let field = VendorFieldFact(name: FirstSampleTimeField, unit: UnitUtc,
+        value: "99999999999999999999")
+      var decoder = StartDecoder()
+      doAssert decoder.startUs(VendorShown(blocks: @[VendorBlockFact(fields: @[field])])) == -1
 
     block startsAcrossALeapSecond:
       publishVendors(gps)
@@ -255,6 +268,10 @@ proc main*() =
       for i, raw in starts:
         doAssert s.file.traceKeys(i).firstSampleUs == some(gpsUsToUtcUs(raw)),
           "the GPS hour reused an offset across a leap second"
+      let slice = segmentClock(s.file, gps)
+      for i, raw in starts:
+        doAssert slice.times[i] == toPosixSeconds(gpsUsToUtcUs(raw)),
+          "the slice and the keys give another start to segment " & $(i + 1)
 
     block derivedMemoryKeepsHeaderKeys:
       let text = readFile(good)
@@ -677,7 +694,7 @@ proc main*() =
       var opened = openSeismic(good, keys = true)
       defer: opened.close()
       for reg in [VendorRegistry(), load.registry]:
-        opened.takeOwnStarts(reg, proc () {.gcsafe.} =
+        doAssert not opened.takeOwnStarts(reg, proc (done, total: int64): bool =
           doAssert false, "a map with no start field read trace headers")
 
     block twelve_traces_with_and_without_their_map:

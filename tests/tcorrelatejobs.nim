@@ -22,11 +22,15 @@
 ## adopted a result instead of refusing with the file's reason.
 ## An int16 source kept format code 3, so the correlation was stored as
 ## whole numbers (`format code 3`).
+## A trace without a start took the first trace's, not the record's earliest, unsaid.
 
-import std/[math, options, os, strutils]
+import std/[math, options, os, sequtils, strutils]
 import parseSEG
 import processSEG
 import viewSEG/core/[correlatejobs, cutfile, jobs, session]
+from viewSEG/core/filejobs import openSession
+from viewSEG/core/vendormaps import publishVendors
+from utils/kindfiles import clockRegistry, clockStart, writeClockRecording
 import utils/[faultyfs, waiting]
 
 const
@@ -526,6 +530,24 @@ proc main*() =
       doAssert got.traceEntry(i).channelType == chFile.traceEntry(i).channelType,
         "trace " & $i & " channel type " & $got.traceEntry(i).channelType &
         " is not " & $chFile.traceEntry(i).channelType
+
+  block unknownStarts:
+    # A continuous SEG-D record: the correlated copy is written from the traces' own starts.
+    let path = dir / "starts.sgd"
+    publishVendors(clockRegistry(dir / "clockmaps"))
+    defer: publishVendors(VendorRegistry())
+    let late = utcUsToGpsUs(4_102_444_800_000_000'i64) # 2100-01-01: SEG-D holds 1950 to 2049
+    writeClockRecording(path, [0'i64, clockStart(2), late, clockStart(1)])
+    let raw = openSession(path)
+    defer: discard raw.close()
+    let short = (0 ..< 8).mapIt(float32(it mod 3) - 1)
+    let made = correlated(raw.filePtr[], path, short, 2.0, [])
+    defer: discard made.opened.close()
+    doAssert made.lines.count("2 traces have no start time of their own: SEG-D gives them " &
+      "the record's.") == 1, $made.lines
+    for i, segment in [1, 2, 1, 1]:
+      doAssert made.opened.file.traceKeys(i).firstSampleUs ==
+        some(gpsUsToUtcUs(clockStart(segment))), "the start of trace " & $(i + 1)
 
   block unequalSeismic:
     let badPath = dir / "unequal.sgy"

@@ -20,7 +20,8 @@ map, viewSEG shows the fields by name, like any standard header.
    - **for everyone using this copy of the program**: this folder, `vendormaps/`, next to the
      program (viewSEG makes it at start when it can write there).
 3. Choose Tools > Reload vendor maps. A map dropped in while the program runs is read without
-   a restart, and the files already open show the new decode.
+   a restart, and the files already open show the new decode. The start times of a continuous
+   record are the exception: they are taken when a file is opened, so open it again.
 
 ## The sensor serial
 
@@ -42,12 +43,16 @@ serial.
 A recorder may keep the start time of every trace in a vendor block of the trace header,
 while the record's general header holds one time for all of them. When a map names such a
 field `firstSampleTime`, a count of microseconds with the unit `"us GPS"` (since 1980-01-06,
-converted with the leap seconds) or `"us UTC"` (since 1970), the cut by shot log reads it for
+converted with the leap seconds) or `"us UTC"` (since 1970), two things read it. Opening a
+SEG-D file in which one receiver has two or more different starts in a record gives each trace
+of that record its own time, for the readout, rules, station moves, checks and written files.
+A map loaded since does not change those times until the file is opened again (or its times are
+read again after a change of the leap-second table). The cut by shot log reads the field for
 every trace. At one station and component, traces that share a start time are different
 channels; traces with different start times are the segments of one channel, one after the
 other. A trace whose field is missing, in another unit, zero or not a time of 1970 to 2200 is
-left out, and the cut says how many were. A recording that crosses a leap second shows a
-one-second overlap between the segments either side of it, because each segment's GPS time is
+left out, and the cut says how many were; in the open file it has no time. A recording that
+crosses a leap second shows a one-second overlap between the segments either side of it, because each segment's GPS time is
 converted to UTC at its own instant. A file whose traces of one station and component all
 carry one start time is not taken for a recording: its own start times are in a header no
 loaded map describes.

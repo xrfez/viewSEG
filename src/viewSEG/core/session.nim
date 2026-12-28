@@ -279,7 +279,8 @@ proc otherCodes(text: string; main: int): seq[int] =
         if code > 0 and code != main and code notin result: result.add code
 
 proc newSession*(path: string; file: sink SeismicFile; size = -1'i64;
-    modified = Time(); choice = OpenChoice(); signature = SignatureFacts()): Session =
+    modified = Time(); choice = OpenChoice(); signature = SignatureFacts();
+    progress: Progress = nil): Session =
   ## A session for `file`, opened from `path`, with its gathers and the
   ## record list's rows, its coordinates and what the Headers window shows of
   ## it (`facts`, with how it was opened with `choice`); `size` and
@@ -292,9 +293,11 @@ proc newSession*(path: string; file: sink SeismicFile; size = -1'i64;
   ## memory file's bytes are not mapped from `path`.
   ## Builds missing keys, uses zero for unknown delays, and applies vendor clocks to
   ## segmented SEG-D records. Save the index cache before this call to retain header keys.
+  ## `progress` follows the read of those clocks, in traces; when it returns false,
+  ## `SegCancelledError` is raised.
   result = Session(path: path, file: file, size: size, modified: modified, signature: signature)
   result.unknownStarts = result.file.takeStarts()
-  result.file.takeOwnStarts(currentVendors())
+  discard result.file.takeOwnStarts(currentVendors(), progress)
   result.gathers = result.file.gathers
   result.zeroKept = keepZeroRecords(result.file, result.gathers)
   result.records = recordRows(result.file, result.gathers)

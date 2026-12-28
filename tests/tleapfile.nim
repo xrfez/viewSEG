@@ -19,6 +19,8 @@
 ## the time moved by 0 seconds because the re-read had yet to finish.
 
 ## Without reapplying the vendor starts after reading the headers, the two starts collapsed.
+## With the revision left alone when only the vendor starts changed a key, "the new starts
+## were not published".
 
 import std/[math, monotimes, os, strutils, times]
 import parseSEG
@@ -355,7 +357,9 @@ proc main*() =
       publishVendors(clockRegistry(fx.dir / "clockmaps"))
       defer: publishVendors(VendorRegistry())
       st.apply Command(kind: ckOpen, paths: @[path])
-      doAssert st.settle(st.sessions.len == 1)
+      # an earlier block's leap generation makes the open queue a re-read, which raises the
+      # revision too: wait for its end
+      doAssert st.settle(st.sessions.len == 1 and st.jobs.active.len == 0)
       let s = st.sessions[0]
       let rev = s.keysRevision
       st.apply Command(kind: ckAddLeap, leapYear: 2027, leapMonth: 1, leapStep: 1)
@@ -363,6 +367,57 @@ proc main*() =
       for i in 0..<s.len:
         doAssert s.file.traceKeys(i).firstSampleUs.get(0) ==
           (July2027 - 1) * 1_000_000 + int64(i) * gap, "re-read lost vendor start " & $(i + 1)
+      useLeapTable(shipped)
+
+    block mapLoadedAfterTheOpen:
+      # The added leap second is later than the file, so its header times stay as they are;
+      # only the map, loaded since, gives the traces their own starts.
+      useLeapTable(shipped)
+      let path = fx.dir / "late-map.sgd"
+      writeClockRecording(path, [clockStart(0), clockStart(1)])
+      var st = initAppState()
+      defer: st.shutdown()
+      st.apply Command(kind: ckOpen, paths: @[path])
+      doAssert st.settle(st.sessions.len == 1 and st.jobs.active.len == 0)
+      let s = st.sessions[0]
+      let rev = s.keysRevision
+      install()
+      fault(path, fkHang, {foHeaders})
+      defer: release(path)
+      doAssert s.file.traceKeys(1).time == s.file.traceKeys(0).time
+      publishVendors(clockRegistry(fx.dir / "clockmaps"))
+      defer: publishVendors(VendorRegistry())
+      st.apply Command(kind: ckAddLeap, leapYear: 2027, leapMonth: 1, leapStep: 1)
+      # The starts are read after the headers: held there, the job shows that read's progress.
+      doAssert waitUntil(hung() == 1), "no header read was marked"
+      for j in st.jobs.list:
+        if j.state == jsRunning:
+          doAssert j.progress.done == 0 and j.progress.total == 2, $j.progress
+      release(path)
+      doAssert st.settle(s.keysRevision > rev), "the new starts were not published"
+      doAssert s.file.traceKeys(1).firstSampleUs == some(gpsUsToUtcUs(clockStart(1)))
+      useLeapTable(shipped)
+
+    block noStartChanged:
+      # Both traces start together, so the record keeps its header times: read again, the
+      # file is as it was.
+      useLeapTable(shipped)
+      let path = fx.dir / "one-start.sgd"
+      writeClockRecording(path, [clockStart(1), clockStart(1)])
+      var st = initAppState()
+      defer: st.shutdown()
+      publishVendors(clockRegistry(fx.dir / "clockmaps"))
+      defer: publishVendors(VendorRegistry())
+      st.apply Command(kind: ckOpen, paths: @[path])
+      doAssert st.settle(st.sessions.len == 1 and st.jobs.active.len == 0)
+      let rev = st.sessions[0].keysRevision
+      install()
+      let before = calls(foHeaders, path)
+      st.apply Command(kind: ckAddLeap, leapYear: 2027, leapMonth: 1, leapStep: 1)
+      doAssert st.settle(calls(foHeaders, path) > before and st.jobs.active.len == 0),
+        "the file was not read again"
+      doAssert st.sessions[0].keysRevision == rev, "keys that stayed got a new revision"
+      doAssert st.sessions[0].file.keysRevision == rev
       useLeapTable(shipped)
 
     block cancelReread:

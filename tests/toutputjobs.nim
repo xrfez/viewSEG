@@ -22,6 +22,9 @@
 ## sample 3 0.46603155 vs 0.0".
 
 ## Without the session starts, SEG-Y output wrote every segment at the first start.
+## With SEG-D written from the keys as they are, a first trace without a start failed the
+## write ("SEG-D record 7 has no recording time") and a later one took the first trace's,
+## unsaid. With the first known start in place of the earliest, the case "later" failed.
 
 import std/[math, os, sequtils, strutils, tables]
 when defined(windows):
@@ -232,6 +235,119 @@ proc main*() =
       for i in 0..<written.len:
         doAssert written.file.traceKeys(i).firstSampleUs.get(0) == gpsUsToUtcUs(clockStart(i)),
           name & " lost the start of segment " & $(i + 1)
+
+  block unknownStartsInSegdFromKeys:
+    let sourceDir = dir / "undated"
+    createDir(sourceDir)
+    publishVendors(clockRegistry(dir / "clockmaps"))
+    defer: publishVendors(VendorRegistry())
+    let late = utcUsToGpsUs(4_102_444_800_000_000'i64) # 2100-01-01: SEG-D holds 1950 to 2049
+    let (a, b, c) = (clockStart(0), clockStart(1), clockStart(2))
+    let header = gpsUsToUtcUs(a) # the record's time in its general headers
+    const
+      One = "1 trace has no start time of its own: SEG-D gives it the record's."
+      Two = "2 traces have no start time of their own: SEG-D gives them the record's."
+    type Case = tuple[name: string; starts, killed: seq[int64]; wanted: seq[int64]; line: string]
+    let cases: seq[Case] = @[
+      ("first", @[a, 0'i64, c], @[0'i64], @[a, c], One),
+      ("second", @[a, 0'i64, b, c], @[3'i64], @[a, a, b], One),
+      ("later", @[c, 0'i64, b, a], @[2'i64], @[c, a, a], One),
+      ("afterRange", @[b, late, c, 0'i64, a], @[4'i64], @[b, a, c, a], Two),
+      ("allUnusable", @[late, late + 80_000, b], @[2'i64], @[b, b], Two),
+      ("none", @[a, b, c], @[1'i64], @[a, c], "")]
+    for (name, starts, killed, wanted, line) in cases:
+      let path = sourceDir / (name & ".sgd")
+      writeClockRecording(path, starts)
+      let s = openSession(path)
+      defer: discard s.close()
+      var edits: FileEdits
+      for t in killed: doAssert edits.change(teKilled, [int(t)], true) == 1
+      let dest = dir / ("undated-" & name & ".sgd")
+      let got = runJob(s.filePtr[], path, dest, OutputOptions(format: ofSegd, dropKilled: true),
+        edits, @[path])
+      doAssert got.st == jsDone, name & ": " & got.error
+      doAssert got.wrote.lines.filterIt("start time of" in it) ==
+        (if line.len > 0: @[line] else: @[]), name & ": " & $got.wrote.lines
+      var written = openSeismic(dest, keys = true)
+      defer: written.close()
+      doAssert written.len == wanted.len
+      for i, us in wanted:
+        doAssert written.traceKeys(i).firstSampleUs == some(gpsUsToUtcUs(us)),
+          name & ": the start of written trace " & $(i + 1) & " is " &
+          $written.traceKeys(i).firstSampleUs
+
+    block noKnownStartInTheRecord:
+      let path = sourceDir / "bare.sgd"
+      writeClockRecording(path, [late, late + 80_000, 0'i64])
+      let s = openSession(path)
+      defer: discard s.close()
+      var edits: FileEdits
+      doAssert edits.change(teKilled, [2], true) == 1
+      let dest = dir / "undated-bare.sgd"
+      let got = runJob(s.filePtr[], path, dest, OutputOptions(format: ofSegd, dropKilled: true),
+        edits, @[path])
+      doAssert got.st == jsDone, got.error
+      doAssert Two in got.wrote.lines, $got.wrote.lines
+      var written = openSeismic(dest, keys = true)
+      defer: written.close()
+      for i in 0 ..< written.len:
+        doAssert written.traceKeys(i).firstSampleUs == some(header),
+          "the record's header time was not used"
+
+    block correlatedFromTheKeys:
+      let path = sourceDir / "sweeps.sgd"
+      writeClockRecording(path, [a, 0'i64, c])
+      let s = openSession(path)
+      defer: discard s.close()
+      var edits: FileEdits
+      doAssert edits.change(teKilled, [0], true) == 1
+      let dest = dir / "undated-correlated.sgd"
+      let sweep = (0 ..< 8).mapIt(float32(it mod 3) - 1)
+      let got = runJob(s.filePtr[], path, dest, OutputOptions(format: ofSegd, dropKilled: true,
+        correlation: some(OutputCorrelation(reference: sweep, referenceDtMs: 2.0))), edits, @[path])
+      doAssert got.st == jsDone, got.error
+      doAssert got.wrote.lines.count(One) == 1, $got.wrote.lines
+      var written = openSeismic(dest, keys = true)
+      defer: written.close()
+      doAssert written.traceKeys(0).firstSampleUs == some(header)
+      doAssert written.traceKeys(1).firstSampleUs == some(gpsUsToUtcUs(c))
+
+    block segySourceWithoutTimes:
+      # Record 1 has no time; record 2 has one, or one before 1950, which SEG-D cannot hold.
+      for dated in [true, false]:
+        let path = sourceDir / ("segy-" & $dated & ".sgy")
+        var w = openSeismicWriter(path, SegyOutputOptions(traceSorting: 1, measurementSystem: 1))
+        for i in 0 .. 1:
+          var k = initTraceKeys()
+          (k.record, k.channel, k.t0Ms, k.intervalUs) = (float64(i + 1), 1.0, 0.0, 2000.0)
+          if i == 1: k.time = if dated: 1_700_000_000.0 else: -700_000_000.0
+          k.status = tsLive
+          w.writeTrace(k, newSeq[float32](16))
+        doAssert w.close().len == 0
+        var src = openSeismic(path, keys = true)
+        defer: src.close()
+        let dest = dir / ("undated-segy-" & $dated & ".sgd")
+        let got = runJob(src, path, dest, OutputOptions(format: ofSegd), FileEdits(), @[path])
+        if dated:
+          doAssert got.st == jsDone, got.error
+          doAssert One in got.wrote.lines, $got.wrote.lines
+          var written = openSeismic(dest, keys = true)
+          defer: written.close()
+          doAssert written.traceKeys(0).firstSampleUs == some(1_700_000_000_000_000'i64)
+        else:
+          doAssert got.st == jsFailed and not fileExists(dest)
+          doAssert "no trace of the file has a recording time." in got.wrote.reason,
+            got.wrote.reason
+          # The header read is the file's: one that fails is said, and a copy in memory has none.
+          fault(path, fkFail, {foHeaders})
+          defer: release(path)
+          let failed = runJob(src, path, dest, OutputOptions(format: ofSegd), FileEdits(), @[path])
+          doAssert failed.st == jsFailed and path in failed.wrote.reason, failed.wrote.reason
+          var copy = openSeismicBytes(cast[seq[byte]](readFile(path)), path, keys = true)
+          defer: copy.close()
+          let inMemory = runJob(copy, path, dest, OutputOptions(format: ofSegd), FileEdits(),
+            @[path])
+          doAssert "has a recording time" in inMemory.wrote.reason, inMemory.wrote.reason
 
   block streamsWithoutAWholeFileList:
     ## Seen to fail: `groups` held every trace, and a second `sortRowsInto`

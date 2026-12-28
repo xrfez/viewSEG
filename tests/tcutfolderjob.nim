@@ -17,7 +17,8 @@
 ## result (`holdsRef`); a flight let go once its job was listed cancelled, its work still
 ## running (`over` as `ended`); the kept facts copied, not shared; a start 10 µs before a
 ## file's end given to that file ("shots of a.sgy 1"). With a wide-gap file read as
-## continuous, the folder slice wrote it.
+## continuous, the folder slice wrote it. With the check's or the slice's open given no
+## progress, "the check read on after the cancel" and "the slice read on after the cancel".
 ## Without the slice unit note in the file's line, the folder hid the mismatch. With a
 ## survey's unit taken for survey positions, a folder without any was "in two units".
 
@@ -25,6 +26,8 @@ import std/[algorithm, assertions, atomics, monotimes, os, sequtils, strutils, t
 import parseSEG
 import viewSEG/core/[cutfolderjobs, cutgather, filesystem, jobs, join, recordingkind, shotlog]
 import viewSEG/view/cutfolderwords
+from viewSEG/core/vendormaps import publishVendors
+from utils/kindfiles import clockRegistry, clockStart, writeClockRecording
 import utils/waiting
 
 const
@@ -106,6 +109,15 @@ proc slowHook(op: FsOp; path: string) {.nimcall, gcsafe, raises: [OSError].} =
       slowIn.store true
       let deadline = getMonoTime() + Patience * 2
       while not slowGate.isOpen and getMonoTime() < deadline: sleep 1
+
+var
+  heldStarts: Gate
+  holdFrom: Atomic[int] ## the header read of `starts.sgd`, from 1, that waits
+  headerReads: Atomic[int]
+
+proc startsHook(op: FsOp; path: string) {.nimcall, gcsafe, raises: [OSError].} =
+  if op == foHeaders and path.extractFilename == "starts.sgd":
+    if headerReads.fetchAdd(1) + 1 == holdFrom.load: discard waitUntil(heldStarts.isOpen)
 
 proc holdsRef[T](x: T): bool =
   ## Whether a value of type `T` can hold a `ref` or a proc (a `ptr` is not counted).
@@ -498,6 +510,41 @@ proc main*() =
     p.vendorGen = 1
     doAssert fileOf(run(jobs, p, first.known).res, "k.sgy").sliceable,
       "facts of other maps were kept"
+
+  block a_cancel_ends_the_read_of_a_recordings_starts:
+    # Every trace's start is read when a file is opened, by the check and by the slice.
+    let folder = dir / "starts"
+    createDir(folder)
+    writeClockRecording(folder / "starts.sgd", toSeq(0 ..< 9000).mapIt(clockStart(it)))
+    publishVendors(clockRegistry(dir / "startmaps"))
+    setFsHook(startsHook)
+    defer:
+      heldStarts.open()
+      setFsHook(nil)
+      publishVendors(VendorRegistry())
+    let v = logOf([1], [2_000_000'i64])
+    var p = FolderPlan(folder: folder, destFolder: dir / "startsout", rows: v.rows,
+      opts: initCutOptions(1000.0), cacheDir: dir / "cache")
+    proc cancelledAt(read: int; known: KnownFacts): int =
+      ## The header reads after a cancel at header read `read`.
+      headerReads.store 0
+      holdFrom.store read
+      heldStarts.close()
+      var flight = jobs.startFolder(p, known)
+      doAssert waitUntil(headerReads.load == read), "header read " & $read & " never came"
+      discard jobs.cancel(flight.job)
+      heldStarts.open()
+      doAssert waitUntil(flight.over(jobs))
+      doAssert jobs.info(flight.job).get.state == jsCancelled
+      discard flight.take()
+      headerReads.load - read
+    doAssert cancelledAt(1, KnownFacts()) == 0, "the check read on after the cancel"
+    holdFrom.store 0
+    let checked = run(jobs, p)
+    doAssert checked.res.files[0].sliceable, $checked.res.files
+    p.write = true
+    # The check's facts are kept, so the first header read is the slice's.
+    doAssert cancelledAt(1, checked.known) == 0, "the slice read on after the cancel"
 
   block a_wide_gap_file_is_not_sliced:
     # one receiver, a 2 s trace every 4 s: the folder slice refuses it in the window's words

@@ -167,7 +167,8 @@ proc inspect(ctx: JobContext; path, cacheDir: string; forced: Option[RecordingKi
   try:
     fs.unmappedFail(path)
     let index = indexCacheFile(cacheDir, path)
-    s = openSession(path, nil, if index.len > 0 and fs.fileExists(index): index else: "")
+    let going: Progress = proc (done, total: int64): bool = not ctx.cancelled
+    s = openSession(path, going, if index.len > 0 and fs.fileExists(index): index else: "")
     if s.file.kind == skUnknown: result.skip = NotRecording
     elif s.isSignature: result.skip = SignatureFile
     elif s.file.len == 0: result.skip = "it has no traces"
@@ -287,7 +288,8 @@ proc sliceOne(ctx: JobContext; plan: FolderPlan; f: var FolderFile; shots: seq[S
   try:
     try:
       let index = indexCacheFile(plan.cacheDir, f.path)
-      s = openSession(f.path, nil, if index.len > 0 and fs.fileExists(index): index else: "")
+      let going: Progress = proc (done, total: int64): bool = not ctx.cancelled
+      s = openSession(f.path, going, if index.len > 0 and fs.fileExists(index): index else: "")
       let report = proc (done, total: int64): bool {.gcsafe.} =
         ctx.progress(Unit * unit + (if total > 0: Unit * min(done, total) div total else: 0'i64),
           Unit * units)

@@ -17,14 +17,16 @@
 ## progress left out of that hook ("indexing" at 0 of 0).
 ##
 ## Without the session's vendor start extraction, a drop opened with the record clock.
+## With the open's progress not handed on to the read of the starts, "from disk: progress"
+## showed the walk's; with its answer ignored, "the read went on after the cancel".
 ##
 ## Runs alone: it bounds the time stopping the jobs takes (1 s).
 
-import std/[atomics, options, os, strutils, times]
+import std/[atomics, options, os, sequtils, strutils, times]
 import parseSEG
 import viewSEG/core/[filejobs, filesystem, state]
 from viewSEG/core/vendormaps import publishVendors
-from utils/kindfiles import clockRegistry, clockStart, writeClockRecording
+from utils/kindfiles import clockRegistry, clockStart, spec, writeClockRecording, writeSpecs
 import utils/[fixtures, waiting]
 
 var
@@ -36,6 +38,20 @@ proc holdAfterWalk(op: FsOp; path: string) {.nimcall, gcsafe, raises: [OSError].
   ## An open looks at its file's size and time first thing after the walk.
   if op == foMapped: walker.store(getThreadId())
   elif op == foStat and walker.load == getThreadId(): discard waitUntil(walked.isOpen)
+
+var
+  startsPath: string ## the file whose header reads are held and counted
+  startsHeld: Gate   ## closed: they wait
+  startReads: Atomic[int]
+
+proc holdStarts(op: FsOp; path: string) {.nimcall, gcsafe, raises: [OSError].} =
+  {.cast(gcsafe).}:
+    if op == foHeaders and path == startsPath:
+      startReads += 1
+      discard waitUntil(startsHeld.isOpen)
+
+proc failStarts(op: FsOp; path: string) {.nimcall, gcsafe, raises: [OSError].} =
+  if op == foHeaders: raise newException(OSError, "Input/output error")
 
 func has(log: MessageLog; part: string; severity = sevInfo): bool =
   for e in log:
@@ -157,6 +173,66 @@ proc main*() =
       doAssert st.sessions[0].file.fromCache
       doAssert st.sessions[0].file.traceKeys(1).firstSampleUs == stamp,
         "the cached file read the record clock"
+
+  block cancelledWhileTheStartsAreRead:
+    # Each open is held at its first header read, cancelled there and let go: it must not
+    # read on. The open without a current index cache walks the file first.
+    withFixtures fx:
+      const Traces = 9000 # the read asks at every 4096 traces, or 256 where maps differ
+      let path = fx.dir / "continuous.sgd"
+      writeClockRecording(path, toSeq(0 ..< Traces).mapIt(clockStart(it)))
+      let mixed = fx.dir / "mixed.sgd"
+      writeFile(mixed, readFile(writeSpecs(fx.dir, "other.sgd", [spec(0, 0)])) & readFile(path))
+      publishVendors(clockRegistry(fx.dir / "maps"))
+      let jobs = initJobs()
+      let box = initInbox()
+      defer:
+        startsHeld.open()
+        jobs.stop()
+        setFsHook(nil)
+        publishVendors(VendorRegistry())
+      let cache = indexCacheFile(fx.dir / "index", path)
+      proc scan(path, cacheDir: string): JobWork =
+        result = proc (ctx: JobContext) {.gcsafe.} =
+          discard openScanSession(path, cacheDir, proc (done, total: int64): bool =
+            ctx.progress(done, total))
+      proc plain(path: string): JobWork =
+        result = proc (ctx: JobContext) {.gcsafe.} =
+          discard openSession(path, proc (done, total: int64): bool = ctx.progress(done, total))
+      let opens: seq[tuple[name, path: string; total: int; work: JobWork]] = @[
+        ("from disk", path, Traces, openWork(path, box.poster, cache)),
+        ("from the index cache", path, Traces, openWork(path, box.poster, cache)),
+        ("ahead", path, Traces, prepareWork(path, box.poster, cache, 0 .. 9, 1, 0 .. 9)),
+        ("in a scan", path, Traces, scan(path, fx.dir / "scan")),
+        ("in a scan from the cache", path, Traces, scan(path, fx.dir / "scan")),
+        ("by a session", path, Traces, plain(path)),
+        ("with maps that differ", mixed, Traces + 1, openWork(mixed, box.poster))]
+      for (name, file, total, work) in opens:
+        startsPath = file
+        startReads.store 0
+        startsHeld.close()
+        setFsHook(holdStarts)
+        let id = jobs.submit(JobSpec(title: "Open " & name, lane: jlInteractive, reads: @[file]),
+          work)
+        doAssert waitUntil(startReads.load == 1), name & ": no header read was marked"
+        let shown = jobs.info(id).get.progress
+        doAssert shown.done == 0 and shown.total == total, name & ": progress " & $shown
+        discard jobs.cancel(id)
+        startsHeld.open()
+        doAssert waitUntil(jobs.info(id).get.state in {jsDone, jsFailed, jsCancelled}), name
+        doAssert jobs.info(id).get.state == jsCancelled, name & ": " & $jobs.info(id).get.state
+        doAssert startReads.load == 1, name & ": the read went on after the cancel, " &
+          $startReads.load & " header reads"
+      doAssert fileExists(cache), "the open kept no index cache"
+      setFsHook(failStarts)
+      let id = jobs.submit(JobSpec(title: "Open unread", lane: jlInteractive, reads: @[path]),
+        proc (ctx: JobContext) {.gcsafe.} =
+        let s = openSession(path)
+        if s.file.traceKeys(1).time != s.file.traceKeys(0).time or s.facts.problems.len != 1:
+          raise newException(ValueError, "starts that could not be read changed the keys, or " &
+            "nothing was said: " & $s.facts.problems))
+      doAssert waitUntil(jobs.info(id).get.state in {jsDone, jsFailed, jsCancelled})
+      doAssert jobs.info(id).get.state == jsDone, jobs.info(id).get.error
 
   block staleCacheIsNotUsed:
     # The file changed after its cache was saved: parseSEG walks it again and

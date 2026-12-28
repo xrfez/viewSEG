@@ -188,7 +188,12 @@ proc leapRereadWork*(file: ptr SeismicFile; path: string; session: SessionId;
           changed = true
         at = last
         if n > 0: discard ctx.progress(at, n)
-      file[].takeOwnStarts(currentVendors())
+      let shown: Progress = proc (done, total: int64): bool =
+        discard ctx.progress(done, total)
+        true # committed: a cancel no longer stops the read
+      if file[].takeOwnStarts(currentVendors(), shown):
+        inc file[].mindex.keysRevision
+        changed = true
       revision = file[].keysRevision
     to.post Msg(job: ctx.id, kind: mkLeap, leapSession: session, leapChanged: changed,
       leapRevision: revision)

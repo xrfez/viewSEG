@@ -48,26 +48,47 @@ type SegmentClock* = object
   unevenChannels*: int
     ## stations and components whose start times do not all have the same number of traces
 
-proc startUs(unit: string; value: int64): int64 =
+type StartDecoder* = object
+  ## Reads start counts. It remembers the offset of the GPS hour converted last, as a look at
+  ## the leap-second table for each trace costs more than the rest of the read. Make a new
+  ## one for each file: it does not see a change of the table.
+  first, last, offset: int64
+  crossesLeap: bool
+
+proc utcFromGps(d: var StartDecoder; gpsUs: int64): int64 =
+  if gpsUs < d.first or gpsUs > d.last:
+    # Leap entries are on distinct UTC dates, so at most one can affect a GPS hour.
+    # Reuse the conversion only if the offsets at both ends agree.
+    const HourUs = 3_600_000_000'i64
+    d.first = gpsUs div HourUs * HourUs
+    d.last = d.first + HourUs - 1
+    d.offset = gpsUsToUtcUs(d.first) - d.first
+    d.crossesLeap = gpsUsToUtcUs(d.last) - d.last != d.offset
+  if d.crossesLeap: gpsUsToUtcUs(gpsUs) else: gpsUs + d.offset
+
+proc startUs*(d: var StartDecoder; unit: string; value: int64): int64 =
   ## UTC microseconds of a start time in `unit`; -1 when the unit is another
   ## or the value is zero, negative or not a time of 1970..2200.
   result = -1
-  if value > 0:
+  if value > 0 and value < MaxUtcUs: # a GPS count is less than its UTC one
     case unit
     of UnitUtc: result = value
-    of UnitGps: result = gpsMicrosToUtcMicros(value)
+    of UnitGps: result = d.utcFromGps(value)
     else: discard
-    if result <= 0 or result >= MaxUtcUs: result = -1
+    if result >= MaxUtcUs: result = -1
 
-proc fieldUs(shown: VendorShown): int64 =
-  ## The usable start of a trace's decoded blocks, or -1.
+proc startUs*(d: var StartDecoder; shown: VendorShown): int64 =
+  ## The first usable start of a trace's decoded blocks, UTC microseconds, or -1.
   result = -1
   for b in shown.blocks:
     for f in b.fields:
       if f.name == FirstSampleTimeField and result < 0:
-        var v = 0'i64
-        let used = parseBiggestInt(f.value, v)
-        if used > 0 and used == f.value.len: result = startUs(f.unit, v)
+        try:
+          var v = 0'i64
+          let used = parseBiggestInt(f.value, v)
+          if used > 0 and used == f.value.len: result = d.startUs(f.unit, v)
+        except ValueError:
+          discard # A value past int64 is not a time.
 
 type Place = tuple[how: int8; a, b: float64; index: int16; channel: float64; component: uint8;
     sub: int]
@@ -241,10 +262,11 @@ proc segmentClock*(f: SeismicFile; reg: VendorRegistry;
   ## readable.
   if reg.maps.len == 0 or f.len == 0 or not startFieldDeclared(f, reg): return
   var us = newSeq[int64](f.len)
+  var decoder = StartDecoder()
   var found = 0
   for i in 0 ..< f.len:
     if check != nil and i mod CheckEvery == 0: check()
-    us[i] = fieldUs(vendorTrace(f, i, reg))
+    us[i] = decoder.startUs(vendorTrace(f, i, reg))
     if us[i] >= 0: inc found
   if found == 0: return
   var times = newSeq[float64](f.len)
