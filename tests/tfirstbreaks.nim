@@ -601,7 +601,7 @@ proc main*() =
         $near & " of " & $checked & " picks within 12 ms of the arrival"
       doAssert abs(b.pickOf(700) - arrivalMs(offsetOf(700 mod Traces))) <= 12,
         "delayed record: " & $b.pickOf(700)
-      doAssert b.shiftOf(700) == 0.0
+      doAssert b.plotShift(700, b.originMs) == 0.0
       f.close()
 
   block aTraceThatStartsLaterIsDrawnWhereItsSamplesAre:
@@ -610,7 +610,8 @@ proc main*() =
         if i == 5: k.t0Ms = 50
         arrivalMs(k.offset))
       let b = breaksOf(path)
-      doAssert b.shiftOf(5) == -50.0 and b.shiftOf(6) == 0.0, $b.shiftOf(5)
+      doAssert b.plotShift(5, b.originMs) == -50.0 and b.plotShift(6, b.originMs) == 0.0,
+        $b.plotShift(5, b.originMs)
       # its time is on its own axis (its break is at the true time), the plot's is 50 ms earlier
       doAssert abs(b.pickOf(5) - arrivalMs(offsetOf(5))) <= 12 and
         abs(b.modelOf(5) - arrivalMs(offsetOf(5))) <= 8

@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+When the trace filter or a hidden killed trace takes the record's first trace out of the plot
+and the next one starts at another time, the first-break bars, the stored marks and the window of
+**Normalized**, **Each trace, around the first break** now stay on their samples. An agent
+reads the corrected times in `alignMs`, `drawnPickMs` and `drawnModelMs`, and its strip
+picture is cut at them.
+
 Distortion counts the harmonics up to 200 Hz, or up to the sweep's top where that is
 higher; before, only up to the top. A sweep that ends below 200 Hz (8-110 Hz, say) shows a
 higher distortion than before, and its verdict may change.

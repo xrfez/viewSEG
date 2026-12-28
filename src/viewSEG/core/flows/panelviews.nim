@@ -385,7 +385,7 @@ proc refreshAround*(state: var AppState; k: int): bool =
   for i, t in p.shown:
     let m = breaks.modelOf(t)
     own[i] = if m.isNaN or m.classify == fcInf or m.classify == fcNegInf: NaN
-             else: m + breaks.shiftOf(t)
+             else: m + breaks.plotShift(t, p.layout.t0Ms)
     if not own[i].isNaN: inc modelled
   let centres = fillGaps(own, MaxNeighbourGap).times
   cache.entries = entriesAround(p.shown, centres)

@@ -25,9 +25,12 @@
 ## windows did not follow the model"; with the whole-trace fallback left out for a window of
 ## fewer than 8 samples, the span checks; with the label not saying the fallback, "no model:
 ## the label"; with the gap 4 or 6 places instead of 5, "the gaps: (mode: on, traces: 60,
-## whole: 30" and "whole: 25".
+## whole: 30" and "whole: 25"; with the picker's origin (`shiftOf`) instead of the plot's
+## (`plotShift`) in a centre, "first trace at 40.0 ms, killed and hidden, trace 3: drawn at 0.11"
+## (11.1 when it starts 40 ms earlier) and "fitted, trace 3: the window is at 108.1 ms, the model
+## bar at 68.1".
 
-import std/[math, os, sequtils, strutils]
+import std/[math, options, os, sequtils, strutils]
 import parseSEG
 import processSEG/core/workspace
 import processSEG/gain/gain
@@ -35,7 +38,9 @@ from processSEG/qc/breakline import fillGaps
 import viewSEG/core/[breakmodel, breaknorm, firstbreakjobs, firstbreaks, gainlabel, geometry,
   jobs, orientation, panels, sorting]
 import viewSEG/core/state
+from viewSEG/core/flows/panelviews import aroundSpecOf
 import utils/[aroundfiles, fixtures, waiting, tilefixtures]
+from utils/breakfiles import customShot
 
 var
   holdBreaks, breaksHeld: Gate
@@ -390,6 +395,85 @@ proc main*() =
       for row in [0, 3, 20]:
         let o = st.onset(row, aligned = true)
         doAssert o > 0.85 and o < 1.15, "time across, trace " & $row & ": " & $o
+      st.shutdown()
+
+  block hidingTheFirstTraceKeepsTheWindowsAtTheModelBar:
+    var misses: seq[string]
+    for start in [-LaterMs, 0.0, LaterMs]:
+      let first = start # a loop variable over an array cannot be captured
+      withFixtures fx:
+        var st = initAppState()
+        defer: st.shutdown()
+        var settings = st.settings
+        settings.hideKilled = true
+        st.apply Command(kind: ckSettings, settings: settings)
+        st.openShot(fx.aroundShot("first.sgy", alignment = true, firstStart = some(first)))
+        let all = st.main.layers[0].filter
+        var filtered = all
+        filtered.components = {uint8(FirstComponent)}
+
+        proc check(name: string; hidden: bool) =
+          let label = "first trace at " & $first & " ms, " & name
+          let origin = if hidden: 0.0 else: first
+          doAssert st.settle(st.main.shown.len == Traces - ord(hidden) and
+            st.main.layout.t0Ms == origin and st.main.around.mode == amOn and st.answered and
+            st.jobs.active.len == 0 and not st.sorting(0)), label & ": " & $st.main.around
+          doAssert (0 notin st.main.shown) == hidden, label
+          for row in [3, 7, 25, 40]:
+            let at = arrivalMs(row) - startOf(row) + origin
+            let level = st.shown.lastTile.peak(row, at - 5, at + 50)
+            if level < 0.85 or level > 1.15:
+              misses.add label & ", trace " & $row & ": drawn at " & $level
+
+        # the first trace is filtered out while the picks are being made
+        holdBreaks.close()
+        breaksHeld.close()
+        setJobHook(breaksHook)
+        defer:
+          holdBreaks.open()
+          setJobHook(nil)
+        st.scope(true, before = 10, after = 40)
+        doAssert waitUntil(breaksHeld.isOpen), "the first-break job did not start"
+        st.apply Command(kind: ckFilter, panel: MainPanel, filter: filtered)
+        holdBreaks.open()
+        setJobHook(nil)
+        check("filtered out during the picking", hidden = true)
+        st.apply Command(kind: ckFilter, panel: MainPanel, filter: all)
+        check("shown", hidden = false)
+        st.apply Command(kind: ckEdit, panel: MainPanel, edit: teKilled, on: true,
+          edited: @[st.sessions[0].base])
+        check("killed and hidden", hidden = true)
+        st.apply Command(kind: ckSort, panel: MainPanel,
+          order: @[SortKey(field: hfChannel, descending: true)])
+        check("killed and hidden, sorted", hidden = true)
+        doAssert st.main.shown[0] == Traces - 1, "the sort was not drawn"
+    doAssert misses.len == 0, misses.join("\n")
+
+  block aFittedModelsWindowsFollowThePlotsStart:
+    # one arrival a trace: the burst of the other shot leaves no confident pick to fit
+    proc keys(i: int; k: var TraceKeys): float64 =
+      k.offset = offsetOf(i)
+      k.t0Ms = if i == 0: LaterMs else: startOf(i)
+      result = arrivalMs(i)
+    withFixtures fx:
+      var st = initAppState()
+      var settings = st.settings
+      settings.hideKilled = true
+      st.apply Command(kind: ckSettings, settings: settings)
+      st.openShot(fx.customShot("fitted.sgy", Traces, keys))
+      st.scope(true, model = BreakModel())
+      st.apply Command(kind: ckEdit, panel: MainPanel, edit: teKilled, on: true,
+        edited: @[st.sessions[0].base])
+      doAssert st.settle(st.main.shown.len == Traces - 1 and
+        st.main.layout.t0Ms == 0 and st.main.around.mode == amOn and st.answered and
+        st.jobs.active.len == 0), "fitted: " & $st.main.around
+      let b = st.shownBreaks(0)
+      doAssert b.hasFit and not b.isGiven
+      let windows = st.aroundSpecOf(0).entries
+      for row in [3, 7, 25, 40]:
+        let (centre, want) = (windows.centreOf(row), b.modelOf(row) - startOf(row))
+        doAssert abs(centre - want) < 1e-6, "fitted, trace " & $row & ": the window is at " &
+          $centre & " ms, the model bar at " & $want
       st.shutdown()
 
   block noModelFallsBackToEachTraceInWords:

@@ -351,7 +351,7 @@ func setRule*(b: var FirstBreaks) =
   b.offModel = b.rule.nFlagged
   b.medianDiffMs = b.rule.medianMs
 
-func shiftOf*(b: FirstBreaks; trace: int): float64 =
+func shiftOf(b: FirstBreaks; trace: int): float64 =
   ## Header alignment in ms from file trace `trace` to the picker's `originMs`.
   ## Returns 0 when the trace has no alignment.
   let i = b.place(trace)

@@ -376,7 +376,7 @@ proc marksStanding(marks: PickMarks): JsonNode =
 
 proc shiftsOf(b: FirstBreaks; e: FileEdits; c: PickContext; i: int): tuple[align, edit: float64] =
   let t = b.first + i
-  result = (b.plotShift(t, c.plotT0Ms), displayShiftMs(e, t, c.dtMs,
+  (b.plotShift(t, c.plotT0Ms), displayShiftMs(e, t, c.dtMs,
     c.ruleKilled.binarySearch(t) >= 0))
 
 proc pickRow(b: FirstBreaks; keys: openArray[TraceKeys]; e: FileEdits; c: PickContext;

@@ -1107,8 +1107,8 @@ zeros. A time in that padding is refused with the source trace's time range.
 **Time base.** `pickMs`, `modelMs` and `residualMs` are the record's file time. `alignMs` moves a
 trace's times onto the displayed plot's time axis, including when a filter changes the first
 visible seismic trace. `drawnPickMs` adds that alignment and `editShiftMs` to the pick.
-`drawnModelMs` adds the alignment to the model. `screenshot` with `strip` uses those same plot
-coordinates.
+`drawnModelMs` adds the alignment to the model. Both are plot time, the time of what
+`screenshot` shows and its `strip` is in.
 
 **Flags** (`picks`): `killed`, `offModel`, `farOff`, `offNeighbours`, `noBreak`, `beyondRange`
 and `faint` (a pick not compared with the model; only on a trace that has a pick). The picker
