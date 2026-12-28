@@ -286,7 +286,7 @@ func coordWords*(report: CoordReport; fileName: string;
   ## system" alone, or the transform, the counts of points that were not clean,
   ## and a line for each better way that needs missing grid files. The line that names the
   ## system says when positions are on the measuring grid. Measuring-grid warnings
-  ## count positions outside the grid and positions more than 180 km from the meridian.
+  ## count positions outside the grid and those more than 180 km east or west of its meridian.
   ## Short station lists give line and point, using numeric values when needed. With `mapLoad`
   ## the file was loaded for the map only, and the lists end with any remaining station count.
   if report.failure.len > 0:

@@ -1646,10 +1646,10 @@ The part file a write claims, and drops on a stop or a failure, is `core/partfil
 and `dropOurs` removes that part and the writer's temporary file. The destination name
 is never created or removed there.
 
-`core/measuregrid` provides the local transverse Mercator for geographic survey positions.
-It precomputes sixth-order Krüger coefficients from a geographic origin and an ellipsoid,
-then converts between longitude and latitude in degrees and `MapPoint` in metres. Single
-and array placement use the same calculation, and meridian convergence uses the same grid.
+processSEG's `survey/measuregrid` provides the local transverse Mercator for geographic survey
+positions. It precomputes sixth-order Krüger coefficients from a geographic origin and an
+ellipsoid, then converts between longitude and latitude in degrees and an easting and northing
+in metres. Single and array placement use the same calculation, and meridian convergence uses the same grid.
 The projection runs in plain Nim. Its tests use PROJ to check agreement within
 0.1 mm over a lattice extending 300 km along each axis from the surveyed origins.
 

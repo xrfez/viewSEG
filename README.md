@@ -23,8 +23,7 @@ where they were recorded.
   project. What it finds it reports, and it never corrects your data by itself.
   No window writes into a source file; selected edits go into a separate
   SEG-Y or SEG-D copy of the shown file or files in a listed folder.
-  The [survey placement API](docs/project.md#the-held-survey) accepts only degrees
-  on its measuring grid. [Projects](docs/project.md) · [Output](docs/user/QUICKSTART.md#output)
+  [Projects](docs/project.md) · [Output](docs/user/QUICKSTART.md#output)
 - On Linux, an AI assistant can drive it through its own local interface,
   within the level you set. [Agent control](docs/agent-control.md)
 
