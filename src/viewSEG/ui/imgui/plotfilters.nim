@@ -17,7 +17,7 @@ from explainmenu import TipWidth
 import ../../core/seismicdocs
 import ../../core/[edits, geophonefix, state]
 import ../../view/theme
-import chrome, geophonegroup, icons, plotsort, shortcutkeys, style
+import chrome, geophonegroup, icons, mapoutput, mapstrip, plotsort, shortcutkeys, style
 
 export reachText
 
@@ -277,15 +277,18 @@ proc drawSettings(p: Panel; pr: Processing; hasAux: bool; reach: FilterReach;
   marks.mark("plot.filters none")
   tip(seismicWords(soNoFilters).explain)
 
-const filtersId = "##filterspopup"
+const
+  filtersId = "##filterspopup"
+  recordFlagsId = "##recordflagfilters"
 
-proc drawFilterControls*(st: AppState; p: Panel; lowEnd: var LowEndView; hasAux: bool;
-    reach: FilterReach; t: Theme; marks: var Marks; cmds: var seq[Command];
-    askSensors: var bool; ownLine = "") =
+proc drawFilterControls*(st: AppState; p: Panel; lowEnd: var LowEndView;
+    flags: var MapStripUi; hasAux: bool; reach: FilterReach; t: Theme; marks: var Marks;
+    cmds: var seq[Command]; askSensors: var bool; ownLine = "") =
   ## The filters' button, lit while they are applied, which opens their
   ## drop-down (what they are, then their settings), then the Raw toggle.
   ## The button is one icon wide whatever the filters are, so the strip
-  ## keeps its lines: what they are is in its tooltip and the drop-down.
+  ## keeps its lines: what they are is in its tooltip and the drop-down. Seismic also
+  ## opens the map's record flag controls from this drop-down.
   ## Filters set but reaching none of the traces shown (`reach`) do not light it: it is
   ## drawn in the warning colour, and both say why. A low end lights it while it runs; while
   ## that is not known (`silent`) it does not, and the strip keeps the room of its words.
@@ -305,6 +308,7 @@ proc drawFilterControls*(st: AppState; p: Panel; lowEnd: var LowEndView; hasAux:
   marks.mark("plot.filters")
   tip(filtersTip(pr, ownLine, reach, if on: lowEnd.label else: "",
     if on: lowEnd.why else: ""))
+  var openFlags = false
   igSetNextWindowPos(below, ImGui_Cond_Appearing.cint, ImVec2_c(x: 0, y: 0))
   if igBeginPopup(filtersId, 0):
     marks.markWindow("plot.filters popup")
@@ -325,9 +329,19 @@ proc drawFilterControls*(st: AppState; p: Panel; lowEnd: var LowEndView; hasAux:
       st.sessions[file].openKind in {okCorrelatedView, okCorrelatedCopy}
     drawSettings(p, pr, hasAux, reach, lowEnd, correlated, t, marks, cmds, askSensors)
     igPopStyleColor(2)
+    openFlags = igSelectable_Bool("Flags of this record...", false, 0, ImVec2_c())
+    marks.mark("plot.flags filter")
     igEndPopup()
   else:
     hzNote = ""
+  if openFlags:
+    igOpenPopup_Str(recordFlagsId, 0)
+    igSetNextWindowPos(below, ImGui_Cond_Appearing.cint, ImVec2_c(x: 0, y: 0))
+  if igBeginPopup(recordFlagsId, 0):
+    var output: MapOutput
+    flags.drawFilters(st, st.filterHits, t, marks, output)
+    cmds.add output.commands
+    igEndPopup()
   igSameLine(0, 2)
   igBeginDisabled(not pr.changesPlot)
   if toggle(seismicWords(soRaw).label & "##filtersraw", pr.raw and pr.changesPlot, t):

@@ -1016,6 +1016,19 @@ of the moves to the project failed, a line above the table says so.
 If a project's id field is present but cannot be read, its station moves and trace rules are
 kept for this session only, and Messages says the project's id cannot be read.
 
+## Trace quality marks
+
+The marks between the display header and the traces show completed findings from the Map's
+record filters. Open **Filters > Flags of this record...** to change those same filters
+from Seismic. Point at a mark to read all its enabled findings and click it to select the
+trace. When traces share a screen column, the mark and its tooltip belong to the trace
+with the first finding in the Map's filter order.
+
+The marks follow the displayed trace order, including after sorting and zooming. They
+appear only where enabled findings are visible. A record that's still being checked, or
+a check that couldn't finish, leaves that finding blank. The marks fit in the plot's
+padding, so the plot stays in place as they come and go.
+
 ## Filters
 
 The **Filters** button in the strip (a funnel icon, lit while filters are applied), after
@@ -1624,6 +1637,7 @@ its shortcut shown there.
 | Right drag | **Box zoom** to the dragged rectangle |
 | Right click | **The plot's menu:** the trace operations, on the trace under the cursor or the selection (see below) |
 | Right click on the display header (its values, or their names at the left) | **The display header's menu:** automatic fields, or the fields ticked |
+| Left click on a trace quality mark | Select the trace named by the mark |
 | Left click or drag on the display header | Nothing |
 | Middle drag | Pan (always, also while a ruler or mute is being drawn) |
 | Drag a scroll bar's thumb | Pan along that bar |

@@ -1,9 +1,9 @@
 ## The trace panel: the plot window that shows a record, traces across and
 ## time down, as wiggles (with a positive fill by default) or density (in
 ## its colour map) on white "paper", with the display header along the top and the
-## window's own controls in a strip above it; or turned, time from left to
-## right and the traces stacked from the top down, the display header in
-## columns beside it (the orientation, a toggle in the strip). Everything
+## record flags below the header and the window's controls in a strip above it.
+## Turned, time runs from left to right with traces stacked vertically and the
+## header and flags in columns beside them (the orientation, a toggle in the strip). Everything
 ## the window places on the screen, and every gesture, goes through the
 ## plot's `Turn` (`core/orientation`): the axes and their values, the
 ## image, the header, the scroll bars, the cursor's line and boxes, a box
@@ -100,11 +100,11 @@ from parseSEG import TraceKeys, kind
 import ../../core/[components, editmarks, explain, geometry, openchoice, state,
   tracerules, wiggle]
 import ../../gpu/[plotimage, textures]
-import ../../view/[areabands, breakbars, displayheader, editwait, plotink,
+import ../../view/[areabands, breakbars, displayheader, editwait, flagrow, maplayers, plotink,
   theme, timeaxis]
 from ../../core/app/pickstate import basisOf, emptyMarkRows, firstMark, markWords, staleOf
 from ../../core/records/pickstore import PickMark
-from ../../core/optiondocs import OptionDoc
+from ../../core/optiondocs import FilterOrder, OptionDoc
 from ../../core/seismicdocs import seismicDocs
 from plotfilters import filterKeys
 from plotgain import gainKeys
@@ -169,6 +169,8 @@ type
     stripUi: TraceStripUi
     stripHeight: float32 ## the strip's height as drawn last frame, all its lines
     auxMarks: AuxPlotCache
+    flags: FlagRow
+    flagKey: tuple[revision: int; source, shown: uint64; enabled: set[MapFilter]]
     editMarks: seq[EditMark] ## the edits row as drawn this frame
     editBand0, editBand1: float32 ## the row across the traces, this frame
     editAxis: ScreenAxis ## the traces' axis, this frame
@@ -1068,6 +1070,73 @@ proc borrowedRows(st: AppState; k: int): lent seq[PickMark] =
   if st.panels[k].layers[0].display.firstBreaks: result = st.shownPickRows(k)
   else: result = emptyMarkRows()
 
+proc refreshFlags(tp: var TracePanelUi; st: AppState; p: Panel; source: int) =
+  template q: untyped = st.recordQc
+  let layer = p.layers[0].source
+  let enabled = st.settings.map.filters * TraceFilters
+  if p.role == prSeismic and source >= 0 and layer.kind == lsRecord and
+      (q.key.file, q.key.gather) == (layer.file, layer.gather) and p.shown.len > 0:
+    let session = st.sessions[source]
+    let key = (q.revision, p.sourceGen, p.shownGen, enabled)
+    if key != tp.flagKey:
+      let traces = session.gathers[layer.gather].traces
+      let first = session.base + traces.a
+      # The shared filter report excludes checks that do not apply to a signature.
+      tp.flags = if session.isSignature: initFlagRow(first, traces.len, enabled, st.filterHits)
+                 else: initFlagRow(first, traces.len, enabled, q.hits)
+      tp.flagKey = key
+    discard tp.flags.advance(q.hits, p.shown, session.base)
+  else:
+    tp.flagKey = default(typeof(tp.flagKey))
+    tp.flags = FlagRow()
+
+proc drawFlags(tp: TracePanelUi; flags: openArray[FlagMark]; base: int; view: Viewport;
+    m: Turn; pos, size: ImVec2_c; band: float32; t: Theme; marks: var Marks;
+    cmds: var seq[Command]) =
+  let ta = m.along[axTraces]
+  let tb = m.along[axTime]
+  let start = pos.along(ta)
+  let extent = size.along(ta)
+  let scale = extent / float32(view.columns)
+  let edge = pos.along(tb)
+  let lo = vec(ta, start, edge - band)
+  let hi = vec(ta, start + extent, edge)
+  igSetCursorScreenPos(lo)
+  let clicked = igInvisibleButton("##recordflags", ImVec2_c(x: hi.x - lo.x, y: hi.y - lo.y), 0)
+  marks.mark("plot.flags")
+  let hover = igIsItemHovered(0)
+  let mouse = igGetIO_Nil().MousePos.along(ta)
+  let half = min(2'f32, max(0.5'f32, float32(view.pixelsPerTrace) / 2)) * scale
+  let background = t.roles[rlWindow]
+  var colours: array[FlagFamily, ImU32]
+  var used: set[FlagFamily]
+  let dl = igGetWindowDrawList()
+  for flag in flags:
+    let family = FilterMarks[flag.flag].family
+    if family notin used:
+      colours[family] = u32(filterInk(t, flag.flag, background))
+      used.incl family
+    let d = flag.centre * scale
+    let c = start + (if m.reversed[axTraces]: extent - d else: d)
+    let a = max(start, c - half)
+    let b = min(start + extent, c + half)
+    ImDrawList_AddRectFilled(dl, vec(ta, a, edge - band),
+      vec(ta, b, edge - 1), colours[FilterMarks[flag.flag].family], 0, 0)
+    if hover and mouse >= a and mouse < b:
+      if clicked and tp.focus.acts:
+        cmds.add Command(kind: ckSelect, traces: @[flag.trace], mode: smReplace)
+      if igBeginItemTooltip():
+        var words = "trace " & $(flag.trace - base + 1) & ": "
+        var reasons: seq[string]
+        for f in FilterOrder:
+          if f in flag.reasons: reasons.add $f
+        words.add reasons.join("; ")
+        igPushTextWrapPos(igGetCursorPosX() + igGetFontSize() * TipWidth)
+        igTextUnformatted(words.cstring, nil)
+        marks.mark("plot.flags tip " & words)
+        igPopTextWrapPos()
+        igEndTooltip()
+
 proc drawPlot(tp: var TracePanelUi; st: AppState; k: int; t: Theme; fonts: Fonts;
     marks: var Marks; res: var PanelOutput; ask: ViewAsk; ppi: float64;
     breaks: FirstBreaks; rows: seq[PickMark]; basis: uint64) =
@@ -1083,6 +1152,7 @@ proc drawPlot(tp: var TracePanelUi; st: AppState; k: int; t: Theme; fonts: Fonts
   let source = st.findSession(layer.source.file)
   let base = if source >= 0: st.sessions[source].base else: -1
   let lineH = igGetTextLineHeight()
+  tp.refreshFlags(st, p, source)
   tp.editMarks.setLen 0
   let headerTop = igGetCursorScreenPos()
   tp.auxMarks.refreshAuxPlotMarks(st, (if p.role == prSeismic: source else: -1),
@@ -1299,7 +1369,13 @@ proc drawPlot(tp: var TracePanelUi; st: AppState; k: int; t: Theme; fonts: Fonts
     # on their names (nothing else happens there): from the header's top-left
     # to the plot's start along time and its end along the traces.
     let ta = turn.along[axTraces]
-    let corner = vec(ta, pos.along(ta) + size.along(ta), pos.along(other(ta)))
+    let row {.cursor.} = tp.flags.project(view.traces, view.columns)
+    # The marks use the plot's leading padding, so a record without flags takes
+    # exactly the same space as a flagged record.
+    let band = if row.len > 0: min(round(lineH * 0.4),
+        ImPlot_GetStyle().PlotPadding.along(other(ta)))
+      else: 0'f32
+    let corner = vec(ta, pos.along(ta) + size.along(ta), pos.along(other(ta)) - band)
     let headerSize = ImVec2_c(x: corner.x - headerTop.x, y: corner.y - headerTop.y)
     if headerSize.x >= 1 and headerSize.y >= 1:
       igSetCursorScreenPos(headerTop)
@@ -1313,6 +1389,8 @@ proc drawPlot(tp: var TracePanelUi; st: AppState; k: int; t: Theme; fonts: Fonts
           if hit.traces.len > 0: tp.menus.openMarkMenu(st, k, base, hit, mouse)
         if not tp.menus.markAsked: openHeaderMenu()
       marks.mark("plot.header")
+    if band > 1:
+      tp.drawFlags(row, base, view, turn, pos, size, band, t, marks, res.commands)
     # The mouse and keys, over the plot's data area.
     let plot = Rect(pos: vec2(pos.x, pos.y), size: vec2(size.x, size.y))
     igSetCursorScreenPos(pos)

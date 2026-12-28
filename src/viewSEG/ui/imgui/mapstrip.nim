@@ -322,9 +322,9 @@ proc toleranceRow(p: var MapStripUi; st: AppState; marks: var Marks; res: var Ma
   igTextUnformatted(words.cstring, nil)
   igUnindent(0)
 
-proc drawFilters(p: var MapStripUi; st: AppState; hits: array[MapFilter, FilterHits]; t: Theme;
+proc drawFilters*(p: var MapStripUi; st: AppState; hits: array[MapFilter, FilterHits]; t: Theme;
     marks: var Marks; res: var MapOutput) =
-  ## The map's filters on the record shown: each with its colour, its tick
+  ## Draws the shared map filter controls for the record shown, with each filter's colour, tick
   ## and what it found (a count, "..." while its job runs, "not checked"
   ## with the reason in its tooltip), and Select for those that found
   ## traces (they are selected in the plot).

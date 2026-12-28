@@ -4,6 +4,7 @@
 import std/[math, options, strutils]
 import imguin/cimgui
 from explainmenu import TipWidth
+from mapstrip import MapStripUi
 import ../../core/seismicdocs
 import ../../core/[components, geometry, state, wiggle]
 from ../../core/app/pickstate import markedIn
@@ -53,6 +54,7 @@ type
     gearWidth: float32                      ## the gear button's width as drawn last frame
     goto: GoToUi
     words: StripWords
+    flags: MapStripUi                       ## the record flag menu's inputs
     filterReach: FilterReach                ## the filter tooltip's reach as drawn
     lowEnd: LowEndView                      ## the low-end choice as last tallied
     monitor: MonitorInfo                    ## the monitor of the last draw
@@ -365,7 +367,7 @@ proc drawControls*(s: var TraceStripUi; st: AppState; p: Panel; t: Theme; marks:
         s.words.refresh(st, p)
         marks.mark("plot.filters words walks " & $s.words.walks)
         s.filterReach = p.layers[0].processing.reach(s.words.seismic, s.words.aux)
-        drawFilterControls(st, p, s.lowEnd, seismicHasAux(st, p), s.filterReach, t, marks,
+        drawFilterControls(st, p, s.lowEnd, s.flags, seismicHasAux(st, p), s.filterReach, t, marks,
           res.commands, res.showSensors, s.words.edits)
     of sgSort:
       s.stripGroup(g, firstEdge, fullRight, 14, lift, started, onFirst):
