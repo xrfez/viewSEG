@@ -960,15 +960,15 @@ edit of the file as before, and the arrow opens **All records**, which keeps the
 as a project rule for this receiver's component in every file of the project, a trace with no
 time included (ticked while it holds; a click on it takes it away), and **From this record
 on**, which keeps it for every file recorded from this record's time on (for the filter, the
-trace's present own filter). That time is the record's time zero, the shot time in the status
-bar, whatever the trace's own start delay, so a rule made in a record holds for the same shot
-in a receiver or CMP gather, and the other way round. In a continuous SEG-D receiver gather
+trace's present own filter). The status bar shows the record's time zero as **shot**,
+regardless of the trace's start delay. The same rule applies to that shot in a receiver or
+CMP gather. In a continuous SEG-D receiver gather
 with per-trace starts (two or more segments of one receiver within one record; a file with
 one segment in each record keeps each record's own header time), dated rules and station
-moves begin with the first segment whose time is at or after the chosen time. On a trace
-with a start of its own the menu says **From this trace on** instead of **From this record
-on**, and the Move station dialog **From this trace on** instead of **From this trace's time
-on**.
+moves begin with the first segment whose time is at or after the chosen time. For a trace
+with its own start, the status bar shows **start**, including in an in-memory correlated
+copy. The rule menu and the Move station dialog label the dated choice **From this trace on**.
+For a shot, the Move station dialog labels it **From this trace's time on**.
 **From this record on** is ticked while
 a rule that starts at a time is in force for the trace, and the row is ticked when either
 rule is, its tooltip saying which rule holds it; a click on a ticked entry ends the rule from

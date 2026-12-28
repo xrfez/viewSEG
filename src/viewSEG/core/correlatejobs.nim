@@ -74,6 +74,9 @@ type
       ## Immutable indices of traces with an unknown start delay, borrowed under
       ## the file's job hold and copied into an owned correlated session. Nil
       ## supplies no indices.
+    ownStarts*: ptr seq[int]
+      ## Immutable indices of traces with their own start time, borrowed under
+      ## the same hold. Nil supplies no indices.
     reference*: seq[float32] ## The sweep, at `referenceDtMs`.
     referenceDtMs*: float64 ## The sweep's sample interval, in ms.
     marked*: seq[AuxMark]
@@ -768,7 +771,10 @@ proc run(ask: CorrelateAsk; slot: ptr CorrelateResult; ctx: JobContext) =
   let nBytes = bytes.len
   var opened = openSeismicBytes(bytes, ask.path, keys = true)
   let made = newSession(ask.path, opened, int64(nBytes), modified)
+  # The writer keeps every trace in source order.
   made.carryUnknownStarts(if ask.unknownStarts == nil: @[] else: ask.unknownStarts[])
+  if ask.ownStarts != nil:
+    made.carryOwnStarts(ask.ownStarts[])
   clearCycleRoots()
   slot[].traces = nTraces
   slot[].samples = listen

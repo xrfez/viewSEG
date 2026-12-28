@@ -768,8 +768,8 @@ proc startCorrelate*(state: var AppState; originIndex: int; keepView: bool) =
   inc state.correlateGen
   let hold = CorrelateHold(origin: s.diskPath, refId: plan.refId, gen: state.correlateGen,
     job: NoJob)
-  var ask = CorrelateAsk(file: s.filePtr, path: s.diskPath, marked: plan.marked,
-    markNotes: plan.notes, unknownStarts: s.unknownIndicesPtr)
+  let ask = CorrelateAsk(file: s.filePtr, path: s.diskPath, marked: plan.marked,
+    markNotes: plan.notes, unknownStarts: s.unknownIndicesPtr, ownStarts: s.ownIndicesPtr)
   let load = plan.load
   let slot = addr hold.result
   let job = state.jobs.submit(JobSpec(title: "Correlate " & s.diskPath.extractFilename,

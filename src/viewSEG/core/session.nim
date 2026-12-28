@@ -583,15 +583,25 @@ proc carryUnknownStarts*(s: Session; traces: sink seq[int]) =
   ## `newSession` found, since the keys it was given already hold the time used instead.
   s.unknownStarts = traces
 
+func ownIndices(s: Session): lent seq[int] {.inline.} =
+  let raw = if s.originSession.isNil: s else: s.originSession
+  raw.ownStarts
+
+proc ownIndicesPtr*(s: Session): ptr seq[int] {.inline.} =
+  ## Borrows the ascending trace indices used by `hasOwnStart`. Keep the session alive
+  ## and its file held until the worker returns, as for `filePtr`.
+  addr s.ownIndices
+
 func hasOwnStart*(s: Session; trace: int): bool =
   ## Whether the time of zero-based file trace `trace` is that trace's own start (a continuous
   ## record), not its shot's. False outside the file, and where the start was not read. A
-  ## correlated view uses the raw file's indices.
-  let raw = if s.originSession.isNil: s else: s.originSession
-  raw.ownStarts.binarySearch(trace) >= 0
+  ## correlated view uses the raw file's indices. A correlated copy carries its own copy of
+  ## the source indices.
+  s.ownIndices.binarySearch(trace) >= 0
 
 proc carryOwnStarts*(s: Session; traces: sink seq[int]) =
-  ## `carryUnknownStarts` for `hasOwnStart`: zero-based indices in `s`, ascending.
+  ## Sets the zero-based indices used by `hasOwnStart`, in ascending order. Call before
+  ## publishing the session to readers.
   s.ownStarts = traces
 
 func unknownStartCount*(s: Session): int {.inline.} =

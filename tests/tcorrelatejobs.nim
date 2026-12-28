@@ -24,6 +24,7 @@
 ## whole numbers (`format code 3`).
 ## Erasing a missing start lost the record time. Using only the first time refused a
 ## record with a later dated trace. Without the refusal a file with no time reached the writer.
+## Without carrying the source indices, a continuous copy's trace 1 has no start of its own.
 ## Preferring a marked auxiliary gave the seismic traces its interval.
 
 import std/[assertions, math, options, os, sequtils, strutils]
@@ -266,7 +267,7 @@ proc setCorrelated(path: string; n, traceFlag, binaryFlag: int) =
   ed.close()
 
 proc correlated(file: var SeismicFile; path: string; sweep: openArray[float32];
-    dtMs: float64; refs: openArray[int]): CorrelateResult =
+    dtMs: float64; refs: openArray[int]; ownStarts: ptr seq[int] = nil): CorrelateResult =
   ## The job, finished. `file` stays the caller's and stays open.
   var jobs = initJobs()
   result.opened = nil
@@ -274,7 +275,7 @@ proc correlated(file: var SeismicFile; path: string; sweep: openArray[float32];
   try:
     let id = jobs.submit(spec(path), correlateWork(CorrelateAsk(
       file: addr file, path: path, reference: @sweep, referenceDtMs: dtMs,
-      marked: marksOf(refs, AuxLeadMs)), addr result))
+      marked: marksOf(refs, AuxLeadMs), ownStarts: ownStarts), addr result))
     doAssert finish(jobs, id) == jsDone, result.failure
   finally:
     jobs.stop()
@@ -533,6 +534,7 @@ proc main*() =
       doAssert got.traceEntry(i).channelType == chFile.traceEntry(i).channelType,
         "trace " & $i & " channel type " & $got.traceEntry(i).channelType &
         " is not " & $chFile.traceEntry(i).channelType
+      doAssert not slot.opened.hasOwnStart(i), "a shot trace acquired its own start"
 
     chFile.mindex.keys[4].intervalUs = 4000
     doAssert markedDtMs(addr chFile, marksOf([4], AuxLeadMs)) == DtMs,
@@ -547,11 +549,28 @@ proc main*() =
     let raw = openSession(path)
     defer: discard raw.close()
     let short = (0 ..< 8).mapIt(float32(it mod 3) - 1)
-    let made = correlated(raw.filePtr[], path, short, 2.0, [])
+    let made = correlated(raw.filePtr[], path, short, 2.0, [], raw.ownIndicesPtr)
     defer: discard made.opened.close()
+    made.opened.asDerived()
+    let again = correlated(made.opened.filePtr[], path, short, 2.0, [], made.opened.ownIndicesPtr)
+    defer: discard again.opened.close()
+    let diskPath = dir / "correlated.sgd"
+    block:
+      let sink = openDiskSink(diskPath)
+      defer: sink.close()
+      sink.writeRecord(made.opened.file.copyBytes(0, int(made.opened.size)))
+    let reopened = openSession(diskPath)
+    defer: discard reopened.close()
     for i, segment in [2, 0, 3, 1]:
-      doAssert made.opened.file.traceKeys(i).firstSampleUs ==
-        some(gpsUsToUtcUs(clockStart(segment))), "the start of trace " & $(i + 1)
+      let expected = some(gpsUsToUtcUs(clockStart(segment)))
+      doAssert made.opened.file.traceKeys(i).firstSampleUs == expected, "the start of trace " &
+        $(i + 1)
+      doAssert made.opened.hasOwnStart(i) == (i != 1), "the mark of trace " & $(i + 1)
+      doAssert again.opened.hasOwnStart(i) == (i != 1), "the mark after re-correlating trace " &
+        $(i + 1)
+      doAssert reopened.file.traceKeys(i).firstSampleUs == expected, "the written start of trace " &
+        $(i + 1)
+      doAssert not reopened.hasOwnStart(i), "the written header has no vendor start field"
 
     raw.filePtr[].mindex.keys[0].time = NaN
     let later = correlated(raw.filePtr[], path, short, 2.0, [])

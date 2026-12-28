@@ -27,12 +27,15 @@
 ## With `takeOwnStarts` naming no trace, or `newSession` not keeping them, "segment 1 has no
 ## start of its own"; with `hasOwnStart` not asking a view's raw file, "a correlated view lost
 ## the raw file's starts"; with the caption always "shot", `segmentedReadout` failed.
+## Without carrying the source indices into an in-memory copy, `correlatedReadout`
+## reads "shot" for trace 1, which has a start of its own.
 
-import std/[json, math, os, sequtils, strutils]
+import std/[assertions, json, math, os, sequtils, strutils]
 import parseSEG
 import viewSEG/core/[pick, readout, session, state, zoom]
 from viewSEG/core/correlateread import initCorrelateView
 from viewSEG/core/filejobs import openSession
+from viewSEG/core/references import StoredReference
 from viewSEG/core/shotlog import toPosixSeconds
 from viewSEG/core/vendormaps import publishVendors
 from viewSEG/remote/agenttables import geometryPart, Page, TableAsk
@@ -121,6 +124,52 @@ proc main*() =
       defer: discard s.close()
       doAssert s.file.traceKeys(0).timeOrigin == toFirstSample, "not a timed first sample"
       doAssert not s.hasOwnStart(0), "a shot's trace has a start of its own"
+
+  block correlatedReadout:
+    withFixtures fx:
+      let path = fx.dir / "continuous.sgd"
+      writeClockRecording(path, [clockStart(2), 0'i64, clockStart(5), clockStart(1),
+        clockStart(3), clockStart(4)])
+      publishVendors(clockRegistry(fx.dir / "maps"))
+      defer: publishVendors(VendorRegistry())
+      var st = initAppState()
+      defer: st.shutdown()
+      st.rememberFilesIn(fx.dir / "config")
+      st.apply Command(kind: ckShowFile, panel: MainPanel, path: path)
+      doAssert st.settle(st.sessions.len == 1 and st.panel(MainPanel).laidOut)
+      doAssert st.settle(st.referencesLoaded)
+      st.apply Command(kind: ckStoreReference, refStore: StoredReference(name: "sweep",
+        trace: st.sessions[0].base, fromMs: 0, toMs: 16))
+      doAssert st.settle(st.references.entries.len == 1), "the sweep was not stored"
+      st.apply Command(kind: ckSelectReference, refId: st.references.entries[0].id)
+      st.apply Command(kind: ckCorrelate, panel: MainPanel, correlate: true)
+      template plotPanel: untyped = st.panel(MainPanel)
+      doAssert st.settle(st.sessions.len == 2 and st.shownFile(st.findPanel(MainPanel)) == 1 and
+        plotPanel.laidOut),
+        "the correlated record was not shown"
+      let copy = st.sessions[1]
+      doAssert copy.openKind == okCorrelatedCopy
+      for i, expected in ["start", "shot", "start", "start", "start", "start"]:
+        let got = caption(rfShotTime, ownStart = copy.hasOwnStart(i))
+        doAssert got == expected, "trace " & $(i + 1) & " reads " & got & ", expected " & expected
+
+      st.apply Command(kind: ckSort, panel: MainPanel,
+        order: @[SortKey(field: hfTrace, descending: true)])
+      doAssert st.settle(plotPanel.shown == @[5, 4, 3, 2, 1, 0]),
+        "the copy order was " & $plotPanel.shown
+      var view = fitAll(plotPanel.layout, 640, 200)
+      view.traces = Span(lo: 0.5, hi: 4.5)
+      st.apply Command(kind: ckView, panel: MainPanel, view: view)
+      doAssert plotPanel.view.traces == view.traces, "the visible subset was not applied"
+      let k = st.findPanel(MainPanel)
+      doAssert st.settle(st.tiles(k).len > 0 and
+        st.tiles(k).lastTile.request == plotPanel.pending and
+        plotPanel.pending.gen == plotPanel.requestGen), "no tile of the reordered copy"
+      for (row, trace, expected) in [(3, 2, "start"), (4, 1, "shot")]:
+        let p = pickAt(st.tiles(k), plotPanel.layout, DataPoint(x: float64(row),
+          tMs: view.timeMs.lo))
+        doAssert p.trace == trace, "the pick reads the wrong trace"
+        doAssert caption(rfShotTime, ownStart = copy.hasOwnStart(p.trace)) == expected
 
   block numberCharsCountsTheText:
     # `numberChars` (the display header's column widths) is `numberText`'s
