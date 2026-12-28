@@ -1,9 +1,9 @@
 ## The flag row follows completed findings, the shown order and the trace viewport.
-## A negative shown index is a gap: it must not mark another trace.
 ## Seen to fail with the row empty and with completion, filter, visibility and priority
 ## checks removed independently.
 ## Remembering only enabled flags lost a completed finding, and removing the pointer's
-## bounds and distance checks independently gave invalid hits.
+## bounds and distance checks independently gave invalid hits. With batches of 2048 the row
+## of 100,000 traces was empty for 48 frames.
 
 import std/assertions
 import viewSEG/core/[mapkinds, viewport]
@@ -117,15 +117,6 @@ proc main*() =
     let marks = row.project(Span(lo: -0.5, hi: 1.5), 40)
     doAssert marks.len == 1 and marks[0].trace == 15, "hits outside the record must be ignored"
 
-  block gap:
-    var hits: array[MapFilter, FilterHits]
-    hits[mfDead] = FilterHits(state: fsDone, traces: @[110, 113])
-    var row = initFlagRow(110, 4, {mfDead}, hits)
-    while not row.advance(hits, @[0, -2, 1], 112): discard
-    let marks = row.project(Span(lo: -0.5, hi: 2.5), 30)
-    doAssert marks.len == 1 and marks[0].trace == 113,
-      "a position nothing draws must not take another trace's finding"
-
   block large:
     for n in [1, 40, 1000, 100_000]:
       var hits: array[MapFilter, FilterHits]
@@ -137,7 +128,9 @@ proc main*() =
         doAssert not row.advance(hits, shown, 0), "the index must be built in batches"
         doAssert row.project(Span(lo: -0.5, hi: float64(n) - 0.5), 1000).len == 0,
           "an incomplete index must stay hidden"
-      while not row.advance(hits, shown, 0): discard
+      var frames = ord(n == 100_000)
+      while not row.advance(hits, shown, 0): inc frames
+      doAssert frames < 8, "the row is empty for too many frames: " & $frames
       let marks = row.project(Span(lo: -0.5, hi: float64(n) - 0.5), 1000)
       doAssert marks.len == 1 and marks[0].trace == n - 1,
         "all view sizes include the flagged trace at the first shown position"

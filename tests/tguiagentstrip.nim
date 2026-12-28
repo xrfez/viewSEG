@@ -9,12 +9,14 @@
 ## - all of that also with the plot turned (time across);
 ## - a plot zoomed away from the picks, a range with no pick, an overlay that is off, the Aux
 ##   window (which draws no overlay) and bad arguments are refused with a sentence;
+## - while a sort is on its way (its drive hangs) it is refused: the image is the old order's;
 ## - each pick bar's painted length is the overlay's (the mark's length, within 2 pixels).
 ## It is no part of the window's frame, so another window over the plot changes nothing.
 ##
 ## Seen to fail: with the strip's rectangle taken from the plot's whole size, "the strip is
 ## not smaller than the plot"; with the bars not painted, "the pick bar's pixel is not the
-## bar's colour".
+## bar's colour"; with the check for a sort on its way removed from `shootStrip`, "a strip
+## during a sort: " and no sentence.
 ##
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
 
@@ -22,7 +24,7 @@ import std/[json, monotimes, options, os, strutils]
 import viewSEG/core/[geometry, orientation, state, viewport]
 import viewSEG/remote/[protocol, strips, tools]
 import viewSEG/ui/imgui/app
-import utils/[breakfiles, fixtures, waiting]
+import utils/[breakfiles, faultyfs, fixtures, waiting]
 
 proc ready(f: FrameInfo): bool =
   let k = f.core.findPanel(MainPanel)
@@ -125,6 +127,7 @@ proc checkStrip(f: FrameInfo) =
       args & " -> " & answer
 
 proc main*() =
+  faultyfs.install()
   withFixtures fx:
     let file = fx.shotSegy("strip.sgy", gHeaderOffset)
     let config = fx.dir / "config-strip"
@@ -133,7 +136,7 @@ proc main*() =
     var wait = 0
     var since = getMonoTime()
     var failed = ""
-    const Last = 7 # the stage that ends the run
+    const Last = 8 # the stage that ends the run
     proc onFrame(f: FrameInfo) =
       if stage >= Last or failed.len > 0:
         f.stop()
@@ -179,9 +182,19 @@ proc main*() =
               "]}}", p)
             doAssert answer.len > 0 and "outside what the plot shows" in answer,
               "a strip outside the view: " & answer
-            f.apply(Command(kind: ckAuxWindow, onScreen: true))
+            fault(file, fkHang, {foMapped})
+            f.apply(Command(kind: ckSort, panel: MainPanel,
+              order: @[SortKey(field: hfChannel, descending: true)]))
             (stage, wait) = (5, 0)
         of 5:
+          if f.core.sorting(k) and wait >= 3:
+            var p: Picture
+            let answer = f.strip("""{"strip":{}}""", p)
+            faultyfs.release(file)
+            doAssert "a sort is on its way" in answer, "a strip during a sort: " & answer
+            f.apply(Command(kind: ckAuxWindow, onScreen: true))
+            (stage, wait) = (6, 0)
+        of 6:
           # the Aux window draws no first-break overlay: its strip is refused, in words
           if wait >= 8 and f.core.auxIndex >= 0:
             var p: Picture
@@ -189,11 +202,12 @@ proc main*() =
                 f.core.auxIndex].id) &
               "}}", p)
             doAssert answer.len > 0 and "overlay is off" in answer, "the Aux strip: " & answer
-            (stage, wait) = (6, 0)
+            (stage, wait) = (7, 0)
         else: stage = Last
       except AssertionDefect as e:
         failed = e.msg
       if overdue(wait, 400, since) and stage < Last: failed = "stage " & $stage & " did not end"
+      if failed.len > 0: faultyfs.release(file) # a hung read would keep the program from ending
     let opts = RunOptions(openPaths: @[file], windowSize: (1400, 900), theme: forceDark,
       persist: true, configDir: some(config), logDir: some(fx.dir / "logs"),
       indexCacheDir: some(fx.dir / "cache"), userThemeDir: some(fx.dir / "no-user-themes"),

@@ -13,7 +13,9 @@
 ## difference in the status bar; a file with no offsets draws the picks alone and says in
 ## the plot's key that the model needs a survey or coordinates. The overlay
 ## is the window's: the next run of the program, in the same settings
-## folder, starts with it on.
+## folder, starts with it on. While a sort is on its way (its drive hangs) the picture is still
+## the old order's: neither the overlay's marks nor the noise area's band is drawn over it, and
+## both come back with the picture in the new order.
 ##
 ## With `VIEWSEG_SCREENSHOTS=<dir>` the window is saved with the overlay on,
 ## wiggle and density, zoomed on the planted trace, and with the button's
@@ -35,18 +37,21 @@
 ## Ignoring the trace match adds the next trace's mark to the unmarked trace's readout.
 ## Ignoring the end of the mark rows raises an IndexDefect when there are no marks.
 ## Omitting the onset output or its readout reason failed "no earlier onset in the trace readout".
+## Without `not sorting` on the first breaks in tracepanel.nim, "first-break marks of the new order
+## over the old picture"; without it on the noise area, "a noise band of the new order over the
+## old picture".
 ##
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
 
 import std/[assertions, importutils, math, monotimes, options, os, strutils]
 from parseSEG import TraceKeys
-import viewSEG/core/[geometry, orientation, state, viewport]
+import viewSEG/core/[geometry, noisearea, orientation, state, viewport]
 import viewSEG/ui/imgui/app
 import viewSEG/core/[command, session]
 from viewSEG/core/app/pickstate import basisOf
 import viewSEG/core/records/pickstore
-import viewSEG/view/breakbars
-import utils/[breakfiles, defaultproj, fixtures, waiting]
+import viewSEG/view/[breakbars, maplayers]
+import utils/[breakfiles, defaultproj, faultyfs, fixtures, waiting]
 
 var waited = 0 ## frames since the step's action
 
@@ -189,14 +194,35 @@ proc session(fx: Fixtures; name: string; choice: ThemeChoice; file: string;
         key.pos.x + key.size.x <= data.pos.x or key.pos.x >= data.pos.x + data.size.x or
         key.pos.y >= data.pos.y + data.size.y), "the key is over the plot: " & $key & " " & $data
       true)
-    step("sorted: the other way round", proc (f: FrameInfo) =
+    proc filter(f: FrameInfo; on: set[MapFilter]) =
+      var settings = f.core.settings
+      settings.map.filters = on
+      settings.noise.choice = if on == {}: ncAuto else: ncRadius
+      f.apply(Command(kind: ckSettings, settings: settings))
+    step("the noise area's band", proc (f: FrameInfo) = f.filter({mfNoisy}),
+      proc (f: FrameInfo): bool = f.markOf("plot.noise area 1").size.x > 0)
+    step("a sort on its way", proc (f: FrameInfo) =
+      fault(file, fkHang, {foMapped})
       f.apply(Command(kind: ckSort, panel: MainPanel,
         order: @[SortKey(field: hfChannel, descending: true)])), proc (f: FrameInfo): bool =
+      result = f.panel.shown[0] == Traces - 1 and f.markOf("plot.sorting").size.x > 0
+      if result:
+        doAssert f.core.tiles(f.core.findPanel(MainPanel)).len > 0, "the old picture is gone"
+        let breaks = f.markNames("plot.first break model ").len +
+          f.markNames("plot.first break pick ").len + f.markNames("plot.first break link ").len
+        let bands = f.markNames("plot.noise area").len
+        faultyfs.release(file) # before a failure: a hung read keeps the program from ending
+        doAssert breaks == 0, "first-break marks of the new order over the old picture"
+        doAssert bands == 0, "a noise band of the new order over the old picture")
+    step("sorted: the other way round", noop, proc (f: FrameInfo): bool =
       result = f.panel.shown.len == Traces and f.panel.shown[0] == Traces - 1 and f.shown and
         f.markOf("plot.first break pick " & $(Traces - 1 - PlantedTrace)).size.x > 0 and
         not f.core.sorting(f.core.findPanel(MainPanel))
-      if result: f.barsOnTheTraces(Traces - 1 - PlantedTrace))
+      if result:
+        f.barsOnTheTraces(Traces - 1 - PlantedTrace)
+        doAssert f.markOf("plot.noise area 1").size.x > 0, "the noise band did not come back")
     step("back to the file's order", proc (f: FrameInfo) =
+      f.filter({})
       f.apply(Command(kind: ckSort, panel: MainPanel, order: @[])), proc (f: FrameInfo): bool =
       f.panel.shown.len == Traces and f.panel.shown[0] == 0 and
         not f.core.sorting(f.core.findPanel(MainPanel)))
@@ -256,7 +282,7 @@ proc session(fx: Fixtures; name: string; choice: ThemeChoice; file: string;
   runSteps(name, opts, steps)
 
 proc main*() =
-
+  faultyfs.install()
   withFixtures fx:
     let file = fx.shotSegy("gui.sgy", gHeaderOffset)
     session(fx, "dark", forceDark, file, wantOn = false, assertions = true)

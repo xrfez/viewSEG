@@ -30,7 +30,11 @@ Seismic Filters popover opens the shared record filters.
 Seismic gives flagged traces their own row below the display header, with triangles in the
 Map's colours and full-height bars for dense views. Point near a mark to read its findings
 or click to select its trace. **Flags of this record...** in the Seismic Filters popover
-opens the shared record filters.
+opens the shared record filters. A selected trace's marker stands above the row.
+
+While a sort is on its way Seismic still shows the old order, so it draws no flag marks,
+first-break bars or noise area until the picture in the new order comes. An agent's strip
+picture of the first breaks is refused until then.
 
 Under Xwayland, viewSEG follows the desktop's display scale for each screen,
 including fractional scales and changes while the program is open. A desktop that

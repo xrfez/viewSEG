@@ -124,7 +124,9 @@
   window: two windows on the same record can show it in two orders. Sorting never
   changes the file, and it happens off the screen's thread, so a large gather never
   holds up the window: the plot goes on showing the old order (with "Sorting by ..." in
-  its top-left corner) until the new one is read, and the view stays where it was. The
+  its top-left corner) until the new one is read, and the view stays where it was. Until
+  then the flag marks, the first-break bars and the noise area's band are not drawn: they
+  stand by the new order, which is not the picture's yet. The
   display header, the status bar's readout, the scroll bars and every read follow the
   order shown, and a new gather is shown in the same order.
 - **The window's own controls**, in a slim strip at its top (nothing about a plot sits in
@@ -544,7 +546,8 @@ signals can start time across.
   the theme":** the theme's plot background, trace and fill colours.
 - **Highlighting marks the trace without hiding its data:** a selected trace has a
   marker above it (a small triangle, or a bar where markers meet, in the selection colour;
-  left of the plot when time is across), its whole column is tinted behind the data (the
+  left of the plot when time is across; beyond the row of quality marks when there is one, so
+  both are seen), its whole column is tinted behind the data (the
   selection colour at low opacity, at least a pixel wide however far the plot is zoomed
   out), and its line, where it reads as a line, is drawn in the selection colour. A
   fill, and a line so dense that it is a band (a sweep, a trace swinging faster than the
@@ -1024,9 +1027,11 @@ from Seismic. Point at a mark to read all its enabled findings and click it to s
 trace. When traces share a screen column, the mark and its tooltip belong to the trace
 with the first finding in the Map's filter order.
 
-The marks follow the traces the picture is drawing, including after sorting and zooming.
-A sort does not move a mark until a tile in the new order is drawn; a column with no
-tile has no mark. The file
+The marks follow the displayed trace order, including after sorting and zooming. Zoomed
+out, the picture draws only some of the traces, and a mark can stand for a flagged trace
+between two that are drawn: its tooltip names it and a click selects it. While a sort is
+on its way the picture is still in the old order and the row has no marks; they come back
+with the picture in the new order, or in the old one when the sort failed. The file
 keeps its row while any of its checked records has an enabled finding, even while you
 scroll through records without marks. A check that's still running or couldn't finish
 leaves its marks blank.

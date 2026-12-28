@@ -43,10 +43,6 @@ proc remember*(history: var FlagHistory; record: int; enabled: set[MapFilter];
   if found == {}: history.records.del(record)
   else: history.records[record] = found
 
-func placed*(row: FlagRow): bool =
-  ## Whether `advance` has placed every displayed position.
-  row.ready
-
 func hasFindings*(history: FlagHistory; enabled: set[MapFilter]): bool =
   ## Whether any record in the file last completed an enabled filter with findings.
   result = false
@@ -84,16 +80,15 @@ proc advance*(row: var FlagRow; hits: array[MapFilter, FilterHits]; shown: openA
     base: int): bool =
   ## Indexes a bounded batch of findings or displayed positions. Returns true when complete.
   ## Keep `hits`, `shown` and `base` fixed until then. Each shown index is relative to `base`.
-  ## A negative index is a position nothing draws: no mark, but it still takes its place so
-  ## later positions stay aligned with the picture.
   if not row.ready:
-    const Batch = 2048
+    # 100,000 traces take 7 frames of well under 0.2 ms each: the row is empty until the last.
+    const Batch = 16384
     var room = Batch
     for f in row.remaining:
       let last = min(hits[f].traces.len, row.nextHit + room)
-      for i in row.nextHit ..< last:
+      for i in row.nextHit..<last:
         let i = hits[f].traces[i] - row.first
-        if i in 0 ..< row.reasons.len:
+        if i in 0..<row.reasons.len:
           row.reasons[i].incl f
       room -= last - row.nextHit
       row.nextHit = last
@@ -103,21 +98,18 @@ proc advance*(row: var FlagRow; hits: array[MapFilter, FilterHits]; shown: openA
       if room == 0: break
     if row.remaining == {}:
       let last = min(shown.len, row.nextPosition + room)
-      for p in row.nextPosition ..< last:
-        if shown[p] < 0:
-          row.traces.add -1
-        else:
-          let id = base + shown[p]
-          let i = id - row.first
-          if i in 0 ..< row.reasons.len:
-            let reasons = row.reasons[i]
-            if reasons != {}:
-              for f in FilterOrder:
-                if f in reasons:
-                  row.positions[f].add p
-                  row.present.incl f
-                  break
-          row.traces.add id
+      for p in row.nextPosition..<last:
+        let id = base + shown[p]
+        let i = id - row.first
+        if i in 0..<row.reasons.len:
+          let reasons = row.reasons[i]
+          if reasons != {}:
+            for f in FilterOrder:
+              if f in reasons:
+                row.positions[f].add p
+                row.present.incl f
+                break
+        row.traces.add id
       row.nextPosition = last
       row.ready = last == shown.len
   result = row.ready
@@ -132,7 +124,7 @@ proc project*(row: var FlagRow; span: Span; pixels: int): lent seq[FlagMark] =
       row.marks.setLen 0
       let perPixel = span.width / float64(pixels)
       let endPos = clamp(int(ceil(span.hi)), 0, row.traces.len)
-      for x in 0 ..< pixels:
+      for x in 0..<pixels:
         let first = clamp(int(ceil(span.lo + float64(x) * perPixel)), 0, endPos)
         let last = clamp(int(ceil(span.lo + float64(x + 1) * perPixel)), first, endPos)
         if first < last:

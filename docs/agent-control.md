@@ -1217,7 +1217,8 @@ stored marks (kept, refused, cannot judge, override joined to its live pick) in 
 dimmed when stale as on the plot. With the traces closer than three pixels the overlay's lines
 are painted instead of bars; the Aux window draws no overlay, so its strip is refused
 (receiver gathers and correlated views both support the strip).
-If the plot's image is not the size of the view it was drawn for the strip
+If the plot's image is not the size of the view it was drawn for, or a sort is on its way and
+the image is still in the old order, the strip
 is refused too, and asks to be tried again. Geometry the same way:
 
 ```json

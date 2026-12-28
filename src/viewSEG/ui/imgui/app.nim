@@ -661,6 +661,9 @@ proc shootStrip(ui: var Ui; panel: PanelId; ask: StripAsk; breaks: FirstBreaks;
   template tp: untyped = (if main: ui.trace else: ui.auxTrace)
   if not tp.plotShown:
     return Shot(error: "the " & window & " window shows no picture of traces now")
+  if ui.core.sorting(k): # the bars and `ask` go by the new order, the image is the old one's
+    return Shot(error: "a sort is on its way and the plot still shows the old order: call " &
+      "wait, then ask again")
   var (pixels, w, h) = tp.plotImage
   if w <= 1 or h <= 1 or pixels.len != w * h:
     return Shot(error: "the " & window & " window leaves its plot no room (" & $w & " x " & $h &

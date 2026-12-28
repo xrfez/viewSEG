@@ -1,12 +1,16 @@
 ## The Seismic row draws the map's completed flags at their trace columns. It follows sorting,
-## zoom, the display header and the filter controls. A new order must not move a mark onto a
-## trace the picture still draws in the old order. The row selects its trace on a click.
+## zoom, the display header and the filter controls. The row selects its trace on a click.
 ## The file keeps its flag row when zoom or the next record has no visible marks.
+## While a sort is on its way the picture is still the old order's: the row keeps its height
+## and has no mark, no tooltip and no click, also when the view changes or another sort is asked
+## for meanwhile.
+## A selected trace's marker stands above the row, clear of the trace's flag mark.
 ## Seen to fail with row drawing disabled, with the flag selection command removed, and with
-## the shared filter menu omitted. Seen to fail while marks followed Panel.shown during a
-## held sort: the dead mark sat on the new order's column. The old padding gave the plot
-## no dedicated flag row.
-## VIEWSEG_SCREENSHOTS saves the dark, light, dense, offset-sorted and 200% views.
+## the shared filter menu omitted. Seen to fail with `not st.sorting(k)` removed from the
+## row's condition in tracepanel.nim: a mark of the new order stood over the old picture.
+## The old padding gave the plot no dedicated flag row. With the marker against the plot again
+## (`flagSpace` left out of its edge), "the selection marker stands in the flag row".
+## VIEWSEG_SCREENSHOTS saves the dark, light, dense, selected, offset-sorted and 200% views.
 
 import std/[algorithm, assertions, math, monotimes, options, os, sets]
 import parseSEG
@@ -14,7 +18,7 @@ import viewSEG/core/[geometry, join, state]
 from viewSEG/core/receivergather import sfSegy
 from viewSEG/core/session import gatherSource, gathered, len
 import viewSEG/ui/imgui/[app, tracepanel]
-import viewSEG/view/[maplayers, theme]
+import viewSEG/view/[maplayers, plotink, theme]
 import utils/[faultyfs, fixtures, tilefixtures, waiting]
 
 const Dead = 3
@@ -57,11 +61,20 @@ proc save(f: FrameInfo; name: string) =
   if dir.len > 0:
     doAssert f.savePng(dir / ("flags-" & name & ".png"))
 
+proc marked(f: FrameInfo; row: Rect; inks: openArray[Rgba]): bool =
+  ## Whether a pixel on the middle line of the flag row `row` has one of `inks`.
+  result = false
+  let y = int(row.pos.y + row.size.y / 2)
+  for x in int(row.pos.x)..<int(row.pos.x + row.size.x):
+    let pixel = f.readPixel(x, y)
+    for ink in inks:
+      if distance(pixel, ink) < 8: return true
+
 proc runCase(dir, path: string; n: int; light: bool; survey: SpsPaths; scale = 1) =
   let label = if scale == 2: "scale-2" elif light: "light" elif n == 24: "dark" else: "dense"
   var step, frames, sortWait: int
   var since = getMonoTime()
-  var before, withRow: Rect
+  var before, withRow, rowWas: Rect
   var deadAt, clickAt, shownClick: Vec2
   var held = false
   proc next() =
@@ -155,6 +168,9 @@ proc runCase(dir, path: string; n: int; light: bool; survey: SpsPaths; scale = 1
               "the dense plot must include all its traces"
           check(Dead, mfDead)
           check(Weak, mfWeak)
+          rowWas = row
+          doAssert f.marked(row, [filterInk(f.theme, mfDead, f.theme.roles[rlWindow])]),
+            "the scan of the row must find a mark that is there"
           let dead = atTrace(Dead)
           let colour = filterInk(f.theme, mfDead, f.theme.roles[rlWindow])
           if n == 24:
@@ -167,7 +183,7 @@ proc runCase(dir, path: string; n: int; light: bool; survey: SpsPaths; scale = 1
             doAssert distance(f.readPixel(int(dead.x), int(row.pos.y + row.size.y) - 1),
               colour) < 8, "a dense flag bar needs the full row height"
           f.save(label)
-          if light or scale == 2:
+          if scale == 2:
             step = 16
           elif n > 24:
             f.moveMouse(vec2(atTrace(Weak).x, row.pos.y + 1))
@@ -188,45 +204,81 @@ proc runCase(dir, path: string; n: int; light: bool; survey: SpsPaths; scale = 1
           f.click(deadAt)
         if frames >= 8:
           doAssert base + Dead in f.core.selection.selected, "clicking the flag selected no trace"
-          fault(path, fkHang, {foMapped})
-          held = true
-          f.apply Command(kind: ckSort, panel: MainPanel, order:
-            @[SortKey(field: hfRcvLine, descending: true), SortKey(field: hfOffset)])
-          next()
+          let marker = f.markOf("plot.selection marker 1")
+          doAssert marker.size.y > 0 and marker.pos.y + marker.size.y <= row.pos.y,
+            "the selection marker stands in the flag row: " & $marker & " / " & $row
+          let ink = readableOn(f.theme.roles[rlSelected], f.theme.roles[rlBackdrop])
+          doAssert distance(f.readPixel(int(marker.centre.x), int(marker.pos.y) + 1), ink) < 24,
+            "the selection marker is not seen"
+          check(Dead, mfDead)
+          f.save(if light: "selected-light" else: "selected")
+          if light:
+            step = 16
+          else:
+            fault(path, fkHang, {foMapped})
+            held = true
+            f.apply Command(kind: ckSort, panel: MainPanel, order:
+              @[SortKey(field: hfRcvLine, descending: true), SortKey(field: hfOffset)])
+            next()
       of 5:
         if held:
           template tiles: untyped = f.core.tiles(k)
-          let window = panel.shown.len == n and panel.shown[0] == n - 1 and f.core.sorting(k) and
-            tiles.len > 0 and tiles.lastTile.request.gen < panel.orderGen
-          if window and sortWait == 0:
-            let shownPos = panel.shown.find(Dead)
-            let drawnPos = drawnAt(Dead)
-            if shownPos < 0 or drawnPos < 0 or shownPos == drawnPos:
+          template require(cond: bool; why: string) =
+            if not cond:
               faultyfs.release(path)
               held = false
-              doAssert false, "the held sort did not leave the old picture beside the new order"
-            let colour = filterInk(f.theme, mfDead, f.theme.roles[rlWindow])
-            shownClick = atPos(shownPos)
-            if distance(f.readPixel(int(shownClick.x), int(shownClick.y)), colour) < 8:
-              faultyfs.release(path)
-              held = false
-              doAssert false, "the flag followed the new order while the old picture remains"
-            f.apply Command(kind: ckClearSelection)
-            sortWait = 1
-          elif sortWait == 1 and base + Dead notin f.core.selection.selected:
-            f.moveMouse(shownClick)
-            f.click(shownClick)
-            sortWait = 2
-          elif sortWait >= 2:
+              doAssert false, why
+          var window = false
+          # A second sort empties the order until the drive answers.
+          if tiles.len > 0 and (panel.shown.len == n or sortWait >= 18):
+            window = (panel.shown.len == 0 or panel.shown[0] == n - 1) and f.core.sorting(k) and
+              tiles.lastTile.request.gen < panel.orderGen
+          if window:
             inc sortWait
-            if sortWait >= 10:
-              if base + Dead in f.core.selection.selected:
-                faultyfs.release(path)
-                held = false
-                doAssert false, "a click on the new column selected an undrawn trace"
+            let inks = [filterInk(f.theme, mfDead, f.theme.roles[rlWindow]),
+              filterInk(f.theme, mfWeak, f.theme.roles[rlWindow])]
+            case sortWait
+            of 1:
+              require(panel.shown.find(Dead) != drawnAt(Dead) and drawnAt(Dead) >= 0,
+                "the held sort did not leave the old picture beside the new order")
+              require(data == withRow, "the flag row lost its height while a sort is on its way")
+              require(not f.marked(rowWas, inks),
+                "a mark of the new order stood over the picture of the old one")
+              f.apply Command(kind: ckClearSelection)
+              # The new order has the weak trace in this half, the old picture the dead one.
+              var view = f.tracePanel.drawnView
+              view.traces = Span(lo: -0.5, hi: 11.5)
+              f.showView(view)
+            of 6:
+              require(f.tracePanel.drawnView.traces.hi < 12, "the view did not change in a sort")
+              let span = f.tracePanel.drawnView.traces
+              shownClick = vec2(floor(rowWas.pos.x + float32((float64(drawnAt(Dead)) - span.lo) /
+                span.width) * rowWas.size.x), rowWas.centre.y)
+              f.moveMouse(shownClick)
+            of 12:
+              require(not f.marked(rowWas, inks), "a zoom during a sort brought marks back")
+              require(f.markNames("plot.flags tip").len == 0,
+                "the flag row named a trace while a sort is on its way")
+              f.click(shownClick)
+            of 18:
+              require(base + Dead notin f.core.selection.selected,
+                "a click in the flag row selected a trace while a sort is on its way")
+              var view = f.tracePanel.drawnView
+              view.traces = Span(lo: -0.5, hi: float64(n) - 0.5)
+              f.showView(view)
+              # The same order by another key, so the checks after the sort hold for either.
+              f.apply Command(kind: ckSort, panel: MainPanel, order:
+                @[SortKey(field: hfChannel, descending: true)])
+            of 24:
+              require(not f.marked(rowWas, inks), "a second sort brought marks back")
               faultyfs.release(path)
               held = false
-        elif panel.shown[0] == n - 1 and not f.core.sorting(k):
+            else:
+              discard
+        elif panel.shown.len == n and panel.shown[0] == n - 1 and not f.core.sorting(k) and
+            f.tracePanel.drawnView.traces.width >= float64(n):
+          doAssert sortWait >= 24, "the sort was not held long enough to look at the row"
+          doAssert data == withRow, "the plot moved when the sort ended"
           check(Dead, mfDead)
           check(Weak, mfWeak)
           f.moveMouse(vec2(4, 4))
