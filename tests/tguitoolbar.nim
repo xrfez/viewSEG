@@ -123,7 +123,7 @@ proc run(fx: Fixtures; choice: ThemeChoice; file: string) =
     f.moveMouse(f.markOf("statusbar").centre), proc (f: FrameInfo): bool =
     doAssert toolLit(f, compare), "Compare is dark"
     doAssert f.textInk(compare) > 0, "Compare glyph uses a different colour when on"
-    doAssert f.windowName("compare") == "\u{EB56}  Compare two traces###compare",
+    doAssert f.windowName("compare") == "\u{EAE1}  Compare two traces###compare",
       "Compare title glyph"
     if shots.len > 0:
       let name = file.replace("toolbar-", "compare-")

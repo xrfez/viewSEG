@@ -37,7 +37,7 @@ proc main*() =
 
   block compareGlyph:
     let icon = menuIcon(maCompare)
-    doAssert icon == "\u{EB56}", "Compare menu glyph"
+    doAssert icon == "\u{EAE1}", "Compare menu glyph"
     doAssert icon in AllIcons, "Compare glyph is missing from AllIcons"
     let ctx = igCreateContext(nil)
     defer: igDestroyContext(ctx)

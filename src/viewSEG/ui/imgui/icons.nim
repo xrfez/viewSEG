@@ -49,7 +49,7 @@ const
   IconVibQc* = "\u{EB77}"       ## nf-cod-verified
   IconFk* = "\u{EC30}"          ## nf-cod-map_vertical
   IconOrientation* = "\u{EB65}" ## three angles
-  IconCompare* = "\u{EB56}"     ## nf-cod-split_horizontal
+  IconCompare* = "\u{EAE1}"     ## nf-cod-diff
   IconRuler* = "\u{EA96}"       ## nf-cod-symbol_ruler
   IconLayers* = ""           ## nf-cod-layers
   IconTarget* = ""           ## nf-cod-target
