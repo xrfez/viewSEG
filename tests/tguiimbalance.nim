@@ -26,7 +26,10 @@ proc probe(mode: string) =
     doAssert build.exitCode == 0, "the probe did not build:\n" & build.output
     let fine = execCmdEx(quoteShellCommand([exe, "ok"]))
     doAssert fine.exitCode == 0, mode & ": a balanced run must pass:\n" & fine.output
-    let bad = execCmdEx(quoteShellCommand([exe, "stray"]))
+    # The debug probe aborts on purpose. A core limit of 1 byte keeps the system's crash
+    # handler from filing a report of it (a limit of 0 does not, for a piped handler).
+    let quiet = when defined(linux): @["prlimit", "--core=1", "--"] else: @[]
+    let bad = execCmdEx(quoteShellCommand(quiet & @[exe, "stray"]))
     doAssert bad.exitCode != 0, mode & ": a Pop with nothing pushed must fail the run"
     doAssert "PopStyleColor" in bad.output, mode & ":\n" & bad.output
   finally:
