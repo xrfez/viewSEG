@@ -7,6 +7,10 @@ It uses the first shown trace that is neither killed nor marked dead, or the fir
 if all are killed or dead. Selecting several traces shows their power average.
 With nothing selected, the Envelope follows the same trace as the Spectrogram.
 
+Opening the same file again, by **Reopen with options** or because it changed on disk,
+keeps the components each panel had switched off. A correlated copy that is made again
+keeps them too, with its selected traces, and stays on screen while the file is reopened.
+
 Phase in Vibrator, Envelope and Cross-correlation defaults to **Followed**. It tracks the
 difference through full turns and resumes from the last drawn value after a gap. Gaps
 at least a pixel wide stay open when curves are reduced to fit the screen. Older settings

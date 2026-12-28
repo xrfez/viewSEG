@@ -24,15 +24,24 @@
 ## whole numbers (`format code 3`).
 ## Erasing a missing start lost the record time. Using only the first time refused a
 ## record with a later dated trace. Without the refusal a file with no time reached the writer.
+## A copy made again keeps its selection and components. With `adoptDerived`
+## not calling `carryOver`, "another reference: the copy lost its components";
+## with its `previous != NoSession` check out, an index defect (no copy to take
+## from); with `carryOver` logging what a copy kept (`not s.derived` out), "a
+## copy made again was said opened"; with a held entry not holding the open
+## (`r.held` out of `adoptOpened`), "reopen: the copy lost its components".
 ## Without carrying the source indices, a continuous copy's trace 1 has no start of its own.
 ## Preferring a marked auxiliary gave the seismic traces its interval.
 
-import std/[assertions, math, options, os, sequtils, strutils]
+import std/[assertions, math, options, os, sequtils, strutils, times]
 import parseSEG
 from parseSEG/model/traceindex import mindex
 import processSEG
 import viewSEG/core/[correlatejobs, cutfile, jobs, session]
 from viewSEG/core/filejobs import openSession
+import viewSEG/core/openchoice
+import viewSEG/core/state {.all.}
+import viewSEG/core/watch
 from viewSEG/core/vendormaps import publishVendors
 from utils/kindfiles import clockRegistry, clockStart, writeClockRecording
 import utils/[faultyfs, waiting]
@@ -56,6 +65,85 @@ template sameF(a, b: TraceKeys; i: int; field: untyped) =
 template sameI(a, b: TraceKeys; i: int; field: untyped) =
   doAssert a.field == b.field, "trace " & $i & " " & astToStr(field) & ": " & $a.field &
     " vs " & $b.field
+
+proc copyIsMadeAgain(dir: string; sweep: openArray[float32]) =
+  ## The correlated copy in the main panel keeps its selected traces (by their
+  ## place in the file) and the components off when it is made again.
+  let path = canonical(dir / "components.sgy")
+  var w = openSeismicWriter(path, SegyOutputOptions(traceSorting: 1, measurementSystem: 1,
+    text: @["C01 three components"]))
+  for i in 0 .. 3: # the sensor components 12, 13 and 14, then the sweep
+    var k = initTraceKeys()
+    (k.traceCode, k.status) = if i < 3: (int16(12 + i), tsLive) else: (5'i16, tsAuxiliary)
+    (k.record, k.channel, k.intervalUs) = (7.0, float64(i + 1), DtMs * 1000.0)
+    var buf = newSeq[float32](Record)
+    let delay = if i < 3: Delays[i] else: 0
+    for j, v in sweep: buf[delay + j] = v
+    w.writeTrace(k, buf)
+  doAssert w.close().len == 0
+
+  var st = initAppState(watchEvery = initDuration(hours = 1))
+  st.rememberFilesIn(dir / "config")
+  template offNow: set[uint8] = st.panel(MainPanel).layers[0].filter.components
+  proc copy(st: AppState): Session =
+    result = nil
+    for s in st.sessions:
+      if s.derived: result = s
+  proc ready(st: AppState; after: SessionId): bool =
+    let s = st.copy
+    not s.isNil and s.id != after and not st.correlating and st.panel(MainPanel).laidOut and
+      st.jobs.active.len == 0
+  proc switchOff(st: var AppState) =
+    st.apply Command(kind: ckFilter, panel: MainPanel,
+      filter: TraceFilter(seismic: true, components: {13'u8}))
+    doAssert st.settle(st.panel(MainPanel).laidOut)
+    doAssert st.panel(MainPanel).layers[0].filter.components == {13'u8}
+  proc saidOpened(st: AppState): int =
+    for e in st.log:
+      if "components.sgy" in e.text and "opened again: kept" in e.text: inc result
+  template kept(what: string) =
+    doAssert offNow == {13'u8}, what & ": the copy lost its components, " & $offNow
+    doAssert st.selection.selectedCount == 1 and st.copy.base + 2 in st.selection.selected,
+      what & ": the selection on the copy was lost"
+
+  st.apply Command(kind: ckShowFile, panel: MainPanel, path: path)
+  doAssert st.settle(st.sessions.len == 1 and st.panel(MainPanel).laidOut and
+    st.referencesLoaded)
+  st.folderWatch.stop() # the look below is the test's, not the watch thread's
+  for (name, toMs) in [("long", 400.0), ("short", 300.0)]:
+    st.apply Command(kind: ckStoreReference, refStore: StoredReference(name: name,
+      trace: st.sessions[0].base + RefAux, fromMs: 0, toMs: toMs))
+    doAssert st.settle(st.references.entries.anyIt(it.name == name)), name & " not stored"
+  proc choose(st: var AppState; name: string) =
+    for e in st.references.entries:
+      if e.name == name: st.apply Command(kind: ckSelectReference, refId: e.id)
+  st.choose("long")
+
+  st.switchOff() # on the raw file
+  st.apply Command(kind: ckCorrelate, panel: MainPanel, correlate: true)
+  doAssert st.settle(st.ready(NoSession)), st.correlateNote
+  doAssert offNow == {}, "the raw file's components went to the copy"
+  st.switchOff()
+  st.apply Command(kind: ckSelect, traces: @[st.copy.base + 2], mode: smReplace)
+
+  var was = st.copy.id
+  st.choose("short")
+  doAssert st.settle(st.ready(was)), st.correlateNote
+  kept("another reference")
+  doAssert st.saidOpened == 0, "a copy made again was said opened"
+
+  was = st.copy.id
+  st.apply Command(kind: ckReopen, reopenPath: path, openChoice: OpenChoice(verifyAll: true))
+  doAssert st.settle(st.ready(was)), st.correlateNote
+  kept("reopen")
+
+  was = st.copy.id
+  setLastModificationTime(path, getTime() + initDuration(seconds = 30))
+  st.mailbox.post Msg(kind: mkWatched, watched: @[WatchedFile(path: path, exists: true,
+    kind: fkSegy, size: getFileSize(path), modified: getLastModificationTime(path))])
+  doAssert st.settle(st.ready(was)), st.correlateNote
+  kept("changed on disk")
+  discard st.shutdown()
 
 proc state(jobs: Jobs; id: JobId): JobState =
   jobs.info(id).get.state
@@ -861,6 +949,9 @@ proc main*() =
     for j in 0 ..< Listen:
       if row[0, j] != float32(round(row[0, j])): whole = false
     doAssert not whole, "correlated samples are all whole numbers"
+
+  block copyMadeAgain:
+    copyIsMadeAgain(dir, sweep)
 
   block cancelled:
     holdCorr.close()

@@ -74,6 +74,20 @@
 ## that matches nothing kept): with `changes` alone deciding, "a join that
 ## matched nothing was said kept".
 ##
+## Every panel keeps the components it had off across a reopen and across a
+## change on disk; another file starts with all on.
+##
+## Seen to fail (the components): with `carryOver` not restoring `off`,
+## "reopen: the first panel lost its components"; with `adoptOpened` calling
+## `carryOver` only for a reopen with options (`if swap:`), "disk: the first
+## panel lost its components"; with the panel's `layers.len > 0` check taken
+## out, an index defect (an empty panel waiting, and in
+## `carryOf` an empty panel); with the loop of `carryOf` not collecting, "reopen:
+## the first panel lost its components"; with every waiting panel
+## read whatever its file (`r.path == path` out), no case fails, as a panel
+## shown another file stops waiting before this is read. With the
+## `newSource` after the restore out, "read unfiltered".
+##
 ## Seen to fail: with the choice not given to the open job (`openFileWork`
 ## called without `choice` in `showPath`), "not reopened with every header
 ## checked"; with the cache used whatever the choice (`openOptions` and
@@ -138,6 +152,22 @@ proc reopenByDialog(st: var AppState; path: string; c: OpenChoice) =
   let facts = st.shownSession.facts
   st.apply Command(kind: ckReopen, reopenPath: path, openChoice: c,
     reopenHidden: hiddenReopenFields(c.standard, facts.opened, facts.twosMantissas))
+
+proc off(st: AppState; panel: PanelId): set[uint8] =
+  st.panel(panel).layers[0].filter.components
+
+proc switchOff(st: var AppState; panel: PanelId; components: set[uint8]) =
+  doAssert st.settle(st.panel(panel).laidOut)
+  st.apply Command(kind: ckFilter, panel: panel,
+    filter: TraceFilter(seismic: true, components: components))
+  doAssert st.off(panel) == components and st.settle(st.panel(panel).laidOut), "not switched off"
+
+proc saw(st: var AppState; path: string; changing = false; size = -1'i64) =
+  ## What the watch would post of `path` now, or with `size` bytes.
+  st.mailbox.post Msg(kind: mkWatched, watched: @[WatchedFile(path: path, exists: true,
+    kind: fkSegd, size: if size < 0: getFileSize(path) else: size,
+    modified: getLastModificationTime(path), changing: changing)])
+  discard st.drainInbox()
 
 proc openIds(st: AppState; name: string): seq[JobId] =
   for j in st.jobs.list:
@@ -765,6 +795,84 @@ proc main*() =
       for e in st.log:
         if "dropped the survey join" in e.text: inc drops
       doAssert drops == 1, "the drop was said " & $drops & " times"
+      st.shutdown()
+
+  block componentsOffAreKept:
+    ## A reopen the user asks for, and a file changed on disk, leave each
+    ## panel its own components off; the user's reopen keeps the selection too.
+    withFixtures fx:
+      let path = canonical(fx.threeComponentSegd())
+      var st = initAppState(watchEvery = initDuration(hours = 1))
+      let second = st.addPanel()
+      st.showIt(path)
+      st.folderWatch.stop() # the looks below are the test's, not the watch thread's
+      st.apply Command(kind: ckShowFile, panel: second, path: path)
+      doAssert st.settle(st.panel(second).laidOut)
+      st.switchOff(MainPanel, {2'u8})
+      st.switchOff(second, {1'u8, 3'u8})
+      discard st.addPanel() # empty: it has no components to keep
+      st.apply Command(kind: ckSelect, traces: @[st.sessions[0].base + 3], mode: smReplace)
+      st.reopen(path, OpenChoice(verifyAll: true))
+      doAssert st.settle(st.sessions.len == 1 and st.sessions[0].facts.opened.choice.verifyAll and
+        st.panel(MainPanel).laidOut and st.panel(second).laidOut and st.jobsIdle), "not reopened"
+      doAssert st.off(MainPanel) == {2'u8}, "reopen: the first panel lost its components"
+      doAssert st.off(second) == {1'u8, 3'u8}, "reopen: the other panel lost its components"
+      doAssert st.selection.selectedCount == 1 and
+        st.sessions[0].base + 3 in st.selection.selected, "the selection was lost"
+      # the traces read are the filtered ones: two components of three, and one
+      doAssert st.settle(st.panel(MainPanel).shown.len > 0 and st.panel(second).shown.len > 0)
+      doAssert st.panel(MainPanel).shown.len == 2 * st.panel(second).shown.len,
+        "read unfiltered: " & $st.panel(MainPanel).shown.len & ", " &
+          $st.panel(second).shown.len
+      let id = st.sessions[0].id
+      setLastModificationTime(path, getTime() + initDuration(seconds = 30))
+      st.saw(path)
+      doAssert st.settle(st.sessions.len == 1 and st.sessions[0].id != id and
+        st.panel(MainPanel).laidOut and st.panel(second).laidOut and st.jobsIdle), "not read again"
+      doAssert st.off(MainPanel) == {2'u8}, "disk: the first panel lost its components"
+      doAssert st.off(second) == {1'u8, 3'u8}, "disk: the other panel lost its components"
+      # another file of the same folder starts with every component on
+      let other = canonical(fx.dir / "other.sgd")
+      copyFile(path, other)
+      st.apply Command(kind: ckShowFile, panel: MainPanel, path: other)
+      doAssert st.settle(st.sessions.len == 2 and st.panel(MainPanel).laidOut)
+      doAssert st.off(MainPanel) == {}, "another file inherited the components"
+      st.shutdown()
+
+  block anotherFileChosenWhileWaiting:
+    withFixtures fx:
+      let path = canonical(fx.threeComponentSegd())
+      let other = canonical(fx.dir / "other.sgd")
+      copyFile(path, other)
+      var st = initAppState(watchEvery = initDuration(hours = 1))
+      st.showIt(path)
+      st.folderWatch.stop()
+      st.switchOff(MainPanel, {2'u8})
+      st.saw(path, changing = true, size = 1) # let go of, waiting for the file
+      doAssert st.settle(st.sessions.len == 0)
+      st.apply Command(kind: ckShowFile, panel: MainPanel, path: other)
+      doAssert st.settle(st.sessions.len == 1 and st.panel(MainPanel).laidOut)
+      doAssert st.off(MainPanel) == {}, "another file inherited the components"
+      st.shutdown()
+
+  block emptyPanelWaitsToo:
+    ## A panel that asked for the file while it was still changing showed
+    ## nothing yet: it has no components to keep.
+    withFixtures fx:
+      let path = canonical(fx.threeComponentSegd())
+      var st = initAppState(watchEvery = initDuration(hours = 1))
+      st.showIt(path)
+      st.folderWatch.stop()
+      st.switchOff(MainPanel, {2'u8})
+      st.saw(path, changing = true, size = 1)
+      doAssert st.settle(st.sessions.len == 0)
+      let second = st.addPanel()
+      st.apply Command(kind: ckShowFile, panel: second, path: path)
+      st.saw(path, changing = true) # changes again: that panel waits as well
+      st.saw(path)
+      doAssert st.settle(st.sessions.len == 1 and st.panel(MainPanel).laidOut and
+        st.panel(second).laidOut), "not read again"
+      doAssert st.off(MainPanel) == {2'u8} and st.off(second) == {}
       st.shutdown()
 
   block eachPanelKeepsItsRecord:
