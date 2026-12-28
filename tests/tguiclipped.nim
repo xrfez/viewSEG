@@ -8,7 +8,7 @@
 ## Seen to fail: with a long line of text drawn unwrapped in the plot windows, "default size,
 ## spectrogram: new plot 1.overflow reaches 158 points past its right edge"; with the envelope's
 ## reference label followed by a same-line call (as it was), "Reset options runs under the
-## Freeze pin".
+## Freeze pin"; with the Envelope phase readout kept on one line, its right edge overflowed.
 ##
 ## Screenshots of the samples go under `.scratch` (set `HANDTEST_SHOTS` to move them).
 ##

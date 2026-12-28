@@ -65,7 +65,7 @@
 ##  (plotOptions
 ##   (spectrogram (windowMs 128.0) (overlap 75.0) (floorDb -60.0) (colourMap viridis))
 ##   (correlation (maxLagMs 250.0) (phaseShow followed))
-##   (envelope (phaseAgainst reference) (phaseShow followed))
+##   (envelope (phaseShow followed))
 ##   (vibrator (reactionMassKg 3500.0) (harmonics 5) (limitsOn false) (limits (phaseDeg 10.0)))
 ##   (fk (floorDb -60.0) (colourMap viridis) (raw false)))
 ##  (tray (icon true) (minimize false))
@@ -148,7 +148,6 @@ const
   SpectrumTimeNames: array[SpectrumTime, string] = ["whole", "visible"]
   PhasePictureNames: array[PhasePicture, string] = ["unwrapped", "magnitude", "signed",
     "delayRemoved"]
-  PhaseAgainstNames: array[PhaseAgainst, string] = ["reference", "trace"]
   PhaseShowNames: array[PhaseShow, string] = ["followed", "absolute", "signed"]
   ReadoutNames: array[ReadoutField, string] = ["time", "trace", "channel", "receiver",
     "source", "ffid", "offset", "amplitude", "shotTime", "cursorUtc", "sample", "cdp",
@@ -170,7 +169,7 @@ func persistedNames*(): seq[seq[string]] =
     @TimeGainNames, @ScopeNames,
     @StatNames, @LengthNames, @FieldNames, @ReadoutNames, @SeverityNames, @HeadersTabNames,
     @TraceTabNames, @HeaderColumnNames, @SpectrumScaleNames, @SpectrumTimeNames,
-    @PhasePictureNames, @PhaseAgainstNames, @PhaseShowNames, @TableScopeNames, @UnitNames,
+    @PhasePictureNames, @PhaseShowNames, @TableScopeNames, @UnitNames,
     @OutputRevisionNames, @UntoldKindNames, @PdfPaperNames, @AgentLevelNames]
 
 # ----------------------------------------------------------------- writing --
@@ -370,7 +369,6 @@ proc writeOptions(w: var NifWriter; o: PlotOptions; view: AnalysisView) =
     w.value("maxLagMs", o.correlation.maxLagMs)
     w.choice("phaseShow", PhaseShowNames[o.correlation.phaseShow])
   of avEnvelope:
-    w.choice("phaseAgainst", PhaseAgainstNames[o.envelope.phaseAgainst])
     w.choice("phaseShow", PhaseShowNames[o.envelope.phaseShow])
   of avVibrator:
     if not o.vibrator.reactionMassKg.isNaN: w.value("reactionMassKg", o.vibrator.reactionMassKg)
@@ -1198,7 +1196,7 @@ proc readOptions(r: var Reading; k: NifNode; view: AnalysisView; o: var PlotOpti
       else: r.unknown(c, k.tag)
   of avEnvelope:
     for c in k.kids:
-      if c.isTree("phaseAgainst"): r.choice(c, PhaseAgainstNames, o.envelope.phaseAgainst)
+      if c.isTree("phaseAgainst"): discard # retired: phase is always against a reference
       elif c.isTree("phaseShow"): r.choice(c, PhaseShowNames, o.envelope.phaseShow)
       else: r.unknown(c, k.tag)
   of avVibrator:

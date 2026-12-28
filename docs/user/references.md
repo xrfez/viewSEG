@@ -247,11 +247,11 @@ clicked again, goes back to it. Vibrator plots then use the recorded reference, 
 correlation needs the project's reference. The Correlation window says
 "No reference is chosen. Choose one in References." The Envelope window takes the chosen
 reference too: its phase plot is then the phase of the trace minus the reference's, in
-degrees, against time ("Phase against the reference"; a trace against itself is 0). With
-none chosen, or with the window's **Phase** drop-down set to "Of the trace itself", it
-draws the trace's own instantaneous phase, which turns once per cycle. A reference at
-another sample interval is not used (the window says so); a shorter or longer one is
-zero-padded, as for the correlation.
+degrees, against time ("Phase against the reference"; a trace against itself is 0).
+Without a usable reference, the window shows the envelope and instantaneous frequency
+and says "Choose a reference to see the phase against it." A reference at another sample
+interval is refused with the reason shown. A shorter or longer one is zero-padded, as
+for the correlation.
 One reference at most is selected.
 The project remembers your choice across restarts.
 Renaming a reference keeps it selected. Deleting it clears its selection in the project,

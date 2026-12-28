@@ -653,7 +653,7 @@ proc askPlot*(state: var AppState; w: int): bool =
   if pw.view in {avCorrelation, avEnvelope}:
     # the chosen reference only: none, gone, or another interval is said (a
     # correlation then draws nothing, no auxiliary trace, no first trace; an
-    # envelope draws the trace's own phase). The interval is the first trace
+    # envelope draws amplitude and frequency). The interval is the first trace
     # the reader would keep, not a killed or dead traces[0].
     let dtMs = keptIntervalMs(s, traces, killed)
     var blocked: tuple[problem, name: string] = ("", "")

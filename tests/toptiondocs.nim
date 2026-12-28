@@ -945,14 +945,12 @@ proc main*() =
 
   block envelopeDrawsOptionWords:
     const window = staticRead("../src/viewSEG/ui/imgui/plotwindows.nim")
-    for needle in ["let against = st.envelopeRow(w, eoPhase)", "label(against.label)",
-        "tip(against.explain)", "let reference = st.envelopeRow(w, eoReference)",
-        "unit(reference.value)", "st.envelopeRow(w, eoFileReference)", "tip(row.explain)",
-        "tip(PhaseAgainstTips[v])"]:
+    for needle in ["line.phaseShowCombo(name, marks, p, changed)",
+        "let reference = st.envelopeRow(w, eoReference)", "unit(reference.value)",
+        "st.envelopeRow(w, eoFileReference)", "tip(row.explain)"]:
       doAssert needle in window, "Envelope must draw from its option rows: " & needle
     doAssert "if reference.value.len > 0" in window and "if reference.available" notin window,
       "the bar names the reference whenever the row has one, used or not"
-    doAssert "PhaseAgainstTips = [" notin window, "the Phase tips live in core"
     const vib = staticRead("../src/viewSEG/ui/imgui/vibsettings.nim")
     doAssert "PhaseLabel" in vib and "tip(PhaseShowTip)" in vib
 
@@ -988,7 +986,7 @@ proc main*() =
     const reason = "the reference \"same.interval v1.2\" is 0.5 ms. This file is 2 ms"
     var env = AnalysisWindow(id: 3, view: avEnvelope,
       result: AnalysisResult(view: avEnvelope, reference: "same.interval v1.2", notUsed: reason,
-        note: "The reference was not used: " & reason & ". This turns once per cycle."))
+        note: "The reference was not used: " & reason & "."))
     var row = st.envelopeRow(env, eoReference)
     doAssert not row.available and row.whyNot == reason, row.whyNot
     doAssert row.value == "Project's reference: same.interval v1.2", "the bar still names it"
@@ -1036,7 +1034,7 @@ proc main*() =
     for once in ["Open References, where", "The button opens the References window",
         "reference code (21)"]:
       doAssert docs.count(once) == 1, "a second copy of the words: " & once
-    doAssert "choose a reference to compare" notin docs, "that sentence is the analysis's"
+    doAssert "Choose a reference to see the phase against it." notin docs, "that sentence is the analysis's"
 
   block spectrumRowsSayWhatTheyDo:
     var st = initAppState()

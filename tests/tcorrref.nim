@@ -56,6 +56,8 @@
 ## walking `core/reads/` names the file. The same with the literal in
 ## `core/flows/base.nim`: only walking `core/flows/` names it.
 
+## Without the usable length check the Envelope called a single reference sample usable.
+
 import std/[assertions, importutils, json, math, options, os, sequtils, strutils]
 import parseSEG
 import viewSEG/core/[analysis, refdocs, references, state]
@@ -280,7 +282,7 @@ proc main*() =
     block envelope_takes_the_same_reference:
       # An envelope window uses the reference the correlation does: a trace
       # against the pilot it was stored from is 0; with none chosen, or one at
-      # another interval (said), its own phase.
+      # another interval (said), amplitude and frequency.
       let again = st.chooseStored(fx.dir / "refs", base, "the pilot again")
       proc openEnvelope(st: var AppState; trace: int): int =
         st.apply Command(kind: ckOpenPlot, plotView: avEnvelope, plotTraces: @[trace])
@@ -293,25 +295,21 @@ proc main*() =
         doAssert y.isNaN or y == 0.0, "the pilot against itself is " & $y
       let moved = st.openEnvelope(base + 2)
       doAssert st.plots[moved].result.plots[1].title == "Phase against the reference"
-      # the difference is not the trace's own phase
-      let own = st.plots[moved].result.plots[1].curves[0].ys
+      # A copy delayed from the pilot has a phase difference.
+      let difference = st.plots[moved].result.plots[1].curves[0].ys
       var nonZero = 0
-      for y in own:
+      for y in difference:
         if not y.isNaN and y != 0.0: inc nonZero
       doAssert nonZero > 10, "a delayed copy against the pilot is 0 everywhere"
-      # asked "Of the trace itself", it is the trace's own, with no reference named
-      var params = st.plots[moved].params
-      params.phaseAgainst = paSelf
-      st.apply Command(kind: ckPlotDisplay, plot: st.plots[moved].id, plotParams: params)
-      doAssert st.settle(st.answered(moved)), "no answer"
-      doAssert st.plots[moved].result.plots[1].title == "Instantaneous phase of the trace"
-      # none chosen: its own phase, and nothing said about a reference not used
+      # With no chosen reference the comparison pane goes away.
       st.apply Command(kind: ckSelectReference, refId: "")
       doAssert st.settle(st.answered(w)), "no answer"
-      doAssert st.plots[w].result.plots[1].title == "Instantaneous phase of the trace"
+      doAssert st.plots[w].result.plots.len == 2
+      doAssert st.plots[w].result.phaseMethod == ChooseReference
+      doAssert st.plots[w].result.plots[1].title == "Instantaneous frequency"
       doAssert "not used" notin st.plots[w].result.note, st.plots[w].result.note
       doAssert st.plots[w].result.problem == "" and st.plots[w].reference == ""
-      # another interval: the same words as the correlation's, its own phase
+      # Another interval gives the same reason as the correlation.
       var g = GeneratedReference(name: "envelope interval", law: rlLinear, f1Hz: 8, f2Hz: 40,
         durationMs: 200, dtMs: DtMs * 2, amplitude: 1)
       st.apply Command(kind: ckGenerateReference, refGenerate: g)
@@ -324,7 +322,20 @@ proc main*() =
         st.plots[w].result.note
       doAssert "the project's reference is " in st.plots[w].result.note and
         "this file is " in st.plots[w].result.note, st.plots[w].result.note
-      doAssert st.plots[w].result.plots[1].title == "Instantaneous phase of the trace"
+      doAssert st.plots[w].result.plots.len == 2
+      doAssert st.plots[w].result.phaseMethod == ChooseReference
+      doAssert st.plots[w].result.plots[1].title == "Instantaneous frequency"
+      # A single archived sample is readable but cannot give a phase or frequency.
+      let one = "one reference sample"
+      st.apply Command(kind: ckStoreReference, refStore: StoredReference(name: one, trace: base,
+        fromMs: 0, toMs: 0))
+      doAssert st.settle(st.references.entries.anyIt(it.name == one))
+      let oneId = st.references.entries.filterIt(it.name == one)[0].id
+      st.apply Command(kind: ckSelectReference, refId: oneId)
+      doAssert st.settle(st.answered(w))
+      doAssert st.plots[w].result.plots.len == 2 and
+        st.plots[w].result.notUsed == "the reference has fewer than two samples",
+        "the Envelope called a single reference sample usable"
       st.apply Command(kind: ckSelectReference, refId: again)
 
     block old_window_state:

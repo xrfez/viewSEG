@@ -46,13 +46,13 @@ The text names the settings in force: your filters, the reference, the units. Th
 
 ## Envelope: instantaneous phase
 
-**Shows.** The trace's own instantaneous phase in degrees (-180 to 180) against time in ms.
+**Shows.** The instantaneous phase of the trace minus the reference's, in degrees, against time in ms. Shown followed (the bracketed value is within 180 degrees of zero). Use the Phase drop-down to change the display. The difference is drawn where both traces pass the frequency gate.
 
-**Computed from.** The first trace chosen. The angle of the trace's analytic signal; no value where the envelope is zero. Through the filters set in the Seismic window, if any are on. A trace's own filter, a reversed polarity and a time shift are applied as set.
+**Computed from.** The first trace chosen. Against the project's reference chosen in References (a stored trace, a generated sweep, or a trace of each record), or, when you pick it in the window, this record's recorded reference or its aux reference (trace identification code 21). The project's reference is taken to start with the trace (a recording delay of either is not allowed for). The angle of the trace's analytic signal times the reference's conjugate. The frequency gate requires that the envelope is within 40 dB of its peak and phase-step agreement is at least 0.95. The mean and the largest magnitude of the part drawn are under the plot. Raw: the plot's filters and a trace's own filter are not applied against a reference, on either side (the raw trace against the raw reference). A reversed polarity and a time shift are applied as set.
 
-**Reading it.** A steady signal makes a sawtooth that wraps at ±180°; its steepness is the frequency. Where the sawtooth steepens or flattens the frequency changes, as through a sweep; irregular jumps mean noise or no signal. This turns once per cycle; choose a reference to compare.
+**Reading it.** 0 means the trace keeps step with the reference; a steady value is a steady phase lead (above 0, the trace ahead) or lag; a line that climbs or falls is a time shift or a different frequency; scatter means noise.
 
-**Careful.** The phase wraps, so a jump from +180° to -180° is not an event. A sweep's own phase moves a lot; that is not a fault, nothing is compared.
+**Careful.** Followed resumes at the nearest turn to the last drawn point. A turn of more than 180 degrees inside a gap cannot be recovered. The difference has gaps wherever either trace lacks a frequency reading or lies outside the overlap. The shorter trace is zero-padded for the transform.
 
 ## Envelope: instantaneous frequency
 

@@ -937,7 +937,7 @@ shown as it was left. It is not a setting. On the Seismic picture it runs proces
 `polarityOp` first on every trace the window reads, before its gain, so the picture, the
 gain's statistics, the status bar's amplitude and Headers shown as displayed see the
 reversed data. The same reversal applies in every graph of the file: a spectrum,
-a spectrogram, an envelope and its instantaneous phase, a correlation (the
+a spectrogram, an envelope and its instantaneous frequency, a correlation (the
 traces correlated; the chosen reference stays as stored), a vibrator
 signature, an f-k, and the live spectrum panel. A window that is not frozen asks again
 when reverse-all is set, cleared, undone or redone; a frozen one does not. With it on,
@@ -952,7 +952,7 @@ traces' samples are negated (processSEG's `reversePolarity` on their live sample
 `polarityOp` does) where the window's reader prepares them, before the pipeline and the
 gain. The same sign flip, before that trace's own filter and the plot's filters, is part
 of every graph of the trace: a spectrum, a spectrogram, an envelope and
-its instantaneous phase, a correlation, a vibrator signature, an f-k, and the map's amplitude flags.
+its instantaneous frequency, a correlation, a vibrator signature, an f-k, and the map's amplitude flags.
 No box turns it off. A window that names a trace's own filter names the reversal the
 same way ("Trace 12: reversed", "N traces are reversed").
 An open window that is not frozen asks again when a trace it shows
@@ -1254,7 +1254,7 @@ settings works out from the traces it is frozen on.
 | View | Of | Shows | processSEG |
 |---|---|---|---|
 | **Spectrogram** | the traces (several: their power average) | amplitude against time and frequency, in dB from the largest, in a density colour map, with its scale | `averageSpectrogramInto` |
-| **Envelope and instantaneous phase** | the first trace | the trace and its envelope; its instantaneous phase (°), or with a chosen reference the phase against it (trace minus reference, -180 to 180); its instantaneous frequency (Hz), with the reference's dim | `analyticInto`, `wrapDeg` |
+| **Envelope and instantaneous frequency** | the first trace | the trace, its envelope and its instantaneous frequency (Hz); with a usable reference, the phase difference (°) and the reference's dim frequency | `analyticInto`, `wrapDeg` |
 | **Cross-correlation** | each trace (up to 8) against a reference | the correlation coefficient and its envelope against lag; the amplitude ratio (dB) and phase difference (°) per frequency | `crossCorrelateInto`, `compareInto` |
 | **Vibrator signature** | a vibrator unit: its reference (Ref), ground force (GF), reaction-mass (M) and baseplate (B) traces | against sweep time, for the ground force judged: its phase to Ref; its force (fundamental and peak, in % of the 100 % force when that is set); the frequency (Ref's and the ground force's); the distortion (THD, %); the stretches past a peak limit in the error colour; with Details also the other ground force, M, B, the recorded reference, the harmonics and a table per signal | `analyzeVibrators` |
 
@@ -1277,8 +1277,7 @@ a vibrator signature's note says it when the plot or a trace has a filter ("the 
 the traces' own filters are not applied here: raw trace against the raw reference"). Its "filters:" chip is not shown there, and a trace's own-filter line
 says "(not applied here)"; an Envelope whose reference is named but unusable is filtered, and
 shows its chip. A polarity reversal is still applied (to the
-trace, and to a trace of each record that is reversed). An Envelope with no reference (its own phase)
-is filtered as ever.
+trace, and to a trace of each record that is reversed). An Envelope with no usable reference applies the plot's filters to the trace.
 
 One reader thread works out every window's numbers in turn, and a long computation (an f-k,
 a spectrogram, a correlation) is given up between its steps, within about 100 ms, when its
@@ -1617,8 +1616,9 @@ right of that line's first row. A change works it out again.
   argument. Instantaneous frequency in Hz comes from the envelope-weighted mean of
   phase steps over ±16 samples. It is drawn where the envelope is within 40 dB of its
   peak and phase-step agreement is at least 0.95. Against a reference, phase difference
-  is drawn where the traces overlap and both pass that gate. In Followed and Absolute,
-  the mean and largest phase in the note are sizes within 180°.
+  is drawn where the traces overlap and both pass that gate. Without a usable reference,
+  the window asks you to choose one and shows the envelope and instantaneous frequency.
+  In Followed and Absolute, the mean and largest phase in the note are sizes within 180°.
 
 **Phase display.** Followed starts within 180° of zero and takes the shortest step from
 each drawn value to the next. A sweep in step stays flat and a steady delay during a

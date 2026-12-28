@@ -94,7 +94,7 @@ func viewName*(v: AnalysisView): string =
   ## A view's name as the menus say it: "Spectrogram".
   case v
   of avSpectrogram: "Spectrogram"
-  of avEnvelope: "Envelope and instantaneous phase"
+  of avEnvelope: "Envelope and instantaneous frequency"
   of avCorrelation: "Cross-correlation"
   of avVibrator: "Vibrator signature"
   of avFk: "f-k"
@@ -106,7 +106,7 @@ func awaitingWords*(v: AnalysisView): string =
   case v
   of avSpectrogram: "Click a trace in the Seismic window to show its spectrogram."
   of avEnvelope:
-    "Click a trace in the Seismic window to show its envelope and instantaneous phase."
+    "Click a trace in the Seismic window to show its envelope and instantaneous frequency."
   of avCorrelation:
     "Click a trace in the Seismic window to correlate it with the chosen reference."
   of avVibrator:

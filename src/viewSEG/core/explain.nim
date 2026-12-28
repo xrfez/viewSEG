@@ -320,34 +320,29 @@ func orDefault(text, fallback: string): string =
 const ReferenceStart = "The project's reference is taken to start with the trace " &
   "(a recording delay of either is not allowed for)."
 
+func rawClause(f: ExplainFacts): string =
+  ## The words of a window that compares traces with a reference: raw, and the reversal.
+  var words = RawWords & " " & (if f.live and f.reversal.len > 0: closed(f.reversal)
+    elif f.live: "No trace is reversed." else: "A reversed polarity and a time shift are applied as set.")
+  if f.live and f.shift.len > 0: words.add " " & closed(f.shift)
+  words
+
 func instPhaseText(f: ExplainFacts): string =
-  if f.against:
-    return join4(part("Shows", "The instantaneous phase of the trace minus the reference's, " &
-        "in degrees, against time in ms.", f.phaseMethod.orDefault(f.showWords &
-        " The difference is drawn where both traces pass the frequency gate.")),
-      part("Computed from", f.what("The first trace chosen."), f.referenceWords,
-        f.referenceMethod.orDefault(ReferenceStart),
-        "The angle of the trace's analytic signal times the reference's conjugate. " &
-        "The frequency gate requires that " & EnvelopeFrequencyGate & ". " &
-        "The mean and the largest magnitude of the part drawn are under the plot.",
-        f.filterClause, f.editsClause),
-      part("Reading it", "0 means the trace keeps step with the reference; a steady value " &
-        "is a steady phase lead (above 0, the trace ahead) or lag; a line that climbs or " &
-        "falls is a time shift or a different frequency; scatter means noise."),
-      part("Careful", FollowedGapTip, "The difference has gaps wherever either trace " &
-        "lacks a frequency reading or lies " &
-        "outside the overlap. The shorter trace is zero-padded for the transform."))
-  join4(part("Shows", "The trace's own instantaneous phase in degrees (-180 to 180) against " &
-      "time in ms."),
-    part("Computed from", f.what("The first trace chosen."),
-      "The angle of the trace's analytic signal; no value where the envelope is zero.",
-      f.filterClause, f.editsClause),
-    part("Reading it", "A steady signal makes a sawtooth that wraps at ±180°; its steepness " &
-      "is the frequency. Where the sawtooth steepens or flattens the frequency changes, as " &
-      "through a sweep; irregular jumps mean noise or no signal.",
-      f.phaseMethod.orDefault("This turns once per cycle; " & ChooseReference & ".")),
-    part("Careful", "The phase wraps, so a jump from +180° to -180° is not an event. A " &
-      "sweep's own phase moves a lot; that is not a fault, nothing is compared."))
+  join4(part("Shows", "The instantaneous phase of the trace minus the reference's, " &
+      "in degrees, against time in ms.", f.phaseMethod.orDefault(f.showWords &
+      " The difference is drawn where both traces pass the frequency gate.")),
+    part("Computed from", f.what("The first trace chosen."), f.referenceWords,
+      f.referenceMethod.orDefault(ReferenceStart),
+      "The angle of the trace's analytic signal times the reference's conjugate. " &
+      "The frequency gate requires that " & EnvelopeFrequencyGate & ". " &
+      "The mean and the largest magnitude of the part drawn are under the plot.",
+      f.rawClause),
+    part("Reading it", "0 means the trace keeps step with the reference; a steady value " &
+      "is a steady phase lead (above 0, the trace ahead) or lag; a line that climbs or " &
+      "falls is a time shift or a different frequency; scatter means noise."),
+    part("Careful", FollowedGapTip, "The difference has gaps wherever either trace " &
+      "lacks a frequency reading or lies " &
+      "outside the overlap. The shorter trace is zero-padded for the transform."))
 
 func instFrequencyText(f: ExplainFacts): string =
   join4(part("Shows", "Instantaneous frequency in Hz against time in ms" &
@@ -362,13 +357,6 @@ func instFrequencyText(f: ExplainFacts): string =
     part("Careful", "The window is shorter at the ends of the trace. An abrupt sweep end " &
       "can show its final frequency briefly into the tail. A strong harmonic can pull the " &
       "estimate away from the sweep frequency."))
-
-func rawClause(f: ExplainFacts): string =
-  ## The words of a window that compares traces with a reference: raw, and the reversal.
-  var words = RawWords & " " & (if f.live and f.reversal.len > 0: closed(f.reversal)
-    elif f.live: "No trace is reversed." else: "A reversed polarity and a time shift are applied as set.")
-  if f.live and f.shift.len > 0: words.add " " & closed(f.shift)
-  words
 
 func correlationText(f: ExplainFacts): string =
   join4(part("Shows", "How well each trace matches the reference, up (1 is the reference's " &
@@ -722,7 +710,7 @@ func kindOfPane*(v: AnalysisView; title: string): PlotKind =
   of avSpectrogram, avFk, avOrientation: all[0]
   of avEnvelope:
     case title
-    of "Instantaneous phase of the trace", "Phase against the reference": pkInstPhase
+    of "Phase against the reference": pkInstPhase
     of "Instantaneous frequency": pkInstFrequency
     else: pkEnvelope
   of avCorrelation:

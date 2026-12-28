@@ -2781,8 +2781,9 @@ opens with them, also after a restart: an FFT window's scale, log frequency, cur
 and limits; an f-k's floor, colour map and Raw; an envelope's phase. Windows already open keep their own. What is
 not an option is not remembered: the traces, the vibrator's roles, the f-k's time box,
 Freeze, the zoom. **Reset options** (on the window's control line) puts the built-in options
-back, and they become the remembered ones. The node orientation plot has no options (the
-envelope's is its Phase drop-down, "Against the reference" or "Of the trace itself").
+back, and they become the remembered ones. The node orientation plot has no options.
+The Envelope shows instantaneous frequency and the envelope. Choose a usable reference
+to see the phase against it with the selected Phase display.
 A cross-correlation and an envelope take the reference chosen in References; when the record
 has a trace with the vibrator reference code (21) among its first 64 traces, **Use this record's aux reference** (on a signature file or a converter's SEG-Y, **Use this
 record's recorded reference**) in the

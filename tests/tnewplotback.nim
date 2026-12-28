@@ -192,7 +192,7 @@ proc main*() =
 
       doAssert st.settings.plotOptions.fk == waiting.optionsOf(avFk).fk
       var envelope = st.plots[2].params
-      envelope.phaseAgainst = paSelf
+      envelope.phaseShow = psSigned
       st.change(2, envelope, frozen = false)
       var corr = st.plots[3].params
       corr.maxLagMs = 150

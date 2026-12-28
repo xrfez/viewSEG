@@ -114,7 +114,7 @@ proc everyFieldSet(): Settings =
       spectrogram: SpectrogramOptions(windowMs: 64, overlap: 50, floorDb: -80,
         colourMap: cmRedBlack),
       correlation: CorrelationOptions(maxLagMs: 100),
-      envelope: EnvelopeOptions(phaseAgainst: paSelf),
+      envelope: EnvelopeOptions(phaseShow: psSigned),
       vibrator: VibratorOptions(reactionMassKg: 3500, baseplateMassKg: 1500.5, harmonics: 7,
         details: true, setupOpen: true, setupSet: true),
       fk: FkOptions(floorDb: -90, colourMap: cmGrey, raw: true)),

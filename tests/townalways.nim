@@ -89,11 +89,7 @@ proc main*() =
     doAssert plainPower > 0, "trace 2 has no energy below 20 Hz"
     let spec = st.openPlot(avSpectrogram, @[base + 1])
     let specPower = st.plots[spec].result.image.imageOutside(20)
-    # the trace's own phase (against a reference nothing is filtered, raw against raw)
-    let env = st.openPlot(avEnvelope, @[base + 1], AnalysisParams(phaseAgainst: paSelf))
-    discard st.chooseStored(root / ".scratch" / ("own-land-" & $getCurrentProcessId()),
-      base + 3, "own ref")
-    let corr = st.openPlot(avCorrelation, @[base, base + 1])
+    let env = st.openPlot(avEnvelope, @[base + 1])
     var fkTraces: seq[int]
     for i in 0 .. 7: fkTraces.add base + i
     let fk = st.openPlot(avFk, fkTraces)
@@ -128,7 +124,7 @@ proc main*() =
     doAssert st.plots[spec].ownLine.find("Trace 2: own filter, band-pass 40-60 Hz") >= 0,
       st.plots[spec].ownLine
     doAssert st.settle(st.plots[env].result.gen == st.plots[env].asked and not st.plots[env].waiting)
-    let freq = st.plots[env].result.plots[2].curves[0].ys
+    let freq = st.plots[env].result.plots[1].curves[0].ys
     var inBand, loud = 0
     let envY = st.plots[env].result.plots[0].curves[1].ys
     var peak = 0.0
@@ -139,6 +135,9 @@ proc main*() =
         if f >= 30 and f <= 70: inc inBand
     doAssert loud > 20 and inBand > loud * 8 div 10, "the envelope's frequency left the band: " &
       $inBand & " of " & $loud
+    discard st.chooseStored(root / ".scratch" / ("own-land-" & $getCurrentProcessId()),
+      base + 3, "own ref")
+    let corr = st.openPlot(avCorrelation, @[base, base + 1])
     doAssert st.settle(st.plots[corr].result.gen == st.plots[corr].asked and
       not st.plots[corr].waiting)
     doAssert st.plots[corr].result.problem == "", st.plots[corr].result.problem

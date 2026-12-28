@@ -140,12 +140,11 @@ proc main*() =
     let plainAmp = st.spectra[plain].spectrum.raw
     let spec = st.openPlot(avSpectrogram, @[base + 1])
     let specBefore = st.plots[spec].result.image.values
-    # the trace's own phase (a reference chosen below would make it a difference)
-    let env = st.openPlot(avEnvelope, @[base + 1], AnalysisParams(phaseAgainst: paSelf))
-    let envBefore = st.plots[env].result.plots[0].curves[1].ys
-    let instBefore = st.plots[env].result.plots[1].curves[0].ys
     discard st.chooseStored(root / ".scratch" / ("rev-land-" & $getCurrentProcessId()),
       base + 4, "land ref")
+    let env = st.openPlot(avEnvelope, @[base + 1])
+    let envBefore = st.plots[env].result.plots[0].curves[1].ys
+    let instBefore = st.plots[env].result.plots[1].curves[0].ys
     let corr = st.openPlot(avCorrelation, @[base, base + 1])
     let corrBefore = st.plots[corr].result.coeff(1)
     let neighCorr = st.plots[corr].result.coeff(0)
@@ -288,12 +287,11 @@ proc main*() =
     let beforeTile = st.tiles(0).lastTile.copyTile
     let spec = st.spectrumOf(@[base + 1])
     let plainAmp = st.spectra[spec].spectrum.raw
-    # the trace's own phase (a reference chosen below would make it a difference)
-    let env = st.openPlot(avEnvelope, @[base + 1], AnalysisParams(phaseAgainst: paSelf))
-    let envBefore = st.plots[env].result.plots[0].curves[1].ys
-    let instBefore = st.plots[env].result.plots[1].curves[0].ys
     discard st.chooseStored(root / ".scratch" / ("rev-all-" & $getCurrentProcessId()),
       base + 4, "all ref")
+    let env = st.openPlot(avEnvelope, @[base + 1])
+    let envBefore = st.plots[env].result.plots[0].curves[1].ys
+    let instBefore = st.plots[env].result.plots[1].curves[0].ys
     let corr = st.openPlot(avCorrelation, @[base, base + 1])
     let corrBefore = st.plots[corr].result.coeff(1)
     let neighCorr = st.plots[corr].result.coeff(0)
@@ -351,11 +349,10 @@ proc main*() =
     let base = st.sessions[0].base
     let spec = st.spectrumOf(@[base + 1])
     let plainAmp = st.spectra[spec].spectrum.raw
-    # the trace's own phase (a reference chosen below would make it a difference)
-    let env = st.openPlot(avEnvelope, @[base + 1], AnalysisParams(phaseAgainst: paSelf))
-    let instBefore = st.plots[env].result.plots[1].curves[0].ys
     discard st.chooseStored(root / ".scratch" / ("rev-cancel-" & $getCurrentProcessId()),
       base + 4, "cancel ref")
+    let env = st.openPlot(avEnvelope, @[base + 1])
+    let instBefore = st.plots[env].result.plots[1].curves[0].ys
     let corr = st.openPlot(avCorrelation, @[base, base + 1])
     doAssert st.settle(st.plots[corr].result.gen == st.plots[corr].asked and not st.plots[corr].waiting)
     let corrBefore = st.plots[corr].result.coeff(1)
@@ -400,7 +397,7 @@ proc main*() =
     doAssert st.settle(not st.spectra[spec].waiting and not st.plots[plot].waiting)
     let asksS = st.spectra[spec].asks
     let asksP = st.plots[plot].asks
-    let phaseBefore = st.plots[plot].result.plots[1].curves[0].ys
+    let frequencyBefore = st.plots[plot].result.plots[1].curves[0].ys
     st.reverseAll(true)
     doAssert st.settle(not st.spectra[spec].waiting and not st.plots[plot].waiting)
     doAssert st.spectra[spec].asks == asksS and st.plots[plot].asks == asksP,
@@ -410,8 +407,8 @@ proc main*() =
     doAssert st.settle(not st.spectra[spec].waiting and not st.plots[plot].waiting)
     doAssert st.spectra[spec].asks == asksS and st.plots[plot].asks == asksP,
       "a frozen window asked again when reverse-all was undone"
-    doAssert closeSeq(phaseBefore, st.plots[plot].result.plots[1].curves[0].ys, 1e-6),
-      "a frozen envelope phase moved"
+    doAssert closeSeq(frequencyBefore, st.plots[plot].result.plots[1].curves[0].ys, 1e-6),
+      "a frozen envelope frequency moved"
     # redo of a frozen window holds too
     st.reverseAll(true)
     doAssert st.settle(not st.plots[plot].waiting)

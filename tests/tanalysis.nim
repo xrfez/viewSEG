@@ -169,9 +169,9 @@ proc main*() =
       a[i] = exp(-(((t - 2000) / 600) ^ 2))
       x[i] = float32(a[i] * cos(2 * PI * f * t / 1000))
     let r = envelopeOf(x, "trace 1", DtMs, 0)
-    doAssert r.problem == "" and r.plots.len == 3
+    doAssert r.problem == "" and r.plots.len == 2
     let env = r.plots[0].curves[1].ys
-    let freq = r.plots[2].curves[0].ys
+    let freq = r.plots[1].curves[0].ys
     for i in countup(500, 1500, 50):
       doAssert near(env[i], a[i], 0.01), "envelope at " & $(float64(i) * DtMs) & " ms: " &
         $env[i] & ", want " & $a[i]
@@ -198,7 +198,7 @@ proc main*() =
     let r = envelopeOf(x, "sweep", DtMs, 0)
     doAssert r.problem == "", r.problem
     let env = r.plots[0].curves[1].ys
-    let freq = r.plots[2].curves[0].ys
+    let freq = r.plots[1].curves[0].ys
     var peak = 0.0
     for e in env: peak = max(peak, e)
     let floor = pow(10.0, EnvelopeFloorDb / 20)
@@ -230,7 +230,9 @@ proc main*() =
         doAssert words in text, label & " is missing " & words
     let phaseExplain = explain(pkInstPhase, ExplainFacts(against: true))
     doAssert floor in phaseExplain and agreement in phaseExplain, phaseExplain
-    doAssert "phase and frequency" in avEnvelope.entry.tip(true), "the Envelope tooltip omits frequency"
+    let tip = avEnvelope.entry.tip(true)
+    doAssert "instantaneous frequency" in tip and "Phase appears against a reference" in tip,
+      "the Envelope tooltip omits frequency or the reference"
 
   block sweepWithANoisyTail:
     # With the old gate: 471 tail frequencies, top 249.8 Hz, largest difference 18.5°.
@@ -256,7 +258,7 @@ proc main*() =
     var top = -Inf
     var largest = 0.0
     let phasePlot = compared.plots[1]
-    for i, hz in own.plots[2].curves[0].ys:
+    for i, hz in own.plots[1].curves[0].ys:
       if not hz.isNaN:
         if i < sweepLen: inc freqInside
         else: inc freqTail
@@ -274,7 +276,7 @@ proc main*() =
     echo counts
     doAssert freqTail == 0 and phaseTail == 0 and top < 120.0 and largest < 5.0, counts
     doAssert min(freqInside, min(phaseInside, cleanInside)) > 1450, counts
-    let largestText = "largest " & formatFloat(largest, ffDecimal, 1) & "°"
+    let largestText = "largest |phase| " & formatFloat(largest, ffDecimal, 1) & "°"
     doAssert largestText in phasePlot.aside and largestText in compared.note, compared.note
 
     # Louder noise exceeds the envelope floor but fails agreement. Both traces must pass.

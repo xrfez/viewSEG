@@ -311,7 +311,6 @@ import viewSEG/core/[agentlevel, edits, firstbreaks, geometry, inspector, jobs, 
   viewport]
 import viewSEG/core/[foldjobs, mapdocs, optiondocs, phaseshow, plotdocs,
   references, seismicdocs, spectrumdocs, units, vibdocs]
-from viewSEG/core/analysis import PhaseAgainst
 from viewSEG/core/outputbinary import OutputBinary, BinaryEntry
 from viewSEG/core/outputtext import OutputText
 from viewSEG/core/itempool import MaxItemThreads
@@ -2930,10 +2929,12 @@ proc main*() =
         let opened = st.runCommand(fe, $(%*{"kind": "open plot", "plotView": view,
           "plotOf": int(MainPanel), "plotTraces": [0]}), applied)
         doAssert applied and not opened.isError, opened
+      doAssert st.settle(st.plots.allIt(it.result.gen > 0 and not it.waiting)),
+        "the analysis windows did not answer"
       let first = st.plots[0].id
       let second = st.plots[2].id
-      proc check(rows: JsonNode; plot: int; start: int; values: array[6, string]) =
-        const ids = ["against", "show", "reference", "filereference", "reset", "freeze"]
+      proc check(rows: JsonNode; plot: int; start: int; values: array[5, string]) =
+        const ids = ["show", "reference", "filereference", "reset", "freeze"]
         for i, id in ids:
           let row = rows[start + i]
           doAssert row["id"].getStr == "envelope." & $plot & "." & id, "the named read " &
@@ -2946,23 +2947,22 @@ proc main*() =
             doAssert change.startsWith("command \"plot display\": plot (the window's id: " &
               $plot & ")") and row{"refused"}.getStr.len == 0, $row
       let initial = st.stateReport(fe, part).body["envelopeOptions"]["options"]
-      doAssert initial.len == 12, "the named read must include only the two Envelope windows"
-      check(initial, first, 0, ["Against the reference", "Followed", "", "off", "", "off"])
-      doAssert initial[1]["available"].getBool and not initial[3]["available"].getBool,
+      doAssert initial.len == 10, "the named read must include only the two Envelope windows"
+      check(initial, first, 0, ["Followed", "", "off", "", "off"])
+      doAssert initial[0]["available"].getBool and not initial[2]["available"].getBool,
         "the record has no reference trace"
       let edited = st.runCommand(fe, $(%*{"kind": "plot display", "plot": first,
-        "plotParams": {"phaseAgainst": "Of the trace itself", "phaseShow": "Signed"},
+        "plotParams": {"phaseShow": "Signed"},
         "plotFrozen": true}), applied)
       doAssert applied and not edited.isError, edited
       let changed = st.stateReport(fe, part).body["envelopeOptions"]["options"]
-      check(changed, first, 0, ["Of the trace itself", "Signed", "", "off", "", "on"])
-      check(changed, second, 6, ["Against the reference", "Followed", "", "off", "", "off"])
+      check(changed, first, 0, ["Signed", "", "off", "", "on"])
+      check(changed, second, 5, ["Followed", "", "off", "", "off"])
       doAssert not changed[1]["available"].getBool and changed[1]["whyNot"].getStr.len > 0
-      doAssert "\"Against the reference\"" in changed[0]["change"].getStr
-      doAssert changed[0]["explain"].getStr == PhaseAgainstTips[paSelf] and
-        changed[1]["explain"].getStr == PhaseShowTip and changed[0]["label"].getStr ==
-            PhaseLabel and
-        changed[4]["explain"].getStr == ResetTip and changed[5]["explain"].getStr == FreezeTip,
+      doAssert PhaseShowChange in changed[0]["change"].getStr
+      doAssert changed[0]["explain"].getStr == PhaseShowTip and
+        changed[0]["label"].getStr == PhaseLabel and
+        changed[3]["explain"].getStr == ResetTip and changed[4]["explain"].getStr == FreezeTip,
         "the rows must carry the shared words"
       doAssert not st.stateReport(fe, """{"parts":["plots"]}""").body.hasKey("envelopeOptions")
       doAssert not st.stateReport(fe, "{}").body.hasKey("envelopeOptions"),
@@ -2971,7 +2971,7 @@ proc main*() =
   block referenceWhyNotIsTheHeldReason:
     ## The reference row's `whyNot` equals the reason the window's answer holds, through the
     ## real flow: a 0.5 ms and a 0.25 ms record against a 2 ms reference (an Envelope with
-    ## Phase against the reference and of the trace itself, and a refused Correlation), and a
+    ## an unusable reference and a refused Correlation), and a
     ## reference whose file is gone, which only the reader finds.
     proc answered(st: AppState; w: int): bool =
       st.plots.len > w and not st.plots[w].waiting and st.plots[w].result.gen > 0
@@ -3007,8 +3007,8 @@ proc main*() =
         doAssert st.settle(st.answered(0)), "the envelope did not answer"
         var row = st.referenceRow("envelope", 0)
         doAssert not row["available"].getBool and row["whyNot"].getStr == ChooseReference, $row
-        doAssert st.plots[0].result.note == "Phase is the trace's own: " & ChooseReference &
-          ".", "the note and the row share the words: " & st.plots[0].result.note
+        doAssert st.plots[0].result.plots.len == 2
+        doAssert st.plots[0].result.phaseMethod == row["whyNot"].getStr
         discard st.chooseGenerated("two ms", 2.0)
         let reason = "the project's reference is 2 ms, this file is " & said
         doAssert st.settle(st.answered(0) and st.plots[0].result.notUsed.len > 0),
@@ -3018,14 +3018,8 @@ proc main*() =
           "."), st.plots[0].result.note
         row = st.referenceRow("envelope", 0)
         doAssert not row["available"].getBool and row["whyNot"].getStr == reason, $row
-        # Phase of the trace itself: the note no longer says it, the answer still holds it
-        var p = st.plots[0].params
-        p.phaseAgainst = paSelf
-        st.apply Command(kind: ckPlotDisplay, plot: st.plots[0].id, plotParams: p)
-        doAssert st.settle(st.answered(0) and "not used" notin st.plots[0].result.note),
-          st.plots[0].result.note
-        row = st.referenceRow("envelope", 0)
-        doAssert not row["available"].getBool and row["whyNot"].getStr == reason, $row
+        doAssert st.plots[0].result.plots.len == 2
+        doAssert st.plots[0].result.phaseMethod == ChooseReference
         # a Correlation is refused for the same reason: its problem, whole
         st.apply Command(kind: ckOpenPlot, plotView: avCorrelation, plotTraces: @[base + 1])
         doAssert st.settle(st.answered(1)), "the correlation did not answer"
@@ -3127,22 +3121,14 @@ proc main*() =
       for view in [avCorrelation, avEnvelope]:
         st.apply Command(kind: ckOpenPlot, plotView: view, plotOf: MainPanel)
         doAssert st.plots[^1].traces.len == 0, "the window already has a trace"
-      var params = st.plots[1].params
-      params.phaseAgainst = paSelf
-      st.apply Command(kind: ckPlotDisplay, plot: st.plots[1].id, plotParams: params)
-      let held = st.stateReport(Frontend(), part).body["envelopeOptions"]["options"][3]
-      doAssert held{"whyNot"}.getStr == "Phase is not against the reference",
-        "the phase restriction must take precedence: " & $held
-      params.phaseAgainst = paReference
-      st.apply Command(kind: ckPlotDisplay, plot: st.plots[1].id, plotParams: params)
       let report = st.stateReport(Frontend(), part)
       doAssert not report.isError, $report.body
       let correlation = report.body["correlationOptions"]["options"][2]
-      let envelope = report.body["envelopeOptions"]["options"][3]
+      let envelope = report.body["envelopeOptions"]["options"][2]
       let correlationPrompt = "Click a trace in the Seismic window to correlate it with " &
         "the chosen reference."
       let envelopePrompt = "Click a trace in the Seismic window to show its envelope and " &
-        "instantaneous phase."
+        "instantaneous frequency."
       let correlationWhy = correlation{"whyNot"}.getStr
       let envelopeWhy = envelope{"whyNot"}.getStr
       doAssert not correlation["available"].getBool and
@@ -3160,7 +3146,7 @@ proc main*() =
       let selected = st.stateReport(Frontend(), part)
       doAssert not selected.isError, $selected.body
       for row in [selected.body["correlationOptions"]["options"][2],
-          selected.body["envelopeOptions"]["options"][3]]:
+          selected.body["envelopeOptions"]["options"][2]]:
         doAssert row["available"].getBool and not row.hasKey("whyNot"), $row
         doAssert row["label"].getStr == "Use this record's recorded reference", $row
 
@@ -3175,7 +3161,7 @@ proc main*() =
       let areaRows = correlationRows.elems.filterIt(it["id"].getStr.endsWith(".filereference.area"))
       doAssert areaRows.len == 1, $correlationRows
       for row in [correlationRows[2], areaRows[0],
-          closed.body["envelopeOptions"]["options"][3]]:
+          closed.body["envelopeOptions"]["options"][2]]:
         let label = row["label"].getStr
         doAssert row["available"].getBool, $row
         doAssert label == "Use this record's reference",

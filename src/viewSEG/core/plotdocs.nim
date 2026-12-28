@@ -22,13 +22,6 @@ const
   PhaseShowChange* = "plotParams (phaseShow: \"Followed\", \"Absolute\" or \"Signed\")"
     ## The values accepted by the command that sets the phase display.
   PhaseLabel* = "Phase:" ## The label of a Phase drop-down.
-  PhaseAgainstTips*: array[PhaseAgainst, string] = [
-    paReference: "The trace's instantaneous phase minus the project's reference's, in " &
-      "degrees, against time: 0 where the two keep step. Needs the project's reference, " &
-      "chosen in References",
-    paSelf: "The trace's own instantaneous phase: it turns once per cycle, so it only shows " &
-      "the frequency"]
-    ## What each choice of an envelope window's Phase draws.
 
 func boxNumber*(value: float64): string =
   ## A box's number as the input boxes show it: nine significant digits, no trailing zeros.
@@ -55,8 +48,7 @@ func builtinWords*(view: AnalysisView): string =
   of avSpectrogram:
     "windowMs " & boxNumber(b.windowMs) & ", overlap " & boxNumber(b.overlap) & ", floorDb " &
       boxNumber(b.floorDb) & ", colourMap \"" & $b.colourMap & "\""
-  of avEnvelope:
-    "phaseAgainst \"" & $b.phaseAgainst & "\", phaseShow \"" & $b.phaseShow & "\""
+  of avEnvelope: "phaseShow \"" & $b.phaseShow & "\""
   of avCorrelation:
     "maxLagMs " & boxNumber(b.maxLagMs) & ", phaseShow \"" & $b.phaseShow & "\""
   of avFk:
@@ -93,13 +85,11 @@ func freezeRow*(id: string; w: AnalysisWindow): OptionDoc =
 const OwnReferenceTip = "The record's trace with the vibrator reference code (21), whole, as " &
   "the reference" # the record button's tip where it is the only reference offered
 
-func fileReferenceRow*(st: AppState; w: AnalysisWindow; kind: string; allowed: bool;
-    notAllowed: string): OptionDoc =
+func fileReferenceRow*(st: AppState; w: AnalysisWindow; kind: string): OptionDoc =
   ## The button that measures against the record's own reference trace instead of the
-  ## project's (and back), for a correlation or an envelope window `w` of `kind`. `allowed`
-  ## says whether the window's other choices leave it drawn, and `notAllowed` is why not.
+  ## project's (and back), for a correlation or an envelope window `w` of `kind`.
   ## The record button's label names the reference type for a trace from an open file.
-  ## An allowed row with no record gives the window's selection prompt. For a searched
+  ## With no record the row gives the window's selection prompt. For a searched
   ## record without a reference the reason names the traces searched.
   result = OptionDoc(id: kind & "." & $w.id & ".filereference",
     label: "Use this record's reference", explain: OwnReferenceTip & ", instead of the " &
@@ -107,21 +97,17 @@ func fileReferenceRow*(st: AppState; w: AnalysisWindow; kind: string; allowed: b
   let plot = st.findPlot(w.id)
   let held = plot >= 0 and st.hasFileReference(plot)
   result.value = onOff(w.params.fileReference)
-  result.available = allowed and (w.params.fileReference or held)
+  result.available = w.params.fileReference or held
   if w.params.fileReference: result.label = "Use the project's reference"
   elif plot >= 0: result.label = "Use this record's " & st.vibRefNoun(w)
   if not result.available:
-    if not allowed:
-      result.whyNot = notAllowed
-    else:
-      result.whyNot = st.noFileReference(plot)
-      if result.whyNot.len == 0:
-        result.whyNot = awaitingWords(w.view)
+    result.whyNot = st.noFileReference(plot)
+    if result.whyNot.len == 0:
+      result.whyNot = awaitingWords(w.view)
   result.change = w.plotChange("plotParams (fileReference: true or false)")
 
 type
   EnvelopeOption* = enum ## A control of an Envelope window, in draw order.
-    eoPhase
     eoShow
     eoReference
     eoFileReference
@@ -129,7 +115,6 @@ type
     eoFreeze
 
 const EnvelopeWords: array[EnvelopeOption, OptionDoc] = [
-  eoPhase: OptionDoc(id: "against", label: PhaseLabel),
   eoShow: OptionDoc(id: "show", label: PhaseLabel, explain: PhaseShowTip),
   eoReference: OptionDoc(id: "reference", label: "Reference",
     explain: "The reference the phase is measured against: the project's (chosen in " &
@@ -150,27 +135,17 @@ func envelopeRow*(st: AppState; w: AnalysisWindow; option: EnvelopeOption): Opti
   ## problem when it drew nothing, else `ChooseReference` when an answer is in and names no
   ## reference. It is empty when available, or while the first answer is awaited.
   let prefix = "envelope." & $w.id
-  let againstReference = w.params.phaseAgainst == paReference
   case option
   of eoReset: result = resetRow(prefix, avEnvelope)
   of eoFreeze: result = freezeRow(prefix, w)
-  of eoFileReference:
-    result = st.fileReferenceRow(w, "envelope", againstReference, "Phase is not against " &
-      "the reference")
+  of eoFileReference: result = st.fileReferenceRow(w, "envelope")
   else:
     result = EnvelopeWords[option]
     result.id = prefix & "." & result.id
     result.available = true
     case option
-    of eoPhase:
-      result.value = $w.params.phaseAgainst
-      result.explain = PhaseAgainstTips[w.params.phaseAgainst]
-      result.change = w.plotChange("plotParams (phaseAgainst: \"" & $paReference &
-        "\" or \"" & $paSelf & "\")")
     of eoShow:
       result.value = $w.params.phaseShow
-      result.available = againstReference
-      if not againstReference: result.whyNot = "Phase is not against the reference"
       result.change = w.plotChange(PhaseShowChange)
     else:
       # the shown answer, whether or not a newer one is awaited
@@ -244,7 +219,7 @@ func correlationRow*(st: AppState; w: AnalysisWindow; option: CorrelationOption)
   case option
   of cwReset: result = resetRow(prefix, avCorrelation)
   of cwFreeze: result = freezeRow(prefix, w)
-  of cwFileReference: result = st.fileReferenceRow(w, "correlation", true, "")
+  of cwFileReference: result = st.fileReferenceRow(w, "correlation")
   else:
     result = CorrelationWords[option]
     result.id = prefix & "." & result.id

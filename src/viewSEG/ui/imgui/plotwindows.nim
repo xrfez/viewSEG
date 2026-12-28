@@ -169,27 +169,12 @@ proc drawSettings(ui: var PlotWindowsUi; st: AppState; w: AnalysisWindow; name: 
       mapCombo(spectrogramWords(sgoMap).explain)
     of avOrientation: discard
     of avEnvelope:
-      let againstW = round(igCalcTextSize("Against the reference", nil, false, -1).x +
-        igGetFrameHeight() + 2 * igGetStyle().FramePadding.x)
-      let against = st.envelopeRow(w, eoPhase)
-      label(against.label)
-      igSetNextItemWidth(againstW)
-      if igBeginCombo("##against", ($p.phaseAgainst).cstring, 0):
-        for v in PhaseAgainst:
-          if igSelectable_Bool(($v).cstring, v == p.phaseAgainst, 0, ImVec2_c(x: 0, y: 0)) and
-              v != p.phaseAgainst:
-            (p.phaseAgainst, changed) = (v, true)
-          marks.mark(name & ".against " & $v)
-          tip(PhaseAgainstTips[v])
-        igEndCombo()
-      marks.mark(name & ".against")
-      tip(against.explain)
-      if p.phaseAgainst == paReference: line.phaseShowCombo(name, marks, p, changed)
+      line.phaseShowCombo(name, marks, p, changed)
       let reference = st.envelopeRow(w, eoReference)
       if reference.value.len > 0: # named even when the answer did not use it: the note says why
         line.follow(textBoxWidth(reference.value, 0))
         unit(reference.value) # no same-line: Reset options decides its own
-      if p.phaseAgainst == paReference: line.fileReferenceButton(st.envelopeRow(w, eoFileReference))
+      line.fileReferenceButton(st.envelopeRow(w, eoFileReference))
     of avCorrelation:
       let references = correlationWords(cwReferences)
       let reference = st.correlationRow(w, cwReference)
@@ -692,9 +677,10 @@ proc drawBody(ui: var PlotWindowsUi; st: AppState; w: AnalysisWindow; t: Theme;
       ui.curveKeys[w.id] = keys
     let gap = igGetStyle().ItemSpacing.y
     let vibrator = w.view == avVibrator
-    wraps = vibrator
+    wraps = vibrator or w.view == avEnvelope
     let row = if vibrator: xLabelHeight() else: 0'f32
-    let room = avail.y - lineH * (if wraps: 2'f32 else: 1'f32)
+    let phaseNotice = w.view == avEnvelope and r.phaseMethod == ChooseReference
+    let room = avail.y - lineH * float32(1 + ord(wraps) + ord(phaseNotice))
     let frames = room - gap * float32(max(plots.len - 1, 0))
     let count = float32(max(plots.len, 1))
     let minHeight = ceil(if vibrator: topLegendMinHeight() else: igGetFontSize() * 9)
@@ -729,6 +715,9 @@ proc drawBody(ui: var PlotWindowsUi; st: AppState; w: AnalysisWindow; t: Theme;
     var under = PlotCursor(x: -1, y: -1)
     var moved = false
     for i, p in plots:
+      if phaseNotice and i == 1:
+        fittedText(ChooseReference, igGetContentRegionAvail().x)
+        marks.mark(name & ".phase reference prompt")
       let key = $w.view & $i & $options & $st.settings.units & $p.xs.len &
         (if p.xs.len > 0: $p.xs[0] & $p.xs[^1] else: "") & p.xLabel & p.yLabel
       let held = if w.cursor.held and plots.len > 0 and (i == on or p.sameXs(plots[on])):

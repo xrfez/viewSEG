@@ -34,7 +34,7 @@ const
       "Spectrum", "Aux"]),
     ("View", "Grids", @["Shot log", "Imported Survey", "Trace rules", "Reference archive",
       "Missing traces", "Trace quality", "Vibrator QC"]),
-    ("View", "Analysis", @["Spectrogram", "Envelope and instantaneous phase",
+    ("View", "Analysis", @["Spectrogram", "Envelope and instantaneous frequency",
       "Cross-correlation", "Vibrator signature", "f-k", "Node orientation",
       "Compare two traces"])]
     ## Submenus with fixed entries in the open file.

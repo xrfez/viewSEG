@@ -38,12 +38,15 @@ proc main*() =
 
   block keptPhase:
     let frozen = "(frozen " & file & " (traces 1 1))"
-    let plots = "(plot 1 (view \"envelope\") (options (phaseShow absolute)) " & frozen & ") " &
+    let plots = "(plot 1 (view \"envelope\") (options (phaseAgainst trace) (phaseShow absolute)) " &
+      frozen & ") " &
       "(plot 2 (view \"cross-correlation\") (options (phaseShow signed))) " &
       "(plot 3 (view \"vibrator signature\"))"
     var problems: seq[string] = @[]
     let layout = readLayout(document(plots), "layout.nif", problems)
-    let saved = readLayout(layoutDocument(layout), "layout.nif", problems)
+    let savedDoc = layoutDocument(layout)
+    doAssert "(phaseAgainst" notin savedDoc
+    let saved = readLayout(savedDoc, "layout.nif", problems)
     var state: PlotBookState
     let windows = state.restore(saved.plots, startup = true).plots
     doAssert problems.len == 0 and windows.len == 3, $problems

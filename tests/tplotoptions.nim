@@ -67,7 +67,8 @@ proc main*() =
     let settings = readSettings("(settings (version 1) (plotOptions (phase (phaseWithinDb 40.0)) " &
       "(envelope (phaseAgainst trace))))", "settings.nif", Settings(), problems)
     doAssert problems.len == 0, "the retired Phase options were reported: " & $problems
-    doAssert settings.plotOptions.envelope.phaseAgainst == paSelf
+    doAssert settings.plotOptions.envelope.phaseShow == psFollowed
+    doAssert "(phaseAgainst" notin settingsDocument(settings)
     doAssert "(phaseWithinDb" notin settingsDocument(settings)
 
   block documents:
@@ -147,12 +148,12 @@ proc main*() =
     doAssert st.paramsOf(v2).reactionMassKg == 3000 and st.paramsOf(v2).harmonics == 8 and
       st.paramsOf(v2).qc.peakPhaseDeg == 7 and st.paramsOf(v2).details and
       st.paramsOf(v2).baseplateMassKg.isNaN
-    # the envelope's phase, against the reference or of the trace itself
+    # the Envelope remembers the Phase display
     let e = st.open(avEnvelope)
-    doAssert st.paramsOf(e).phaseAgainst == paReference
-    st.show(e, AnalysisParams(phaseAgainst: paSelf))
+    doAssert st.paramsOf(e).phaseShow == psFollowed
+    st.show(e, AnalysisParams(phaseShow: psSigned))
     let e2 = st.open(avEnvelope)
-    doAssert st.paramsOf(e2).phaseAgainst == paSelf, "the envelope did not remember its phase"
+    doAssert st.paramsOf(e2).phaseShow == psSigned, "the envelope did not remember its phase"
     let o2 = st.open(avOrientation)
     doAssert st.paramsOf(o2) == AnalysisParams(), "the node orientation has no options"
     # a window opened with its settings given keeps them

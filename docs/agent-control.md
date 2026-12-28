@@ -418,17 +418,14 @@ refused when no table part is named, and a non-zero `offset` when more than one 
   Freeze. Reset options gives a `refused` reason with the built-in values, because there is no
   reset command. The overview omits this part.
 - `envelopeOptions`: Use `{"parts":["envelopeOptions"]}` for the controls of each open Envelope
-  window (`envelope.3.against`, for example), in draw order: Phase (what the phase is drawn
-  against), the Phase drop-down that shows it absolute or signed (`available` false, with
-  `whyNot`, when Phase is not against the reference), the reference the window says it uses,
-  the button that uses the record's own reference trace, Reset options and Freeze. `change` is
-  the `plot display` command with the `plotParams` field (`phaseAgainst`, `phaseShow`,
-  `fileReference`) or the top-level `plotFrozen`; the reference row and Reset options have
-  `refused` (the project's reference is chosen with `select reference`). When that reference
-  row is unavailable, `whyNot` is the reason the window's answer holds for not using the
-  reference, whole (the window's note says the same after "The reference was not used:" when
-  Phase is against the reference), or "choose a reference to compare" when the window has no
-  reference and no reason. A reference the row names in `value` can be unavailable: one whose
+  window (for example, `envelope.3.show`). The controls appear in this order. The Phase
+  drop-down selects Followed, Absolute or Signed. The reference row names the reference
+  in use. The record's reference button switches reference source, followed by Reset options
+  and Freeze. `change` uses `plot display` with `phaseShow` or `fileReference` in `plotParams`,
+  or with the top-level `plotFrozen`. The reference row and Reset options have `refused`.
+  Use `select reference` for the project's reference. An unavailable reference row gives
+  the reason in `whyNot`, or "Choose a reference to see the phase against it." when the
+  window has no reference and no reason. A reference the row names in `value` can be unavailable: one whose
   file is gone or unreadable is found when the plot is worked out. `whyNot` stays empty while
   the window is still working the plot out. The overview omits this part.
 - `correlationOptions`: Use `{"parts":["correlationOptions"]}` for the controls of each open

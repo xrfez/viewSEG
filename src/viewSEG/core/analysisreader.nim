@@ -547,11 +547,12 @@ proc serve(p: ptr ReaderObj; a: AnalysisAsk; viewOf: var CorrelateView;
         # side (a reference of an Envelope is read first, to know whether it is used).
         var early = ReferenceRead()
         var haveEarly = false
-        if a.view == avEnvelope and a.hasReference and a.params.phaseAgainst == paReference and
-            kept.len > 0:
+        if a.view == avEnvelope and a.hasReference and kept.len > 0:
           early = p.readReference(a, f, dtMs, if a.correlated == nil: nil else: addr viewWs)
           haveEarly = true
           if early.cancelled: return false
+          if early.problem.len == 0 and early.samples.len < 2:
+            early.problem = "the reference has fewer than two samples"
         let raw = a.view in {avCorrelation, avVibrator} or (haveEarly and early.problem.len == 0)
         # The filters that ran, the traces they passed by and those left out are named in
         # the line the window draws above its note, never in the note. What did not go as
@@ -584,17 +585,16 @@ proc serve(p: ptr ReaderObj; a: AnalysisAsk; viewOf: var CorrelateView;
             (answer.leftOut, answer.atOtherInterval) = n
           of avEnvelope:
             # against the chosen reference when there is one that can be used:
-            # the same reader of it as a correlation's; else the trace's own phase
+            # read by the same path as a correlation's reference
             var reference: seq[float32] = @[]
             var refName = ""
             var notUsed = a.notUsed
-            if a.hasReference and a.params.phaseAgainst == paReference:
-              let got = early
-              if got.problem.len > 0: notUsed = got.problem
-              else: (reference, refName) = (got.samples, got.name)
+            if haveEarly:
+              if early.problem.len > 0: notUsed = early.problem
+              else: (reference, refName) = (early.samples, early.name)
             let n = (answer.leftOut, answer.atOtherInterval)
             answer = envelopeOf(kept[0], keptNames[0], dtMs, t0Ms, a.params, reference, refName,
-              notUsed, a.hasReference)
+              notUsed)
             (answer.leftOut, answer.atOtherInterval) = n
             let rule = if reference.len > 0: lengthRule(reference.len, kept[0].len, whoRefers(a)) else: ""
             if rule.len > 0 and answer.problem.len == 0:

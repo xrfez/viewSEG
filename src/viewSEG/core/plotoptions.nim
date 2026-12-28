@@ -4,10 +4,9 @@
 ##
 ## Only a kind's own options are remembered: the spectrogram's frame, overlap,
 ## floor and colour map; the correlation's lags; the vibrator signature's
-## harmonics, masses and limits; the f-k's floor, colour map and Raw; the
-## envelope's phase against the reference or of the trace itself; for the
-## envelope, correlation and vibrator signature, whether a phase is shown
-## Followed, Absolute or Signed (`phaseshow`). What is not an option is not: which traces,
+## harmonics, masses and limits; the f-k's floor, colour map and Raw; and how the
+## envelope, correlation and vibrator signature show phase (Followed, Absolute or
+## Signed, `phaseshow`). What is not an option is not: which traces,
 ## the vibrator's roles, the f-k's time box (they belong to a file), the frozen
 ## state, the cursor, the axes' zoom. The node orientation has no options.
 ##
@@ -54,7 +53,6 @@ type
       ## Source of the made force.
 
   EnvelopeOptions* = object
-    phaseAgainst*: PhaseAgainst = paReference
     phaseShow*: PhaseShow = psFollowed
 
   FkOptions* = object
@@ -118,8 +116,7 @@ func optionsOf*(p: AnalysisParams; view: AnalysisView): PlotOptions =
       floorDb: p.floorDb, colourMap: p.colourMap)
   of avCorrelation: result.correlation = CorrelationOptions(maxLagMs: p.maxLagMs,
     phaseShow: p.phaseShow)
-  of avEnvelope: result.envelope = EnvelopeOptions(phaseAgainst: p.phaseAgainst,
-    phaseShow: p.phaseShow)
+  of avEnvelope: result.envelope = EnvelopeOptions(phaseShow: p.phaseShow)
   of avVibrator:
     result.vibrator = VibratorOptions(reactionMassKg: p.reactionMassKg,
       baseplateMassKg: p.baseplateMassKg, harmonics: p.harmonics,
@@ -155,8 +152,7 @@ func applied*(o: PlotOptions; view: AnalysisView; p: AnalysisParams): AnalysisPa
        o.spectrogram.colourMap)
   of avCorrelation: (result.maxLagMs, result.phaseShow) = (o.correlation.maxLagMs,
       o.correlation.phaseShow)
-  of avEnvelope: (result.phaseAgainst, result.phaseShow) = (o.envelope.phaseAgainst,
-      o.envelope.phaseShow)
+  of avEnvelope: result.phaseShow = o.envelope.phaseShow
   of avVibrator:
     (result.reactionMassKg, result.baseplateMassKg, result.harmonics, result.phaseShow,
      result.projectReference) = (o.vibrator.reactionMassKg, o.vibrator.baseplateMassKg,

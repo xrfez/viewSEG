@@ -29,8 +29,6 @@
 ## texts, "lacks the start assumption". With the polarity words said for each trace,
 ## "the note's words are not said to be for one trace". With "Under 0.3 there is no clear
 ## match" in the correlation's text, "a match under 0.3 is said never to be clear".
-## With the Envelope's note "choose a reference to compare." alone, "the note's "choose a
-## reference to compare" is in the Explain of pane 1".
 
 import std/[assertions, json, math, options, os, sets, strutils]
 import parseSEG
@@ -65,10 +63,10 @@ proc main*() =
       explain(pkCorrelation), "a match under 0.3 is said never to be clear"
     doAssert CorrelationHelp in explain(pkCorrelation)
     let x = @[1'f32, 0, -1, 0]
-    let env = windowOf(avEnvelope, envelopeOf(x, "trace", 2, 0,
-      AnalysisParams(phaseAgainst: paSelf), x, "pilot"))
-    doAssert "This turns once per cycle; choose \"Against the reference\" to compare." in
-      env.explainPane(usMetric, 1), "missing own-phase choice"
+    let env = windowOf(avEnvelope, envelopeOf(x, "trace", 2, 0))
+    doAssert env.result.phaseMethod == ChooseReference and env.result.plots.len == 2
+    doAssert env.paneKind(0) == pkEnvelope and env.paneKind(1) == pkInstFrequency
+    doAssert "Instantaneous frequency in Hz" in env.explainPane(usMetric, 1)
     let compared = windowOf(avEnvelope, envelopeOf(x, "trace", 2, 0, AnalysisParams(), x, "pilot"))
     doAssert "Phase against pilot is shown " & PhaseShowWords[psFollowed] &
       " where both traces pass the frequency gate." in compared.explainPane(usMetric, 1)
@@ -78,7 +76,8 @@ proc main*() =
       corr.result.phaseMethod in corr.explainPane(usMetric, 2)
     doAssert "phase after removing each trace's found time shift (a trace with no clear " &
       "match or no peak is not shifted)" in explain(pkCorrelationPhase)
-    doAssert "This turns once per cycle; choose a reference to compare." in explain(pkInstPhase)
+    doAssert "minus the reference" in explain(pkInstPhase)
+    doAssert "the raw trace against the raw reference" in explain(pkInstPhase)
     doAssert "Frequency uses " & EnvelopeFrequencyMethod & ". It is drawn where " &
       EnvelopeFrequencyGate & "." in explain(pkInstFrequency)
     doAssert "both traces pass the frequency gate" in explain(pkInstPhase, f)
@@ -90,8 +89,6 @@ proc main*() =
     doAssert "rounded to whole samples" in explain(pkCorrelation)
 
   block noNoteSentenceIsInItsExplain:
-    # Seen to fail with the Envelope's note "choose a reference to compare.": the Explain of
-    # its phase pane ends a sentence with those words.
     const dt = 2.0
     var sweep = newSeq[float32](1000)
     for i in 0 ..< sweep.len:
@@ -104,9 +101,7 @@ proc main*() =
       ("spectrogram of one", avSpectrogram, spectrogramOf([sweep], dt, 0, p)),
       ("spectrogram of three", avSpectrogram, spectrogramOf([sweep, late, sweep], dt, 0, p)),
       ("envelope against", avEnvelope, envelopeOf(late, "late", dt, 0, p, sweep, "pilot")),
-      ("envelope with no reference", avEnvelope, envelopeOf(late, "late", dt, 0, p)),
-      ("envelope refused", avEnvelope, envelopeOf(late, "late", dt, 0, p, notUsed = "gone",
-        haveReference = true)),
+      ("envelope refused", avEnvelope, envelopeOf(late, "late", dt, 0, p, notUsed = "gone")),
       ("correlation of one", avCorrelation, correlationOf([("late", late)], sweep, "pilot",
         dt, p)),
       ("correlation of the reference", avCorrelation, correlationOf([("same", sweep)], sweep,
@@ -145,7 +140,7 @@ proc main*() =
     var x = newSeq[float32](1000)
     for i in 0 ..< x.len: x[i] = float32(sin(float64(i) * 0.1) * exp(-float64(i) / 400))
     let params = AnalysisParams()
-    let env = windowOf(avEnvelope, envelopeOf(x, "trace 1", dt, 0))
+    let env = windowOf(avEnvelope, envelopeOf(x, "trace 1", dt, 0, params, x, "the reference"))
     let corr = windowOf(avCorrelation, correlationOf([("trace 1", x)], x, "the reference", dt,
       params))
     let spec = windowOf(avSpectrogram, spectrogramOf([x], dt, 0, params))
@@ -343,9 +338,9 @@ proc main*() =
           "explain for the plot window"
         for j in 0 ..< p["plots"].len:
           doAssert p["plots"][j]["explain"].getStr == st.explainPane(st.plots[i], j)
-      doAssert plots[0]["plots"].len == 3
-      doAssert "Instantaneous phase" in plots[0]["explain"].getStr or
-        $pkInstPhase in plots[0]["explain"].getStr
+      doAssert plots[0]["plots"].len == 2
+      doAssert $pkInstFrequency in plots[0]["explain"].getStr and
+        $pkInstPhase notin plots[0]["explain"].getStr
       for i in 0 ..< report["spectra"].len:
         let text = report["spectra"][i]["explain"].getStr
         doAssert text.startsWith("Shows: "), text

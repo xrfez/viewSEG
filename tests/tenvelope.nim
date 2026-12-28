@@ -1,4 +1,3 @@
-## Without the phase choice check a deliberate own-phase plot asked for a reference.
 ## The envelope window's phase against the reference (`envelopeOf`), on
 ## samples/vib/vib_uncorrelated.sgd (an 8 s sweep, 8 to 80 Hz, a pilot and a
 ## ground force 6 degrees ahead of it) and on short signals:
@@ -7,9 +6,9 @@
 ##   against the reference", at the minimum phase height;
 ## - the sample's ground force against its pilot reads about +6 degrees on
 ##   the mean inside the sweep, in the plot's words under it;
-## - without a reference, or asked "Of the trace itself", the phase is the
-##   trace's own, as it was drawn, retitled, with help in Explain; the
-##   frequency plot gets the reference's dim curve only against a reference;
+## - without a reference, keeps the envelope and instantaneous frequency and
+##   asks for a reference. The frequency plot adds the reference's dim curve
+##   when the reference is usable;
 ## - a reference of another length is zero-padded to the longer, the phase
 ##   drawn only where both are above the floor; a reference given and not
 ##   used says why in the note.
@@ -17,8 +16,7 @@
 ## Seen to fail: with the difference taken as reference minus trace, the
 ## ground force read -6 degrees; with the floor not applied to the reference,
 ## the quiet part after the sweep was drawn as scatter ("drawn after the
-## sweep"); with `phaseAgainst` ignored, "of the trace itself" drew the
-## difference.
+## sweep"); the old own-phase curve failed "the Envelope drew phase without a reference".
 
 import std/[math, os, strutils]
 import parseSEG
@@ -66,8 +64,8 @@ proc main*() =
     # Seen to fail: with processSEG 0.7.0, a fold below the line past 62.5 Hz.
     let r = envelopeOf(pilot, "pilot", dtMs, 0.0, AnalysisParams())
     doAssert r.problem == "", r.problem
-    let hz = r.plots[2].curves[0].ys
-    let xs = r.plots[2].xs
+    let hz = r.plots[1].curves[0].ys
+    let xs = r.plots[1].xs
     var n = 0
     for i, y in hz:
       if xs[i] in 6500.0 .. 7500.0 and not y.isNaN:
@@ -127,24 +125,15 @@ proc main*() =
       r.plots[2].curves[1].ys.len == 1500, "the plots end with the trace"
     doAssert r.plots[1].curves[0].ys.finite.len > 500
 
-  block ownPhase:
-    let own = envelopeOf(force, "GF", dtMs, 0.0)
-    doAssert own.plots[1].title == "Instantaneous phase of the trace"
-    doAssert own.note == "Phase is the trace's own: " & ChooseReference & ".", own.note
-    doAssert own.plots[2].curves.len == 1
-    let asked = envelopeOf(force, "GF", dtMs, 0.0, AnalysisParams(phaseAgainst: paSelf),
-      pilot, "the pilot")
-    doAssert asked.plots[1].title == own.plots[1].title
-    doAssert asked.plots[1].curves[0].ys.len == own.plots[1].curves[0].ys.len
-    for i, y in own.plots[1].curves[0].ys:
-      let z = asked.plots[1].curves[0].ys[i]
-      doAssert (y.isNaN and z.isNaN) or y == z, "the trace's own phase changed at " & $i
-    doAssert asked.plots[2].curves.len == 1, "a reference curve against nothing"
-    doAssert asked.note == "", "own phase asked for a reference"
-    let said = envelopeOf(force, "GF", dtMs, 0.0, AnalysisParams(phaseAgainst: paSelf),
-      notUsed = "gone", haveReference = true)
-    doAssert "was not used" notin said.note and "choose a reference to compare" notin said.note,
-      said.note
+  block withoutReference:
+    for reference in [newSeq[float32](), @[1'f32]]:
+      let own = envelopeOf(force, "GF", dtMs, 0.0, reference = reference)
+      doAssert own.plots.len == 2, "the Envelope drew phase without a reference"
+      doAssert own.plots[0].title == "Amplitude" and own.plots[0].curves[1].name == "envelope"
+      doAssert own.plots[1].title == "Instantaneous frequency"
+      doAssert own.plots[1].curves.len == 1 and own.plots[1].curves[0].ys.finite.len > 1000
+      doAssert own.phaseMethod == "Choose a reference to see the phase against it."
+      doAssert own.note.len == 0, own.note
 
   block mismatch:
     let short = pilot[0 ..< 1000]
@@ -159,6 +148,7 @@ proc main*() =
     let said = envelopeOf(force, "GF", dtMs, 0.0, AnalysisParams(), notUsed = "the reference is" &
       " 2 ms, this file is 4 ms")
     doAssert said.note.startsWith("The reference was not used: the reference is 2 ms"), said.note
-    doAssert said.plots[1].title == "Instantaneous phase of the trace"
+    doAssert said.plots.len == 2 and said.plots[1].title == "Instantaneous frequency"
+    doAssert said.phaseMethod == ChooseReference
 
 when isMainModule: main()

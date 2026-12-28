@@ -83,11 +83,6 @@ type
     reference*: string ## the project reference's id; `RecordedKey` for the record's own trace
     hz*: float64
 
-  PhaseAgainst* = enum
-    ## What an envelope window's phase plot shows.
-    paReference = "Against the reference" ## the trace's phase minus the reference's
-    paSelf = "Of the trace itself"        ## the trace's own instantaneous phase
-
   AnalysisParams* = object
     ## An analysis window's settings (each view uses its own).
     windowMs*: float64 = 128.0
@@ -109,9 +104,6 @@ type
       ## envelope (against the reference), correlation: measured against the record's own
       ## reference trace (the SEG-Y vibrator reference, code 21) instead of the project's
       ## chosen reference; never chosen for the user
-    phaseAgainst*: PhaseAgainst = paReference
-      ## envelope: the phase against the chosen reference when there is one, or
-      ## the trace's own
     fkFromMs*: float64 = NaN ## f-k: the box's first time, ms; NaN: the traces' start
     fkToMs*: float64 = NaN ## f-k: its last time, ms; NaN: the traces' end
     fkRaw*: bool = false

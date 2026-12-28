@@ -161,21 +161,21 @@ proc main*() =
         st.apply Command(kind: ckSelectReference, refId: sweepA)
         st.openReferences(base, false)
         st.openReferences(base, true)
-        # The self-phase and refused Envelope windows each draw the trace's phase.
+        # Keep an Envelope in Signed and one whose reference was refused.
         st.apply Command(kind: ckOpenPlot, plotView: avEnvelope, plotTraces: @[base + 1])
-        let selfPhase = st.plots.high
-        var params = st.plots[selfPhase].params
+        let styled = st.plots.high
+        var params = st.plots[styled].params
         params.fileReference = false
-        params.phaseAgainst = paSelf
-        st.apply Command(kind: ckPlotDisplay, plot: st.plots[selfPhase].id, plotParams: params)
-        doAssert st.settle(st.answered(selfPhase))
+        params.phaseShow = psSigned
+        st.apply Command(kind: ckPlotDisplay, plot: st.plots[styled].id, plotParams: params)
+        doAssert st.settle(st.answered(styled))
 
         let entry = st.references.entries[st.references.findId(sweepA)]
         let sweepPath = st.referencesHome / entry.file
         moveFile(sweepPath, fx.dir / "held-sweep.segy")
         st.apply Command(kind: ckOpenPlot, plotView: avEnvelope, plotTraces: @[base + 1])
         let refused = st.plots.high
-        params.phaseAgainst = paReference
+        params.phaseShow = psFollowed
         st.apply Command(kind: ckPlotDisplay, plot: st.plots[refused].id, plotParams: params)
         doAssert st.settle(st.answered(refused))
         doAssert "no longer in the archive" in st.plots[refused].result.notUsed
@@ -210,8 +210,8 @@ proc main*() =
           st.apply Command(kind: ckDeleteReference, refId: sweepB)
           doAssert st.settle(st.references.entries.len == 1)
         of ChangePhaseThenChooseB:
-          st.apply Command(kind: ckPlotDisplay, plot: st.plots[selfPhase].id, plotParams: params)
-          doAssert st.plots[selfPhase].params.phaseAgainst == paReference
+          st.apply Command(kind: ckPlotDisplay, plot: st.plots[styled].id, plotParams: params)
+          doAssert st.plots[styled].params.phaseShow == psFollowed
           st.apply Command(kind: ckSelectReference, refId: sweepB)
         for w, old in before:
           if st.shown(w) != old:
@@ -596,7 +596,7 @@ proc main*() =
     st.apply Command(kind: ckPlotDisplay, plot: st.plots[0].id, plotParams: p)
     doAssert st.settle(st.answered(0) and st.plots[0].result.problem == noFileReference(4)),
       st.plots[0].result.problem
-    let row = st.fileReferenceRow(AnalysisWindow(id: st.plots[0].id), "correlation", true, "")
+    let row = st.fileReferenceRow(AnalysisWindow(id: st.plots[0].id), "correlation")
     doAssert row.whyNot == "None of this record's traces has trace identification code 21 " &
       "(the vibrator reference).", row.whyNot
     discard st.shutdown()
@@ -634,7 +634,7 @@ proc main*() =
     doAssert st.shownReference(0) == "This record's aux reference", st.shownReference(0)
     doAssert not st.referenceRow(0).available and st.referenceRow(0).whyNot == problem
     doAssert st.agentReference(0) == "This record's aux reference", st.agentReference(0)
-    let row = st.fileReferenceRow(AnalysisWindow(id: st.plots[0].id), "correlation", true, "")
+    let row = st.fileReferenceRow(AnalysisWindow(id: st.plots[0].id), "correlation")
     doAssert row.whyNot == problem, row.whyNot
     discard st.shutdown()
   withFixtures second:

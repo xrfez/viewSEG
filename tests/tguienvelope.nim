@@ -1,14 +1,8 @@
-## The envelope window's phase drop-down, headless, with real clicks, on
-## `spectrumSegy`: the window opens "Against the reference" (the default; no
-## reference is chosen, so it draws the trace's own phase and says to choose
-## one); the drop-down lists "Against the reference" and "Of the trace
-## itself"; choosing the second sets the window's setting and is remembered
-## for the next envelope window; the window's Reset options (a real click)
-## puts the first back.
+## The Envelope window draws a phase curve only with a usable reference. The Phase
+## selector sets the display mode and Reset restores Followed.
 ##
-## Seen to fail: with the drop-down's entries not sending the setting,
-## "of the trace itself did not happen"; with the Reset button left out of the
-## envelope's line, "an envelope did not happen".
+## Seen to fail with the trace's own phase restored in the stack: the plot had three
+## panes before a reference was chosen. Without the prompt, its mark was missing.
 ##
 ## The windows are kept inside the main one (`keepInMainWindow`): on a loaded machine a tooltip
 ## that reaches past the window edge becomes a window of its own in the very frame a click is
@@ -19,7 +13,7 @@
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
 
 import std/[assertions, math, monotimes, options, os, strutils]
-import viewSEG/core/[analysis, geometry, state]
+import viewSEG/core/[analysis, geometry, references, state]
 import viewSEG/ui/imgui/app
 import utils/[fixtures, waiting]
 
@@ -59,37 +53,61 @@ proc main*() =
       template tiles: untyped = f.core.tiles(f.core.findPanel(MainPanel))
       f.panel.laidOut and tiles.len > 0 and tiles[tiles.high].request == f.panel.pending and
         f.panel.pending.gen == f.panel.requestGen)
-    step("an envelope", proc (f: FrameInfo) =
+    step("an envelope without a reference", proc (f: FrameInfo) =
       f.apply(Command(kind: ckOpenPlot, plotView: avEnvelope, plotTraces: @[0])),
       proc (f: FrameInfo): bool =
         result = f.core.plots.len == 1 and not f.core.plots[0].waiting and
-          f.markOf("new plot 1.against").size.x > 0 and f.markOf("new plot 1.reset").size.x > 0
+          f.markOf("new plot 1.plot 1.data").size.x > 0
         if result:
           let w = f.core.plots[0]
-          doAssert w.params.phaseAgainst == paReference
-          doAssert w.result.plots[1].title == "Instantaneous phase of the trace",
-            "no reference is chosen: " & w.result.plots[1].title
-          doAssert f.markOf("new plot 1.summary").size.y > 0
-          doAssert "choose a reference to compare" in w.result.note, w.result.note)
-    click("new plot 1.against")
-    step("the entries", noop, proc (f: FrameInfo): bool =
-      result = f.markOf("new plot 1.against " & $paSelf).size.x > 0
-      if result: doAssert f.markOf("new plot 1.against " & $paReference).size.x > 0)
-    click("new plot 1.against " & $paSelf)
-    step("of the trace itself", noop, proc (f: FrameInfo): bool =
-      result = f.core.plots[0].params.phaseAgainst == paSelf and not f.core.plots[0].waiting
+          doAssert w.params.phaseShow == psFollowed
+          doAssert w.result.plots.len == 2, "the Envelope drew phase without a reference"
+          doAssert w.result.plots[1].title == "Instantaneous frequency"
+          let prompt = f.markOf("new plot 1.phase reference prompt")
+          let amplitude = f.markOf("new plot 1.plot 0.data")
+          let frequency = f.markOf("new plot 1.plot 1.data")
+          doAssert prompt.size.x > 0 and prompt.pos.y > amplitude.pos.y and
+            prompt.pos.y + prompt.size.y <= frequency.pos.y,
+            "the phase prompt is missing or misplaced")
+    click("new plot 1.phase show")
+    step("Followed is first", noop, proc (f: FrameInfo): bool =
+      let followed = f.markOf("new plot 1.phase show Followed")
+      let absolute = f.markOf("new plot 1.phase show Absolute")
+      let signed = f.markOf("new plot 1.phase show Signed")
+      result = absolute.size.x > 0
       if result:
-        doAssert f.core.settings.plotOptions.envelope.phaseAgainst == paSelf,
-          "the choice was not remembered")
-    step("another envelope", proc (f: FrameInfo) =
-      f.apply(Command(kind: ckOpenPlot, plotView: avEnvelope, plotTraces: @[1])),
+        doAssert followed.size.x > 0 and followed.pos.y < absolute.pos.y and
+          signed.size.x > 0 and absolute.pos.y < signed.pos.y)
+    click("new plot 1.phase show Absolute")
+    step("Absolute is remembered", noop, proc (f: FrameInfo): bool =
+      result = f.core.plots[0].params.phaseShow == psAbsolute and not f.core.plots[0].waiting
+      if result: doAssert f.core.settings.plotOptions.envelope.phaseShow == psAbsolute)
+    click("new plot 1.reset")
+    step("Reset follows phase", noop, proc (f: FrameInfo): bool =
+      result = f.core.plots[0].params.phaseShow == psFollowed and not f.core.plots[0].waiting
+      if result: doAssert f.core.settings.plotOptions.envelope.phaseShow == psFollowed)
+    var refId = ""
+    step("store a reference", proc (f: FrameInfo) =
+      f.apply(Command(kind: ckStoreReference, refStore: StoredReference(name: "reference",
+        trace: f.core.sessions[0].base + 1, fromMs: 0, toMs: -1))),
       proc (f: FrameInfo): bool =
-        result = f.core.plots.len == 2
-        if result: doAssert f.core.plots[1].params.phaseAgainst == paSelf)
-    click("new plot 2.reset") # the second window is in front of the first
-    step("reset", noop, proc (f: FrameInfo): bool =
-      result = f.core.plots[1].params.phaseAgainst == paReference
-      if result: doAssert f.core.settings.plotOptions.envelope.phaseAgainst == paReference)
+        for entry in f.core.references.entries:
+          if entry.name == "reference": refId = entry.id
+        refId.len > 0)
+    step("compare against the reference", proc (f: FrameInfo) =
+      f.apply(Command(kind: ckSelectReference, refId: refId)),
+      proc (f: FrameInfo): bool =
+        result = not f.core.plots[0].waiting and f.markOf("new plot 1.plot 2.data").size.x > 0
+        if result:
+          doAssert f.core.plots[0].result.plots[1].title == "Phase against the reference"
+          doAssert f.markOf("new plot 1.phase reference prompt").size.x == 0)
+    step("clear the reference", proc (f: FrameInfo) =
+      f.apply(Command(kind: ckSelectReference, refId: "")),
+      proc (f: FrameInfo): bool =
+        result = not f.core.plots[0].waiting and f.markOf("new plot 1.plot 1.data").size.x > 0
+        if result:
+          doAssert f.core.plots[0].result.plots.len == 2
+          doAssert f.markOf("new plot 1.phase reference prompt").size.x > 0)
     step("no id conflict", noop, proc (f: FrameInfo): bool =
       doAssert not f.idConflict
       true)
@@ -118,6 +136,7 @@ proc main*() =
           f.stop()
     let code = run(RunOptions(openPaths: @[fx.spectrumSegy()],
       windowSize: (1400, 900), theme: forceDark, userThemeDir: some(fx.dir / "no-user-themes"),
+      persist: true, configDir: some(fx.dir / "config"), logDir: some(fx.dir / "logs"),
       indexCacheDir: some(fx.dir / "cache"), onFrame: onFrame))
     doAssert code == 0, "run() exit code " & $code
     doAssert failed.len == 0, failed

@@ -39,7 +39,7 @@ export matchpeak.NoClearMatch
 export plotmodel.RecordedKey, plotmodel.forceAxisLabel, plotmodel.AnalysisView,
   plotmodel.RoleSource,
   plotmodel.HundredHow, plotmodel.HundredOrigin, plotmodel.JudgeOn, plotmodel.VibRoles,
-  plotmodel.TopFrequency, plotmodel.PhaseAgainst, plotmodel.AnalysisParams,
+  plotmodel.TopFrequency, plotmodel.AnalysisParams,
   plotmodel.CurveStyle, plotmodel.AnalysisCurve, plotmodel.AnalysisPlot,
   plotmodel.AnalysisImage, plotmodel.BandReport, plotmodel.AlignReport,
   plotmodel.AnalysisResult, plotmodel.StopCheck, plotmodel.topText,
@@ -228,28 +228,22 @@ proc paddedTo(x: openArray[float32]; n: int): seq[float32] =
   result = newSeq[float32](n)
   for i in 0 ..< min(x.len, n): result[i] = x[i]
 
-const ChooseReference* = "choose a reference to compare"
-  ## What an envelope says, in its own-phase help, when its window has no reference.
+const ChooseReference* = "Choose a reference to see the phase against it."
+  ## The Envelope window's message when no reference is usable.
 
 proc envelopeOf*(x: openArray[float32]; name: string; dtMs, t0Ms: float64;
     p = AnalysisParams(); reference: openArray[float32] = []; referenceName = "";
-    notUsed = ""; haveReference = false): AnalysisResult =
-  ## The trace `x`, its envelope, its instantaneous phase (degrees) and its
-  ## instantaneous frequency (Hz), against time. Frequency uses
-  ## `EnvelopeFrequencyOptions` to average phase steps and leave gaps.
+    notUsed = ""): AnalysisResult =
+  ## Plots the trace `x`, its envelope and its instantaneous frequency in Hz against time.
+  ## Frequency uses `EnvelopeFrequencyOptions` to average phase steps and leave gaps.
   ##
-  ## With a `reference` (and `p.phaseAgainst` `paReference`) the phase plot is
-  ## the instantaneous phase difference, trace minus reference, in degrees
-  ## (the argument of the trace's analytic signal times the reference's conjugate),
-  ## where both traces overlap and pass the frequency gate. `p.phaseShow` sets how
-  ## it is drawn. The mean and largest phase are in the `aside` and the note.
-  ## Followed summaries use the wrapped sizes. The frequency plot keeps the trace's
-  ## own, with the reference's dim beside it. The shorter of the two is
-  ## zero-padded to the longer. Otherwise the trace's own phase, as ever.
-  ## `notUsed` says why a reference given to the window was not used: the result keeps it
-  ## as its `notUsed`, and the note says it when Phase is against the reference. With no
-  ## reference and no reason, the note says that the phase is the trace's own.
-  ## `haveReference` selects the comparison instructions in Explain for the trace's own phase.
+  ## With at least two `reference` samples, adds the trace's phase minus the reference's
+  ## in degrees, where the traces overlap and both pass the frequency gate. `p.phaseShow`
+  ## sets how it is drawn. The `aside` and note give the mean and largest phase, using
+  ## wrapped sizes in Followed. The shorter trace is zero-padded for the transform.
+  ## The frequency plot also shows the reference's frequency.
+  ## With no usable reference, `phaseMethod` holds `ChooseReference`. When given,
+  ## `notUsed` supplies the reason in the note.
   result = AnalysisResult(view: avEnvelope, dtMs: dtMs, used: 1)
   if x.len < 2:
     result.problem = "the trace has no samples"
@@ -257,7 +251,7 @@ proc envelopeOf*(x: openArray[float32]; name: string; dtMs, t0Ms: float64;
   if not (dtMs > 0 and dtMs < Inf):
     result.problem = "the sample interval is not known"
     return
-  let against = reference.len >= 2 and p.phaseAgainst == paReference
+  let against = reference.len >= 2
   let n = if against: max(x.len, reference.len) else: x.len
   var hp: HilbertPlan[float32]
   try:
@@ -275,9 +269,7 @@ proc envelopeOf*(x: openArray[float32]; name: string; dtMs, t0Ms: float64;
   for i in 0 ..< n:
     times[i] = t0Ms + float64(i) * dtMs
     signal[i] = float64(trace[i])
-  var phasePlot = AnalysisPlot(title: "Instantaneous phase of the trace", xLabel: "Time (ms)",
-    xUnit: "ms", yLabel: "Phase (°)", yUnit: "°", xs: times,
-    curves: @[AnalysisCurve(name: "phase", ys: phase)])
+  var phasePlot = AnalysisPlot()
   var freqPlot = AnalysisPlot(title: "Instantaneous frequency", xLabel: "Time (ms)",
     xUnit: "ms", yLabel: "Frequency (Hz)", yUnit: "Hz", xs: times,
     curves: @[AnalysisCurve(name: "frequency", ys: freq)])
@@ -335,12 +327,9 @@ proc envelopeOf*(x: openArray[float32]; name: string; dtMs, t0Ms: float64;
       plot[].xs.setLen x.len
       for cv in plot[].curves.mitems: cv.ys.setLen x.len
   else:
-    result.phaseMethod = "This turns once per cycle; " & (if haveReference or reference.len >= 2:
-      "choose \"Against the reference\" to compare" else: ChooseReference) & "."
-    if p.phaseAgainst == paReference:
-      result.note = "Phase is the trace's own: " & ChooseReference & "."
+    result.phaseMethod = ChooseReference
   result.notUsed = notUsed
-  if notUsed.len > 0 and p.phaseAgainst == paReference:
+  if notUsed.len > 0:
     result.note = "The reference was not used: " & notUsed & "."
   if against:
     times.setLen x.len
@@ -349,8 +338,9 @@ proc envelopeOf*(x: openArray[float32]; name: string; dtMs, t0Ms: float64;
   result.plots = @[
     AnalysisPlot(title: "Amplitude", xLabel: "Time (ms)", xUnit: "ms", yLabel: "Amplitude",
       xs: times, curves: @[AnalysisCurve(name: name, ys: signal),
-      AnalysisCurve(name: "envelope", ys: env)]),
-    phasePlot, freqPlot]
+      AnalysisCurve(name: "envelope", ys: env)])]
+  if against: result.plots.add phasePlot
+  result.plots.add freqPlot
 
 # ------------------------------------------------------- cross-correlation --
 

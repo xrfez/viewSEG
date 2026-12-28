@@ -287,7 +287,7 @@ const
     ## the live panel shown otherwise than by default
 
 const PlotShown = AnalysisParams(windowMs: 64, overlap: 50, floorDb: -80, colourMap: cmGrey,
-  maxLagMs: 100, fkRaw: true, phaseAgainst: paSelf,
+  maxLagMs: 100, fkRaw: true,
   phaseShow: psSigned,
   reactionMassKg: 3500, baseplateMassKg: 1500, harmonics: 8, projectReference: false,
   tops: @[TopFrequency(reference: "a reference", hz: 180), TopFrequency(reference: RecordedKey &
