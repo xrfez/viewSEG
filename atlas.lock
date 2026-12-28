@@ -3,7 +3,7 @@
     "parseSEG": {
       "dir": "$deps/parseSEG",
       "url": "https://github.com/xrfez/parseSEG",
-      "commit": "4223ed4d9bb67fba25528db97f09026b9fbad7d5",
+      "commit": "6dc84d19d54d6962d88b64fd7e85d0dc744ef8d5",
       "version": ""
     },
     "processSEG": {
@@ -170,7 +170,7 @@
       "# Dependencies",
       "",
       "requires \"nim >= 2.4.2\"",
-      "requires \"https://github.com/xrfez/parseSEG >= 0.30.0\"",
+      "requires \"https://github.com/xrfez/parseSEG >= 0.32.0\"",
       "requires \"https://github.com/xrfez/processSEG >= 0.23.0\"",
       "requires \"https://github.com/xrfez/nimJPEGio >= 0.6.0\"",
       "requires \"https://github.com/xrfez/nimDeflate >= 0.6.0\"",
