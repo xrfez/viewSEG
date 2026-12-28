@@ -170,16 +170,8 @@ carries a warning sign.
   row says "Judged with the project's QC profile limits; a window on this file opens with its
   own remembered limits" if those settings differ from the profile's. With no project open, a
   limit you edit is remembered in your settings. An agent's plot edit is temporary.
-  for one file or for every file of its kind in the listing). The profile is the authority for
-  the limits, the statistics window and the harmonics: the external converter's SEG-Y is judged
-  with them too, and when a window on such a file would open with other ones (those remembered
-  for a SEG-Y window), its row says "Judged with the project's QC profile limits; a window on
-  this file opens with its own remembered limits". A change made by an agent, or with no
-  project open, is for that run only and is not kept. **View > Grids > Vibrator QC** reads
-  this configuration and names any setup that blocks a run. Open or create a project,
-  then open a `.dat` or `.vib` file in **View > Analysis > Vibrator signature** and set a limit
-  in **Limits...** to start the project's profile. On a converted SEG-Y file a limit does not
-  start it; entering or changing a mass does, with the limits its window holds then.
+  In a project with no profile yet, Vibrator QC says what to do: open any sweep in
+  **View > Analysis > Vibrator signature**, choose **Limits...** and change a limit.
 - **Job weights.** The wheel's *Job weights (vibrator QC)* group holds the hold-down, baseplate
   and reaction-mass weights of the job. The boxes show kg or lb according to the Units setting.
   The project stores the weights in kilograms. The boxes are inactive without a project.

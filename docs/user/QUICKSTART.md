@@ -860,10 +860,9 @@ statistics window, the harmonics, the accelerometer set, the force scale, the 10
 drive level, the top frequency and the limits, and the job's weights when set. You set all of
 this in a Vibrator signature window (**View > Analysis > Vibrator signature**, on a signature file):
 it is kept in the project as you set it, with no button. If a project or its QC profile
-is missing, the window names what to set and **Run** stays inactive. A limit set on a converted
-SEG-Y file stays with that window. With only such files, set the limits there first, then enter or
-change **Reaction mass** in the settings wheel: this starts the profile with those limits. To change
-the project's limits later, open a `.dat` or `.vib` file. The job's three weights (hold-down, baseplate, reaction mass) are in that
+is missing, the window names what to set and **Run** stays inactive. To start a profile, open any
+sweep there (a `.dat`, a `.vib` or a converted SEG-Y file), choose **Limits...** and change a limit.
+The job's three weights (hold-down, baseplate, reaction mass) are in that
 window's settings wheel. When anything a run shown was judged with changes afterwards (a setting
 in a Vibrator window, the polarity or the ground force chosen for a file layout, a top frequency
 typed in any Vibrator window, a file reopened with other options), the window says "The settings

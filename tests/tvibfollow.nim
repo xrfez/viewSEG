@@ -3,8 +3,10 @@
 ## thing that is missing. The folder runs hold converted SEG-Y files only, `.dat` files, `.vib`
 ## files, or a mixture.
 ##
-## Seen to fail: with the converted SEG-Y left out of the profile's direction, "a SEG-Y folder is
-## not told"; with the limits' direction naming no file kind, "not said that a SEG-Y limit stays";
+## Seen to fail: with a converted SEG-Y window's limits not kept for the project (`limitsMoved`
+## in `keepConverterProfile`), "sgy: the direction starts no profile"; with the profile's
+## direction sending to a `.dat` or `.vib` sweep, "the direction names a kind"; with the limits'
+## direction removed, "not told where to set a limit";
 ## with an entry's `missing` flag not asked (`referenceChoice`), "Run is offered without the
 ## reference's file"; with the run's own word on a lost file given no direction, "the row does not
 ## say where to choose another"; with one kind named for every row, "the row names another kind"; with no
@@ -142,39 +144,28 @@ proc segySweep(dir, name: string; dead = false): string =
   writeVibSegy(result, [c.reference, c.mass, c.plate, c.record], 1.0, [21'i16, 19, 18, 20])
 
 proc main*() =
-  block profileOfSignatureFiles:
-    # "Open a .dat or .vib file ... use Limits... to set a limit"
-    for kind in ["dat", "vib"]:
+  block profileOfAnySweep:
+    # "open any sweep in Vibrator signature, choose Limits... and change one"
+    for kind in ["dat", "vib", "sgy"]:
       withFixtures fx:
-        let path = if kind == "dat": datSweep(fx.dir / "sweeps", "a.dat")
-          else: vibFile(fx.dir / "sweeps", "a.vib")
+        let path = case kind
+          of "dat": datSweep(fx.dir / "sweeps", "a.dat")
+          of "vib": vibFile(fx.dir / "sweeps", "a.vib")
+          else: segySweep(fx.dir / "sweeps", "a.sgy")
         var st = started(fx.dir)
-        doAssert "Open a .dat or .vib file" in vibQcConfig(st).blocked and
-          "Limits..." in vibQcConfig(st).blocked, vibQcConfig(st).blocked
-        st.edit(path): p.qc.avgPhaseDeg = 40
+        doAssert vibQcConfig(st).blocked == NeedLimit and "open any sweep" in NeedLimit and
+          "Limits..." in NeedLimit, kind & ": the direction names a kind: " &
+          vibQcConfig(st).blocked
+        # the limits the window opens with are not the project's until one is changed
+        st.edit(path): discard
+        doAssert vibQcConfig(st).blocked == NeedLimit, kind & ": looking started a profile"
+        for degrees in [40.0, 41.0]:
+          st.edit(path): p.qc.avgPhaseDeg = degrees
+          doAssert vibQcConfig(st).blocked == "" and
+            vibQcConfig(st).profile.limits.avgPhaseDeg == degrees,
+            kind & ": the direction starts no profile"
         doAssert st.rowOf(path).verdict != qvNotJudged, st.rowOf(path).said
         st.shutdown()
-
-  block profileOfSegyOnly:
-    withFixtures fx:
-      let sgy = segySweep(fx.dir / "sweeps", "c.sgy")
-      var st = started(fx.dir)
-      let need = vibQcConfig(st).blocked
-      doAssert "With converted SEG-Y files only" in need and "Reaction mass" in need and
-        "limits in Limits... first" in need, "a SEG-Y folder is not told: " & need
-      st.edit(sgy): p.qc.avgPhaseDeg = 41
-      doAssert vibQcConfig(st).blocked == need, "a SEG-Y limit alone started a profile"
-      st.edit(sgy): p.reactionMassKg = Wm
-      doAssert vibQcConfig(st).profile.limits.avgPhaseDeg == 41,
-        "the profile did not start with the window's limits"
-      doAssert st.rowOf(sgy).verdict != qvNotJudged, st.rowOf(sgy).said
-      # "To change them later, open a .dat or .vib file"
-      st.edit(sgy): p.qc.avgPhaseDeg = 42
-      doAssert vibQcConfig(st).profile.limits.avgPhaseDeg == 41
-      let dat = datSweep(fx.dir / "other", "a.dat")
-      st.edit(dat): p.qc.avgPhaseDeg = 43
-      doAssert vibQcConfig(st).profile.limits.avgPhaseDeg == 43
-      st.shutdown()
 
   block limitsOff:
     withFixtures fx:
@@ -187,16 +178,11 @@ proc main*() =
       st.edit(paths[0]): p.qc = Off
       var t = st.judged(folder)
       for path in paths:
-        doAssert "QC limits are off. Open a .dat or .vib file" in t.rowOf(path).said,
-          t.rowOf(path).said
-      let before = t.rowOf(paths[2]).said
-      doAssert "Limits set on a converted SEG-Y file stay with its window" in before,
-        "not said that a SEG-Y limit stays: " & before
-      st.edit(paths[2]): p.qc.avgPhaseDeg = 40
-      doAssert st.rowOf(paths[2]).said == before, "a SEG-Y window's limit reached the run"
-      for signature in paths[0 .. 1]:
-        st.edit(signature): p.qc = Off
-        st.edit(signature): p.qc.avgPhaseDeg = 40
+        doAssert t.rowOf(path).said.endsWith("QC limits are off. " & NeedLimit),
+          "not told where to set a limit: " & t.rowOf(path).said
+      for sweep in paths:
+        st.edit(sweep): p.qc = Off
+        st.edit(sweep): p.qc.avgPhaseDeg = 40
         t = st.judged(folder)
         for path in paths:
           doAssert t.rowOf(path).verdict != qvNotJudged, t.rowOf(path).said
@@ -216,7 +202,7 @@ proc main*() =
       # the archive as it was last read: the run finds the file gone, and its rows say where
       let lost = st.rowOf(dat)
       doAssert lost.outcome == foProblem and
-        "Choose one (View > Grids > Reference archive)" in lost.said,
+        "Choose another in View > Grids > Reference archive" in lost.said,
         "the row does not say where to choose another: " & lost.said
       # read again, the archive says so before a run
       st.apply Command(kind: ckListReferences)
@@ -224,13 +210,13 @@ proc main*() =
       doAssert vibQcConfig(st).blocked == ReferenceMissing,
         "Run is offered without the reference's file: " & vibQcConfig(st).blocked
       doAssert st.vibratorRunWhy(vibQcConfig(st)) == ReferenceMissing
-      # "choose one that is a trace of the record"
+      # "a trace of the record: each file's recorded reference"
       st.apply Command(kind: ckPilotReference, refFromRecord: PilotRule(name: "record pilot",
         aux: false, trace: 1, startMs: 0, spanMs: 200))
       doAssert st.settle(st.references.entries.len == 2)
       st.apply Command(kind: ckSelectReference, refId: st.references.entries[1].id)
       doAssert st.rowOf(dat).verdict != qvNotJudged, st.rowOf(dat).said
-      # "choose one": another stored sweep
+      # "choose another": a stored sweep
       st.apply Command(kind: ckSelectReference, refId: st.references.entries[0].id)
       doAssert vibQcConfig(st).blocked == ReferenceMissing
       let again = st.window(dat)
@@ -244,19 +230,19 @@ proc main*() =
       var st = started(fx.dir)
       st.edit(dat): p.qc.avgPhaseDeg = 40
       let first = st.rowOf(dat).said
-      doAssert "Open a .dat sweep" in first and "Set from this sweep" in first,
+      doAssert "open a .dat sweep" in first and "Set from this sweep" in first,
         "the row names another kind: " & first
-      doAssert "Force scale: counts per lbf, with Target force (%) entered too" in first,
+      doAssert first.find("enter Target force (%)") in 0 ..< first.find("counts per lbf"),
         "the scale alone: " & first
       # the scale, then what it says next
       st.setScale(dat = 8)
       let second = st.rowOf(dat).said
-      doAssert "Target force is missing. Open a .dat sweep" in second, second
+      doAssert "Set the target force: open a .dat sweep" in second, second
       st.enterTarget(dat)
       doAssert st.rowOf(dat).complete, st.rowOf(dat).said
       # a file with no target force of its own
       let bare = datSweep(fx.dir / "bare", "b.dat", noQc = true)
-      doAssert "100 % force needs a value. Open a .dat sweep" in st.rowOf(bare).said,
+      doAssert "Set the 100 % force: open a .dat sweep" in st.rowOf(bare).said,
         st.rowOf(bare).said
       st.setFromSweep(bare)
       doAssert st.rowOf(bare).complete, st.rowOf(bare).said
@@ -276,15 +262,15 @@ proc main*() =
       var st = started(fx.dir)
       st.edit(vib): p.qc.avgPhaseDeg = 40
       let first = st.rowOf(vib).said
-      doAssert "Open a .vib sweep" in first and
-        "Force scale: accelerometer constant." in first, first
+      doAssert "open a .vib sweep" in first and
+        "set Force scale: accelerometer constant under Advanced" in first, first
       st.setScale(vib = 10)
       doAssert st.rowOf(vib).complete, st.rowOf(vib).said
       # a header with no hold-down weight
       var head = MadeUpHeader
       head.holdDownLb = 0
       let bare = vibFile(fx.dir / "bare", "b.vib", SynthVib(header: head))
-      doAssert "100 % force needs a value. Open a .vib sweep" in st.rowOf(bare).said,
+      doAssert "Set the 100 % force: open a .vib sweep" in st.rowOf(bare).said,
         st.rowOf(bare).said
       st.setFromSweep(bare)
       doAssert st.rowOf(bare).complete, st.rowOf(bare).said
@@ -297,7 +283,7 @@ proc main*() =
       var st = started(fx.dir)
       st.edit(dat): p.qc.avgPhaseDeg = 40
       let recorded = st.rowOf(sgy).said
-      doAssert "Open a converted SEG-Y sweep" in recorded, recorded
+      doAssert "open a converted SEG-Y sweep" in recorded, recorded
       st.setFromSweep(dat)
       doAssert st.rowOf(sgy).said == recorded, "a .dat's force judged the SEG-Y"
       st.setFromSweep(sgy)
@@ -307,7 +293,7 @@ proc main*() =
         (p.reactionMassKg, p.baseplateMassKg) = (Wm, Wb)
         p.roles.judge = joWeighted
       let made = st.rowOf(sgy).said
-      doAssert "made ground force needs a value. Open a converted SEG-Y sweep" in made, made
+      doAssert "made ground force's 100 % force: open a converted SEG-Y sweep" in made, made
       st.setFromSweep(sgy)
       doAssert st.rowOf(sgy).complete, st.rowOf(sgy).said
       st.shutdown()
@@ -325,7 +311,7 @@ proc main*() =
       var t = st.judged(folder)
       doAssert t.rowOf(dat).complete, t.rowOf(dat).said
       let other = t.rowOf(vib).said
-      doAssert "Open a .vib sweep" in other and "a file of each kind" in other,
+      doAssert "open a .vib sweep" in other and "first set each kind's force scale" in other,
         "the scales of both kinds: " & other
       st.setScale(dat = 8, vib = 10)
       st.setFromSweep(vib)
@@ -347,7 +333,7 @@ proc main*() =
         "a dead ground force is told to set a force: " & deadRow.said
       st.edit(sgy): p.roles.groundForce = -1
       let none = st.rowOf(sgy).said
-      doAssert "assign GF in Roles" in none and "both masses under Masses" in none,
+      doAssert "assign GF in Roles" in none and "both masses in the settings wheel" in none,
         "neither the role nor the masses: " & none
       st.edit(sgy): (p.reactionMassKg, p.baseplateMassKg) = (Wm, Wb)
       doAssert st.rowOf(sgy).verdict != qvNotJudged, st.rowOf(sgy).said
@@ -379,8 +365,8 @@ proc main*() =
     let row = FolderRow(path: "a.dat", kind: sgDat, outcome: foJudged, verdict: qvPass,
       sentence: "PASS", forceWhy: "the force limits are not judged: no drive level is set",
       measures: @[FolderMeasure(limit: qlAvgPhase, measured: 1, bound: 5)])
-    doAssert "Target force is missing" in row.said
-    doAssert filtered(FolderTable(rows: @[row]), "target force is MISSING",
+    doAssert "Set the target force" in row.said
+    doAssert filtered(FolderTable(rows: @[row]), "set the target FORCE",
       folderSentence).rows.len == 1, "the filter hides a row that shows the text"
 
 when isMainModule:

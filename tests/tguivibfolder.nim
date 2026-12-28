@@ -279,9 +279,9 @@ proc main*() =
     step("a folder is open in the file list", listFolder, folderListed)
 
     proc windowOpen(f: FrameInfo): bool =
-      let missing = f.markNames("vibfolder.blocked Set a vibrator QC profile")
+      let missing = f.markNames("vibfolder.blocked Set a QC limit")
       if missing.len == 0: return false
-      doAssert "View > Analysis > Vibrator signature" in missing[0] and
+      doAssert "Vibrator signature" in missing[0] and
         "Limits..." in missing[0], $missing
       doAssert f.markNames("vibfolder.profile ").len == 0, "a configuration is shown"
       doAssert f.markNames("vibfolder.file ").len == 0,
@@ -1061,8 +1061,7 @@ proc main*() =
       proc (f: FrameInfo): bool =
       if f.markOf("vibfolder.ready").size.x == 0 or
           f.markOf("vibfolder.file good.dat").size.x == 0: return false
-      doAssert f.markNames("vibfolder.blocked Set a vibrator QC profile").len == 1
-      doAssert f.markNames("vibfolder.blocked With converted SEG-Y files only").len == 1
+      doAssert f.markNames("vibfolder.blocked Set a QC limit").len == 1
       doAssert f.markOf("vibfolder.run.disabled").size.x > 0, "Run is enabled"
       doAssert f.markNames("vibfolder.status ").len == 0,
         "ready with no profile: " & $f.markNames("vibfolder.status ")

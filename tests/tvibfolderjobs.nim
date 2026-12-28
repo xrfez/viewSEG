@@ -894,9 +894,8 @@ proc main*() =
       let missing = referenceChoice(true, ReferenceIndex(), "", "r1")
       doAssert missing.state == rfMissing
       let blocked = ReferenceMissing
-      doAssert "choose one (View > Grids > Reference archive)." in blocked
-      doAssert "To measure against each file's recorded reference, choose one that " &
-        "is a trace of the record (View > Grids > Reference archive)." in blocked
+      doAssert "choose another in View > Grids > Reference archive" in blocked
+      doAssert "(a trace of the record: each file's recorded reference)." in blocked
       # the archive still being read
       let none = ReferenceIndex()
       let loading = referenceChoice(false, none, "", "r1")

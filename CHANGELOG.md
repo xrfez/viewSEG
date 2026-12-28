@@ -25,9 +25,10 @@ folder QC judges with them, even in a folder of SEG-Y sweeps alone. **Reset opti
 sweep gives the project the built-in ones. Other open windows keep their own.
 
 Vibrator QC names the setup it needs and where to set it. File results give the same
-directions in the window, CSV and agent output when a missing setting prevents a check. Each
-direction names the kind of file to open, a chosen reference whose file is gone is said before a
-run, and the filter searches the directions too.
+directions in the window, CSV and agent output when a missing setting prevents a check. A
+limit can be set on any sweep; a direction for the 100 % force names the kind of file to open.
+A chosen reference whose file is gone is said before a run, and the filter searches the
+directions too.
 
 Phase in Vibrator, Envelope and Cross-correlation defaults to **Followed**. It tracks the
 difference through full turns and resumes from the last drawn value after a gap. Gaps

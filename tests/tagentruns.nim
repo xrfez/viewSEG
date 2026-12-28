@@ -8,7 +8,7 @@
 ## from its listing to its end, until the user picks a folder or files there: the pick is kept.
 ## Seen to fail, each guard removed alone: the refusal while a run goes (`reportdocs.whyNot`'s
 ## `RunGoingWhy`), "a run while one is going"; the unconfigured refusal (`vibratorRunWhy`),
-## "Set a vibrator QC profile"; `ckRunQuality` at look (`NeedOf`), "below change"; the missing
+## "Set a QC limit"; `ckRunQuality` at look (`NeedOf`), "below change"; the missing
 ## `vibFolder`
 ## refusal, "NeedVibFolderWhy"; the empty listing's refusal (`judgeListed`), "NoSignatureFiles";
 ## mixed `noRows` (`qualityRun`), "key not found: note"; `taken`, "key not found: taken";
@@ -535,7 +535,7 @@ proc main*() =
       st.apply Command(kind: ckNewProject, projectPath: fx.dir / "job", projectName: "Job")
       doAssert st.settle(st.inProject)
       let refused = st.command(%*{"kind": "run vibrator qc", "vibFolder": sigs})
-      doAssert refused.isError and "Set a vibrator QC profile" in refused.body.texts and
+      doAssert refused.isError and "Set a QC limit" in refused.body.texts and
         "Limits..." in refused.body.texts, $refused
       # the configuration: what the user sets in a Vibrator signature window
       let one = sigs / "one.dat"

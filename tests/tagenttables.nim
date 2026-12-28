@@ -3325,7 +3325,7 @@ proc main*() =
         doAssert r["available"].getBool == not r.hasKey("whyNot"), $r
         doAssert r.hasKey("change") != r.hasKey("refused"), "change or refused: " & $r
       doAssert "New project..." in why("run") and
-        "Set a vibrator QC profile" in why("run") and why("folder") == why("run"), $row("run")
+        "Set a QC limit" in why("run") and why("folder") == why("run"), $row("run")
       doAssert why("copy") == NoRows and why("export") == NoRows and
         why("cancel") == NoRunGoing, $rows
       doAssert row("folder")["value"].getStr == "" and row("subfolders")["value"].getStr == "off"

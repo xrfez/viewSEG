@@ -8,19 +8,14 @@ import analysis, openchoice, project, references, settings, state, vibfolderqc, 
 
 const
   NeedProject = "Open or create a project in Project (Open project... or New project...)."
-  # A limit set on a converted SEG-Y's window stays with the window; a mass typed there starts
-  # the profile, with the limits the window holds at that moment.
-  NeedProfile = "Set a vibrator QC profile. Open a .dat or .vib file, choose " &
-    "View > Analysis > Vibrator signature, then use Limits... to set a limit.\n" &
-    "With converted SEG-Y files only, open one there, set the limits in Limits... first, then " &
-    "enter or change Reaction mass in the settings wheel: the profile starts with these " &
-    "limits. To change them later, open a .dat or .vib file."
-
+  # "change one": the window opens with limits filled in, and only a changed one is kept.
+  NeedLimit* = "Set a QC limit: open any sweep in Vibrator signature, choose Limits... and " &
+    "change one."
+    ## What to do when the project has no vibrator QC profile, or one with every limit off.
   StillListing* = "The folder is still being listed: run again when the listing is done."
   ReferencesLoading* = "The references are being read."
-  ChooseArchived* = "choose one (View > Grids > Reference archive). To measure against " &
-    "each file's recorded reference, choose one that is a trace of the record " &
-    "(View > Grids > Reference archive)."
+  ChooseArchived* = "choose another in View > Grids > Reference archive (a trace of the " &
+    "record: each file's recorded reference)."
     ## What to do when the project's reference, or its file, is gone.
   ReferenceMissing* = "The project's reference is not in the archive: " & ChooseArchived
 
@@ -80,9 +75,9 @@ func vibQcConfig*(st: AppState): VibQcConfig =
   ## The configuration in force. The project's chosen reference is used; the
   ## profile's stored one only when none is chosen; either with the top the project keeps
   ## for it now. The force scale is the one set now. Without a profile, `blocked`
-  ## names where to set one and asks for a project if there is none.
+  ## says where to set the limit that starts one, and asks for a project if there is none.
   if not st.hasVibProfileInEffect:
-    result.blocked = NeedProfile
+    result.blocked = NeedLimit
     if not st.inProject:
       result.blocked = NeedProject & "\n" & result.blocked
     return

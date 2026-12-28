@@ -1257,7 +1257,7 @@ proc main*() =
       vibQcWords(vqTabFiles).label, vibQcWords(vqTabResults).label,
       vibQcWords(vqFilter).label], "the window's labels are the table's"
     # the window's greyed Run says what the shared rule says
-    let off = VibQcConfig(blocked: "Set a vibrator QC profile.")
+    let off = VibQcConfig(blocked: "Set a QC limit.")
     let on = VibQcConfig(configured: true)
     doAssert runWhyFor(off, true, false, true, 3) == off.blocked
     doAssert runWhyFor(VibQcConfig(configured: true, blocked: "x"), true, false, true, 3) == "x"
