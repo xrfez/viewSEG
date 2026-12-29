@@ -22,6 +22,11 @@
 ## Counting only the kernel let a file whose headers alone exceeded the budget stack.
 ## Dropping the checked sum overflowed when file buffers were added to the kernel estimate.
 ## Counting only picks during lookahead missed the survey join's copy of the next file's keys.
+## Counting that copy for the next file alone let one file with few traces on the line stack
+## in two thirds of its peak. Without the scans before the plan a large file off the line cost
+## nothing, and neither did the picks waiting beside its scan. Adding the kernel to those scans
+## counted memory not yet held. Leaving out the join's list of traces the survey lacks, or the
+## copy and table the kernel makes of a selection, put the estimate under the measured peak.
 
 import std/[assertions, atomics, math, options, os, sequtils, strutils, tempfiles, times]
 import parseSEG
@@ -633,6 +638,60 @@ proc main*() =
     let overflow = jobs.collect(dense)
     doAssert overflow.replies == 0 and "The memory estimate overflows." in overflow.info.error,
       "adding file memory did not report estimate overflow"
+
+  block memoryMoments:
+    const
+      many = 60_000
+      few = 4
+      keyBytes = many * sizeof(TraceKeys)
+      indexBytes = keyBytes + many * sizeof(TraceEntry)
+    proc recording(name: string; onLine, offLine: int; otherInterval = 0): BruteStackFile =
+      var rows = newSeqWith(onLine, Input(record: 1, channel: 1, centre: 1000, north: 1000,
+        samples: 2))
+      rows.add newSeqWith(offLine, Input(record: 1, channel: 1, centre: 1000, north: 800,
+        samples: 2))
+      rows.add newSeqWith(otherInterval, Input(record: 1, channel: 1, centre: 1000,
+        north: 1000, samples: 2, interval: 4000))
+      result = write(dir / name, rows)
+    proc estimate(files: varargs[BruteStackFile]): int =
+      var tight = ask
+      tight.files = @files
+      tight.memoryBudget = 1
+      let got = jobs.collect(tight)
+      doAssert got.replies == 0 and "The estimate is " in got.info.error, got.info.error
+      result = got.info.error.split("The estimate is ")[1].split(' ')[0].parseInt
+    let kernel = bruteStackMemory(float32, 3, 2, 2, ask.workers, velocityCacheBytes = 0)
+    let fewOnLine = recording("few on line.sgy", few, many - few)
+    let offLine = recording("off line.sgy", 0, many)
+    let small = recording("small.sgy", few, 0)
+    let dense = recording("all on line.sgy", many div 2, 0)
+    let halfFits = recording("half fits.sgy", many div 4, 0, otherInterval = many div 4)
+
+    # The estimate before the key copy of the file being joined was counted.
+    var tight = ask
+    tight.files = @[fewOnLine]
+    tight.folder = dir / "few on line"
+    tight.memoryBudget = 17_727_080
+    let refused = jobs.collect(tight)
+    doAssert refused.replies == 0 and "The estimate is " in refused.info.error,
+      "a budget without the join's key copy was accepted"
+
+    let one = estimate(fewOnLine)
+    doAssert one >= indexBytes + keyBytes + many * sizeof(int),
+      "the join's list of traces the survey lacks was missing: " & $one
+    doAssert one < kernel + indexBytes + keyBytes,
+      "the kernel was counted before it holds anything: " & $one
+    for files in [@[small, offLine], @[offLine, small]]:
+      doAssert estimate(files) >= indexBytes + keyBytes, "a file off the line was not counted"
+    doAssert estimate(small, fewOnLine) >= kernel + indexBytes + keyBytes,
+      "the next file's scan was not counted beside the kernel"
+    doAssert estimate(dense, offLine) >= estimate(small, offLine) + many div 2 * 64,
+      "picks waiting beside the next scan were not counted"
+
+    # Both files hold as many keys and picks. The kernel's table has at least 1.5 slots a trace.
+    let selected = estimate(dense) - estimate(halfFits)
+    doAssert selected >= many div 4 * (3 * sizeof(int) + sizeof(TraceCorrection) +
+      3 * 3 * sizeof(int) div 2), "a selection's copy and table were not counted: " & $selected
 
   block multiplexed:
     var mixed = ask

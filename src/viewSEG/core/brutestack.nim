@@ -102,19 +102,24 @@ type
     unknownStart, filtered, roundedShift: bool
     headerPosition: bool ## The survey lacks one of its stations and no move places it.
 
+  FileMemory = object
+    ## Bytes held for one file. All zero when its scan failed.
+    index, picks: int
+    scan: int ## The most its scan held at once.
+
   FileScan = object
     picked: seq[Pick]
     stamp: FileInfo
     counts: Counts
     problem: string
     traces: int           ## In the file, of any kind.
-    keySlots, entrySlots: int
+    memory: FileMemory
     selected, onLine: int ## Live traces of the component, and those of them in a bin of the line.
 
   ReadyFile = object
     index: int
     stamp: FileInfo
-    traces, keySlots, entrySlots, pickSlots, compatible: int
+    compatible: int
 
   ScanArgs = object
     ask: ptr BruteStackAsk
@@ -277,8 +282,6 @@ proc scan(it: ItemContext; args: ptr ScanArgs; index: int): FileScan {.nimcall, 
         break
     discard it.joinCmpKeys(file, ask.survey, ask.options, ask.moves)
     result.traces = file[].len
-    result.keySlots = file[].index.keys.capacity
-    result.entrySlots = file[].index.entries.capacity
     let rulesKill = ask.rules.anyKill
     for t, bin, key in it.cmpKeys(file[], ask.grid, ask.component):
       inc result.selected
@@ -315,6 +318,15 @@ proc scan(it: ItemContext; args: ptr ScanArgs; index: int): FileScan {.nimcall, 
     if not stamp.sameStamp(fs.getFileInfo(input.path)):
       raise newException(IOError, "the recording changed while its keys were read")
     result.stamp = stamp
+    # The join copies the keys a chunk at a time and lists the traces the survey does not
+    # place. A growing list has room for up to twice its length. Both are freed before the
+    # first pick.
+    let joining = min(result.traces, JoinPlanChunk) * sizeof(TraceKeys) +
+      2 * result.traces * sizeof(int)
+    result.memory.index = file[].index.keys.capacity * sizeof(TraceKeys) +
+      file[].index.entries.capacity * sizeof(TraceEntry)
+    result.memory.picks = result.picked.capacity * sizeof(Pick)
+    result.memory.scan = result.memory.index + max(joining, result.memory.picks)
 
 func samplesFromAnchor(axis: Axis; pick: Pick): float64 {.inline.} =
   (pick.start - axis.first) * 1000 / axis.dt
@@ -350,8 +362,14 @@ proc addMemory(bytes: var int; count, itemSize: int) =
 func memoryWords(bytes: int): string =
   "The estimate is " & $bytes & " bytes."
 
-proc checkMemory(ask: BruteStackAsk; line: LineGrid; axis: Axis; ready: seq[ReadyFile];
-    opts: var BruteStackOptions): int =
+proc checkMemory(ask: BruteStackAsk; line: LineGrid; axis: Axis; memory: seq[FileMemory];
+    ready: seq[ReadyFile]; opts: var BruteStackOptions): int =
+  const
+    # A trace and its correction in a growing list with room for up to twice its length.
+    # processSEG copies the traces and finds their corrections through a table of up to
+    # three slots for each, a slot being a hash, a key and a value.
+    SelectedBytes = 2 * (sizeof(int) + sizeof(TraceCorrection)) + sizeof(int) +
+      3 * 3 * sizeof(int)
   let bins = line.geometry.len
   let prefix = "The line has " & $bins & " bins. "
   let budget = "The budget is " & $ask.memoryBudget &
@@ -364,26 +382,24 @@ proc checkMemory(ask: BruteStackAsk; line: LineGrid; axis: Axis; ready: seq[Read
     opts.startMs = axis.first + axis.lo * (axis.dt / 1000)
     result = bruteStackMemory(float32, bins, opts.samples, axis.inSamples, opts.workers,
       opts.chunkTraces, opts.maxRingBytes, opts.velocityCacheBytes)
-    var peak, nextScan = 0
-    # One lookahead scan can hold its index and picks while the current file stacks.
-    for i in countdown(ready.high, 0):
-      let file = ready[i]
-      var indexBytes, pickBytes, joinBytes = 0
-      indexBytes.addMemory(file.keySlots, sizeof(TraceKeys))
-      indexBytes.addMemory(file.entrySlots, sizeof(TraceEntry))
-      pickBytes.addMemory(file.pickSlots, sizeof(Pick))
-      var held = indexBytes
-      held.addMemory(pickBytes, 1)
-      held.addMemory(nextScan, 1)
-      held.addMemory(file.compatible, sizeof(int) + sizeof(TraceCorrection))
-      peak = max(peak, held)
-      # The join releases its copy of the keys before the scan collects picks.
-      joinBytes.addMemory(min(file.traces, JoinPlanChunk), sizeof(TraceKeys))
-      nextScan = indexBytes
-      nextScan.addMemory(max(pickBytes, joinBytes), 1)
-    result.addMemory(peak, 1)
+    # A scan joins a file, then collects its picks (`FileMemory.scan` is the larger). The
+    # estimate is the largest of these moments:
+    # - Before the plan, a scan beside the picks of the file before. The kernel holds nothing
+    #   yet, nor does it in the first scan of the second pass, which holds no more.
+    # - A file's traces stacked: the kernel, the index, picks and selections, beside the scan
+    #   of the next ready file or alone. That scan without the stacked file holds less.
+    var scanning, stacking = 0
+    for i, file in memory:
+      scanning = max(scanning, file.scan + (if i > 0: memory[i - 1].picks else: 0))
+    for i, file in ready:
+      let held = memory[file.index].index + memory[file.index].picks +
+        file.compatible * SelectedBytes
+      stacking = max(stacking, held +
+        (if i < ready.high: memory[ready[i + 1].index].scan else: 0))
+    result.addMemory(stacking, 1)
+    result = max(result, scanning)
     result.addMemory(ready.capacity, sizeof(ReadyFile))
-    result.addMemory(ask.files.len, sizeof(FileFindings))
+    result.addMemory(ask.files.len, sizeof(FileFindings) + sizeof(FileMemory))
   except ValueError:
     raise newException(RefusedJobError, prefix & "The memory estimate overflows. " & budget)
   if int64(result) > ask.memoryBudget:
@@ -549,6 +565,7 @@ proc bruteStackWork*(ask: sink BruteStackAsk; target: pointer;
     var axis: Axis
     var ready: seq[ReadyFile] = @[]
     var findings = newSeq[FileFindings](mine.files.len)
+    var memory = newSeq[FileMemory](mine.files.len)
     var args = ScanArgs(ask: addr mine, line: line)
     # The slot is freed before take runs. During take only the next file can enter.
     let twoFiles = ItemOptions(window: 1)
@@ -559,6 +576,7 @@ proc bruteStackWork*(ask: sink BruteStackAsk; target: pointer;
         findings[i].counts = read.counts
         findings[i].problem = read.problem
         findings[i].offLine = read.onLine == 0
+        memory[i] = read.memory
         if read.traces == 0:
           findings[i].empty = "without traces"
         elif read.selected == 0:
@@ -567,9 +585,7 @@ proc bruteStackWork*(ask: sink BruteStackAsk; target: pointer;
             else: "without a live trace"
         let compatible = axis.planAxis(read.picked, findings[i])
         if compatible > 0:
-          ready.add ReadyFile(index: i, stamp: read.stamp, traces: read.traces,
-            keySlots: read.keySlots, entrySlots: read.entrySlots, pickSlots: read.picked.capacity,
-            compatible: compatible)
+          ready.add ReadyFile(index: i, stamp: read.stamp, compatible: compatible)
       elif outcome.failure.cancelled:
         raise newException(JobCancelledError, "cancelled")
       else:
@@ -579,11 +595,11 @@ proc bruteStackWork*(ask: sink BruteStackAsk; target: pointer;
       raise newException(JobCancelledError, "cancelled")
     var answer = BruteStackResult()
     let base = mine.folder / mine.stem
-    var part, precision, memory = ""
+    var part, precision, estimate = ""
     defer:
       if part.len > 0: fs.removeFile(part)
     if ready.len > 0:
-      memory = " " & memoryWords(mine.checkMemory(line, axis, ready, opts))
+      estimate = " " & memoryWords(mine.checkMemory(line, axis, memory, ready, opts))
       args.ready = addr ready
       var acc: StackAccumulator[float32]
       proc take(i: int; outcome: sink ItemOutcome[FileScan]) {.gcsafe.} =
@@ -673,7 +689,7 @@ proc bruteStackWork*(ask: sink BruteStackAsk; target: pointer;
               precision = writeSection(part, stack, system)
             except CatchableError as e:
               raise newException(IOError, "Cannot write " & base & ".sgy. " & firstLine(e.msg))
-    answer.said = summary(answer, title, mine.files, findings, axis.dt, part.len > 0, memory) &
+    answer.said = summary(answer, title, mine.files, findings, axis.dt, part.len > 0, estimate) &
       precision
     clearCycleRoots()
     ctx.setPhase "publishing the stack"

@@ -1215,9 +1215,11 @@ so the wait the user notices is never behind a long job.
   whole 2D line, with explicit RMS time–velocity pairs and a stretch mute. A header pass
   chooses the first usable sample interval and time grid, sizes the window from compatible
   traces, and checks the estimated peak against the budget (1 GiB by default) before decoding
-  samples. It adds the current file's trace index, picks and selections to processSEG's kernel
-  estimate. Lookahead adds the next file's trace index and the larger of its picks and the key
-  copy used by the survey join. Aligned starts
+  samples. The peak is the larger of two sums. While a file stacks, it is processSEG's kernel
+  estimate, the file's trace index, picks and selections, and the scan of the next file. In the
+  header pass, which reads every listed file, it is one scan and the picks of the file before.
+  A scan holds the trace index and the larger of its picks and what the survey join holds: its
+  copy of the keys and its list of traces the survey does not place. Aligned starts
   extend the window, and an unknown start counts as 0 ms. The job reports traces with
   incompatible timing and files it cannot read, including multiplexed SEG-D that needs
   a demultiplexed copy.
