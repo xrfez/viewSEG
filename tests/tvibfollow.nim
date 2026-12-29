@@ -18,6 +18,8 @@
 ## With the force note always given, "both force limits are off". With the made force asked
 ## of the judge switch alone, "the force that is judged is not named". With the recorded-force
 ## prompt used for both, "the verdict asks for the recorded force".
+## Without trace selection in the target setup instructions, "the target force direction left
+## out selecting a trace".
 
 import std/[assertions, math, os, strutils]
 import parseSSDAT
@@ -251,6 +253,8 @@ proc main*() =
       st.setScale(dat = 8)
       let second = st.rowOf(dat).said
       doAssert "Set the target force: open a .dat sweep" in second, second
+      doAssert "select a trace of the sweep, then enter Target force (%)" in second,
+        "the target force direction left out selecting a trace: " & second
       st.enterTarget(dat)
       doAssert st.rowOf(dat).complete, st.rowOf(dat).said
       # a file with no target force of its own

@@ -864,6 +864,7 @@ is missing, the window names what to set and **Run** stays inactive. To start a 
 sweep there (a `.dat`, a `.vib` or a converted SEG-Y file), choose **Limits...** and change
 Average phase or another of the first six limits. The **Sentence** column sorts by the full
 sentence shown, including setup directions and problems.
+You can set limits before selecting a trace. The first profile takes the window's harmonics.
 The job's three weights (hold-down, baseplate, reaction mass) are in that
 window's settings wheel. When anything a run shown was judged with changes afterwards (a setting
 in a Vibrator window, the polarity or the ground force chosen for a file layout, a top frequency
@@ -2970,10 +2971,11 @@ What you see, top down:
      reference in the project (for a recorded reference, per file layout). A line warns
      when it does not fit the largest frequency the reference shows in its flat part.
    - **Target force (%).** The drive level the sweep was set to, as a percent of 100 %
-     force (60 for a sweep run at 60 % drive). The average force is judged as a percent of
-     the target; the peak force as a percent of the 100 % force itself. A SEG-Y window
-     starts at 100, for a full-scale sweep; type it all the same before **Set from this
-     sweep**. On a `.dat` or `.vib` the box is empty until you type it, and the project keeps
+     force (60 for a sweep run at 60 % drive). Select a trace of the sweep to enable the box.
+     Average force is judged as a percent of the target, and peak force as a percent of
+     the 100 % force itself. A SEG-Y window starts at 100 for a full-scale sweep. Type 100
+     before using **Set from this sweep** on a full-scale sweep. On a `.dat` or `.vib` the box
+     is empty until you type it, and the project keeps
      it for the next sweep and the next window.
    - **100 % force =** (the file's unit, counts or N), with **Set from this sweep**. The
      full-scale force: the file cannot tell it (the recorded force is in counts and carries

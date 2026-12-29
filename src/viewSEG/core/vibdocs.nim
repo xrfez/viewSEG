@@ -522,11 +522,12 @@ const
     ## That button's tooltip.
 
 proc limitsNote*(st: AppState; w: AnalysisWindow): string =
-  ## Names each project value that differs from the sweep window's boxes. A closed source
-  ## gets a note that the limits belong to the window. Otherwise returns "".
+  ## Names each project value that differs from the sweep window's boxes. If a window's
+  ## source session has closed, says these limits belong to the window.
+  ## Otherwise returns "".
   result = ""
   if w.file.len > 0 and st.vibSourceFile(w) < 0:
-    result = "The file is closed. These limits belong to this window."
+    result = "This window's file was closed. These limits belong to this window."
   elif st.hasVibProfileInEffect and st.ofSweep(w):
     let project = st.vibProfileInEffect
     var parts: seq[string] = @[]
@@ -571,7 +572,7 @@ func setupHint(row: FolderRow): string =
   const EnterTarget = "enter " & vibSettingWords(vsTargetForce).label & " in the settings wheel"
   const SetFromSweep = EnterTarget & ", then press " & vibSettingWords(vsSetHundred).label
   const ForcePrefix = "the force limits are not judged: "
-  let openSweep = openSweep(row.kind) & ", "
+  let openSweep = openSweep(row.kind) & ", select a trace of the sweep, then "
   let setHundred = "Set the 100 % force: " & openSweep & SetFromSweep
   result = ""
   if row.problem.startsWith("no Ref:"):
@@ -621,8 +622,8 @@ func setupHint(row: FolderRow): string =
           vibSettingWords(vsAdvanced).label & ")."
 
 func folderSentence*(row: FolderRow): string =
-  ## The report sentence, with setup directions when a missing setting blocked judgment, and
-  ## where to reverse an opposite ground force that fails a phase limit.
+  ## The report sentence with setup directions, including selecting a trace before typing
+  ## a target force. Names where to reverse an opposite ground force that fails a phase limit.
   result = if row.sentence.len > 0: row.sentence else: row.problem
   for hint in [setupHint(row), polarityHint(row)]:
     if hint.len > 0:
@@ -645,9 +646,13 @@ func weightsChange(field: string): string =
     "reactionMassKg: each kilograms, " & massLimitWords(usMetric) &
     ", or null; this row is " & field & "). Requires keep."
 
+func targetForceWhyNot*(w: AnalysisWindow): string =
+  ## The Target force box's disabled reason while the window has no trace, or "".
+  if w.traces.len == 0: "Select a trace of the sweep first." else: ""
+
 func vibSettingTip*(st: AppState; w: AnalysisWindow; setting: VibSetting): string =
   ## The tooltip of `setting` in window `w`: the table's words, with what names the file, the
-  ## unit or the sweep.
+  ## unit or the sweep. Target force gives its disabled reason when the window has no trace.
   let p = w.params
   let units = st.settings.units
   let planeAt = st.findPlot(w.id)
@@ -679,13 +684,17 @@ func vibSettingTip*(st: AppState; w: AnalysisWindow; setting: VibSetting): strin
       "again to set it for the new target" &
       (if whyNot.len > 0: ". Not available yet: " & whyNot else: "")
   of vsTargetForce:
-    "The drive level the sweep was set to, % of 100 % force (the vibrator's force setting, " &
-      "e.g. 60). The average force is judged as % of this target; the peak force as % of " &
-      "the 100 % force. 100 when the sweep is at full scale. Empty: 100" &
-      (if st.vibForceNote(planeAt).len > 0: " for the limits, and not typed: a .dat's " &
-        "100 % force from the controller's target force needs the drive level typed here, " &
-        "in this window. A project keeps what is typed for the next sweep and window" else: "") &
-      ". Set from this sweep needs it typed"
+    let disabledFor = w.targetForceWhyNot
+    if disabledFor.len > 0:
+      disabledFor
+    else:
+      "The drive level the sweep was set to, % of 100 % force (the vibrator's force setting, " &
+        "e.g. 60). The average force is judged as % of this target; the peak force as % of " &
+        "the 100 % force. 100 when the sweep is at full scale. Empty: 100" &
+        (if st.vibForceNote(planeAt).len > 0: " for the limits, and not typed: a .dat's " &
+          "100 % force from the controller's target force needs the drive level typed here, " &
+          "in this window. A project keeps what is typed for the next sweep and window"
+        else: "") & ". Set from this sweep needs it typed"
   of vsSameSweep:
     capitalizeAscii(st.vibRefWords(w)) & " against the project's reference: amplitudes " &
       "matched, then the RMS of what remains, % of the signal. A taper, a phase or an end " &
@@ -713,6 +722,7 @@ func vibSettingRow(st: AppState; w: AnalysisWindow; setting: VibSetting): Option
   ## The settings control as drawn for Vibrator window `w`, with its value, availability and
   ## command. A control that needs the ground force gives the analysis's own `problem` as
   ## `whyNot` when the window has none (a `.vib` without ground force is not judged).
+  ## Target force gives the trace selection reason first when the window has no trace.
   let prefix = "vibrator." & $w.id
   let p = w.params
   let planeAt = st.findPlot(w.id)
@@ -784,6 +794,9 @@ func vibSettingRow(st: AppState; w: AnalysisWindow; setting: VibSetting): Option
     result.value = number(p.targetPct)
     result.change = w.plotChange("plotParams (targetPct: " & TargetPctRange.words &
       (if w.forces == foUser: ", with targetTyped true to mean a 100" else: "") & ")")
+    let disabledFor = w.targetForceWhyNot
+    result.whyNot = if disabledFor.len > 0: disabledFor else: w.result.problem
+    result.available = result.whyNot.len == 0
   of vsUnits:
     result.value = massName(units)
     result.refused = settingRefused("units")
@@ -848,7 +861,7 @@ func vibSettingRow(st: AppState; w: AnalysisWindow; setting: VibSetting): Option
   of vsQcWindow:
     result.value = number(p.qcWindowMs)
     result.change = w.plotChange("plotParams (qcWindowMs: " & WindowMsRange.words & ")")
-  if setting in {vsHundredForce, vsSetHundred, vsTargetForce} and w.result.problem.len > 0:
+  if setting in {vsHundredForce, vsSetHundred} and w.result.problem.len > 0:
     result.available = false
     result.whyNot = w.result.problem
   if setting == vsJudgeSet or setting in {vsJudgeSetB, vsJudgeSetA}:
@@ -859,6 +872,7 @@ func vibSettingRow(st: AppState; w: AnalysisWindow; setting: VibSetting): Option
 proc vibratorDocs*(st: AppState): seq[OptionDoc] =
   ## The controls of each open Vibrator window, in draw order for its file kind.
   ## The kg | lb toggle follows the masses on SEG-Y and Job weights on a signature file.
+  ## Target force waits for a trace. The limits are available while it waits.
   for w in st.plots:
     if w.view == avVibrator:
       for option in VibOption:

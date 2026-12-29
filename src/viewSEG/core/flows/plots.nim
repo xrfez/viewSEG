@@ -1451,6 +1451,7 @@ proc keepSweepProfile(state: var AppState; w: int; had: AnalysisParams;
     madeGiven, reset, whole: bool) =
   ## Keep changed QC limits and QC window for the project. A complete converter window
   ## (`whole`) can also set the judge, masses and made force. With `reset`, keep all limits.
+  ## The first profile takes the window's harmonics even when it is incomplete.
   template pw: untyped = state.plots[w]
   let reactionMoved = whole and not sameValue(had.reactionMassKg, pw.params.reactionMassKg)
   let plateMoved = whole and not sameValue(had.baseplateMassKg, pw.params.baseplateMassKg)
@@ -1472,6 +1473,7 @@ proc keepSweepProfile(state: var AppState; w: int; had: AnalysisParams;
       (next.forceHundredWeighted, next.madeHundredOrigin) = stored.madeHundred
     else:
       (next.limits, next.qcWindowMs) = (pw.params.qc, pw.params.qcWindowMs)
+      if not state.project.doc.hasVibProfile: next.harmonics = pw.params.harmonics
       next.fromFile = pw.file
       if reactionMoved or plateMoved:
         # If another window edited the other mass, keep the project's pair together.
@@ -1488,11 +1490,11 @@ proc keepSweepProfile(state: var AppState; w: int; had: AnalysisParams;
 proc showPlot*(state: var AppState; cmd: Command) =
   ## `ckPlotDisplay`: sets an analysis window's options and frozen state.
   ## User edits to a sweep's QC limits and QC window update the project and no other window.
+  ## When they start the project's first profile, it takes the window's harmonics.
   ## Reset options and Use this window's (`resetOptions`) send every limit and the QC window.
   ## A user edit to the 100 % force of a converter's made ground force updates the
   ## project and its other converter windows. Each window keeps its own target.
-  ## Changed options request new numbers. If a reopened window is waiting to
-  ## read the replacement file, its deferred request takes the new options.
+  ## Changed options request new numbers and apply to a reopened file's deferred request.
   let w = state.findPlot(cmd.plot)
   if w < 0:
     state.ignore(cmd, "there is no plot window " & $cmd.plot)

@@ -12,15 +12,22 @@
 ##   typed before a trace was chosen" and "a limit set on Ref and GF alone";
 ## - with no word on a profile that differs (`limitsNote` empty), the line of "Peak phase ≤ 42°";
 ## - with the window layout also accepted, "four traces do not make a converter file";
-## - with a closed source's note omitted, "a closed sweep must name the window's own limits";
+## - with a closed source's note omitted, "a reopened file must name the window's own limits";
 ## - with the shared Reset options tooltip alone, "Reset must name the project's limits";
 ## - with an old file pick used after its name is cleared, "an old pick must not own limits";
 ## - with the view's kind ignored, "only Vibrator windows own sweep limits";
 ## - with no project profile still shown or matching limits still given a note, the matching
 ##   window's popup or a popup with no QC profile gets a line;
 ## - with the partial window copied as a complete profile, "awaiting traces saved made settings".
+## - without seeding the first incomplete profile's harmonics, "first profile lost harmonics";
+## - with incomplete windows always writing harmonics, "a partial window replaced harmonics";
+## - without `whole` for made force, "awaiting traces saved a made 100 % force";
+## - without the waiting target reason, "the awaiting target tooltip did not ask for a trace";
+## - without marking the awaiting target unavailable, "the awaiting target option was available";
+## - with "off" in place of "none", "the project limit that is off must read none";
+## - with the old closed-file wording, "a reopened file must name the window's own limits".
 
-import std/[assertions, json, math, os, strutils]
+import std/[assertions, json, math, os, sequtils, strutils]
 import viewSEG/core/[agentlevel, analysis, project, session, settings, state, vibdocs,
   vibfolderconf, vibfolderjobs, vibfolderqc, vibjudge]
 import viewSEG/core/app/reportruns
@@ -302,21 +309,37 @@ proc main*() =
         doAssert st.settle(st.inProject)
         let full = st.window(path)
         st.apply Command(kind: ckClosePlot, plot: st.plots[full].id)
-        st.apply Command(kind: ckOpenPlot, plotView: avVibrator)
+        st.apply Command(kind: ckOpenPlot, plotView: avVibrator,
+          plotParams: AnalysisParams(harmonics: 8))
         let empty = st.plots.high
         doAssert st.plots[empty].traces.len == 0 and st.plots[empty].result.awaiting
         var p = st.plots[empty].params
         p.qc.avgPhaseDeg = 20
         if path == sgy:
           (p.reactionMassKg, p.baseplateMassKg, p.roles.judge) = (1.0, 2.0, joWeighted)
+          p.forceHundredWeighted = 1000
         st.apply Command(kind: ckPlotDisplay, plot: st.plots[empty].id, plotParams: p,
           origin: coWindow)
         doAssert st.project.doc.hasVibProfile and
           st.project.doc.vibProfile.limits.avgPhaseDeg == 20,
           "a limit typed before a trace was chosen is not the project's: " & path
+        doAssert st.project.doc.vibProfile.harmonics == 8, "first profile lost harmonics: " & path
         doAssert st.project.doc.vibProfile.madeReactionKg.isNaN and
           st.project.doc.vibProfile.madeBaseplateKg.isNaN and
           st.project.doc.vibProfile.judge == joRecorded, "awaiting traces saved made settings"
+        doAssert st.project.doc.vibProfile.forceHundredWeighted.isNaN,
+          "awaiting traces saved a made 100 % force: " & path
+        const SelectTrace = "Select a trace of the sweep first."
+        doAssert st.vibSettingTip(st.plots[empty], vsTargetForce) == SelectTrace,
+          "the awaiting target tooltip did not ask for a trace: " & path
+        let response = parseJson(st.stateReport(Frontend(), """{"parts":["vibratorOptions"]}"""))
+        let report = parseJson(response["content"][0]["text"].getStr)
+        let options = report["vibratorOptions"]["options"]
+        let target = options.filterIt(it["id"].getStr.endsWith(".target"))
+        doAssert target.len == 1, "expected one target option: " & path
+        doAssert not target[0]["available"].getBool and
+          target[0]{"whyNot"}.getStr == SelectTrace,
+          "the awaiting target option was available or gave another reason: " & path
         doAssert "the project's built-in QC limits and QC window" in
           st.vibSettingTip(st.plots[empty], vsReset),
           "Reset must name the project's limits: " & path
@@ -334,9 +357,12 @@ proc main*() =
           doAssert st.plots[two].traces.len == 2
           p = st.plots[two].params
           p.qc.avgPhaseDeg = 40
+          p.harmonics = 9
           st.change(two, p)
           doAssert st.project.doc.vibProfile.limits.avgPhaseDeg == 40,
             "a limit set on Ref and GF alone is not the project's"
+          doAssert st.project.doc.vibProfile.harmonics == 8,
+            "a partial window replaced harmonics"
         st.shutdown()
 
   block theBoxAgainstTheProject:
@@ -378,6 +404,10 @@ proc main*() =
         st.project.doc.vibProfile.qcWindowMs == st.plots[b].params.qcWindowMs,
         "the press left the project " & $st.project.doc.vibProfile.limits
       doAssert st.limitsNote(st.plots[b]) == "" and st.limitsNote(st.plots[a]).len > 0
+      p.qc.peakPhaseDeg = NaN
+      st.edit(a, p)
+      doAssert "Peak phase ≤ none" in st.limitsNote(st.plots[b]),
+        "the project limit that is off must read none"
 
   block layoutIsNotAFile:
     withFixtures fx:
@@ -414,9 +444,15 @@ proc main*() =
         let file = st.sessions[st.findTrace(st.plots[w].traces[0])].id
         st.apply Command(kind: ckClose, file: file)
         doAssert st.settle(st.findSession(file) < 0)
+        st.apply Command(kind: ckShowFile, panel: MainPanel, path: path)
+        let panel = st.findPanel(MainPanel)
+        doAssert st.settle(block:
+          let at = st.shownFile(panel)
+          if at >= 0: st.panel(MainPanel).laidOut and st.sessions[at].path == path
+          else: false)
         doAssert st.limitsNote(st.plots[w]) ==
-          "The file is closed. These limits belong to this window.",
-          "a closed sweep must name the window's own limits: " & path
+          "This window's file was closed. These limits belong to this window.",
+          "a reopened file must name the window's own limits: " & path
         p.qc.avgPhaseDeg = 9
         st.apply Command(kind: ckPlotDisplay, plot: st.plots[w].id, plotParams: p,
           origin: coWindow, plotFrozen: true)

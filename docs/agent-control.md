@@ -515,8 +515,10 @@ refused when no table part is named, and a non-zero `offset` when more than one 
   is for a `.vib` alone. Roles... is shown only when a signature file's ground force is
   opposite the reference, or reversed. The ground force's rows, the judge row, the 100 %
   force, Set from this sweep and the target force of a window with no analysis (a `.vib`
-  without a ground force is not judged) give the analysis's own `problem` as `whyNot`. The
-  overview omits this part.
+  without a ground force is not judged) give the analysis's own `problem` as `whyNot`.
+  When the window has no trace, Target force gives `Select a trace of the sweep first.` as
+  `whyNot`. The limits are available while the window waits for a trace. The overview omits
+  this part.
 - `spectra`: The spectrum windows (`spectra`: the live panel first, id 0, then the FFT windows: each one's title, whether it is on screen, frozen, how it is shown (`display`), what chose its traces and which, its filters, whether it waits for an answer, and its spectrum: the traces asked about, averaged, and left out (killed, dead, unreadable, at another interval), how many were read from the file for it, the interval, the time window, the bins' spacing, Nyquist, and per curve (`raw`, `processed`) the amplitude at most `limit` points from 0 Hz to Nyquist, each the largest of `step` bins, and its peak's frequency, amplitude and dB; what the processed curve went through: `filtersAsked` (the plot's filters, in words; a trace's own filter is named in `filterWords`, not here), `processedWith` (the same when there is a processed curve, else ""), `filterAux`, `filtered` (traces through the filters, those the processed curve is of), `passedBy` (auxiliary traces the filters passed by, the Aux toggle off: in the raw curve only), `filterNote` (what Nyquist cut), `filterProblem` (why the filters did not run), `cursor` (`held` false, or held: its `bin`, `hz`, `curve`, and the `raw` and `processed` `amplitude` and `db` at it), `response` (the gain the filters apply, measured through them, on a grid of its own: `hz` and `gain` at most `limit` points, each the smallest of its run so a notch is kept, and `points`, the grid's size; null when they have no pass band or notch or did not run), and `filterWords`, the window's own line about it, and `explain`, what its plots tell you, as their Explain icons say it).
   A project keeps the FFT windows opened by the user or by an agent with the same
   display settings and window numbers. After a restart, following windows wait for a

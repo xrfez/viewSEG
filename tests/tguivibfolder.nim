@@ -52,6 +52,7 @@
 ## nothing to move" never ends: the project keeps its peak phase limit of 31.
 ## With Use this window's sent as an ordinary edit, the project's differing limit stays.
 ## With that button offered when the file is closed, the closed-window popup cannot pass.
+## With Target force left enabled in an awaiting window, clicking it starts typing.
 ##
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24"`.
 
@@ -326,6 +327,25 @@ proc main*() =
         f.core.panels[f.core.findPanel(MainPanel)].laidOut
     step("the signature file is shown", openFile, fileShown)
 
+    proc plotMark(f: FrameInfo; what: string): string =
+      "new plot " & $f.core.plots[0].id & "." & what
+    proc openWheel(f: FrameInfo) = f.click(f.markOf(f.plotMark("wheel")).centre)
+    proc closeVib(f: FrameInfo) =
+      if f.core.plots.len > 0:
+        f.apply Command(kind: ckClosePlot, plot: f.core.plots[0].id)
+    proc vibClosed(f: FrameInfo): bool = f.core.plots.len == 0
+    step("a Vibrator window is awaiting a trace", proc (f: FrameInfo) =
+      f.apply(Command(kind: ckOpenPlot, plotView: avVibrator)), proc (f: FrameInfo): bool =
+      if f.core.plots.len == 1:
+        result = f.core.plots[0].result.awaiting and f.markOf(f.plotMark("wheel")).size.x > 0)
+    step("the awaiting window's settings wheel", openWheel, proc (f: FrameInfo): bool =
+      f.markOf(f.plotMark("target force")).size.x > 0)
+    step("the awaiting target force box is disabled", proc (f: FrameInfo) =
+      f.click(f.markOf(f.plotMark("target force")).centre), proc (f: FrameInfo): bool =
+      doAssert not f.typing, "the awaiting target force box started typing"
+      wait > 3)
+    step("the awaiting Vibrator window is closed", closeVib, vibClosed)
+
     proc openVib(f: FrameInfo) =
       if f.core.plots.len > 0: return
       let b = f.core.sessions[0].base
@@ -334,9 +354,6 @@ proc main*() =
       f.core.plots.len > 0 and f.core.plots[0].result.gen > 0 and not f.core.plots[0].waiting
     step("a Vibrator window is open on the file", openVib, vibShown)
 
-    proc plotMark(f: FrameInfo; what: string): string =
-      "new plot " & $f.core.plots[0].id & "." & what
-    proc openWheel(f: FrameInfo) = f.click(f.markOf(f.plotMark("wheel")).centre)
     proc weightsGroup(f: FrameInfo): bool =
       f.markOf(f.plotMark("job weight Hold-down")).size.x > 0 and
         f.markOf(f.plotMark("job weight Baseplate")).size.x > 0 and
@@ -389,10 +406,6 @@ proc main*() =
         f.markNames("vibfolder.blocked ").len == 0
     step("the window's settings are the configuration in force", setUp, configured)
 
-    proc closeVib(f: FrameInfo) =
-      if f.core.plots.len > 0:
-        f.apply Command(kind: ckClosePlot, plot: f.core.plots[0].id)
-    proc vibClosed(f: FrameInfo): bool = f.core.plots.len == 0
     step("the Vibrator window is closed", closeVib, vibClosed)
 
     proc stillNothing(f: FrameInfo): bool =
