@@ -378,7 +378,8 @@ proc drawForceGroup(w: AnalysisWindow; name: string; planeAt: int; box: float32;
     kind: SignatureKind; forceNote: string; t: Theme; marks: var Marks;
     p: var AnalysisParams; changed: var bool; res: var PlotWindowsOutput; st: AppState) =
   ## The target force, the 100 % force (and Set from this sweep) and, for a signature file, the
-  ## force scale. Target force waits for a trace. Nothing here changes a sample or a sign.
+  ## force scale. The two force boxes wait
+  ## for a trace. Nothing here changes a sample or a sign.
   var typed = 0.0
   template label(text: string) =
     igAlignTextToFramePadding()
@@ -419,8 +420,11 @@ proc drawForceGroup(w: AnalysisWindow; name: string; planeAt: int; box: float32;
   let sigWin = forceNote.len > 0 and not weighted
   let shownHundred = shownHundredValue(p, weighted, forceNote.len > 0, w.result.qc.hundredPct)
   let hundred = showScaled(shownHundred, forceShown.divisor)
-  if limitBox("##hundred." & (if weighted: "m." else: "g.") & forceShown.unit, hundred, box,
-      typed):
+  igBeginDisabled(disabledFor.len > 0)
+  let hundredEdited = limitBox("##hundred." & (if weighted: "m." else: "g.") & forceShown.unit,
+    hundred, box, typed)
+  igEndDisabled()
+  if hundredEdited:
     let stored = storeScaled(typed, forceShown.divisor)
     if typed.isNaN or ForceHundredRange.allows(stored):
       if sigWin and stored.isNaN:

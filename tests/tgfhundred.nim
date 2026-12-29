@@ -813,13 +813,15 @@ proc main*() =
       doAssert st.settle(st.quiet)
       doAssert made(a) == 9876 and made(other) == 9876, "converter missed the folder profile"
       st.agrees(other, "profile from folder QC")
+      # a window that would open with no trace takes no force: it would be lost
+      let open = st.plots.len
       st.apply Command(kind: ckOpenPlot, plotView: avVibrator, origin: coAgent,
         plotParams: AnalysisParams(targetPct: 60, forceHundredWeighted: 800,
           forceHundredWeightedOrigin: HundredOrigin(how: hhSweep)))
+      doAssert st.plots.len == open, "opened with a force to lose"
+      st.apply Command(kind: ckOpenPlot, plotView: avVibrator)
       let empty = st.plots.high
       doAssert st.plots[empty].result.awaiting
-      doAssert st.plots[empty].params.forceHundredWeightedOrigin.file == st.plots[empty].file,
-        "empty window lost the source"
       st.apply Command(kind: ckSelect, traces: @[st.sessions[^1].base], mode: smReplace)
       doAssert st.settle(st.plots[empty].traces.len > 0 and st.quiet)
       doAssert made(empty) == 9876, "selection missed the project force"

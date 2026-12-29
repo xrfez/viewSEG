@@ -1307,7 +1307,9 @@ proc openPlot*(state: var AppState; cmd: Command) =
   traces = deduplicate(traces)
   if ids.len == 0 and cmd.plotView == avSpectrogram: (traces, _) = state.defaultTrace(k, i)
   if traces.len == 0 and ids.len == 0:
-    state.openEmptyPlot(cmd, k, i)
+    if cmd.plotView == avVibrator and changesForce(AnalysisParams(), cmd.plotParams):
+      state.ignore(cmd, AnalysisWindow().targetForceWhyNot)
+    else: state.openEmptyPlot(cmd, k, i)
     return
   if traces.len == 0:
     state.ignore(cmd, "none of the traces is in " & s.name)
@@ -1505,6 +1507,9 @@ proc showPlot*(state: var AppState; cmd: Command) =
   var problem = settingProblem(cmd.plotParams, pw.view, signature or pw.forces == foSignature)
   if problem.len == 0 and pw.view == avVibrator:
     problem = targetFirstProblem(pw.params, cmd.plotParams, pw.forces)
+    # (Reset options changes them on a waiting window too: that gives no value to lose)
+    if problem.len == 0 and not cmd.resetOptions and changesForce(pw.params, cmd.plotParams):
+      problem = pw.targetForceWhyNot
   if problem.len > 0:
     state.ignore(cmd, problem)
     return

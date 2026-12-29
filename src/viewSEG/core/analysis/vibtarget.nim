@@ -9,6 +9,11 @@ import plotmodel, plotnames
 const TargetFirst* = "type the target force first"
   ## Why Set from this sweep waits: said beside its button and to an agent that asks the same.
 
+func targetForceWhyNot*(w: AnalysisWindow): string =
+  ## Why the target force and the 100 % force cannot be given while the window has no trace,
+  ## or "". Said by their greyed boxes and to an agent that gives one.
+  if w.traces.len == 0: "Select a trace of the sweep first." else: ""
+
 func judgedWeighted*(w: AnalysisWindow): bool =
   ## Whether the signal judged is the ground force made from M and B.
   w.result.judged == "GF (M, B)" and not w.result.sameAsRecorded
@@ -40,6 +45,13 @@ func targetFirstProblem*(had, now: AnalysisParams; owner: ForceOwner): string =
       "divided by targetPct (with targetTyped true for a target of 100); one that is not from " &
       "a sweep has forceHundredHow \"" & $hhTyped & "\""
   else: result = ""
+
+func changesForce*(had, now: AnalysisParams): bool =
+  ## Whether `now` gives another target force or 100 % force than `had`.
+  not (sameValue(had.targetPct, now.targetPct) and had.targetTyped == now.targetTyped and
+    sameValue(had.forceHundredPct, now.forceHundredPct) and
+    had.forceHundredUnit == now.forceHundredUnit and
+    sameValue(had.forceHundredWeighted, now.forceHundredWeighted))
 
 func settleHundred*(w: AnalysisWindow; vibrator: int; params: var AnalysisParams): string =
   ## Records the source of each 100 % force `params` gives anew: how it was given and, for one

@@ -616,8 +616,8 @@ proc main*() =
       for x in turnedOver.mitems: x = -x
       writeVibSegy(sgy, [c.reference, c.mass, c.plate, turnedOver], 1.0, [21'i16, 19, 18, 20])
       let files = @[listed(opposite), listed(follows), listed(sgy)]
-      const place = "To reverse it, open a .dat sweep in Vibrator signature, Roles... > GF > " &
-        "reversed."
+      const place = "To reverse it, open a .dat sweep in Vibrator signature, select a trace " &
+        "of the sweep, then Roles... > GF > reversed."
       var st = initAppState()
       defer: st.shutdown()
       st.keepSettingsIn(dir, loadSettings(dir / "settings.nif"))
@@ -646,8 +646,8 @@ proc main*() =
       # a converter's file: its recorded force has a GF row to reverse, the one made from M and B
       # has not (the GF row leaves it as it is)
       let converted = sentenceOf(rowOf(turned, sgy))
-      doAssert "open a converted SEG-Y sweep in Vibrator signature, Roles... > GF" in converted,
-        converted
+      doAssert "open a converted SEG-Y sweep in Vibrator signature, select a trace of the " &
+        "sweep, then Roles > GF" in converted, converted
       let at = st.window(sgy)
       var q = st.plots[at].params
       q.roles.judge = joWeighted
@@ -658,6 +658,16 @@ proc main*() =
       doAssert "on GF from M and B" in made.sentence and "opposite" in made.polarity and
         made.measures[0].status == qsFail, made.sentence & " / " & made.polarity
       doAssert "To reverse it" notin sentenceOf(made), "said of a force made from M and B"
+      # a .dat's GF row reverses the force made from M and B too (a window of its own: the
+      # first one followed the plot to the converter's file)
+      let own = st.window(opposite)
+      var d = st.plots[own].params
+      (d.roles.judge, d.roles.groundForcePolarity) = (joWeighted, poAsRecorded)
+      (d.qc.avgPhaseDeg, d.qc.peakPhaseDeg) = (1e-6, 1e-6)
+      st.change(own, d)
+      let madeDat = rowOf(st.run(files), opposite)
+      doAssert "on GF from M and B" in madeDat.sentence and place in sentenceOf(madeDat),
+        madeDat.sentence & " / " & sentenceOf(madeDat)
 
   block inProject:
     withFixtures fx:

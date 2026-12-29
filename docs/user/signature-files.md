@@ -431,7 +431,8 @@ share one value (same unit, same curve).
   is the controller's target force (a `.dat`, once you have typed the drive level in this window)
    or the header's hold-down weight (a `.vib`), unless you typed one. A hold-down the window
    cannot show as a number gives no 100 % force; the note says unavailable.
-- **The drive level (Target force %).** Select a trace of the sweep to enable the box. On a
+- **The drive level (Target force %).** Select a trace of the sweep to enable this box and
+  the **100 % force =** box. On a
   signature file's window the box is empty until you type the level the sweep was set to or
   the project supplies it. What you type is kept in the
   project's QC profile, for the next sweep in this window and for the next window. With an empty

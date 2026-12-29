@@ -933,7 +933,8 @@ table says how many files had no 100 % force, and for how many of them the proje
 another unit.
 
 When the ground force is opposite to the reference and the file fails a phase limit, its
-sentence names where you can reverse it: in **Vibrator signature**, **Roles...**, GF, reversed.
+sentence names where you can reverse it: in **Vibrator signature**, select a trace of the sweep,
+then **Roles...** (**Roles** on a converter's SEG-Y), GF, reversed.
 The verdict judges the ground force as recorded, or reversed when you chose so.
 
 Each row is judged as a Vibrator window on that file judges it, against the plan or against
@@ -2981,7 +2982,8 @@ What you see, top down:
      reference in the project (for a recorded reference, per file layout). A line warns
      when it does not fit the largest frequency the reference shows in its flat part.
    - **Target force (%).** The drive level the sweep was set to, as a percent of 100 %
-     force (60 for a sweep run at 60 % drive). Select a trace of the sweep to enable the box.
+     force (60 for a sweep run at 60 % drive). Select a trace of the sweep to enable it and
+     the **100 % force =** box.
      Average force is judged as a percent of the target, and peak force as a percent of
      the 100 % force itself. A SEG-Y window starts at 100 for a full-scale sweep. Type 100
      before using **Set from this sweep** on a full-scale sweep. On a `.dat` or `.vib` the box

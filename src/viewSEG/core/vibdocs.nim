@@ -561,9 +561,11 @@ func polarityHint(row: FolderRow): string =
   ## phase limit; "" otherwise. It names the place and judges nothing: the choice is the user's.
   if row.opposite and row.measures.anyIt(it.limit in {qlAvgPhase, qlPeakPhase} and
       it.status == qsFail):
+    # (a signature file's window has the link, a converter's the button)
+    let roles = vibWords(if row.kind == sgNone: voRoles else: voRolesLink).label
     "The ground force is opposite to the reference. To reverse it, " & openSweep(row.kind) &
-      ", " & vibWords(voRolesLink).label & " > " & vibWords(voGroundForce).label & " > " &
-      $poReversed & "."
+      ", select a trace of the sweep, then " & roles & " > " & vibWords(voGroundForce).label &
+      " > " & $poReversed & "."
   else: ""
 
 func setupHint(row: FolderRow): string =
@@ -646,13 +648,10 @@ func weightsChange(field: string): string =
     "reactionMassKg: each kilograms, " & massLimitWords(usMetric) &
     ", or null; this row is " & field & "). Requires keep."
 
-func targetForceWhyNot*(w: AnalysisWindow): string =
-  ## The Target force box's disabled reason while the window has no trace, or "".
-  if w.traces.len == 0: "Select a trace of the sweep first." else: ""
-
 func vibSettingTip*(st: AppState; w: AnalysisWindow; setting: VibSetting): string =
   ## The tooltip of `setting` in window `w`: the table's words, with what names the file, the
-  ## unit or the sweep. Target force gives its disabled reason when the window has no trace.
+  ## unit or the sweep. The target force and the 100 % force give their disabled reason when the
+  ## window has no trace.
   let p = w.params
   let units = st.settings.units
   let planeAt = st.findPlot(w.id)
@@ -665,8 +664,10 @@ func vibSettingTip*(st: AppState; w: AnalysisWindow; setting: VibSetting): strin
     "The baseplate's mass, in " & massName(units) & ". Empty: none. A mass is " &
       massLimitWords(units) & "."
   of vsHundredForce:
+    let disabledFor = w.targetForceWhyNot
     let unit = forceLimitOf(w.judgedForceAxis, units).unit
-    "The force that is 100 % (full scale) of " &
+    if disabledFor.len > 0: disabledFor
+    else: "The force that is 100 % (full scale) of " &
       (if w.judgedWeighted: "the ground force made from M and B" else: "the ground force") &
       " (each has its own: counts, or kg x counts; a .dat's or .vib's two are the same), " &
       "in the unit of the signal judged" & (if unit.len > 0: " (" & unit & ")" else: "") &
@@ -722,7 +723,8 @@ func vibSettingRow(st: AppState; w: AnalysisWindow; setting: VibSetting): Option
   ## The settings control as drawn for Vibrator window `w`, with its value, availability and
   ## command. A control that needs the ground force gives the analysis's own `problem` as
   ## `whyNot` when the window has none (a `.vib` without ground force is not judged).
-  ## Target force gives the trace selection reason first when the window has no trace.
+  ## The target force and the 100 % force give the trace selection reason first when the window
+  ## has no trace.
   let prefix = "vibrator." & $w.id
   let p = w.params
   let planeAt = st.findPlot(w.id)
@@ -864,6 +866,9 @@ func vibSettingRow(st: AppState; w: AnalysisWindow; setting: VibSetting): Option
   if setting in {vsHundredForce, vsSetHundred} and w.result.problem.len > 0:
     result.available = false
     result.whyNot = w.result.problem
+  if setting == vsHundredForce and w.targetForceWhyNot.len > 0:
+    result.available = false
+    result.whyNot = w.targetForceWhyNot
   if setting == vsJudgeSet or setting in {vsJudgeSetB, vsJudgeSetA}:
     if st.vibSignature(planeAt) != sgVib:
       result.available = false

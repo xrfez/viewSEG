@@ -111,9 +111,11 @@ proc start(config: string): AppState =
   result.keepLayoutsIn(config, [])
   result.keepSettingsIn(config, loadSettings(config / SettingsFileName))
 
-proc change(st: var AppState; params: AnalysisParams; frozen: bool; origin = coWindow) =
+proc change(st: var AppState; params: AnalysisParams; frozen: bool; origin = coWindow;
+    reset = false) =
   # The command owns its options: `params` may be the window's own, which `apply` replaces.
-  var cmd = Command(kind: ckPlotDisplay, plot: st.plots[0].id, plotFrozen: frozen, origin: origin)
+  var cmd = Command(kind: ckPlotDisplay, plot: st.plots[0].id, plotFrozen: frozen, origin: origin,
+    resetOptions: reset)
   cmd.plotParams = params
   st.apply cmd
 
@@ -305,27 +307,36 @@ proc row(door: Door; f: Files; config, project: string) =
       else: kept = wanted
     doAssert st.keptSettings.plotOptions.vibrator.same(kept), name & ": saved Details"
     let n = if origin == coAgent: 1.0 else: 2.0
-    (expected.forceHundredPct, expected.forceHundredWeighted, expected.targetPct) =
-      (900 + n, 800 + n, 80 + n)
-    (params.forceHundredPct, params.forceHundredWeighted, params.targetPct) =
-      (expected.forceHundredPct, expected.forceHundredWeighted, expected.targetPct)
-    params.forceHundredUnit = if door == traceVib: "pound-counts" else: "counts"
-    params.forceHundredHow = hhSweep
-    st.change(params, frozen, origin)
-    let w = st.plots[0]
-    expected.forceHundredRecordedOrigin = HundredOrigin(how: hhSweep, file: w.file,
-      atPct: params.targetPct, vibrator: st.vibratorOf(w))
-    if not sweeps:
-      wanted = expected
-      if origin == coWindow: kept = expected
-    doAssert w.params.optionsOf(avVibrator).vibrator.same(expected), name & ": typed options"
-    (params.forceHundredFile, params.forceHundredAtPct, params.forceHundredVibrator) =
-      (w.file, params.targetPct, st.vibratorOf(w))
-    doAssert w.params.calibration == params.calibration, name & ": typed calibration"
-    doAssert st.user.same(wanted), name & ": typed from " & $origin
-    doAssert st.keptSettings.plotOptions.vibrator.same(kept), name & ": saved typed options"
-    if project.len > 0: st.checkLayout(name)
-  st.change(st.plots[0].builtin(st.plots[0].params), frozen)
+    if st.plots[0].traces.len == 0:
+      # a force given to a window with no trace would be lost at its first one: refused
+      let had = st.plots[0].params
+      var given = had
+      (given.forceHundredPct, given.forceHundredWeighted, given.targetPct) =
+        (900 + n, 800 + n, 80 + n)
+      st.change(given, frozen, origin)
+      doAssert st.plots[0].params == had, name & ": a force given with no trace was taken"
+    else:
+      (expected.forceHundredPct, expected.forceHundredWeighted, expected.targetPct) =
+        (900 + n, 800 + n, 80 + n)
+      (params.forceHundredPct, params.forceHundredWeighted, params.targetPct) =
+        (expected.forceHundredPct, expected.forceHundredWeighted, expected.targetPct)
+      params.forceHundredUnit = if door == traceVib: "pound-counts" else: "counts"
+      params.forceHundredHow = hhSweep
+      st.change(params, frozen, origin)
+      let w = st.plots[0]
+      expected.forceHundredRecordedOrigin = HundredOrigin(how: hhSweep, file: w.file,
+        atPct: params.targetPct, vibrator: st.vibratorOf(w))
+      if not sweeps:
+        wanted = expected
+        if origin == coWindow: kept = expected
+      doAssert w.params.optionsOf(avVibrator).vibrator.same(expected), name & ": typed options"
+      (params.forceHundredFile, params.forceHundredAtPct, params.forceHundredVibrator) =
+        (w.file, params.targetPct, st.vibratorOf(w))
+      doAssert w.params.calibration == params.calibration, name & ": typed calibration"
+      doAssert st.user.same(wanted), name & ": typed from " & $origin
+      doAssert st.keptSettings.plotOptions.vibrator.same(kept), name & ": saved typed options"
+      if project.len > 0: st.checkLayout(name)
+  st.change(st.plots[0].builtin(st.plots[0].params), frozen, reset = true)
   var reset = AnalysisParams()
   wanted = VibratorOptions()
   if sweeps:
@@ -365,7 +376,7 @@ proc main*() =
       defer: st.shutdown()
       st.show(f.sweep)
       st.openOn(trace = false)
-      st.change(st.plots[0].builtin(st.plots[0].params), frozen = false)
+      st.change(st.plots[0].builtin(st.plots[0].params), frozen = false, reset = true)
       doAssert st.user.forceHundredWeighted == 6000, "Reset in an empty sweep lost weighted force"
     block agentForceThenSweep:
       writeFile(config / SettingsFileName, saved)

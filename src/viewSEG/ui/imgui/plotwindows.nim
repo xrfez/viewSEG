@@ -499,7 +499,8 @@ proc drawQcTable(name: string; q: QcReport; judged: string;
   ## a sign as text (a tick, a cross, or a dash when not judged), then where the worst
   ## window is, or why the limit was not judged.
   # columns drag to a width (ImGui keeps them for the session), and the sign is the first
-  # column, so a narrow window never cuts it off
+  # column, so a narrow window never cuts it off. The last column's room is reserved first:
+  # the measured force, the long one, wraps in what is left
   const flags = ImGui_TableFlags_SizingFixedFit.cint or
       ImGui_TableFlags_BordersInnerH.cint or ImGui_TableFlags_Resizable.cint or
       ImGui_TableFlags_BordersInnerV.cint
@@ -507,22 +508,34 @@ proc drawQcTable(name: string; q: QcReport; judged: string;
   let rows = q.allRows
   igPushStyleVar_Vec2(ImGui_StyleVar_CellPadding.cint, ImVec2_c(x: 4, y: 1))
   defer: igPopStyleVar(1)
+  var widths: array[5, float32]
+  # (the last column's: its head and where the worst windows are; the reasons wrap)
+  var last = @[table[0][4]]
+  for i, row in rows:
+    if row.status != qsNotJudged: last.add table[i + 1][4]
+  widths[4] = columnWidth(last)
+  for k in 0 .. 3:
+    var cells: seq[string] = @[]
+    for row in table: cells.add row[k]
+    widths[k] = columnWidth(cells)
+  # (each column has its padding and a border besides)
+  let room = igGetContentRegionAvail().x - widths[0] - widths[1] - widths[3] - widths[4] -
+    5 * (2 * igGetStyle().CellPadding.x + 1)
+  widths[2] = min(widths[2], max(room, columnWidth([table[0][2]])))
   if igBeginTable(("##qctable" & name).cstring, 5, flags, ImVec2_c(x: 0, y: 0), 0):
     for k, c in table[0]:
-      var cells: seq[string] = @[]
-      for row in table: cells.add row[k]
       if k == table[0].high:
         igTableSetupColumn(c.cstring, ImGui_TableColumnFlags_WidthStretch.cint, 0, 0)
       else:
-        let wanted = columnWidth(cells)
-        igTableSetupColumn(c.cstring, 0, wanted, 0)
+        igTableSetupColumn(c.cstring, 0, widths[k], 0)
         # ImGui keeps a column's first width: a cell that outgrows every one before it (a 100 %
-        # force set, say) widens its column, and a width dragged by hand stays otherwise
-        let widest = ImGuiStorage_GetFloatRef(igGetStateStorage(),
-          igGetID_Str(("##qcwidth" & name & $k).cstring), wanted)
-        if wanted > widest[]:
-          igTableSetColumnWidth(cint(k), wanted)
-          widest[] = wanted
+        # force set, say) widens its column, the measured one follows the window's width too,
+        # and a width dragged by hand stays otherwise
+        let had = ImGuiStorage_GetFloatRef(igGetStateStorage(),
+          igGetID_Str(("##qcwidth" & name & $k).cstring), widths[k])
+        if widths[k] > had[] or (k == 2 and widths[k] != had[]):
+          igTableSetColumnWidth(cint(k), widths[k])
+          had[] = widths[k]
     igTableHeadersRow()
     for i, row in table[1 .. ^1]:
       igTableNextRow(0, 0)
@@ -544,6 +557,7 @@ proc drawQcTable(name: string; q: QcReport; judged: string;
             igTextWrapped("%s", cell.cstring)
           else: fittedText(cell, room)
           if status == qsNotJudged: igPopStyleColor(1)
+        elif k == 2: igTextWrapped("%s", cell.cstring)
         else:
           igTextUnformatted(cell.cstring, nil)
           if k == 1 and i < q.rows.len and q.rows[i].limit == qlPeakForce and

@@ -1523,7 +1523,7 @@ right of that line's first row. A change works it out again.
   - **Target force and which GF.** The average force limit is a percent of the *target*
     (the **Target force (%)** box, 100 at first, empty on a `.dat` or `.vib`: the drive level
     the sweep was set to, a percent of the 100 % force). Select a trace of the sweep to enable
-    **Target force (%)**. **Limits...** is editable before you select a trace. The minimum uses
+    **Target force (%)** and **100 % force =**. **Limits...** is editable before you select a trace. The minimum uses
     the same percentage as the average force. The peak force limit is a percent of the 100 %
     force itself. The table names them "Average force (% of
     target)" and "Peak force (% of 100 %)", as the Vibrator QC table, its CSV and an agent's

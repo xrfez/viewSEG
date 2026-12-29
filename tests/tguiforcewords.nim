@@ -1,18 +1,19 @@
 ## The Vibrator window's limits table and the Vibrator QC table as drawn, on made `.dat` files
-## whose ground force is opposite to the reference.
+## whose ground force is opposite to the reference, at 100 and at 200 %.
 ##
-## - at the window's default size no cell of the limits table runs into the next one or is
-##   shortened: with a target and a 100 % force the average force's cell holds three numbers;
-## - the two tables draw each force under the same name, with what it is a percent of.
+## - at the window's default size and at 680 by 590 (times the scale) no cell of the limits table
+##   runs into the next one or is shortened, and the last column's head fits: of a `.dat`, of a
+##   `.vib` in its raw unit and of a converter's SEG-Y judged on a made ground force;
+## - the two tables draw each force under the same name, with what it is a percent of (the folder's
+##   table at 100 % only: at 200 % its docked window has no room for it).
 ##
-## `VIEWSEG_SCREENSHOTS` names a folder for PNG files of both, `FORCEWORDS_SIZE=200` draws them
-## at 200 %.
+## `VIEWSEG_SCREENSHOTS` names a folder for PNG files of them.
 ##
-## Seen to fail: with a column kept at its first width, "Average force (% of target): 99.7 %
-## (...) runs into the next cell" once a 100 % force is set; with a column's width capped at 320
-## pixels whatever the font's size, at 200 % the name itself runs into the next cell; with the
-## last column cut to its room, "fill in "100 % force =" is
-## shortened" once the 100 % force is cleared.
+## Seen to fail: with a column kept at its first width, "... is drawn on two lines" once a 100 %
+## force is set; with a column's width capped at 320 pixels whatever the font's size, at 200 %
+## the name itself runs into the next cell; with the measured column not kept to the room left,
+## or not narrowed with the window, "dat in a small window, ...: at 0.5 s is shortened"; with its
+## cells not wrapped, "... runs into the next cell".
 ##
 ## Needs a display: run under the tester, which gives each file its own.
 
@@ -21,9 +22,9 @@ import viewSEG/core/[analysis, geometry, jobs, reportrun, settings, state, vibdo
 import viewSEG/core/units
 import parseSSDAT
 import viewSEG/view/theme
-import viewSEG/ui/imgui/[app, fittext]
+import viewSEG/ui/imgui/[app, fittext, plotwindows]
 import support/viewmenu
-import utils/[fixtures, sigfiles, waiting]
+import utils/[fixtures, gfsynth, sigfiles, vibsynth, waiting]
 
 type Step = object
   name: string
@@ -31,6 +32,11 @@ type Step = object
   done: proc (f: FrameInfo): bool
 
 const Samples = 6000
+
+proc sessionOf(st: AppState; path: string): int =
+  result = -1
+  for i, s in st.sessions:
+    if s.path == path: result = i
 
 func centre(r: Rect): Vec2 = vec2(round(r.pos.x + r.size.x / 2), round(r.pos.y + r.size.y / 2))
 
@@ -50,14 +56,17 @@ proc sweep(dir, name: string; number: int; gain: float64): string =
       s.data[channel][i] = int32(size * sin(2 * PI * (8 * t + 12 * t * t)))
   datFile(dir, name, s)
 
-proc main*() =
+proc drawn(doubled: bool) =
   withFixtures fx:
     let sweeps = fx.dir / "sweeps"
     let path = sweep(sweeps, "opposite.dat", 7001, 1.0)
     discard sweep(sweeps, "low.dat", 7002, 0.8)
-    discard vibFile(sweeps, "other.vib")
+    let vib = vibFile(sweeps, "other.vib")
+    let c = converterOf()
+    let sgy = fx.dir / "converted" / "converted.sgy"
+    createDir(sgy.parentDir)
+    writeVibSegy(sgy, [c.reference, c.mass, c.plate, c.record], 1.0, [21'i16, 19, 18, 20])
     let shots = getEnv("VIEWSEG_SCREENSHOTS")
-    let doubled = getEnv("FORCEWORDS_SIZE") == "200"
     var steps: seq[Step] = @[]
     proc step(name: string; act: proc (f: FrameInfo); done: proc (f: FrameInfo): bool) =
       steps.add Step(name: name, act: act, done: done)
@@ -90,6 +99,10 @@ proc main*() =
             # (the last column wraps: every glyph is drawn, on as many lines as it takes)
             doAssert at.size.x * at.size.y >= textWidth(cell) * textHeight, what & ", " &
               row[1] & ": " & cell & " is shortened"
+          elif k == 2 and cell.len > 0:
+            # (the measured force wraps too)
+            doAssert at.size.x * at.size.y >= textWidth(cell) * textHeight, what & ", " &
+              row[1] & ": " & cell & " is shortened"
           elif cell.len > 0:
             doAssert at.size.x >= textWidth(cell) - 1, what & ", " & row[1] & ": " & cell &
               " is shortened"
@@ -97,6 +110,10 @@ proc main*() =
             let next = f.markOf("new plot 1.qc cell " & $i & "." & $(k + 1))
             doAssert at.pos.x + at.size.x < next.pos.x, what & ", " & row[1] & ": " & cell &
               " runs into the next cell"
+      let bounds = f.markOf("new plot 1.qc table")
+      let lastAt = f.markOf("new plot 1.qc cell 0.4").pos.x
+      doAssert bounds.pos.x + bounds.size.x - lastAt >= textWidth(table[0][4]),
+        what & ": the last column's head is cut"
 
     step("a project", proc (f: FrameInfo) =
       f.apply(Command(kind: ckNewProject, projectPath: fx.dir / "job", projectName: "Job")),
@@ -135,8 +152,11 @@ proc main*() =
       let row = w.result.qc.tableOf(forceLimitOf(w.judgedForceAxis, f.core.settings.units))[5]
       doAssert row[2].startsWith("99.7 % (") and row[2].endsWith(" counts, 69.8 % of 100 %)"),
         row[2]
-      f.shoot("window")
+      f.shoot("dat")
       f.cellsFit("with a 100 % force")
+      let at = f.markOf("new plot 1.qc cell 4.2")
+      doAssert at.size.y < 2 * f.markOf("new plot 1.qc cell 0.1").size.y,
+        row[2] & " is drawn on two lines"
       true)
     step("the 100 % force cleared", proc (f: FrameInfo) =
       f.change(proc (p: var AnalysisParams) = p.forceHundredPct = NaN),
@@ -151,36 +171,83 @@ proc main*() =
         (p.forceHundredPct, p.forceHundredUnit, p.forceHundredHow) = (force, "counts", hhSweep)),
       proc (f: FrameInfo): bool =
         f.measured and not f.core.plots[0].result.qc.hundredPct.isNaN)
-    step("the folder judged", proc (f: FrameInfo) =
-      f.apply(Command(kind: ckRunVibratorQc, vibFolder: sweeps)),
-      proc (f: FrameInfo): bool = f.core.folderRun(frVibrator).stage == rsDone)
-    viewStep("the Vibrator QC window", "Grids", "menu.window.vibfolder",
-      proc (f: FrameInfo): bool = f.markNames("vibfolder.header ").len > 0)
+    proc small(kind: string) =
+      step(kind & " in a small window", proc (f: FrameInfo) =
+        forcedVibratorSize = (680'f32 * f.scale, 590'f32 * f.scale), after(20))
+      step(kind & " fits it", noop, proc (f: FrameInfo): bool =
+        f.shoot(kind & "-small")
+        f.cellsFit(kind & " in a small window")
+        true)
+      step("the size back after " & kind, proc (f: FrameInfo) =
+        forcedVibratorSize = (780'f32 * f.scale, 980'f32 * f.scale), after(5))
+      step("the size free after " & kind, proc (f: FrameInfo) =
+        forcedVibratorSize = (0'f32, 0'f32), after(2))
+    proc other(kind, file: string; edit: proc (p: var AnalysisParams;
+        w: AnalysisWindow) {.closure.}) =
+      step("close before " & kind, proc (f: FrameInfo) =
+        if f.core.plots.len > 0:
+          f.apply(Command(kind: ckClosePlot, plot: f.core.plots[0].id)),
+        proc (f: FrameInfo): bool = f.core.plots.len == 0)
+      step(kind & " shown", proc (f: FrameInfo) =
+        f.apply(Command(kind: ckShowFile, panel: MainPanel, path: file)),
+        proc (f: FrameInfo): bool =
+          f.core.sessionOf(file) >= 0 and
+            f.core.panels[f.core.findPanel(MainPanel)].laidOut)
+      step(kind & " window", proc (f: FrameInfo) =
+        f.apply(Command(kind: ckOpenPlot, plotView: avVibrator,
+          plotTraces: @[f.core.sessions[f.core.sessionOf(file)].base],
+          plotParams: AnalysisParams())),
+        proc (f: FrameInfo): bool = f.measured and f.core.plots[0].result.qc.rows.len == 6)
+      # (a window drawn under the docked ones would not be in its picture)
+      step(kind & " in front", proc (f: FrameInfo) = f.bringAllWindows(), after(5))
+      step(kind & " with its forces", proc (f: FrameInfo) =
+        let w = f.core.plots[0]
+        f.change(proc (p: var AnalysisParams) = edit(p, w)), after(30))
+      step(kind & " fits", noop, proc (f: FrameInfo): bool =
+        if not f.measured or f.core.plots[0].result.qc.hundredPct.isNaN: return false
+        f.shoot(kind)
+        f.cellsFit(kind)
+        true)
+      small(kind)
+    small("dat")
     step("the Vibrator window closed", proc (f: FrameInfo) =
       f.apply(Command(kind: ckClosePlot, plot: f.core.plots[0].id)),
       proc (f: FrameInfo): bool = f.core.plots.len == 0)
-    var firstShot = false
-    var pick = false
-    step("the folder's table is drawn", noop, proc (f: FrameInfo): bool =
-      if not pick:
-        let row = f.markNames("vibfolder.row opposite.dat")
-        if row.len == 0: return false
-        let at = f.markOf(row[0])
-        f.click(vec2(round(at.pos.x + 24), round(at.pos.y + at.size.y / 2)))
-        pick = true
-        return false
-      if not firstShot and f.markNames("vibfolder.detail sentence ").len > 0:
-        f.shoot("folder")
-        firstShot = true
-      if f.markOf("vibfolder.header " & qlPeakForce.measureName).size.x > 0 and
-          f.markOf("vibfolder.header " & qlAvgForce.measureName).size.x > 0:
-        f.shoot("folder-forces")
-        return true
-      if firstShot:
-        let heads = f.markNames("vibfolder.header ")
-        if heads.len > 0: f.scrollWheel(f.markOf(heads[0]).centre, 0, 4)
-      false)
+    # (at 200 % the docked Vibrator QC window has no room for its table)
+    if not doubled:
+      step("the folder judged", proc (f: FrameInfo) =
+        f.apply(Command(kind: ckRunVibratorQc, vibFolder: sweeps)),
+        proc (f: FrameInfo): bool = f.core.folderRun(frVibrator).stage == rsDone)
+      viewStep("the Vibrator QC window", "Grids", "menu.window.vibfolder",
+        proc (f: FrameInfo): bool = f.markNames("vibfolder.header ").len > 0)
+      var firstShot = false
+      var pick = false
+      step("the folder's table is drawn", noop, proc (f: FrameInfo): bool =
+        if not pick:
+          let row = f.markNames("vibfolder.row opposite.dat")
+          if row.len == 0: return false
+          let at = f.markOf(row[0])
+          f.click(vec2(round(at.pos.x + 24), round(at.pos.y + at.size.y / 2)))
+          pick = true
+          return false
+        if not firstShot and f.markNames("vibfolder.detail sentence ").len > 0:
+          f.shoot("folder")
+          firstShot = true
+        if f.markOf("vibfolder.header " & qlPeakForce.measureName).size.x > 0 and
+            f.markOf("vibfolder.header " & qlAvgForce.measureName).size.x > 0:
+          f.shoot("folder-forces")
+          return true
+        if firstShot:
+          let heads = f.markNames("vibfolder.header ")
+          if heads.len > 0: f.scrollWheel(f.markOf(heads[0]).centre, 0, 4)
+        false)
 
+    other("vib", vib, proc (p: var AnalysisParams; w: AnalysisWindow) =
+      (p.targetPct, p.forceHundredPct) = (70.0, w.result.qc.stats.avgForce / 0.698)
+      (p.forceHundredUnit, p.forceHundredHow) = (unitOfLabel(w.judgedForceAxis), hhTyped))
+    other("converter", sgy, proc (p: var AnalysisParams; w: AnalysisWindow) =
+      p.roles.judge = joWeighted
+      (p.reactionMassKg, p.baseplateMassKg, p.forceHundredWeighted) = (1200.0, 1500.0, 1000.0))
     var at = 0
     var started = false
     var wait = 0
@@ -207,10 +274,15 @@ proc main*() =
       configDir: some(fx.dir / "config"), logDir: some(fx.dir / "logs"),
       userThemeDir: some(fx.dir / "no-user-themes"), indexCacheDir: some(fx.dir / "cache"),
       onFrame: onFrame))
+    forcedVibratorSize = (0'f32, 0'f32)
     doAssert code == 0, "run() exit code " & $code
     doAssert failed.len == 0, failed
     doAssert at == steps.len, "stopped at " & steps[min(at, steps.high)].name
-    echo "tguiforcewords: ok"
+    echo "tguiforcewords: ok at ", (if doubled: "200 %" else: "100 %")
+
+proc main*() =
+  for doubled in [false, true]:
+    drawn(doubled)
 
 when isMainModule:
   main()

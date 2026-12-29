@@ -9,6 +9,10 @@ keep each trace's stations in their in-memory SEG-Y headers.
 **Target force (%)** in the Vibrator window is greyed until a trace of the sweep is
 selected; before, a value typed without a trace was lost. The limits can be typed at once.
 
+**Target force (%)** and **100 % force =** in the Vibrator window are greyed until a trace of
+the sweep is selected, and an agent that gives either is told the same; before, a value given
+without a trace was lost. The limits can be typed at once.
+
 Existing seismic index caches are rebuilt once, when a file is first opened with parseSEG 0.33.0.
 
 Switching a component off and on again brings back the first-break fit of the components

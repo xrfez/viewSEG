@@ -317,7 +317,6 @@ proc main*() =
         p.qc.avgPhaseDeg = 20
         if path == sgy:
           (p.reactionMassKg, p.baseplateMassKg, p.roles.judge) = (1.0, 2.0, joWeighted)
-          p.forceHundredWeighted = 1000
         st.apply Command(kind: ckPlotDisplay, plot: st.plots[empty].id, plotParams: p,
           origin: coWindow)
         doAssert st.project.doc.hasVibProfile and
@@ -343,6 +342,34 @@ proc main*() =
         doAssert "the project's built-in QC limits and QC window" in
           st.vibSettingTip(st.plots[empty], vsReset),
           "Reset must name the project's limits: " & path
+        let hundred = options.filterIt(it["id"].getStr.endsWith(".hundred"))
+        doAssert hundred.len == 1 and not hundred[0]["available"].getBool and
+          hundred[0]{"whyNot"}.getStr == SelectTrace,
+          "the awaiting 100 % force was available or gave another reason: " & path
+        doAssert st.vibSettingTip(st.plots[empty], vsHundredForce) == SelectTrace,
+          "the awaiting 100 % force tooltip did not ask for a trace: " & path
+        # a force given while the window waits would be lost at its first trace: refused
+        let had = st.plots[empty].params
+        var forces = [had, had, had]
+        forces[0].targetPct = 60
+        (forces[1].forceHundredPct, forces[1].forceHundredUnit) = (5000.0, "counts")
+        forces[2].forceHundredWeighted = 5000
+        for given in forces:
+          let said = st.log.len
+          st.apply Command(kind: ckPlotDisplay, plot: st.plots[empty].id, plotParams: given,
+            origin: coAgent)
+          doAssert st.plots[empty].params == had and st.log.len > said and
+            SelectTrace in st.log[st.log.len - 1].text,
+            "a force given to a window with no trace was not refused: " & path
+        let open = st.plots.len
+        st.apply Command(kind: ckOpenPlot, plotView: avVibrator,
+          plotParams: AnalysisParams(targetPct: 60), origin: coAgent)
+        doAssert st.plots.len == open and SelectTrace in st.log[st.log.len - 1].text,
+          "a window with no trace opened with a target to lose: " & path
+        # (Reset options gives no value to lose)
+        st.apply Command(kind: ckPlotDisplay, plot: st.plots[empty].id, plotParams: forces[0],
+          origin: coWindow, resetOptions: true)
+        doAssert st.plots[empty].params.targetPct == 60, "Reset options was refused: " & path
         if path == sgy:
           var unnamed = st.plots[empty]
           unnamed.file = ""

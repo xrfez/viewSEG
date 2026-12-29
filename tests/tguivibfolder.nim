@@ -344,6 +344,10 @@ proc main*() =
       f.click(f.markOf(f.plotMark("target force")).centre), proc (f: FrameInfo): bool =
       doAssert not f.typing, "the awaiting target force box started typing"
       wait > 3)
+    step("the awaiting 100 % force box is disabled", proc (f: FrameInfo) =
+      f.click(f.markOf(f.plotMark("force target")).centre), proc (f: FrameInfo): bool =
+      doAssert not f.typing, "the awaiting 100 % force box started typing"
+      true)
     step("the awaiting Vibrator window is closed", closeVib, vibClosed)
 
     proc openVib(f: FrameInfo) =
