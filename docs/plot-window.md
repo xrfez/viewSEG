@@ -1157,7 +1157,8 @@ An agent's filter edits last for the session at every control level. See [Perfor
 ## New plot
 
 Open spectrogram, envelope, cross-correlation, vibrator signature, f-k and node orientation
-windows return when you reopen the project, with their saved positions, sizes and options.
+windows return when you reopen the project, with their saved options and their
+[layout adjusted for the current UI scale](windows.md).
 A window that follows the Seismic plot fills when you show a record. A frozen window keeps
 its trace order and plot filters, and a frozen f-k also keeps its time box. It waits for you
 to open its file, then reads the traces with today's edits. If a saved trace is missing or
@@ -2588,8 +2589,9 @@ spectrum, axes and readout fit together. The space between items is tighter when
 main work area is short. A low dock scrolls to keep both plot heights, and a narrow
 dock places the legend inside the spectrum plot.
 
-When you reopen a project, its open FFT windows come back in their saved places, at their
-saved sizes, with their display choices. A following window fills when you show a record.
+When you reopen a project, its open FFT windows come back with their display choices
+and their [saved positions and sizes adjusted for the current UI scale](windows.md).
+A following window fills when you show a record.
 A frozen window keeps its title and says its file is not open until you open that
 file. It then uses the saved traces, time range and plot filters with today's trace edits.
 If the file no longer contains those trace indices or the first trace has a different
@@ -2599,7 +2601,7 @@ the plot. Messages names each window that will come back following.
 
 The project also keeps whether the Compare window is open, with its display options
 (Difference, the shifts, Match, Flip, the time window and the phase picture). It comes back
-at its saved place with both slots empty.
+with both slots empty and its [layout adjusted for the current UI scale](windows.md).
 
 The top strip shows the recorded waveform of the first trace used in the spectrum, and the
 amplitude curve is below it. When the FFT uses part of the trace, a line marks each end of

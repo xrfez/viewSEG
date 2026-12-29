@@ -78,6 +78,7 @@ The Spectrogram opens on a single trace by default and averages several when sel
 [Spectrogram and other analysis plots](docs/plot-window.md#new-plot)
 
 Pick a display size under **Window > Size**. In a narrow window, **»** opens the
-remaining menus. [Windows and display scale](docs/windows.md)
+remaining menus. Saved layouts adapt floating windows to the display scale.
+[Windows and display scale](docs/windows.md)
 
 For a container build, see [contrib/devcontainer](https://github.com/xrfez/viewSEG/tree/devel/contrib/devcontainer).

@@ -9,6 +9,7 @@ import std/[monotimes, options, strutils, times]
 import sdl3_nim
 import imguin/cimgui
 import ../../core/[geometry, screens, state]
+from dpi import knownScale, knownScaleAt
 from frames import windowsArranged
 from spectrumwindow import SpectrumWindowTitle
 import dockback, icons, marks, messages, placement, style, trayflow, windows
@@ -405,16 +406,33 @@ proc noteLayout*(core: var AppState; wins: var WindowsUi) =
     io.WantSaveIniSettings = false
     core.apply Command(kind: ckLayout, arrangement: $igSaveIniSettingsToMemory(nil))
 
+proc scaledNow(text: string): string =
+  ## The layout `text` at the scales the screens have now, as far as they are known.
+  let main = igGetMainViewport()
+  var work = Rect(pos: vec2(main.WorkPos.x - main.Pos.x, main.WorkPos.y - main.Pos.y),
+    size: vec2(main.WorkSize.x, main.WorkSize.y))
+  if work.size.x <= 0 or work.size.y <= 0:
+    # At a start no frame has been drawn yet, so Dear ImGui has no work area: the whole
+    # main window stands in for it.
+    var w, h: cint
+    let window = SDL_GetWindowFromID(SDL_WindowID(cast[uint](main.PlatformHandle)))
+    if SDL_GetWindowSize(window, addr w, addr h):
+      work = Rect(size: vec2(w.float32, h.float32))
+  scaledLayout(text, knownScale(main), work, knownScaleAt)
+
 proc arrange*(lay: var LayoutFlow; wins: var WindowsUi; text: string) =
   ## Arranges the windows as Dear ImGui's layout `text` says (which are
-  ## hidden too: `windows`); between frames. Text without the dockspace's
+  ## hidden too: `windows`); between frames. An undocked window saved with its scale
+  ## is brought to its screen's scale of now, when the desktop has told it by then, and
+  ## one inside the main window is fitted into it. Text without the dockspace's
   ## arrangement leaves the default one to be built; a window it does not
   ## name is docked beside its neighbours, and after the next frame a
   ## window it puts off every screen is brought onto the main window's. A
   ## gather that still waits (`bringWindows`) is dropped: the layout came later.
   lay.dockBack = DockBack()
   igClearIniSettings()
-  igLoadIniSettingsFromMemory(text.cstring, csize_t(text.len))
+  let scaled = scaledNow(text)
+  igLoadIniSettingsFromMemory(scaled.cstring, csize_t(scaled.len))
   windowsArranged()
   lay.layoutDone = "[Docking]" in text and "DockSpace" in text
   wins.arranged(text, lay.layoutDone)

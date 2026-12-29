@@ -155,11 +155,13 @@ including fractional scales and changes while the program is open. A desktop tha
 answers slowly at the start is followed as soon as it answers.
 Floating windows keep their size and placement in points across a live scale
 change. Windows already resized or repositioned by the desktop keep that geometry.
-Windows with a saved place open at their saved size however late the desktop tells its
-scale, and windows that do not fit after a change no longer cover each other exactly.
+The main window opens at its saved size however late the desktop tells its scale.
+Windows that do not fit after a change no longer cover each other exactly.
 Windows floating inside the main window fit into its work area at the new scale and
 return to their previous place and size when you switch back, unless you moved or
-resized them.
+resized them. A saved project or named layout also adapts each floating window to the
+current scale of its screen when opened, where the desktop has told that scale by then,
+and keeps those inside the main window within it. Docked panel sizes stay in pixels.
 
 Two multiplexed SEG-D files can open at once. Each gets its own temporary copy.
 

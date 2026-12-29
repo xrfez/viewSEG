@@ -1,4 +1,5 @@
 ## A private compositor supplies desktop scale to the X11 GUI.
+## With an unknown scale taken for SDL's 100 %, a layout saved at 200 % is halved at a slow start.
 ## Without desktop scale updates, "status bar scale stayed at 100 %, expected 200 %".
 ## Requiring a logical size from a late hotplug also loses the startup scale.
 ## The compositor is as strict as libwayland-server: with a gap in the object numbers it
@@ -22,6 +23,10 @@
 ## - the first scale treated as a change: a main window saved at 900 x 500 is 1800 x 1000 after
 ##   an answer in 300 ms, Files outside it 840 x 720, and Map inside it 760 x 520; never
 ##   taken: a new main window stays 1280 x 800 at 125 %;
+## - a layout's windows converted by SDL's number before the desktop answers: Files is 210 x 180;
+##   not converted where the desktop answered in time: Files keeps 420 x 360 at 150 %; while
+##   nothing is known, a mark of the saved scale lost, or SDL's 100 % written: "the layout was
+##   kept with"; a picked size or Xft.dpi not taken for known: the same;
 ## - a place compared with a request that was never made: moved to 0,0 it goes to 320,120; a
 ##   request remembered after the window left it: put back on 0,0 it goes to 100,50;
 ## - a change that came and went under a held button taken as the new start: 960 x 540;
@@ -36,7 +41,7 @@ when defined(linux):
     strutils, times]
   import imguin/cimgui
   import sdl3_nim
-  import viewSEG/core/[geometry, screens, settings, settingsnif, state]
+  import viewSEG/core/[geometry, layouts, screens, settings, settingsnif, state]
   import viewSEG/ui/imgui/[app, startup]
   import viewSEG/ui/imgui/dpi {.all.}
   import utils/[fixtures, waylandwire]
@@ -45,6 +50,7 @@ when defined(linux):
     listener: SocketHandle
     initial, lateMs: int
     lateOutput, silent: bool
+    unanswered: int # the percent shown while `silent`; 0 for 100
   var peer, output: Atomic[int]
   var connected: Atomic[bool]
   var scaledStarts = 0 # starts whose first frame already had the desktop's scale
@@ -562,6 +568,11 @@ when defined(linux):
       problem = "the desktop's scale did not arrive"
       done = false
 
+    proc shown(): int =
+      if not settings.silent: said
+      elif settings.unanswered > 0: settings.unanswered
+      else: 100
+
     proc enter(f: FrameInfo) =
       inc at
       ready = 0
@@ -579,7 +590,7 @@ when defined(linux):
       if at < 0:
         if f.index >= startFrames and (settings.silent or peer.load() >= 0): f.enter()
       elif not done:
-        if int(f.scale * 100 + 0.5) == (if settings.silent: 100 else: said):
+        if int(f.scale * 100 + 0.5) == shown():
           inc ready
           if steps[at].check != nil: steps[at].check(f, ready == 1)
           if said == 160 and ready == 6: # the requests have arrived
@@ -610,6 +621,31 @@ when defined(linux):
     RunOptions(configDir: some(fx.dir / config), logDir: some(fx.dir / "logs"),
       indexCacheDir: some(fx.dir / "cache"), userThemeDir: some(fx.dir / "no-user-themes"))
 
+  proc keptScales(opts: RunOptions): seq[string] =
+    ## What the project's layout says of the scales of Files and Map at quit.
+    result = @[]
+    var problems: seq[string] = @[]
+    for path in walkDirRec(opts.configDir.get):
+      if path.extractFilename == ProjectLayoutName:
+        for line in readLayout(readFile(path), ProjectLayoutName, problems).imgui.splitLines:
+          if line.startsWith("Scale=") and (line.endsWith(",files") or line.endsWith(",map")):
+            result.add line
+
+  proc checkUnanswered(shown: int; size: UiSize; expected: seq[string]) =
+    ## Without an answer a layout is kept with a scale only where the program knows one.
+    withFixtures fx:
+      var opts = fx.plainOptions("unanswered")
+      opts.persist = true
+      createDir(opts.configDir.get)
+      writeFile(opts.configDir.get / SettingsFileName, settingsDocument(Settings(uiSize: size,
+        window: WindowPlacement(x: 100, y: 100, width: 900, height: 500))))
+      let files = rect(1300, 300, 300, 260)
+      fx.sceneRun(Desk(initial: 200, silent: true, unanswered: shown), opts, @[
+        Step(what: "Files outside", percent: 200, expected: @[("files", files)],
+          act: proc (f: FrameInfo) = f.float("files", files))])
+      doAssert opts.keptScales == expected, "at " & $shown & " % without an answer, " & $size &
+        ", the layout was kept with " & $opts.keptScales
+
   proc checkStarts() =
     ## The first scale of a screen, by how fast the desktop answers and what was saved.
     withFixtures fx:
@@ -622,27 +658,58 @@ when defined(linux):
       proc arrange(f: FrameInfo) =
         f.float("files", files)
         f.float("map", mapAt)
-      proc mapStays(f: FrameInfo) =
-        let map = f.windowPlace("map")
-        doAssert not map.apart and map.rect == mapAt,
-          "the floating Map inside the main window has pixels " & $map.rect
+      proc checkMap(at: Rect): proc (f: FrameInfo) =
+        result = proc (f: FrameInfo) =
+          let map = f.windowPlace("map")
+          doAssert not map.apart and map.rect == at,
+            "the floating Map inside the main window has pixels " & $map.rect
       let there = @[("main", main), ("files", files)]
       fx.sceneRun(Desk(initial: 200), saved, @[
         # Panels inside move with the main window, so they are taken out after it.
         Step(what: "main", percent: 200, act: placeMain, expected: @[("main", main)]),
         Step(what: "arranged", percent: 200, act: arrange, expected: there),
-        Step(what: "arranged, Map", percent: 200, act: mapStays, expected: there)])
-      fx.sceneRun(Desk(initial: 200, silent: true), saved, @[
-        Step(what: "saved pixels, no answer", percent: 200, expected: there)])
+        Step(what: "arranged, Map", percent: 200, act: checkMap(mapAt), expected: there)])
+      proc fromSaved(fx: Fixtures; config: string): RunOptions =
+        result = fx.plainOptions(config)
+        result.persist = true
+        copyDir(saved.configDir.get, result.configDir.get)
+      let never = fx.fromSaved("never")
+      let moved = rect(560, 340, 380, 260)
+      # No scale ever: the saved pixels stand, and still count as those of 200 %.
+      fx.sceneRun(Desk(initial: 200, silent: true), never, @[
+        Step(what: "saved pixels, no answer", percent: 200, expected: there),
+        Step(what: "Map, no answer", percent: 200, act: checkMap(mapAt), expected: there),
+        Step(what: "Map moved by the user", percent: 200, expected: there,
+          act: proc (f: FrameInfo) = f.float("map", moved)),
+        Step(what: "Map where the user left it", percent: 200, act: checkMap(moved),
+          expected: there)])
+      let scales = never.keptScales
+      doAssert "Scale=2.0,files" in scales and "Scale=2.0,map" in scales,
+        "without an answer the layout was kept with " & $scales
       for lateMs in [0, 300, 2000]:
         var steps = @[
           Step(what: "saved pixels, an answer after " & $lateMs & " ms", percent: 200,
             expected: there),
-          Step(what: "Map", percent: 200, act: mapStays, expected: there)]
-        if lateMs == 2000: # the last: this run saves other pixels
+          Step(what: "Map", percent: 200, act: checkMap(mapAt), expected: there)]
+        if lateMs == 2000:
           steps.add Step(what: "the pixels kept at 200 %, then 100 %", percent: 100,
             expected: @[("main", rect(150, 100, 450, 250))])
-        fx.sceneRun(Desk(initial: 200, lateMs: lateMs), saved, steps)
+        let startup = fx.fromSaved("answer-" & $lateMs)
+        fx.sceneRun(Desk(initial: 200, lateMs: lateMs), startup, steps)
+      # The desktop has another scale than the layout: the windows are brought to it where
+      # it is known when the layout is read. An answer after that changes nothing: the first
+      # scale of a screen is no change, and what stands on the screen is what is kept.
+      let at150 = @[("main", main), ("files", rect(1300, 300, 315, 270))]
+      for lateMs in [0, 300]:
+        let startup = fx.fromSaved("other-" & $lateMs)
+        let (windows, map) = if lateMs == 0: (at150, rect(450, 275, 285, 195))
+                             else: (there, mapAt)
+        fx.sceneRun(Desk(initial: 150, lateMs: lateMs), startup, @[
+          Step(what: "150 % after " & $lateMs & " ms", percent: 150, expected: windows),
+          Step(what: "Map at 150 %", percent: 150, act: checkMap(map), expected: windows)])
+        let scales = startup.keptScales
+        doAssert "Scale=1.5,files" in scales and "Scale=1.5,map" in scales,
+          "after " & $lateMs & " ms the layout was kept with " & $scales
 
   proc checkDefaultStart(lateMs: int; saved = WindowPlacement()) =
     ## A main window that was never saved, or whose `saved` place is gone, takes the first
@@ -993,6 +1060,8 @@ proc main*() =
     let openbox = findExe("openbox")
     if openbox.len > 0: checkInsideFullscreen(openbox)
     checkStarts()
+    checkUnanswered(100, uiAutomatic, @[])
+    checkUnanswered(150, ui150, @["Scale=1.5,files"])
     for lateMs in [300, 2000]: checkDefaultStart(lateMs)
     checkDefaultStart(300, WindowPlacement(x: 6000, y: 4000, width: 900, height: 500))
     checkUserMoves()
@@ -1017,6 +1086,7 @@ proc main*() =
         " -root -f RESOURCE_MANAGER 8s -set RESOURCE_MANAGER " & quoteShell("Xft.dpi:\t144\n"))
       doAssert code == 0, "could not set Xft.dpi: " & output
       desktopRun(150, false, outputScale = 200)
+      checkUnanswered(150, uiAutomatic, @["Scale=1.5,files"]) # SDL's own number holds
     putEnv("SDL_VIDEO_X11_SCALING_FACTOR", "1.25")
     doAssert SDL_SetEnvironmentVariable(SDL_GetEnvironment(), "SDL_VIDEO_X11_SCALING_FACTOR",
       "1.25", true)

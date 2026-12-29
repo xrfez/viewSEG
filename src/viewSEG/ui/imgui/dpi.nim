@@ -19,6 +19,8 @@ import std/math
 import sdl3_nim
 import imguin/cimgui
 from ../../core/settings import UiSize, UiSizePercents
+when not defined(linux):
+  from ../../core/geometry import Rect # all of it is imported below there
 when defined(linux):
   import std/[monotimes, options, os, strutils, tables, times]
   import ../../core/[geometry, screens]
@@ -300,6 +302,28 @@ proc viewportScale(vp: ptr ImGuiViewport): cfloat {.cdecl.} =
   ## ImGui's `Platform_GetWindowDpiScale`.
   let window = windowOf(vp)
   if window.isNil: 1 else: windowScale(window)
+
+proc scaleKnown(display: SDL_DisplayID): bool =
+  ## False while the desktop has still to tell `display`'s scale: SDL's own number stands in.
+  result = true
+  when defined(linux):
+    if desktop.enabled and picked == uiAutomatic:
+      result = sampleFor(display).accepted > 0 or
+        not acceptsRatio(SDL_GetDisplayContentScale(display), desktop.gdk)
+
+proc knownScale*(vp: ptr ImGuiViewport): float32 =
+  ## The UI scale of the viewport's window; 0 until its screen's scale is known.
+  if scaleKnown(SDL_GetDisplayForWindow(windowOf(vp))): viewportScale(vp) else: 0
+
+proc knownScaleAt*(place: Rect): float32 =
+  ## The UI scale of a window not made yet at `place` on the desktop; 0 until its screen's
+  ## scale is known. A place on no screen counts to the nearest one.
+  var bounds = SDL_Rect(x: cint(place.pos.x), y: cint(place.pos.y), w: cint(place.size.x),
+    h: cint(place.size.y))
+  let display = SDL_GetDisplayForRect(addr bounds)
+  if scaleKnown(display):
+    firstWindowScale(displayContentScale(display), $SDL_GetCurrentVideoDriver())
+  else: 0
 
 when defined(linux):
   func tracked(pixels: Vec2; scale: float32): Tracked =

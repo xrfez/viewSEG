@@ -49,7 +49,19 @@ first place again after a Reset. Dear ImGui places menus and tooltips independen
 Bring all windows onto this screen names what it brought in the Messages window,
 the main window too if it had to move. Loading a layout while the windows wait for
 the main window ends the wait, and the layout's places stand.
-Loading a layout places windows where you saved them. A window that comes up anew
+Saved layouts record the UI scale of each floating window: that of the main window for
+those inside it, that of its own screen for one outside. If you open a project or load a
+named layout where a window's screen has a different scale, the window keeps its size in
+UI points. Those inside the main window also keep their position in UI points, and are
+moved, and made smaller when needed, to lie within it. At startup the fit uses the main
+window's initial size. A floating window can open outside it if the desktop gives the
+main window less room. Outside windows start from their saved desktop position.
+Under Xwayland, viewSEG gives the desktop up to a tenth of a second to report its scales
+before opening. Where a screen's scale is not known when the layout is read,
+the windows there keep their saved pixels, also when the scale comes later.
+Docked panels keep their saved sizes in pixels. Floating dock groups keep their saved
+positions and sizes in pixels as well. Built-in layouts and older files
+without a saved scale use their coordinates as written. A window that comes up anew
 (at startup, from a loaded layout or when opened again) where the main window fully
 covers it may open inside it.
 
@@ -91,9 +103,9 @@ the menus that do not fit. Each opens with all its usual entries, including
 **Window > Size**. On a short screen you can scroll the Window menu to its last
 entry.
 
-The first scale a screen gets after the start is not a change, however late the desktop
-tells it: windows with a saved place keep their pixels. Only a main window without one,
-which opened at its default size, then takes the scale.
+The main window keeps its saved size in pixels when the desktop reports its first scale,
+even if the report arrives late. A main window opened at its default size takes that
+first scale.
 
 When the main window enters full screen on Linux with X11 or Xwayland, visible
 detached panels on its monitor are brought forward once. Keyboard focus returns

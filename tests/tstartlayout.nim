@@ -9,6 +9,10 @@
 ## - That settled arrangement with the Files window floated, written into the project: the first
 ##   frame shown has Files floating at its saved size and every panel at the places of the later
 ##   frames, not default docking nor an empty dock that fills in a frame later.
+## - At 200 % and back at 100 %, Files opens at the converted size on the first shown frame.
+##   With conversion bypassed, the 200 % start reports "startup did not scale" and the
+##   100 % start fails the assertion that Files starts inside. Without the fit, "outside
+##   the main one".
 ## - `--reset-windows` over a project whose layout floats one panel: default docking on the first
 ##   frame shown, that float not used.
 ##
@@ -17,6 +21,7 @@
 ## on the first shown frame" (the first swap is an empty dock); with the start project's
 ## arrangement not arranged (layoutflow's `arrange` of the start's layout turned off), "the
 ## saved layout's floated Files window is docked on the first shown frame".
+## With the settings writer omitting Scale, "the layout kept at quit has no scale".
 ##
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
 ## Set `VIEWSEG_SCREENSHOTS` to write the first shown frame of the default docking and of the
@@ -67,8 +72,8 @@ proc places(f: FrameInfo): seq[Rect] =
   for id in ids: result.add f.rel(id)
 
 proc main*() =
-  ## Three starts: default docking (a stale per-user file ignored), a saved project layout,
-  ## and `--reset-windows` over a layout that floats one panel. Each checks the first frame shown.
+  ## Checks the first shown frame of default docking, a legacy layout, the same layout
+  ## reopened at 200 % and back at 100 %, and a start with `--reset-windows`.
 
   withFixtures fx:
     let config = fx.dir / "config"
@@ -117,12 +122,12 @@ proc main*() =
         if line.startsWith("[") and cur.len > 0:
           result.add cur
           cur = ""
-        if line.len > 0: cur.add line & "\n"
+        if line.len > 0 and not line.startsWith("Scale="): cur.add line & "\n"
       if cur.len > 0: result.add cur
     var floated = ""
     for b in plain.blocks:
       if not b.startsWith("[Window][files]"): floated.add b & "\n"
-    floated.add "[Window][files]\nPos=40,40\nSize=280,180\nCollapsed=0\n\n"
+    floated.add "[Window][files]\nPos=1000,600\nSize=280,180\nCollapsed=0\n\n"
     writeFile(defaultLayoutIn(config), layoutDocument(Layout(imgui: floated)))
     var saved0, saved5: seq[Rect]
     proc saved(f: FrameInfo) =
@@ -146,6 +151,46 @@ proc main*() =
       doAssert saved0[i].near(saved5[i]), id &
         " is not in place on the first shown frame of the saved layout: " &
         $saved0[i] & " then " & $saved5[i]
+
+    # The kept project layout says what scale its pixels were measured at.
+    let current = readLayout(readFile(defaultLayoutIn(config)), ProjectLayoutName, problems).imgui
+    doAssert "\nScale=1.0,files\n" in current, "the layout kept at quit has no scale"
+    let settingsPath = config / SettingsFileName
+    var settings = readSettings(readFile(settingsPath), SettingsFileName, Settings(), problems)
+    settings.uiSize = ui200
+    writeFile(settingsPath, settingsDocument(settings))
+    var openedAtScale = false
+    proc scaled(f: FrameInfo) =
+      if f.index == 0:
+        let files = f.windowPlace("files")
+        doAssert f.scale == 2 and files.inSight and not files.docked
+        doAssert abs(files.rect.size.x - 560) <= 1 and abs(files.rect.size.y - 360) <= 1,
+          "startup did not scale the floated Files window: " & $files.rect
+        # From 1000,600 it would stand at 2000,1200: outside the main window.
+        doAssert not files.apart and files.rect.inside(f.mainWindowRect),
+          "startup left the grown Files window outside the main one: " & $files.rect & " in " &
+          $f.mainWindowRect
+        openedAtScale = true
+        f.stop()
+    doAssert run(options(scaled)) == 0
+    doAssert openedAtScale, "the scaled layout was not shown"
+    let at200 = readLayout(readFile(defaultLayoutIn(config)), ProjectLayoutName, problems).imgui
+    doAssert "\nScale=2.0,files\n" in at200, "the layout kept at 200 % has the wrong scale"
+
+    settings.uiSize = ui100
+    writeFile(settingsPath, settingsDocument(settings))
+    var returnedTo100 = false
+    proc halved(f: FrameInfo) =
+      if f.index == 0:
+        let files = f.windowPlace("files")
+        doAssert f.scale == 1 and files.inSight and not files.docked and not files.apart,
+          "Files did not start inside at 100 %: " & $files.rect
+        doAssert abs(files.rect.size.x - 280) <= 1 and abs(files.rect.size.y - 180) <= 1,
+          "startup did not halve the floated Files window: " & $files.rect
+        returnedTo100 = true
+        f.stop()
+    doAssert run(options(halved)) == 0
+    doAssert returnedTo100, "the layout at 100 % was not shown"
 
     # --reset-windows over that floated panel: not where the first frame puts it.
     var reset = false
