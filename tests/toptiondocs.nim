@@ -3,6 +3,7 @@
 ## Removing the AGC, gain choice, plot pass band, trace pass band or trace high-cut end
 ## tooltip call fails its source check. Clearing After fails the own-filter explanation check.
 ## Restoring the old wording loses the scope, cutoff, Nyquist and plot-filter qualifications.
+## Restoring the weak-pick tooltip without its exception omits the comparison beside a hand pick.
 ## With Raw's row or tip naming the plot filters alone, the low-end restoration check fails.
 ## With the automatic gain's row naming shot, receiver and CMP records alone, the offset
 ## gather and unknown kind checks fail.
@@ -646,6 +647,8 @@ proc main*() =
     doAssert "tip(filterAuxTip(hasAux))" in filters
     doAssert "tip(seismicWords(soGainChoose).explain)" in gain
     doAssert "setWrappedTooltip(seismicWords(soShowWeak).explain.cstring)" in breaks
+    doAssert "visible hand pick" in breakTip(true, FirstBreaks()),
+      "the overlay tooltip omits the hand-pick exception for weak picks"
     let filterDraws = filters.split("\nproc drawOwnFilter*", maxsplit = 1)
     doAssert filterDraws.len == 2, "expected panel and own filter draw routines"
     for i, name in ["panel filter", "own filter"]:

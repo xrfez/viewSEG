@@ -45,9 +45,11 @@ type
     ownStart*: bool ## its time is its own start (`Session.hasOwnStart`); set as `ruleNote` is
     joined*: set[JoinGroup] ## the groups of its keys a geometry join gave
     breaks*: string
-      ## the first-break overlay's model time, pick time and their difference for
-      ## this trace, in words (`core/firstbreaks`); "" when the overlay is off or
-      ## has nothing for it. Set by whoever asks the overlay, never by `pickAt`
+      ## The first-break readout, starting with `handBreak` when there is one. May include
+      ## hand-picking instructions or a refusal, including with the overlay off.
+      ## Set by whoever asks the overlay.
+    handBreak*: string
+      ## The displayed time of the trace's hand pick in words, or "" when none is shown.
 
 func noPick*(): Pick =
   ## A point over nothing.

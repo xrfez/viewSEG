@@ -20,7 +20,7 @@ import ../../core/[agentlevels, geometry, jobs, pick, readout, sensors, spectrum
 from ../../core/project import lastPart
 import ../../view/[agentwords, jobstatus, theme]
 import fonts, icons, marks, menus, plotviews, style, symbols, windows
-from fittext import shortenEnd, textWidth
+from fittext import Ellipsis, shortenEnd, textWidth
 
 export marks
 
@@ -807,6 +807,7 @@ proc agentField(a: AgentSign; t: Theme; marks: var Marks; res: var StatusOutput)
 type StatusNote = object
   name, text: string ## the mark's name, the whole sentence
   colour: Rgba
+  keep: float32
 
 func shares(wants: openArray[float32]; room: float32): seq[float32] =
   ## The widths of notes that want `wants` in `room`: a short one keeps its
@@ -856,15 +857,16 @@ proc errorField(error: ErrorLine; width: float32; t: Theme; marks: var Marks;
     igPopTextWrapPos()
     igEndTooltip()
 
-proc noteFields(notes: openArray[StatusNote]; edge: float32; marks: var Marks) =
-  ## The bar's sentences, side by side up to `edge`: one that does not fit its
-  ## share of the room ends in an ellipsis and shows whole on hover.
+proc noteFields(notes: openArray[StatusNote]; edge, keep: float32; marks: var Marks) =
+  ## Gives each note its reserved width before sharing the room up to `edge`.
+  ## A shortened note ends in an ellipsis and shows whole on hover.
   const Gap = 16'f32
   var wants: seq[float32] = @[]
-  for note in notes: wants.add textWidth(note.text)
-  let widths = shares(wants, edge - igGetCursorPosX() - Gap * float32(max(0, notes.len - 1)))
+  for note in notes: wants.add textWidth(note.text) - note.keep
+  let room = edge - igGetCursorPosX() - Gap * float32(max(0, notes.len - 1))
+  let widths = shares(wants, room - keep)
   for i, note in notes:
-    let shown = shortenEnd(note.text, widths[i])
+    let shown = shortenEnd(note.text, note.keep + widths[i])
     igPushStyleColor_Vec4(ImGui_Col_Text.cint, vec4(note.colour))
     igTextUnformatted(shown.cstring, nil)
     igPopStyleColor(1)
@@ -895,6 +897,7 @@ proc drawStatusBar*(fonts: Fonts; t: Theme; info: ChromeInfo; job: JobStatus;
   ## whole one on hover), and what else is too long is clipped there. An unseen
   ## `error` stands left of the theme, in the room the fields and notes leave;
   ## where they leave too little it keeps a share and they are cut before it.
+  ## The hovered trace's hand-pick time keeps room at the start of its first-break note.
   ## `fieldsWidth` is what the last call returned. A right click on the bar
   ## opens the menu that chooses the fields.
   result = StatusOutput(cancel: NoJob)
@@ -938,19 +941,27 @@ proc drawStatusBar*(fonts: Fonts; t: Theme; info: ChromeInfo; job: JobStatus;
         igEndTooltip()
     igSetCursorPosY(top + warningHeight)
     let right = info.themeName & "   " & $int(round(info.scale * 100)) & " %"
-    let rightX = igGetCursorPosX() + igGetContentRegionAvail().x - textWidth(right)
+    let left = igGetCursorPosX()
+    let rightX = left + igGetContentRegionAvail().x - textWidth(right)
+    let handWidth = if mapCursor.len == 0 and at.handBreak.len > 0:
+        min(textWidth(at.handBreak & Ellipsis), textWidth(at.breaks))
+      else: 0'f32
     var edge = rightX - 16 # where the fields and notes end
     var errorX, errorWidth = 0'f32
     if error.text.len > 0:
-      # Never less than this while the window has it: the error comes before the fields.
+      # After reserving the hand time, give the error a minimum share when it fits.
       let least = 24 * igGetFontSize()
-      let room = edge - igGetCursorPosX()
+      let reserve = if handWidth > 0: handWidth + 16 else: 0'f32
+      let room = max(0'f32, edge - left - reserve)
       errorWidth = min(errorWants(error, t).width,
         min(room, max(least, edge - fieldsWidth - 16)))
       errorX = edge - errorWidth
       edge = errorX - 16
     let (barPos, barSize) = (igGetWindowPos(), igGetWindowSize())
-    igPushClipRect(barPos, ImVec2_c(x: barPos.x + edge, y: barPos.y + barSize.y), true)
+    # Even when the job and readout fill the line, the hand time needs its own pixels.
+    let fieldsEdge = max(left, edge - handWidth)
+    let clipEdge = max(left, fieldsEdge - (if handWidth > 0: 8 else: 0))
+    igPushClipRect(barPos, ImVec2_c(x: barPos.x + clipEdge, y: barPos.y + barSize.y), true)
     igDummy(ImVec2_c(x: 0, y: 0))
     igSameLine(0, 0) # a note stays on this line with nothing before it
     # First: whatever else the bar holds (a job, the readout, a long note),
@@ -974,12 +985,17 @@ proc drawStatusBar*(fonts: Fonts; t: Theme; info: ChromeInfo; job: JobStatus;
     if mapCursor.len == 0:
       if at.editNote.len > 0: igSameLine(0, -1)
       add("status.edits", at.editNote, rlWarning) # whatever the fields: the trace's edits
-      add("status.firstbreak", at.breaks, rlText)
+      if at.breaks.len > 0:
+        notes.insert(StatusNote(name: "status.firstbreak", text: at.breaks,
+          colour: t.roles[rlText], keep: handWidth), if handWidth > 0: 0 else: notes.len)
     add("status.link", linkNote, rlTextDim)
     add("status.profile", profileNote, rlTextDim)
     result.fieldsWidth = igGetCursorPosX()
     for note in notes: result.fieldsWidth += textWidth(note.text) + 16
-    noteFields(notes, edge, marks)
+    igPopClipRect()
+    igPushClipRect(barPos, ImVec2_c(x: barPos.x + edge, y: barPos.y + barSize.y), true)
+    igSetCursorPosX(min(igGetCursorPosX(), fieldsEdge))
+    noteFields(notes, edge, handWidth, marks)
     igPopClipRect()
     if error.text.len > 0:
       igSetCursorPosX(errorX)

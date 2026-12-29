@@ -17,6 +17,8 @@
 ## not smaller than the plot"; with the bars not painted, "the pick bar's pixel is not the
 ## bar's colour"; with the check for a sort on its way removed from `shootStrip`, "a strip
 ## during a sort: " and no sentence.
+## With the general "has a pick to show" wording, the empty range refusal failed its check
+## for a pick made by the program.
 ##
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
 
@@ -118,7 +120,8 @@ proc checkStrip(f: FrameInfo) =
   doAssert small.maxSide == 120
   # refused with a sentence
   var none: Picture
-  for (args, words) in [("""{"strip":{"traces":[900000,900010]}}""", "has a pick"),
+  for (args, words) in [("""{"strip":{"traces":[900000,900010]}}""",
+      "has a pick made by the program"),
       ("""{"strip":{"panel":2}}""", "no panel"), ("""{"strip":{"windowMs":-1}}""", "windowMs"),
       ("""{"strip":{"x":1}}""", "no argument"), ("""{"strip":{},"window":"plot"}""", "no argument"),
       ("""{"strip":3}""", "strip")]:

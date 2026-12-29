@@ -5,8 +5,8 @@
 ## mouse and keys: a record whose first trace starts 50 ms after the others and is filtered out.
 ##
 ## Seen to fail: with the bars at the picker's own time origin, "the program's bar is not at its
-## pick"; with the hand pick's words put in place of the program's, "a hand pick took the
-## program's words".
+## pick"; with the hand pick's words put after the program's or in their place,
+## "a hand pick took the program's words".
 ##
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
 
@@ -205,8 +205,8 @@ proc main*() =
         if result:
           let program = f.breaks.readoutText(trace, f.core.editsOf(f.core.findPanel(MainPanel)))
           doAssert program.len > 0
-          let both = program & "; by hand " & formatFloat(time, ffDecimal, 1) & " ms"
-          if both notin f.pick.breaks:
+          let both = "by hand " & formatFloat(time, ffDecimal, 1) & " ms; " & program
+          if not f.pick.breaks.startsWith(both):
             faults.add "a hand pick took the program's words: " & f.pick.breaks)
 
     step("a record with an earlier onset", proc (f: FrameInfo) =

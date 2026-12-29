@@ -23,8 +23,8 @@
 ## picker has yet to make the picks. Seen to fail: with hand picks drawn only on finished picks,
 ## "the gather's hand pick left the plot while the record's check makes the picks"; with the
 ## readout gated on them, "left the readout"; with the agent's words not gated on them, "the
-## agent's verdict is read out while the record's check makes the picks"; with the key's file taken from the program's
-## result, "the key does not say why the gather's hand pick is gone".
+## agent's verdict is read out while the record's check makes the picks"; with the key's file
+## taken from the program's result, "the key does not say why the gather's hand pick is gone".
 ##
 ## Needs a display: run under `env -u WAYLAND_DISPLAY xvfb-run -a -s "-screen 0 1920x1080x24"`.
 

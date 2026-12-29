@@ -778,8 +778,8 @@ func breakTip*(on: bool; b: FirstBreaks): string =
   result = (if on: " (on)" else: " (off)") &
     "\nA bar across each trace at the time a refraction model fitted to the picks" &
     "\nexpects its first break (the cool colour), and another where the first" &
-    "\nbreak was picked (the warm one; a pick low in confidence is shown only with" &
-    "\nShow weak picks, in the overlay's settings)." &
+    "\nbreak was picked (the warm one). A weak pick is shown with Show weak picks" &
+    "\nor when the trace has a visible hand pick." &
     "\nA line joins them where the fit finds the pick off the model: further from" &
     "\nits neighbours' residuals than its threshold (12 ms or more)." &
     "\nThe model needs source-receiver offsets: a survey, or coordinates in the file." &

@@ -10,8 +10,12 @@
 ## picks wait"; the same two with "were stopped" for a stopped picker. With the overlay skipped
 ## where there is no result, "his pick left the plot while the picks are the record's check's to
 ## make"; with the readout skipped there, the same of the readout.
+## Giving the picker note its text width moved the detached plot's hand dot by 34 px
+## when picking finished. Leaving the held readout in place repeated the hand time in
+## the trace menu while the record check was waiting.
 ##
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
+## `VIEWSEG_SCREENSHOTS` saves the dark status bar and picker states.
 
 import std/[assertions, atomics, math, monotimes, options, os, strutils]
 from parseSEG import TraceKeys
@@ -19,6 +23,7 @@ import imguin/cimgui
 import viewSEG/core/[jobs, geometry, mapkinds, state]
 from viewSEG/core/records/pickstore import psUser
 import viewSEG/ui/imgui/app
+from viewSEG/ui/imgui/fittext import textWidth
 import utils/[breakfiles, defaultproj, fixtures, waiting]
 
 const Half = Traces div 2 ## the traces of each of the two records
@@ -59,21 +64,37 @@ proc shown(f: FrameInfo; traces: openArray[int]; state: BreakState; what: string
   for trace in traces:
     doAssert f.markOf("plot.first break hand dot " & $trace).size.x > 0,
       "his pick left the plot while the picks " & what & ": trace " & $trace
-  doAssert "by hand" in f.pick.breaks,
+  doAssert f.pick.breaks.startsWith("by hand "),
     "his pick left the readout while the picks " & what & ": \"" & f.pick.breaks & "\""
+  let hand = f.pick.breaks.split(" ms", maxsplit = 1)[0] & " ms"
+  let labels = f.markNames("status.firstbreak.label:")
+  doAssert labels.len == 1, "the first-break readout has no label"
+  let label = f.markOf(labels[0])
+  let theme = f.markOf("status.theme")
+  doAssert labels[0].startsWith("status.firstbreak.label:" & hand) and
+    label.size.x >= textWidth(hand) and label.pos.x + label.size.x <= theme.pos.x - 15,
+    "his hand time was clipped while the picks " & what & ": " & labels[0] & " " & $label
 
-proc detach(f: FrameInfo) =
-  ## Moves the Seismic window right of the main one, into a window of its own.
+proc placePlot(f: FrameInfo; detached: bool) =
+  ## A fixed-size detached plot, or a plot as wide as the main window.
   let w = igFindWindowByName("###plot")
   if w.DockIsActive: igDockContextProcessUndockWindow(igGetCurrentContext(), w, true)
   let main = f.mainWindowRect
-  igSetWindowPos_WindowPtr(w, ImVec2_c(x: main.pos.x + main.size.x + 20, y: 60),
-    ImGui_Cond_Always.cint)
-  igSetWindowSize_WindowPtr(w, ImVec2_c(x: 900, y: 900), ImGui_Cond_Always.cint)
+  if detached:
+    igSetWindowPos_WindowPtr(w, ImVec2_c(x: main.pos.x + main.size.x + 20, y: 60),
+      ImGui_Cond_Always.cint)
+    igSetWindowSize_WindowPtr(w, ImVec2_c(x: 1000, y: 900), ImGui_Cond_Always.cint)
+  else:
+    f.keepInMainWindow()
+    igSetWindowPos_WindowPtr(w, ImVec2_c(x: main.pos.x, y: main.pos.y + 80),
+      ImGui_Cond_Always.cint)
+    igSetWindowSize_WindowPtr(w, ImVec2_c(x: main.size.x, y: main.size.y - 130),
+      ImGui_Cond_Always.cint)
+    igSetWindowFocus_Str("###plot")
 
 var go: Atomic[bool] ## lets the job that keeps the background lane busy end
 
-proc drive(maker: Maker; detached: bool) =
+proc drive(maker: Maker; width = 1600; detached = false; doubled = false) =
   go.store(false)
   withFixtures fx:
     let path = fx.customShot("two.sgy", Traces, proc (i: int; k: var TraceKeys): float64 =
@@ -85,6 +106,9 @@ proc drive(maker: Maker; detached: bool) =
     var started = false
     var since = getMonoTime()
     var failed = ""
+    var beforePlot, beforeDot, beforeWheel: Rect
+    var noHandStable, stoppedKeyStable = true
+    let shots = getEnv("VIEWSEG_SCREENSHOTS")
     let waits = if maker == mkCheck: "are the record's check's to make" else: "wait"
     proc step(name: string; act: proc (f: FrameInfo); done: proc (f: FrameInfo): bool) =
       steps.add Step(name: name, act: act, done: done)
@@ -92,34 +116,98 @@ proc drive(maker: Maker; detached: bool) =
       f.moveMouse(to)
       f.pressMouse(to, true)
       f.pressMouse(to, false)
+    proc holdLane(f: FrameInfo) =
+      go.store(false)
+      discard f.core.jobs.submit(JobSpec(title: "Hold the background lane", lane: jlBackground),
+        proc (ctx: JobContext) {.gcsafe.} =
+        while not go.load and ctx.progress(1, 2): sleep(5))
+    proc cancelPicker(f: FrameInfo) =
+      for job in f.core.jobs.active:
+        if "first breaks" in job.spec.title: f.apply(Command(kind: ckCancelJob, job: job.id))
+    proc killTrace(f: FrameInfo; trace: int) =
+      f.apply(Command(kind: ckEdit, panel: MainPanel, edit: teKilled,
+        edited: @[f.core.sessions[0].base + trace], on: true))
+    proc shot(f: FrameInfo; name: string) =
+      if shots.len > 0 and maker == mkPicker and not detached and width in [900, 1600]:
+        let file = "handpick-" & name & "-" & $width & "-" & $int(f.scale * 100) & ".png"
+        doAssert f.savePng(shots / file), file
+    proc samePlace(f: FrameInfo; state: string) =
+      doAssert f.markOf("plot.first break hand dot 8") == beforeDot,
+        "the hand dot moved when " & state & ": " & $beforeDot & " to " &
+          $f.markOf("plot.first break hand dot 8")
+      doAssert f.markOf("plot.data") == beforePlot,
+        "the plot moved when " & state & ": " & $beforePlot & " to " & $f.markOf("plot.data")
+    proc sameKey(f: FrameInfo): bool =
+      f.markOf("plot.first break key settings") == beforeWheel
 
     step("the file is shown", proc (f: FrameInfo) = f.moveMouse(vec2(4, 4)),
       proc (f: FrameInfo): bool =
       wait > 10 and f.ready and f.core.jobs.active.len == 0 and
         f.markOf("plot.hand pick").size.x > 0)
-    if detached:
-      step("the Seismic window is detached", proc (f: FrameInfo) = f.detach(),
-        proc (f: FrameInfo): bool = wait > 10 and f.ready and f.windowPlace("plot").apart)
+    if doubled:
+      step("the UI is at 200 %", proc (f: FrameInfo) =
+        f.apply(Command(kind: ckUiSize, uiSize: ui200)),
+        proc (f: FrameInfo): bool = wait > 10 and f.ready and f.scale == 2)
+    if detached or width == 1920 or (doubled and width == 1600):
+      step("the Seismic window is moved", proc (f: FrameInfo) = f.placePlot(detached),
+        proc (f: FrameInfo): bool =
+        wait > 10 and f.ready and
+          (if detached: f.windowPlace("plot").apart else: not f.windowPlace("plot").docked))
+    if width == 1920:
+      step("the wide strip uses density", proc (f: FrameInfo) =
+        var d = f.panel.layers[0].display
+        d.mode = dmDensity
+        f.apply(Command(kind: ckDisplay, panel: MainPanel, display: d)),
+        proc (f: FrameInfo): bool =
+          wait > 10 and f.ready and f.panel.layers[0].display.mode == dmDensity)
     if maker == mkCheck:
       step("the noisy traces are asked for", proc (f: FrameInfo) =
         var s = f.core.settings
         s.map.filters = {mfNoisy}
         f.apply(Command(kind: ckSettings, settings: s)),
         proc (f: FrameInfo): bool = wait > 10 and f.ready and f.core.jobs.active.len == 0)
-    step("the Pick button", proc (f: FrameInfo) = f.clickAt(f.markOf("plot.hand pick").centre),
-      proc (f: FrameInfo): bool = wait > 3 and f.ready and f.breaks == bkDone and
-        f.core.jobs.active.len == 0)
+    step("the Pick button with no hand picks yet", proc (f: FrameInfo) =
+      if maker == mkPicker: f.holdLane()
+      if doubled:
+        f.moveMouse(f.markOf("plot.data").centre)
+      else:
+        f.clickAt(f.markOf("plot.hand pick").centre),
+      proc (f: FrameInfo): bool =
+        if doubled and wait == 3:
+          ImGuiIO_AddKeyEvent(igGetIO_Nil(), ImGui_Key_B, true)
+          ImGuiIO_AddKeyEvent(igGetIO_Nil(), ImGui_Key_B, false)
+        f.panel.layers[0].display.firstBreaks and
+          f.core.breaksIndex(f.core.findPanel(MainPanel)) >= 0)
+    step("the plot with the picker on and no hand picks", proc (f: FrameInfo) = discard,
+      proc (f: FrameInfo): bool =
+      let state = if maker == mkPicker: bkComputing else: bkDone
+      result = wait > 10 and f.ready and f.breaks == state
+      if result:
+        beforePlot = f.markOf("plot.data")
+        beforeWheel = f.markOf("plot.first break key settings"))
+    if maker == mkPicker:
+      step("the picker stops with no hand picks", cancelPicker, proc (f: FrameInfo): bool =
+        result = wait > 10 and f.ready and f.breaks == bkFailed
+        if result: noHandStable = beforePlot == f.markOf("plot.data") and f.sameKey)
+      step("a kill asks for new picks", proc (f: FrameInfo) = f.killTrace(22),
+        proc (f: FrameInfo): bool =
+        result = wait > 10 and f.ready and f.breaks == bkComputing
+        if result:
+          beforePlot = f.markOf("plot.data")
+          beforeWheel = f.markOf("plot.first break key settings"))
+    step("the program's picks finish with no hand picks", proc (f: FrameInfo) = go.store(true),
+      proc (f: FrameInfo): bool =
+      result = wait > 3 and f.ready and f.breaks == bkDone and f.core.jobs.active.len == 0
+      if result:
+        noHandStable = noHandStable and beforePlot == f.markOf("plot.data") and f.sameKey)
     step("a pick on finished picks", proc (f: FrameInfo) = f.clickAt(f.at(5, 600)),
       proc (f: FrameInfo): bool =
       result = wait > 6 and f.ready and f.picks == @[(5, 600.0)] and f.breaks == bkDone and
         f.markOf("plot.first break hand dot 5").size.x > 0
       if result: f.shown([5], bkDone, "are made"))
     step("the lane is taken, then a trace is killed", proc (f: FrameInfo) =
-      discard f.core.jobs.submit(JobSpec(title: "long", lane: jlBackground),
-        proc (ctx: JobContext) {.gcsafe.} =
-        while not go.load and ctx.progress(1, 2): sleep(5))
-      f.apply(Command(kind: ckEdit, panel: MainPanel, edit: teKilled,
-        edited: @[f.core.sessions[0].base + 20], on: true)),
+      f.holdLane()
+      f.killTrace(20),
       proc (f: FrameInfo): bool =
         result = wait > 30 and f.ready
         if result:
@@ -129,8 +217,35 @@ proc drive(maker: Maker; detached: bool) =
     step("a click while the picks wait", proc (f: FrameInfo) = f.clickAt(f.at(8, 700)),
       proc (f: FrameInfo): bool =
       result = wait > 30 and f.ready and f.picks == @[(5, 600.0), (8, 700.0)]
-      if result: f.shown([5, 8], bkComputing, waits))
+      if result:
+        f.shown([5, 8], bkComputing, waits)
+        beforePlot = f.markOf("plot.data")
+        beforeDot = f.markOf("plot.first break hand dot 8")
+        beforeWheel = f.markOf("plot.first break key settings")
+        let record = f.markOf("plot.previous record").centre
+        let sort = f.markOf("plot.sort").centre
+        let wrapped = sort.y - record.y > 8
+        if width == 1920:
+          doAssert not wrapped, "the wide strip wrapped: " & $(f.windowPlace("plot").rect,
+            record, sort, f.markOf("plot.first break key settings"))
+        elif detached:
+          doAssert wrapped, "the narrow strip did not wrap"
+        f.shot("waiting"))
     if maker == mkCheck:
+      step("the trace menu holds just one hand time", proc (f: FrameInfo) =
+        let point = beforeDot.centre
+        f.pressMouse(point, true, 3)
+        f.pressMouse(point, false, 3),
+        proc (f: FrameInfo): bool =
+          result = wait > 8 and f.markOf("plot.menu.remove hand pick").size.x > 0
+          if result:
+            doAssert f.pick.breaks.count("by hand ") == 1,
+              "the trace menu repeated the hand time: " & f.pick.breaks)
+      step("the trace menu closes", proc (f: FrameInfo) =
+        f.pressKey(skEscape, true)
+        f.pressKey(skEscape, false),
+        proc (f: FrameInfo): bool =
+          wait > 4 and f.markOf("plot.menu.remove hand pick").size.x == 0)
       step("the check is stopped, the picker is asked", proc (f: FrameInfo) =
         for job in f.core.jobs.active:
           if "Check the record" in job.spec.title:
@@ -138,17 +253,27 @@ proc drive(maker: Maker; detached: bool) =
         proc (f: FrameInfo): bool =
           result = wait > 10 and f.ready and f.core.breaksIndex(f.core.findPanel(MainPanel)) >= 0
           if result: f.shown([5, 8], bkComputing, "wait"))
-    step("the picker's job is stopped", proc (f: FrameInfo) =
-      for job in f.core.jobs.active:
-        if "first breaks" in job.spec.title: f.apply(Command(kind: ckCancelJob, job: job.id)),
+    step("the picker's job is stopped", cancelPicker,
       proc (f: FrameInfo): bool =
-        result = wait > 10 and f.ready and f.breaks == bkFailed
-        if result: f.shown([5, 8], bkFailed, "were stopped"))
+      result = wait > 10 and f.ready and f.breaks == bkFailed
+      if result:
+        f.shown([5, 8], bkFailed, "were stopped")
+        f.samePlace("picking stopped")
+        stoppedKeyStable = f.sameKey
+        f.shot("failed"))
     step("the lane is free", proc (f: FrameInfo) = go.store(true),
       proc (f: FrameInfo): bool = wait > 6 and f.ready and f.core.jobs.active.len == 0)
+    step("the picks of the edited record finish", proc (f: FrameInfo) = f.killTrace(19),
+      proc (f: FrameInfo): bool =
+      result = wait > 10 and f.ready and f.breaks == bkDone and f.core.jobs.active.len == 0
+      if result:
+        f.shown([5, 8], bkDone, "finish")
+        f.samePlace("picking finished")
+        doAssert noHandStable, "the plot or first-break key moved with no hand picks"
+        doAssert stoppedKeyStable and f.sameKey, "the first-break key changed width"
+        f.shot("done"))
 
-    # A step starts once the plot has stood still: the strip above it wraps anew when the
-    # overlay's key changes, and a click aimed before that lands at another time.
+    # A step starts after the plot has settled from opening, resizing or changing the layout.
     var plot = Rect()
     var still = 0
     proc onFrame(f: FrameInfo) =
@@ -175,7 +300,6 @@ proc drive(maker: Maker; detached: bool) =
             f.pick.breaks & "\""
           f.stop()
 
-    let width = if detached: 900 else: 1600
     doAssert run(RunOptions(openPaths: @[path], windowSize: (width, 1000), theme: forceDark,
       persist: true, configDir: some(config), logDir: some(fx.dir / "logs"),
       userThemeDir: some(fx.dir / "themes"), indexCacheDir: some(fx.dir / "cache"),
@@ -184,9 +308,13 @@ proc drive(maker: Maker; detached: bool) =
     doAssert at == steps.len, "stopped at " & steps[min(at, steps.high)].name
 
 proc main*() =
-  drive(mkPicker, detached = false)
-  drive(mkCheck, detached = false)
-  drive(mkPicker, detached = true)
+  drive(mkPicker, width = 900, detached = true)
+  drive(mkPicker)
+  drive(mkCheck)
+  drive(mkPicker, width = 900, doubled = true)
+  drive(mkPicker, doubled = true)
+  drive(mkPicker, width = 1920)
+  if getEnv("VIEWSEG_SCREENSHOTS").len > 0: drive(mkPicker, width = 900)
 
 when isMainModule:
   main()

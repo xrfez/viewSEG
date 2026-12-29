@@ -28,6 +28,8 @@
 ## 296.0, its time at 310.77". Without the key's marked rectangle, the count mark is
 ## absent after a verdict.
 ## Without the stale suffix, "the key does not say marked 1, stale after a kill".
+## With the suffix taking width only when printed, "the stale verdict changed the key's width".
+## With zero as the note slot's minimum, "the key does not say why there is no model".
 ## Without named line-mode stored marks, "the kept verdict is missing in line mode".
 ## With the key counting the whole file, "the second record's key counts the first record's mark".
 ## Without the stored-mark readout, hovering the marked trace loses its verdict and reason.
@@ -352,6 +354,7 @@ proc main*() =
         project: some(proj))
       var steps: seq[Step]
       var currentBasis = 0'u64
+      var storedKeyWidth = 0'f32
       proc toggle(f: FrameInfo; on: bool) =
         var d = f.panel.layers[0].display
         d.firstBreaks = on
@@ -442,6 +445,7 @@ proc main*() =
         if waited == 5: f.pressMouse(outside, false)
         result = waited > 6 and f.markOf(PlotMenu).size.x == 0)
       steps.add Step(name: "a kill makes the verdict stale", act: proc (f: FrameInfo) =
+        storedKeyWidth = f.markOf("plot.first break key marked").size.x
         let k = f.core.findPanel(MainPanel)
         let base = f.core.sessions[f.core.shownFile(k)].base
         f.apply(Command(kind: ckEdit, panel: MainPanel, edit: teKilled, edited: @[base + 2],
@@ -451,6 +455,8 @@ proc main*() =
         if result:
           doAssert f.markOf("plot.first break key marked 1, stale").size.x > 0,
             "the key does not say marked 1, stale after a kill"
+          doAssert f.markOf("plot.first break key marked").size.x == storedKeyWidth,
+            "the stale verdict changed the key's width"
           doAssert f.markOf("plot.first break kept 1").size.x > 0,
             "the stale verdict is missing in line mode")
       steps.add Step(name: "read the stale verdict", act: proc (f: FrameInfo) =

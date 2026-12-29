@@ -13,6 +13,7 @@
 import std/[algorithm, math, strutils, tables]
 import imguin/cimgui
 from explainmenu import setWrappedTooltip
+from fittext import shortenEnd, textWidth
 import ../../core/seismicdocs
 import ../../core/[breakmodel, firstbreaks, geometry, geophonefix, join, orientation, panels]
 import ../../view/[areabands, breakbars, plotink, theme]
@@ -274,12 +275,13 @@ proc drawBreakKey*(b: FirstBreaks; unit: SurveyUnit; fromSurvey: bool; d: Displa
   ## traces), one width whatever the model: a swatch and a word for each bar ("model",
   ## "pick"), then a small "given" when the model is the given one and, in the warning
   ## colour, "358 off" when some traces are off it (`keyParts`). While the overlay is working,
-  ## failed or has no model, its own words follow in dim text (`keyNote`). One item `height`
-  ## high. Hovering the key says what the model is (`modelWords`: velocity, intercept, median,
-  ## counts, where the offsets came from; `unit` is the offsets' and `fromSurvey` says the
-  ## survey gave it), and the record's median signal-to-noise ratio (`summaryWords`); a click
-  ## on the rest (or on the wheel at its end) opens the popover: where the model comes from
-  ## (fitted, or the one the user gives), the bars' colours and size. The result says whether
+  ## failed or has no model, its own words follow in a fixed-width slot (`keyNote`).
+  ## One item `height` high. Hovering the key gives its full status and the model's velocity,
+  ## intercept, median, counts and offsets (`modelWords`), and the record's median
+  ## signal-to-noise ratio (`summaryWords`); `unit` is the offset unit and `fromSurvey` says
+  ## the survey gave it. The two swatches toggle their bars. A click elsewhere on the key
+  ## or on its wheel opens the popover for the model and the bars' colours and size.
+  ## The result says whether
   ## `d` changed. With picks shown and `stored` above zero, the key
   ## adds a swatch in their ink and "marked N", with the count `hand` and a stale note when needed.
   ## With `restored` (the plot's traces have their low end restored, and the picks are of the
@@ -301,25 +303,28 @@ proc drawBreakKey*(b: FirstBreaks; unit: SurveyUnit; fromSurvey: bool; d: Displa
     else: 0'f32
   let givenW = igCalcTextSize("given", nil, false, -1).x + 10 * u
   let offW = igCalcTextSize("0000 off", nil, false, -1).x
-  var width = 0'f32
   var partW: array[2, float32]
   for i, w in words:
     partW[i] = swatch + 4 * u + igCalcTextSize(w.cstring, nil, false, -1).x + 10 * u
-    width += partW[i]
   let wheelW = igGetFontSize() + 6 * u
   var storedWords = ""
   var storedW = 0'f32
   if stored > 0 and d.breakShowPicks:
     storedWords = "marked " & $stored
     if hand > 0: storedWords.add ", " & $hand & " by hand"
+    let suffix = if stored > hand: ", stale" else: ""
+    storedW = swatch / 2 + 4 * u + textWidth(storedWords & suffix) + 10 * u
     if stale: storedWords.add ", stale"
-    storedW = swatch / 2 + 4 * u + igCalcTextSize(storedWords.cstring, nil, false, -1).x + 10 * u
-  let keyWidth = width + givenW + offW + storedW
-  width = keyWidth + warningW
-  if note.len > 0: width += igCalcTextSize(note.cstring, nil, false, -1).x
+  let keyWidth = partW[0] + partW[1] + givenW + offW + storedW
   let recorded = if restored: PickedAsRecorded & "  " else: ""
-  if restored: width += igCalcTextSize(recorded.cstring, nil, false, -1).x + 6 * u
+  let recordedW = if restored: textWidth(recorded) + 6 * u else: 0'f32
   igSameLine(0, 12 * u)
+  let controlsW = keyWidth + warningW + recordedW
+  # Keep a readable slot beside the wheel, even after picking finishes. Its minimum
+  # lets the strip wrap the group if the note itself would have no room on this line.
+  let noteW = clamp(igGetContentRegionAvail().x - controlsW - wheelW, textWidth("First…"),
+    textWidth(FirstBreaks(state: bkComputing).statusWords))
+  let width = controlsW + noteW
   let top = igGetCursorScreenPos()
   var what = b.modelWords(unit, fromSurvey)
   if what.len == 0: what = b.statusWords
@@ -424,10 +429,12 @@ proc drawBreakKey*(b: FirstBreaks; unit: SurveyUnit; fromSurvey: bool; d: Displa
     marks.markRect("plot.first break key gather again", noteLeft,
       ImVec2_c(x: x, y: top.y + height))
   if note.len > 0:
+    let shown = shortenEnd(note, noteW)
     ImDrawList_AddText_Vec2(dl, ImVec2_c(x: x, y: y),
-      u32(t.roles[if scaleWarning: rlWarning else: rlTextDim]), note.cstring, nil)
-    x += igCalcTextSize(note.cstring, nil, false, -1).x + 6 * u
+      u32(t.roles[if scaleWarning: rlWarning else: rlTextDim]), shown.cstring, nil)
+  x += noteW
   if restored:
+    x += 6 * u
     ImDrawList_AddText_Vec2(dl, ImVec2_c(x: x, y: y), u32(t.roles[rlTextDim]),
       recorded.cstring, nil)
     marks.markRect("plot.first break key " & PickedAsRecorded, ImVec2_c(x: x, y: top.y),

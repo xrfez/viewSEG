@@ -687,11 +687,11 @@ over the pick lines. Hand picks form a separate line and never go stale. The key
 as "marked N" and says "marked N, stale" when any of those marks are stale. The agent's strip
 (`screenshot` with `strip`) uses the same shade on the record's marks.
 With no stored marks, the frame looks up the cache once and skips the stored-mark pass.
-The status bar appends each stored mark on the hovered trace to the first-break readout: a
-hand pick always, an agent's mark when the overlay shows a finished set of picks. A hand
-pick is drawn and read out whatever the program's own picks are doing (waiting behind
-another job, being made, stopped or failed): it is a time on its trace and needs none of
-them. Its link to the program's pick and an agent's marks come with the finished picks.
+In the first-break readout the hand pick comes first, and agent marks follow the program's
+words when its picks are ready. A hand pick is drawn and read out whatever the program's own
+picks are doing (waiting behind another job, being made, stopped or failed): it is a time on
+its trace and needs none of them. Its link to the program's pick and an agent's marks come
+with the finished picks.
 Both the program's pick and the time labelled "by hand" include the trace's display shift.
 An agent mark shows the source, any verdict, up to 60 characters of its reason and why it is
 stale, if applicable.
@@ -968,7 +968,10 @@ dot use the stored-mark colour, and the program's pick stays underneath in a fai
 Your pick stays on the plot while the program's picks are waiting, being made again (after a
 kill or a component switch) or could not be made.
 At wide views, hand picks have their own line. The key counts picks **by hand**, and the
-trace readout adds your time (**by hand**) to the program's words, which keep their warnings.
+status bar keeps your time (**by hand**) at the start of the first-break readout. Hover over
+the readout for the full text when it is shortened, including the program's warnings.
+The key keeps its space while the program's picks are being made, finish or fail, so the
+plot stays in place.
 
 The tool needs a writable project records database. Its tooltip explains an unavailable
 database or a correlated view, and **B** there puts the reason in the status bar until you

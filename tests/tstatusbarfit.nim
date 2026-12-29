@@ -16,16 +16,20 @@
 ## the error"; with no least share (the fields' room alone), "the error has no room"; with
 ## the fields' width not used, "the error moved a short note"; with the line's newline kept,
 ## "the error is not on one line".
+## Leaving the hand time out of the fields' or the error's width calculation, dropping its
+## own reserved width, or letting another note go first all failed "the hand time does not
+## fit in the status bar".
 
-import std/strutils
+import std/[assertions, strutils]
 import imguin/cimgui
-import viewSEG/core/[geometry, pick, readout]
+import viewSEG/core/[geometry, jobs, pick, readout]
 import viewSEG/ui/imgui/[chrome, fonts, marks]
 import viewSEG/view/[jobstatus, theme]
 
 const
   Gap = 16'f32
   Long = "stored ".repeat(43) # 301 characters
+  Hand = "by hand 420.0 ms"
 
 func markOf(marks: Marks; name: string): Rect =
   for (n, r) in marks:
@@ -53,7 +57,8 @@ proc textInGap(left, right: float32): bool =
         return true
 
 proc draw(width: float32; at = Pick(); mapCursor = ""; linkNote = "";
-    profileNote = ""; hover = ""; error = ErrorLine()): Marks =
+    profileNote = ""; hover = ""; error = ErrorLine(); scale = 1'f32;
+    job = JobStatus(); fields: seq[ReadoutField] = @[]): Marks =
   ## The marks of a bar `width` wide, after the pointer rested on the part named `hover`.
   let ctx = igCreateContext(nil)
   defer: igDestroyContext(ctx)
@@ -62,6 +67,7 @@ proc draw(width: float32; at = Pick(); mapCursor = ""; linkNote = "";
   io.DisplaySize = ImVec2_c(x: width, y: 400)
   io.DeltaTime = 1.0 / 60
   io.BackendFlags = ImGui_BackendFlags_RendererHasTextures.cint
+  igGetStyle().FontScaleMain = scale
   result = @[]
   var fieldsWidth = 0'f32
   for frame in 0 ..< 90:
@@ -72,9 +78,17 @@ proc draw(width: float32; at = Pick(); mapCursor = ""; linkNote = "";
     igNewFrame()
     result.setLen 0
     fieldsWidth = drawStatusBar(Fonts(), EverforestDark,
-      ChromeInfo(themeName: "Everforest Dark", scale: 1), JobStatus(), [], at, result,
+      ChromeInfo(themeName: "Everforest Dark", scale: scale), job, fields, at, result,
       mapCursor, linkNote, profileNote, error = error, fieldsWidth = fieldsWidth).fieldsWidth
     igRender()
+  if at.breaks.startsWith(Hand):
+    let label = result.labelOf("status.firstbreak")
+    let rect = result.markOf("status.firstbreak.label:" & label)
+    let edge = result.markOf(if error.text.len > 0: "status.error" else: "status.theme")
+    doAssert label.startsWith(Hand) and
+      rect.size.x >= igCalcTextSize(Hand, nil, false, -1).x and
+      rect.pos.x + rect.size.x <= edge.pos.x - Gap + 1,
+      "the hand time does not fit in the status bar: " & $(width, scale, label, rect, edge)
   let theme = result.markOf("status.theme")
   if theme.size.x > 0:
     doAssert not textInGap(theme.pos.x - Gap + 1, theme.pos.x - 1),
@@ -152,5 +166,20 @@ proc main*() =
         marks.labelOf(name) == without.labelOf(name), "the error moved a short note: " & name
   block a_long_line_that_is_no_note:
     discard draw(1280, mapCursor = Long).checkTheme(1280)
+  block the_hand_time_keeps_its_pixels:
+    let sentence = Hand & "; " & Long
+    let at = Pick(inside: true, found: true, filterNote: Long, breaks: sentence, handBreak: Hand)
+    let job = JobStatus(shown: true, job: JobId(1), title: "Find first breaks", cancellable: true)
+    for width in [900'f32, 1280, 1600, 1920]:
+      for scale in [1'f32, 2]:
+        let marks = draw(width, at, linkNote = "Trace is not on the map",
+          error = ErrorLine(text: Long), scale = scale, job = job,
+          fields = @[rfTraceId, rfAmplitude, rfRawAmplitude])
+        let theme = marks.markOf("status.theme")
+        doAssert theme.size.x > 0 and theme.pos.x + theme.size.x <= width
+    let hovered = draw(900, at, hover = "status.firstbreak", job = job)
+    doAssert hovered.labelOf("status.firstbreak").endsWith("…")
+    doAssert hovered.markOf("status.firstbreak.tip:" & sentence).size.x > 0,
+      "the hand time's tooltip lost the rest of the first-break readout"
 
 when isMainModule: main()

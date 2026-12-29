@@ -203,10 +203,11 @@ proc main*() =
             advance()
         of 12:
           if frames == 1: key(ImGui_Key_Delete, false)
-          if ready and rows.len == 2 and rows[0].source == psAgent and f.core.pickWritesOut.len == 0:
-            f.pressKey(skEscape, true)
-            f.pressKey(skEscape, false)
-            advance()
+          if ready and rows.len == 2 and f.core.pickWritesOut.len == 0:
+            if rows[0].source == psAgent:
+              f.pressKey(skEscape, true)
+              f.pressKey(skEscape, false)
+              advance()
         of 13:
           if ready and ToolWords notin f.pick.breaks:
             var pos = 0

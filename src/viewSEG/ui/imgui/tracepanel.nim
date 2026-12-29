@@ -1421,14 +1421,16 @@ proc drawPlot(tp: var TracePanelUi; st: AppState; k: int; t: Theme; fonts: Fonts
           Rect(pos: vec2(pos.x, pos.y), size: vec2(size.x, size.y))), ink, marks)
     block firstBreaks:
       let bi = st.breaksIndex(k)
-      let finds = source >= 0 and st.sessions[source].findsFirstBreaks
+      # Both the result lookup and borrowed marks require a shown session.
       # A hand pick is drawn with no result too (none asked for yet, `bi` < 0, or not done).
-      if not sorting and layer.display.firstBreaks and (bi >= 0 or rows.len > 0) and finds:
-        let g = breakGeometry(breaks, p.shown, p.layout, view, turn,
-          Rect(pos: vec2(pos.x, pos.y), size: vec2(size.x, size.y)), layer.display.breakSize,
-          max(1'f32, igGetFontSize() / 15), layer.display.breakShowWeak, st.editsOf(k),
-          st.cachedEffective(k).killed, rows, st.sessions[source].file.index.keys, basis)
-        drawBreakMarks(g, ink, layer.display, marks)
+      if not sorting and layer.display.firstBreaks and (bi >= 0 or rows.len > 0) and source >= 0:
+        let session {.cursor.} = st.sessions[source]
+        if session.findsFirstBreaks:
+          let g = breakGeometry(breaks, p.shown, p.layout, view, turn,
+            Rect(pos: vec2(pos.x, pos.y), size: vec2(size.x, size.y)), layer.display.breakSize,
+            max(1'f32, igGetFontSize() / 15), layer.display.breakShowWeak, st.editsOf(k),
+            st.cachedEffective(k).killed, rows, session.file.index.keys, basis)
+          drawBreakMarks(g, ink, layer.display, marks)
     if edited:
       let path = if source >= 0: st.sessions[source].path else: ""
       drawEditRow(tp, st.editsOf(k), tiles, view, p.layout, turn, bands, pos, size, t, marks,
@@ -1540,6 +1542,9 @@ proc drawPlot(tp: var TracePanelUi; st: AppState; k: int; t: Theme; fonts: Fonts
       let mouse = if held: tp.menus.heldMouse else: igGetIO_Nil().MousePos
       res.pick = if held: tp.menus.heldPick
                  else: pick(tiles, p.layout, view, plot, vec2(mouse.x, mouse.y), turn)
+      # A held pick carries the last readout. Rebuild its first-break words.
+      res.pick.breaks.setLen(0)
+      res.pick.handBreak.setLen(0)
       if layer.display.firstBreaks and res.pick.found and res.pick.trace >= 0:
         let trace = res.pick.trace
         if st.breaksIndex(k) >= 0:
@@ -1555,16 +1560,16 @@ proc drawPlot(tp: var TracePanelUi; st: AppState; k: int; t: Theme; fonts: Fonts
               let dead = st.cachedEffective(k).killed.binarySearch(trace) >= 0 or
                 st.editsOf(k).has(teKilled, trace)
               if not dead:
-                # Beside the program's words, in their time: the program still judges by
-                # its own pick, so its warnings stay.
-                res.pick.breaks.addSep("; ")
-                res.pick.breaks.add "by hand " & formatFloat(mark.pickMs.get +
+                res.pick.handBreak = "by hand " & formatFloat(mark.pickMs.get +
                   displayShiftMs(st.editsOf(k), trace, p.layout.dtMs), ffDecimal, 1) & " ms"
             elif breaks.state == bkDone:
               let stale = mark.staleOf(basis, breaks.pickOf(trace))
               res.pick.breaks.addSep("; ")
               res.pick.breaks.add mark.markWords(stale, gathered = breaks.receiverGather)
             inc i
+        if res.pick.handBreak.len > 0:
+          res.pick.breaks = res.pick.handBreak &
+            (if res.pick.breaks.len > 0: "; " & res.pick.breaks else: "")
       if st.settings.cursorLine and res.pick.inside:
         tp.drawCursorLine(mouse, pos, size, turn, res.pick.at.tMs, p.layout.dtMs, ink, t, marks)
         if res.pick.found and res.pick.position >= 0:

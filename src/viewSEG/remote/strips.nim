@@ -103,8 +103,9 @@ proc stripShot*(state: AppState; fe: Frontend; arguments: string;
       ask.hiMs = max(ask.hiMs, drawn)
       inc picks
   if picks == 0:
-    return textResult("no trace of panel " & $panel & "'s record in the range has a pick to " &
-      "show (the picker found none, or the weak picks are not drawn: display breakShowWeak)",
+    return textResult("no trace of panel " & $panel & "'s record in the range has a pick made " &
+      "by the program to show (the picker found none, or the weak picks are hidden: " &
+      "display breakShowWeak)",
       isError = true)
   (ask.loMs, ask.hiMs) = (ask.loMs - margin, ask.hiMs + margin)
   if fe.shootStrip == nil:

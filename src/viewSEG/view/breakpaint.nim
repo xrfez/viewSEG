@@ -1,7 +1,6 @@
 ## The first-break overlay painted onto a picture of the plot's pixels: the same marks
-## (`view/breakbars`) a frontend draws over the plot, as filled rectangles in the picture, so
-## that a picture taken from the plot's own image (an agent's strip) shows the picks and the
-## model without a toolkit's drawing. Every mark is axis-aligned.
+## (`view/breakbars`) a frontend draws over the plot, as filled rectangles and dots.
+## A strip taken from the plot's own image shows the picks and model with this painting.
 
 import std/math
 import ../core/[geometry, panels]
