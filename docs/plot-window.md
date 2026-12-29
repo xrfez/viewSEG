@@ -683,7 +683,8 @@ becomes stale if the pick settings, guide model or killed traces changed, or if 
 differs from the one judged. A verdict whose trace has no live pick sits at the time it judged.
 Polarity is never drawn. With the picks hidden or the overlay off, no mark is drawn. Where the
 traces are closer than three pixels, each agent mark keeps its shape
-over the pick lines. Hand picks form a separate line and never go stale. The key counts marks in the record's file trace range
+over the pick lines. A [hand pick](#pick-first-breaks-by-hand) is a dot there too, and never
+goes stale. The key counts marks in the record's file trace range
 as "marked N" and says "marked N, stale" when any of those marks are stale. The agent's strip
 (`screenshot` with `strip`) uses the same shade on the record's marks.
 With no stored marks, the frame looks up the cache once and skips the stored-mark pass.
@@ -963,15 +964,18 @@ or its picks also leaves the tool.
 
 The project saves your pick in file time, on the source trace of a shot, receiver or CMP
 gather. Reopening the same content brings it back. A header alignment or time-shift edit
-moves the bar with the trace. Killed traces keep their picks hidden. The bar and its centre
-dot use the stored-mark colour, and the program's pick stays underneath in a faint shade.
+moves the pick with the trace. Killed traces keep their picks hidden. A pick is a dot of the
+same size at every zoom, with a bar across the trace where the traces are at least three
+pixels apart. Both use the stored-mark colour, and the program's pick stays underneath in a
+faint shade. At wider views, picks on neighbouring traces whose dots run into each other
+become a line with a dot at each end.
 Your pick stays on the plot while the program's picks are waiting, being made again (after a
 kill or a component switch) or could not be made.
-At wide views, hand picks have their own line. The key counts picks **by hand**, and the
-status bar keeps your time (**by hand**) at the start of the first-break readout. Hover over
-the readout for the full text when it is shortened, including the program's warnings.
-The key keeps its space while the program's picks are being made, finish or fail, so the
-plot stays in place.
+The key counts picks **by hand**, and the status bar keeps your time (**by hand**) at the
+start of the first-break readout. A wider window shows more of the program's words after it.
+With **Pick** on, or a pick by hand in the record, the key keeps its space while the program's
+picks are being made, finish or fail, so the plot stays in place. The key's words are cut
+where the strip has no free room for them; hover over the key to read them whole.
 
 The tool needs a writable project records database. Its tooltip explains an unavailable
 database or a correlated view, and **B** there puts the reason in the status bar until you

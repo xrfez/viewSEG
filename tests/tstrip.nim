@@ -10,7 +10,10 @@
 ##   it is the order in use; clicking the preset already in use does nothing;
 ## - the gain box shows "+0.0 dB", and a bare number still parses.
 ##
-## Seen to fail: with `stripGroups` putting the sort before the gain, the
+## Seen to fail: with `freeRoom` leaving out its reserve, "the reserve is given away"; going on
+## past a group that wraps, "a wrapped group takes room"; without its least, "less than the reserve
+## is given away".
+## With `stripGroups` putting the sort before the gain, the
 ## order assert found sort at 3; with `presetUsable` ignoring `inUse`, the
 ## preset in use was greyed; with `sortPick` sending a preset's keys when
 ## it was already in use, the pick acted; with `gainDbText` omitting the
@@ -44,6 +47,15 @@ proc main*() =
     doAssert aux == @[sgZoom, sgDisplay, sgGain], $aux
     doAssert stripGroups(false, false, capsOf(prAux)) == aux
     doAssert stripGroups(true, true, capsOf(prSeismic)) == stripGroups(true, true)
+
+  block roomBesideTheKey:
+    # A line that ends at 500, a group that ends at 200, and groups of 100 and 150 behind it.
+    doAssert freeRoom(200, 500, 0, []) == 300
+    doAssert freeRoom(200, 500, 0, [100'f32, 150]) == 50
+    doAssert freeRoom(200, 500, 30, [100'f32, 150]) == 20, "the reserve is given away"
+    doAssert freeRoom(200, 500, 0, [100'f32, 201, 50]) == 200, "a wrapped group takes room"
+    doAssert freeRoom(200, 500, 60, [100'f32, 150]) == 0, "less than the reserve is given away"
+    doAssert freeRoom(520, 500, 0, [100'f32]) == 0, "a group past the edge has room"
 
   block whichGroups:
     doAssert showTraceToggles(true, true, false)

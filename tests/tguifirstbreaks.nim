@@ -28,7 +28,8 @@
 ## 296.0, its time at 310.77". Without the key's marked rectangle, the count mark is
 ## absent after a verdict.
 ## Without the stale suffix, "the key does not say marked 1, stale after a kill".
-## With the suffix taking width only when printed, "the stale verdict changed the key's width".
+## With room for the suffix kept while hand picking is off, "the key keeps room for words it does
+## not say".
 ## With zero as the note slot's minimum, "the key does not say why there is no model".
 ## Without named line-mode stored marks, "the kept verdict is missing in line mode".
 ## With the key counting the whole file, "the second record's key counts the first record's mark".
@@ -49,6 +50,7 @@ import std/[assertions, importutils, math, monotimes, options, os, strutils]
 from parseSEG import TraceKeys
 import viewSEG/core/[geometry, noisearea, orientation, state, viewport]
 import viewSEG/ui/imgui/app
+from viewSEG/ui/imgui/fittext import textWidth
 import viewSEG/core/[command, session]
 from viewSEG/core/app/pickstate import basisOf
 import viewSEG/core/records/pickstore
@@ -455,8 +457,9 @@ proc main*() =
         if result:
           doAssert f.markOf("plot.first break key marked 1, stale").size.x > 0,
             "the key does not say marked 1, stale after a kill"
-          doAssert f.markOf("plot.first break key marked").size.x == storedKeyWidth,
-            "the stale verdict changed the key's width"
+          let grown = f.markOf("plot.first break key marked").size.x - storedKeyWidth
+          doAssert abs(grown - textWidth(", stale")) <= 1,
+            "the key keeps room for words it does not say: " & $grown
           doAssert f.markOf("plot.first break kept 1").size.x > 0,
             "the stale verdict is missing in line mode")
       steps.add Step(name: "read the stale verdict", act: proc (f: FrameInfo) =

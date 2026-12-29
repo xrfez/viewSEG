@@ -10,6 +10,12 @@
 ## picks wait"; the same two with "were stopped" for a stopped picker. With the overlay skipped
 ## where there is no result, "his pick left the plot while the picks are the record's check's to
 ## make"; with the readout skipped there, the same of the readout.
+## With the slot kept while the tool is off, "with the tool off the key has a gap or cuts its
+## words", and with that look left out, "with the tool off the plot is 381.0 px below the
+## window's top, not 314.0". With no free room given to the words, "the key's words are cut
+## beside free room"; with all the room the words need given to them, or with that room counted
+## when the strip wraps, "the plot is not at one place at every width"; without the room for
+## "stale" beside an agent's mark, "the first-break key changed width".
 ## Giving the picker note its text width moved the detached plot's hand dot by 34 px
 ## when picking finished. Leaving the held readout in place repeated the hand time in
 ## the trace menu while the record check was waiting.
@@ -20,8 +26,8 @@
 import std/[assertions, atomics, math, monotimes, options, os, strutils]
 from parseSEG import TraceKeys
 import imguin/cimgui
-import viewSEG/core/[jobs, geometry, mapkinds, state]
-from viewSEG/core/records/pickstore import psUser
+import viewSEG/core/[firstbreaks, jobs, geometry, mapkinds, state]
+from viewSEG/core/records/pickstore import psUser, pvGood
 import viewSEG/ui/imgui/app
 from viewSEG/ui/imgui/fittext import textWidth
 import utils/[breakfiles, defaultproj, fixtures, waiting]
@@ -94,12 +100,21 @@ proc placePlot(f: FrameInfo; detached: bool) =
 
 var go: Atomic[bool] ## lets the job that keeps the background lane busy end
 
-proc drive(maker: Maker; width = 1600; detached = false; doubled = false) =
+const NoModel = FirstBreaks(state: bkDone).statusWords ## what the key says without offsets
+
+const Widths = 21 ## how many widths of the plot's window are looked at
+
+proc drive(maker: Maker; width = 1600; detached = false; doubled = false; offsets = true;
+    top = 0'f32) =
+  ## Without `offsets` the program has no model, and says so in words longer than the key's slot.
+  ## `top`: how far below the window's top the plot was before the program had the tool
+  ## (0: not looked at, where the tool's button itself takes a line more).
   go.store(false)
   withFixtures fx:
     let path = fx.customShot("two.sgy", Traces, proc (i: int; k: var TraceKeys): float64 =
       k.record = if i < Half: 1 else: 2
-      arrivalMs(k.offset))
+      result = arrivalMs(k.offset)
+      if not offsets: k.offset = NaN)
     let config = fx.dir / "config"
     var steps: seq[Step]
     var at, wait = 0
@@ -108,6 +123,7 @@ proc drive(maker: Maker; width = 1600; detached = false; doubled = false) =
     var failed = ""
     var beforePlot, beforeDot, beforeWheel: Rect
     var noHandStable, stoppedKeyStable = true
+    var doneTops, waitingTops: seq[float32] = @[]
     let shots = getEnv("VIEWSEG_SCREENSHOTS")
     let waits = if maker == mkCheck: "are the record's check's to make" else: "wait"
     proc step(name: string; act: proc (f: FrameInfo); done: proc (f: FrameInfo): bool) =
@@ -137,8 +153,27 @@ proc drive(maker: Maker; width = 1600; detached = false; doubled = false) =
           $f.markOf("plot.first break hand dot 8")
       doAssert f.markOf("plot.data") == beforePlot,
         "the plot moved when " & state & ": " & $beforePlot & " to " & $f.markOf("plot.data")
+    proc pressB() =
+      ImGuiIO_AddKeyEvent(igGetIO_Nil(), ImGui_Key_B, true)
+      ImGuiIO_AddKeyEvent(igGetIO_Nil(), ImGui_Key_B, false)
     proc sameKey(f: FrameInfo): bool =
-      f.markOf("plot.first break key settings") == beforeWheel
+      # (words longer than the slot widen the key where the strip has room)
+      not offsets or f.markOf("plot.first break key settings") == beforeWheel
+
+    proc swept(f: FrameInfo; tops: var seq[float32]): bool =
+      ## Makes the plot's window narrower in steps of 44 px, from 1920 to 1040, and keeps the
+      ## plot's top at each; true when the window has its width again. At 1172 px the key just
+      ## fits its line without the longer words.
+      let w = igFindWindowByName("###plot")
+      let k = wait div 5
+      if wait mod 5 == 4 and k < Widths: tops.add f.markOf("plot.data").pos.y
+      if wait mod 5 == 0:
+        igSetWindowSize_WindowPtr(w, ImVec2_c(x: float32(if k < Widths: 1920 - 44 * k else: 1920),
+          y: w.Size.y), ImGui_Cond_Always.cint)
+      # The pointer goes back to the pick on the plot that has its size again.
+      if k == Widths: f.moveMouse(vec2(4, 4))
+      elif wait == 5 * Widths + 5: f.moveMouse(f.at(5, 600))
+      k == Widths + 3
 
     step("the file is shown", proc (f: FrameInfo) = f.moveMouse(vec2(4, 4)),
       proc (f: FrameInfo): bool =
@@ -173,9 +208,7 @@ proc drive(maker: Maker; width = 1600; detached = false; doubled = false) =
       else:
         f.clickAt(f.markOf("plot.hand pick").centre),
       proc (f: FrameInfo): bool =
-        if doubled and wait == 3:
-          ImGuiIO_AddKeyEvent(igGetIO_Nil(), ImGui_Key_B, true)
-          ImGuiIO_AddKeyEvent(igGetIO_Nil(), ImGui_Key_B, false)
+        if doubled and wait == 3: pressB()
         f.panel.layers[0].display.firstBreaks and
           f.core.breaksIndex(f.core.findPanel(MainPanel)) >= 0)
     step("the plot with the picker on and no hand picks", proc (f: FrameInfo) = discard,
@@ -200,11 +233,43 @@ proc drive(maker: Maker; width = 1600; detached = false; doubled = false) =
       result = wait > 3 and f.ready and f.breaks == bkDone and f.core.jobs.active.len == 0
       if result:
         noHandStable = noHandStable and beforePlot == f.markOf("plot.data") and f.sameKey)
+    step("the tool is off, with no hand picks", proc (f: FrameInfo) =
+      f.moveMouse(f.markOf("plot.data").centre),
+      proc (f: FrameInfo): bool =
+      if wait == 3: pressB()
+      result = wait > 10 and f.ready
+      if result:
+        let key = f.markOf("plot.first break key")
+        let wheel = f.markOf("plot.first break key settings")
+        let note = if offsets: 0'f32 else: textWidth(NoModel)
+        doAssert abs(wheel.pos.x - key.pos.x - key.size.x - note) < 0.01,
+          "with the tool off the key has a gap or cuts its words: " & $key & " " & $wheel
+        let below = f.markOf("plot.data").pos.y - f.windowPlace("plot").rect.pos.y
+        doAssert top == 0 or below == top,
+          "with the tool off the plot is " & $below & " px below the window's top, not " & $top)
+    step("the tool is on again", proc (f: FrameInfo) = discard,
+      proc (f: FrameInfo): bool =
+      if wait == 3: pressB()
+      result = wait > 10 and f.ready
+      if result:
+        noHandStable = noHandStable and beforePlot == f.markOf("plot.data")
+        if not offsets:
+          doAssert f.markOf("plot.first break note").size.x >= textWidth(NoModel),
+            "the key's words are cut beside free room")
     step("a pick on finished picks", proc (f: FrameInfo) = f.clickAt(f.at(5, 600)),
       proc (f: FrameInfo): bool =
       result = wait > 6 and f.ready and f.picks == @[(5, 600.0)] and f.breaks == bkDone and
         f.markOf("plot.first break hand dot 5").size.x > 0
       if result: f.shown([5], bkDone, "are made"))
+    step("an agent's verdict, which a kill makes stale", proc (f: FrameInfo) =
+      f.apply(Command(kind: ckPickVerdict, origin: coAgent, panel: MainPanel,
+        trace: f.core.sessions[0].base + 3, verdict: pvGood, reason: "a clear break")),
+      proc (f: FrameInfo): bool =
+        wait > 6 and f.ready and f.core.shownPickRows(f.core.findPanel(MainPanel)).len == 2)
+    let sweeps = width == 1920 and not offsets
+    if sweeps:
+      step("the plot at every width on finished picks", proc (f: FrameInfo) = discard,
+        proc (f: FrameInfo): bool = f.swept(doneTops))
     step("the lane is taken, then a trace is killed", proc (f: FrameInfo) =
       f.holdLane()
       f.killTrace(20),
@@ -214,9 +279,25 @@ proc drive(maker: Maker; width = 1600; detached = false; doubled = false) =
           doAssert (f.core.breaksIndex(f.core.findPanel(MainPanel)) < 0) == (maker == mkCheck),
             "the picks are not the " & $maker & "'s to make"
           f.shown([5], bkComputing, waits))
+    if sweeps:
+      step("the plot at every width while the picks wait", proc (f: FrameInfo) = discard,
+        proc (f: FrameInfo): bool =
+        result = f.swept(waitingTops)
+        if result:
+          doAssert waitingTops.len == Widths and waitingTops == doneTops,
+            "the plot is not at one place at every width: " & $waitingTops & " while the picks " &
+              "wait, " & $doneTops & " when they are made")
     step("a click while the picks wait", proc (f: FrameInfo) = f.clickAt(f.at(8, 700)),
       proc (f: FrameInfo): bool =
       result = wait > 30 and f.ready and f.picks == @[(5, 600.0), (8, 700.0)]
+      if result: f.shown([5, 8], bkComputing, waits))
+    # With the tool on it was the plot without a pick by hand that had to stay in its place, from
+    # here on it is the one with such picks and the tool off.
+    step("the tool is left while the picks wait", proc (f: FrameInfo) =
+      f.pressKey(skEscape, true)
+      f.pressKey(skEscape, false),
+      proc (f: FrameInfo): bool =
+      result = wait > 10 and f.ready
       if result:
         f.shown([5, 8], bkComputing, waits)
         beforePlot = f.markOf("plot.data")
@@ -225,7 +306,7 @@ proc drive(maker: Maker; width = 1600; detached = false; doubled = false) =
         let record = f.markOf("plot.previous record").centre
         let sort = f.markOf("plot.sort").centre
         let wrapped = sort.y - record.y > 8
-        if width == 1920:
+        if width == 1920 and not doubled:
           doAssert not wrapped, "the wide strip wrapped: " & $(f.windowPlace("plot").rect,
             record, sort, f.markOf("plot.first break key settings"))
         elif detached:
@@ -308,12 +389,14 @@ proc drive(maker: Maker; width = 1600; detached = false; doubled = false) =
     doAssert at == steps.len, "stopped at " & steps[min(at, steps.high)].name
 
 proc main*() =
-  drive(mkPicker, width = 900, detached = true)
+  drive(mkPicker, width = 900, detached = true, top = 105)
   drive(mkPicker)
   drive(mkCheck)
   drive(mkPicker, width = 900, doubled = true)
   drive(mkPicker, doubled = true)
-  drive(mkPicker, width = 1920)
+  drive(mkPicker, width = 1920, top = 125)
+  drive(mkPicker, width = 1920, doubled = true, top = 314)
+  drive(mkPicker, width = 1920, offsets = false, top = 125)
   if getEnv("VIEWSEG_SCREENSHOTS").len > 0: drive(mkPicker, width = 900)
 
 when isMainModule:

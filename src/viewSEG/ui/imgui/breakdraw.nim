@@ -16,7 +16,7 @@ from explainmenu import setWrappedTooltip
 from fittext import shortenEnd, textWidth
 import ../../core/seismicdocs
 import ../../core/[breakmodel, firstbreaks, geometry, geophonefix, join, orientation, panels]
-import ../../view/[areabands, breakbars, plotink, theme]
+import ../../view/[areabands, breakbars, plotink, strip, theme]
 import icons, marks, style
 
 const
@@ -269,13 +269,17 @@ proc drawModelChoice(b: FirstBreaks; unit: SurveyUnit; m: var BreakModel; t: The
 
 proc drawBreakKey*(b: FirstBreaks; unit: SurveyUnit; fromSurvey: bool; d: DisplaySettings;
     ink: PlotInk; t: Theme; height: float32; marks: var Marks; stored = 0; stale = false;
-    gatherAgain = false; restored = false; hand = 0):
-    tuple[changed: bool; display: DisplaySettings] =
+    gatherAgain = false; restored = false; hand = 0; steady = false; edge = 0'f32;
+    reserve = 0'f32; later: openArray[float32] = []):
+    tuple[changed: bool; display: DisplaySettings; extra: float32] =
   ## The key, in the strip right of the overlay's button (never over the
   ## traces), one width whatever the model: a swatch and a word for each bar ("model",
   ## "pick"), then a small "given" when the model is the given one and, in the warning
   ## colour, "358 off" when some traces are off it (`keyParts`). While the overlay is working,
-  ## failed or has no model, its own words follow in a fixed-width slot (`keyNote`).
+  ## failed or has no model, its own words follow (`keyNote`). With `steady` they have a slot
+  ## that stays when they are gone, so the strip never wraps anew when picking ends; words
+  ## longer than the slot also take the `freeRoom` the `later` groups leave before `edge`.
+  ## `extra` of the result is that part of the key's width.
   ## One item `height` high. Hovering the key gives its full status and the model's velocity,
   ## intercept, median, counts and offsets (`modelWords`), and the record's median
   ## signal-to-noise ratio (`summaryWords`); `unit` is the offset unit and `fromSurvey` says
@@ -287,7 +291,7 @@ proc drawBreakKey*(b: FirstBreaks; unit: SurveyUnit; fromSurvey: bool; d: Displa
   ## With `restored` (the plot's traces have their low end restored, and the picks are of the
   ## traces as recorded) the key ends in `PickedAsRecorded`.
   ## With picks shown, `gatherAgain` draws the changed-source warning in the warning colour.
-  result = (false, d)
+  result = (false, d, 0'f32)
   let dl = igGetWindowDrawList()
   let u = max(1'f32, igGetFontSize() / 15)
   let words = [seismicWords(soKeyModel).label, seismicWords(soKeyPicks).label]
@@ -312,20 +316,25 @@ proc drawBreakKey*(b: FirstBreaks; unit: SurveyUnit; fromSurvey: bool; d: Displa
   if stored > 0 and d.breakShowPicks:
     storedWords = "marked " & $stored
     if hand > 0: storedWords.add ", " & $hand & " by hand"
-    let suffix = if stored > hand: ", stale" else: ""
-    storedW = swatch / 2 + 4 * u + textWidth(storedWords & suffix) + 10 * u
-    if stale: storedWords.add ", stale"
+    let widest = storedWords & (if stale or (steady and stored > hand): ", stale" else: "")
+    storedW = swatch / 2 + 4 * u + textWidth(widest) + 10 * u
+    if stale: storedWords = widest
   let keyWidth = partW[0] + partW[1] + givenW + offW + storedW
   let recorded = if restored: PickedAsRecorded & "  " else: ""
   let recordedW = if restored: textWidth(recorded) + 6 * u else: 0'f32
   igSameLine(0, 12 * u)
   let controlsW = keyWidth + warningW + recordedW
-  # Keep a readable slot beside the wheel, even after picking finishes. Its minimum
-  # lets the strip wrap the group if the note itself would have no room on this line.
-  let noteW = clamp(igGetContentRegionAvail().x - controlsW - wheelW, textWidth("First…"),
-    textWidth(FirstBreaks(state: bkComputing).statusWords))
-  let width = controlsW + noteW
   let top = igGetCursorScreenPos()
+  var noteW = if note.len > 0: textWidth(note) else: 0'f32
+  if steady:
+    # The slot's minimum lets the strip wrap the group if the note itself would have no room
+    # on this line.
+    let slot = clamp(igGetContentRegionAvail().x - controlsW - wheelW, textWidth("First…"),
+      textWidth(FirstBreaks(state: bkComputing).statusWords))
+    result.extra = clamp(noteW - slot, 0,
+      freeRoom(top.x + controlsW + slot + wheelW, edge, reserve, later))
+    noteW = slot + result.extra
+  let width = controlsW + noteW
   var what = b.modelWords(unit, fromSurvey)
   if what.len == 0: what = b.statusWords
   elif b.statusWords.len > 0 and not b.isGiven: what.add "\n" & b.statusWords
@@ -339,7 +348,7 @@ proc drawBreakKey*(b: FirstBreaks; unit: SurveyUnit; fromSurvey: bool; d: Displa
     if igInvisibleButton(("##breakKey" & words[i]).cstring, ImVec2_c(x: partW[i], y: height), 0):
       if i == 0: nd.breakShowModel = not d.breakShowModel
       else: nd.breakShowPicks = not d.breakShowPicks
-      result = (true, nd)
+      result = (true, nd, result.extra)
     marks.markRect(KeyToggleMarks[i], ImVec2_c(x: x, y: top.y),
       ImVec2_c(x: x + partW[i], y: top.y + height))
     if igIsItemHovered(0) and not igIsPopupOpen_Str(BreakPopup, 0):
@@ -366,17 +375,17 @@ proc drawBreakKey*(b: FirstBreaks; unit: SurveyUnit; fromSurvey: bool; d: Displa
     nd = result.display
     if drawModelChoice(b, unit, m, t, marks):
       nd.breakModel = m
-      result = (true, nd)
+      result = (true, nd, result.extra)
     if fromSurvey:
       igPushStyleColor_Vec4(ImGui_Col_Text.cint, vec4(t.roles[rlTextDim]))
       igTextWrapped(UnitFromSurvey.cstring)
       igPopStyleColor(1)
     if drawPickChoice(b, nd, t, marks):
       nd.breakModel = m
-      result = (true, nd)
+      result = (true, nd, result.extra)
     if drawLookChoice(nd, ink, marks):
       nd.breakModel = m
-      result = (true, nd)
+      result = (true, nd, result.extra)
     igPopTextWrapPos()
     igEndPopup()
   let y = top.y + (height - h) / 2
@@ -432,9 +441,8 @@ proc drawBreakKey*(b: FirstBreaks; unit: SurveyUnit; fromSurvey: bool; d: Displa
     let shown = shortenEnd(note, noteW)
     ImDrawList_AddText_Vec2(dl, ImVec2_c(x: x, y: y),
       u32(t.roles[if scaleWarning: rlWarning else: rlTextDim]), shown.cstring, nil)
-  x += noteW
+  if noteW > 0: x += noteW + 6 * u
   if restored:
-    x += 6 * u
     ImDrawList_AddText_Vec2(dl, ImVec2_c(x: x, y: y), u32(t.roles[rlTextDim]),
       recorded.cstring, nil)
     marks.markRect("plot.first break key " & PickedAsRecorded, ImVec2_c(x: x, y: top.y),

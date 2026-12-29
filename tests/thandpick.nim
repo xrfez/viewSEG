@@ -12,6 +12,12 @@
 ## Removing an availability guard loses its refusal, and removing the trace bounds, kill
 ## or sample checks loses the reason the pick was skipped. Without the check of an unknown
 ## start, "a trace with no known start is said to end before the pick".
+## With a hand pick's dot as thick as a line in line mode, "the dot of a pick by hand is 1.8 px
+## in radius at 0.3 px a trace". With no dot added in line mode, "two hand picks far apart in time
+## are not two dots in line mode"; with one added for every pick of a run, or no run ever joined, "a
+## long run of picks is a band"; with a run joined over any time, "a pick off its neighbours in time
+## has no dot"; over any number of traces, "a line joins picks that stand apart"; with the line's
+## pieces left out, "a long run of picks is no line".
 ## With a removal taken for a new file, "a removal made a content for a file with none"; with it
 ## left out while a pick waits, "a removal after a waiting pick was lost". With a pick that waits
 ## for the project being opened, "a pick was kept for the project being opened".
@@ -19,7 +25,7 @@
 import std/[assertions, importutils, json, math, options, os, sequtils, strutils, times]
 from parseSEG import initTraceKeys, TraceKeys
 import viewSEG/core/[agentlevel, edits, firstbreaks, geometry, identity, inbox, log,
-  orientation, session, viewport]
+  orientation, panels, session, viewport]
 from viewSEG/core/pick import Pick
 import viewSEG/core/state {.all.}
 from viewSEG/core/appstate import Remembered
@@ -30,7 +36,7 @@ import viewSEG/core/app/[gathersources, pickstate]
 import viewSEG/core/records/[pickstore, queries, schema, storeprotocol, storethread]
 import viewSEG/remote/schema as commandSchema
 from viewSEG/remote/tools import Frontend, runCommand
-import viewSEG/view/breakbars
+import viewSEG/view/[breakbars, breakpaint]
 import utils/[breakfiles, fixtures, gatherfiles, waiting]
 
 privateAccess(Session)
@@ -82,15 +88,93 @@ proc main*() =
     let pair = @[rows[0], PickMark(trace: 4, source: psUser, pickMs: some(140.0))]
     let line = breakGeometry(breaks, @[4, 3], layout, view, TimeDown, zoomed,
       edits = edits, stored = pair, keys = keys)
-    var segments = 0
-    for mark in line.marks:
-      doAssert mark.kind != bmHandDot, "the zoomed-out overlay drew dots"
-      if mark.kind == bmHand: inc segments
-    doAssert line.lines and segments >= 2, "two hand picks did not form a separate line"
+    doAssert line.lines and line.marks.countIt(it.kind == bmHandDot) == 2,
+      "two hand picks far apart in time are not two dots in line mode"
     let killed = breakGeometry(breaks, @[4, 3], layout, view, TimeDown, plot,
       edits = edits, killed = @[3], stored = rows, keys = keys)
     for mark in killed.marks:
       doAssert mark.kind notin {bmHand, bmHandDot}, "a killed trace drew its hand pick"
+
+  block everyZoom:
+    ## One dot, the same pixels at every zoom, on the plot and in the picture of an agent's
+    ## strip; many side by side are a line where the traces share pixels.
+    const n = 4000
+    const middle = n div 2
+    let layout = PanelLayout(traces: n, samples: 400, dtMs: 1)
+    let shown = toSeq(0 ..< n)
+    let zeros = newSeq[float64](n)
+    let keys = starting(zeros)
+    var made = FirstBreaks(state: bkDone, dtMs: 1, shiftMs: zeros, modelMs: newSeqWith(n, 300.0),
+      pickMs: newSeqWith(n, 300.0), confidence: newSeqWith(n, 1.0), flagged: newSeq[bool](n))
+    # The program's pick on the middle trace is flagged, and an agent has an override there.
+    made.pickMs[middle] = 250
+    made.flagged[middle] = true
+    let override = PickMark(trace: middle, source: psAgent, reason: "r", pickMs: some(120.0))
+    let plot = Rect(size: vec2(400, 400))
+    proc user(trace: int; ms: float64): PickMark =
+      PickMark(trace: int64(trace), source: psUser, pickMs: some(ms))
+    proc drawn(b: FirstBreaks; rows: seq[PickMark]; perTrace: float64; m = TimeDown;
+        ui = 1'f32; size = bzMedium): BreakGeometry =
+      let half = 200 / perTrace
+      let view = Viewport(traces: Span(lo: middle.float64 - half, hi: middle.float64 + half),
+        timeMs: Span(lo: 0, hi: 400))
+      breakGeometry(b, shown, layout, view, m, plot, size, ui, stored = rows, keys = keys)
+    proc dots(g: BreakGeometry): seq[BreakMark] = g.marks.filterIt(it.kind == bmHandDot)
+    proc inked(g: BreakGeometry; ui: float32): Rect =
+      ## Where the picture has the ink of the picks by hand.
+      let (white, ink) = (Rgba(r: 255, g: 255, b: 255, a: 255), Rgba(r: 0, g: 0, b: 0, a: 255))
+      var pixels = newSeqWith(400 * 400, white)
+      pixels.paintMarks(400, 400, g, bzMedium, ui, true, true, white, white, ink)
+      var (lo, hi) = (vec2(400, 400), vec2(-1, -1))
+      for i, p in pixels:
+        if p == ink:
+          let (x, y) = (float32(i mod 400), float32(i div 400))
+          (lo, hi) = (vec2(min(lo.x, x), min(lo.y, y)), vec2(max(hi.x, x), max(hi.y, y)))
+      Rect(pos: lo, size: vec2(hi.x - lo.x, hi.y - lo.y))
+    for perTrace in [0.3, 1.0, 2.0, 3.0, 5.0, 60.0]:
+      let at = " at " & $perTrace & " px a trace"
+      for size in BreakSize:
+        let g = made.drawn(@[user(middle, 200)], perTrace, size = size)
+        doAssert barThickness(size, bmHandDot, false, g.lines) ==
+          barThickness(size, bmHandDot, false, false), "the dot of a pick by hand is " &
+          $barThickness(size, bmHandDot, false, g.lines) & " px in radius" & at
+      for m in [TimeDown, turnOf(orTimeAcross)]:
+        let time = m.along[axTime]
+        for ui in [1'f32, 2'f32]:
+          for (b, rows) in [(FirstBreaks(state: bkComputing), @[user(middle, 200)]),
+              (made, @[user(middle, 200)]), (made, @[user(middle, 200), override])]:
+            let g = b.drawn(rows, perTrace, m, ui)
+            let own = g.dots
+            doAssert own.len == 1, $own.len & " dots for one pick" & at
+            doAssert abs(own[0].a.along(time) - 200) < 0.01 and
+              abs(own[0].a.along(time.other) - 200) < 0.01, "the dot is not at the pick" & at
+          let ink = FirstBreaks().drawn(@[user(middle, 200)], perTrace, m, ui).inked(ui)
+          let wide = 2 * 3.4'f32 * ui
+          doAssert abs(ink.size.along(time) - wide) <= 2 and
+            ink.size.along(time.other) >= wide - 2, "the painted dot is " & $ink.size & at
+      # Two beside each other, and two with traces that share a pixel between them.
+      doAssert made.drawn(@[user(middle, 200), user(middle + 1, 202)], perTrace).dots.len == 2,
+        "two picks side by side are not two dots" & at
+      let off = made.drawn(@[user(middle - 1, 200), user(middle, 260), user(middle + 1, 200)],
+        perTrace)
+      doAssert off.dots.len == 3, "a pick off its neighbours in time has no dot" & at
+      if off.lines:
+        let between = int(ceil(5 / perTrace))
+        doAssert made.drawn(@[user(middle, 200), user(middle + between, 200)],
+          perTrace).marks.allIt(it.kind != bmHand), "a line joins picks that stand apart" & at
+        for step in [1, 2]:
+          if perTrace * float64(step) <= 3.4:
+            var run: seq[PickMark]
+            for i in countup(middle - 60, middle + 60, step): run.add user(i, 200 + float64(i mod 2))
+            let g = made.drawn(run, perTrace)
+            doAssert g.dots.len <= 2, "a long run of picks is a band" & at
+            let line = g.marks.filterIt(it.kind == bmHand)
+            var reach = 0'f32
+            for mark in line: reach += abs(mark.b.x - mark.a.x)
+            doAssert abs(reach - float32(120 * perTrace)) < 0.1,
+              "a long run of picks is no line" & at
+            doAssert g.dots.len == 2 and line.len + 2 <= 3 * run.len - 2,
+              "a long run of picks takes " & $line.len & " pieces" & at
 
   block weakComparison:
     let b = FirstBreaks(state: bkDone, pickMs: @[480.0, 418.0], confidence: @[0.0, 0.0])

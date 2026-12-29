@@ -281,8 +281,9 @@ proc drawControls*(s: var TraceStripUi; st: AppState; p: Panel; t: Theme; marks:
   const MaxStripLines = 8
   var lineTop, lineRight, lineEdge: array[MaxStripLines, float32]
   var nLines = 0
-  for g in stripGroups(showTraceToggles(seismicHasAux(st, p), f.seismic, f.auxiliary),
-      showComponentToggles(p.componentCodes.len), caps):
+  let groups = stripGroups(showTraceToggles(seismicHasAux(st, p), f.seismic, f.auxiliary),
+    showComponentToggles(p.componentCodes.len), caps)
+  for g in groups:
     case g
     of sgRecord:
       s.stripGroup(g, firstEdge, fullRight, 14, lift, started, onFirst):
@@ -325,6 +326,7 @@ proc drawControls*(s: var TraceStripUi; st: AppState; p: Panel; t: Theme; marks:
           igPopTextWrapPos()
           igEndTooltip()
     of sgDisplay:
+      var extra = 0'f32
       s.stripGroup(g, firstEdge, fullRight, 14, 0, started, onFirst):
         var first = true
         template gap() =
@@ -385,13 +387,22 @@ proc drawControls*(s: var TraceStripUi; st: AppState; p: Panel; t: Theme; marks:
                   for j in first ..< first + marked:
                     if rows[j].source == psUser and rows[j].pickMs.isSome: inc manual
                   stale = breaks.staleIn(rows, traces, basis)
+            var later: seq[float32] = @[]
+            for other in groups:
+              if other > g: later.add 14 + s.stripWidths[other]
             let chosen = drawBreakKey(breaks, unit, st.breakUnitFromSurvey(pk), d,
               plotInk(t, d), t, icon, marks, marked, stale,
               st.gatherMarksChanged(p.layers[0].source.file),
               hand = manual, restored = p.layers[0].processing.geophone.on and
-                not p.layers[0].processing.raw and s.lowEnd.restores)
+                not p.layers[0].processing.raw and s.lowEnd.restores,
+              steady = s.picking or manual > 0, edge = if onFirst: firstEdge else: fullRight,
+              # the correlate button's place, below
+              reserve = if caps.filters: icon + 2 else: 0'f32, later = later)
+            extra = chosen.extra
             if chosen.changed:
               res.commands.add Command(kind: ckDisplay, panel: p.id, display: chosen.display)
+      # The key's words took room that no group needs: the lines are laid out as without it.
+      s.stripWidths[g] -= extra
     of sgGain:
       var needed = 0'f32
       s.stripGroup(g, firstEdge, fullRight, 14, lift, started, onFirst):
