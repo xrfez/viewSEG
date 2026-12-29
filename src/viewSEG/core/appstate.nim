@@ -93,7 +93,7 @@ type
     ## What the watch saw of a file since it was read, and what Messages said of it.
     dmUnread   ## it was gone, replaced or being changed: read again once steady,
                ## also with the size and time it had
-    dmGone     ## said: it was removed
+    dmGone     ## it was removed (said when it was open)
     dmChanging ## said: another program is changing it
     dmBroken   ## said: it cannot be opened as it is now
 

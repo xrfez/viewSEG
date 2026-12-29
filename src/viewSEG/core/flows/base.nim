@@ -835,7 +835,8 @@ proc watchOpen*(state: var AppState; again = "") =
   if paths.len > 0 or not state.watch.isNil: state.folderWatch.watchOpen(paths, again)
 
 proc dropPick[W: SpectrumWindow | AnalysisWindow](w: var W; since: uint64; restoreShown = true) =
-  ## Discard the unanswered request. A following analysis window can reuse its pending
+  ## Discard the unanswered request. With `restoreShown`, the window goes back to what its
+  ## answer on show is of. Without it, a following analysis window can reuse its pending
   ## settings when the file is read again.
   w.since = since
   w.waiting = false

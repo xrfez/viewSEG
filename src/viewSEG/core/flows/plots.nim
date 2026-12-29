@@ -44,6 +44,8 @@ from survey as flowSurvey import projectChanged
 
 privateAccess(AppState)
 privateAccess(ProjectState)
+privateAccess(Pending)
+privateAccess(Reopen)
 privateAccess(LiveKey)
 privateAccess(Overlay)
 privateAccess(KeptStep)
@@ -784,6 +786,24 @@ proc setFrozen(state: var AppState; w: int; frozen: bool) =
     # A deferred ask resumes on unfreeze if the replacement trace is still open.
     let trace = if pw.traces.len > 0: pw.traces[0] else: -1
     pw.waiting = not frozen and state.findTrace(trace) >= 0
+
+func hasNoFile(state: AppState; panel: PanelId): bool =
+  ## Whether `panel` shows no file and none is on its way. One let go of to be read again is
+  ## on its way until it is removed, cannot be opened or its open is cancelled. True when the
+  ## panel is gone.
+  let k = state.findPanel(panel)
+  (k < 0 or state.shownFile(k) < 0) and
+    not state.opening.anyIt(it.panel == panel and not it.unwanted) and
+    not state.reopens.anyIt(it.panel == panel and
+      state.onDiskSaid.getOrDefault(it.path) * {dmGone, dmBroken} == {})
+
+proc backToShown(w: var AnalysisWindow) =
+  ## Gives up what `w` holds without a request of its own, or whose request was dropped: `w` is
+  ## again what its answer on show is of. A window without an answer, as every one that waits
+  ## to be restored is, keeps what it has.
+  if w.asked < w.since and w.result.gen != 0:
+    w.backTo(w.result.pick)
+    inc w.revision
 
 proc askReopenedPlot*(state: var AppState; w: int) =
   ## Marks an unfrozen window to be asked in `followPlots`. Its old answer stays
@@ -1658,10 +1678,15 @@ proc showPlot*(state: var AppState; cmd: Command) =
   if remembered != state.settings.plotOptions:
     state.change(cmd.origin, x):
       x.plotOptions.remember(pw.view, params, pw.forces)
+  let freezes = cmd.plotFrozen and not pw.frozen
   state.setFrozen(w, cmd.plotFrozen)
   if changed and not pw.waitsToAsk and not state.askPlot(w):
+    if state.fileClosed(pw) and not state.hasNoFile(pw.panel):
+      pw.since = state.plotGen + 1 # unanswered, like a request the close dropped
     state.log.add(sevWarning, "New plot", "The file of " & pw.title & " is not open any " &
       "more, or busy: it shows what it had.")
+  # Only as it freezes: a frozen window's options for the display change without an answer.
+  if freezes: pw.backToShown()
   state.reseedHundreds(before, w)
 
 
@@ -1968,6 +1993,7 @@ proc followPlots*(state: var AppState) =
   ## Once a window's file is closed, its curves and their reference name stay on display.
   ## A change of the project's reference choice gives an empty window the missing-file reason.
   ## A carried window that still needs a request retries while the old file closes.
+  ## One whose file does not come back returns to what its answer on show is of.
   state.followSpectra()
   for w in 0 ..< state.plots.len:
     template pw: untyped = state.plots[w]
@@ -1989,3 +2015,8 @@ proc followPlots*(state: var AppState) =
           else:
             state.followFilters(w, k)
       if orderReady and pw.waitsToAsk: discard state.askPlot(w)
+      elif state.hasNoFile(pw.panel):
+        pw.backToShown()
+        if pw.asked < pw.since: # once: a setting typed from here on stays
+          inc state.plotGen
+          pw.asked = state.plotGen

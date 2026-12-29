@@ -20,13 +20,32 @@
 ## and "reread lost the typed force or target". Without reverting a frozen or closed window,
 ## "the abandoned window length was kept".
 ## With every id in the displayed pick shifted, "the reread shifted an id from another file".
+##
+## A window frozen while its request is dropped or put off, and a following one whose file does
+## not come back, go back to what the picture on show is of (`backToShown`). Without the call as
+## a window freezes (`showPlot`), "frozen while the file was away: settings of 256 ms over the
+## picture of 128", "put off: ..." and "the project shows another record"; with that call for a
+## window already frozen, "a frozen window lost the colours' range set on it"; without the check
+## for an answer, "a window without an answer lost its setting". Without the call in
+## `followPlots`, "removed: settings of 256 ms ...", so too for each other end of the wait and
+## the correlated copy; with `asked` left behind `since` there, "a setting typed after the
+## wait was undone".
+## A setting typed while the file is away is unanswered too: without its mark (`showPlot`),
+## "typed and frozen while the file was away: ..."; marked though no file comes, "a setting typed
+## after the wait was undone", and marked for a file only busy, "a busy file dropped the request
+## under way". In `hasNoFile`: the panel's file not looked at, "reread lost the typed window
+## length"; no open looked at, "another file: the typed length was not used"; no wait looked at,
+## "typed and frozen while the file was away: ..."; without `dmGone`, "removed: ...", without
+## `dmBroken`, "cannot be opened: ...". With `dmGone` left on a file that is back (`onDisk`),
+## "typed once the file was back: ...". With a panel that is gone looked up all the same,
+## `tcorrref` ends with an IndexDefect.
 
-import std/[assertions, importutils, os, strutils, times]
+import std/[assertions, importutils, os, sequtils, strutils, times]
 import parseSEG
-import viewSEG/core/[openchoice, panels, selection, watch]
+import viewSEG/core/[appstate, filejobs, jobs, openchoice, panels, selection, watch]
 import viewSEG/core/state {.all.}
 import viewSEG/core/app/plotbook
-import utils/[fixtures, lastrecords, vibfiles, waiting]
+import utils/[chosenref, faultyfs, fixtures, lastrecords, vibfiles, waiting]
 
 const Traces = 5 ## traces in each file of `oneRecord`
 
@@ -296,9 +315,302 @@ proc frozenPickFromAnotherFile() =
       st.onShow.id != other.id and not plot.waiting)
     doAssert plot.result.pick.traces == shown, "the reread shifted an id from another file"
 
+proc showsSpectrogram(st: var AppState; path: string) =
+  ## Shows `path` and its Spectrogram, answered, and stops the watch: the tests say what it saw.
+  st.apply Command(kind: ckShowFile, panel: MainPanel, path: path)
+  doAssert st.settle(st.sessions.len == 1 and st.mainView.laidOut)
+  st.folderWatch.stop()
+  st.apply Command(kind: ckOpenPlot, plotView: avSpectrogram)
+  doAssert st.settle(st.plots[0].result.gen > 0 and not st.plots[0].waiting)
+
+proc sees(st: var AppState; path: string; exists = true; changing = false; cut = false) =
+  ## Posts what the watch would say of `path`; `cut`: as if its last byte were gone.
+  var seen = WatchedFile(path: path, exists: exists, changing: changing, kind: fkSegy)
+  if exists:
+    seen.size = getFileSize(path) - ord(cut)
+    seen.modified = getLastModificationTime(path)
+  st.mailbox.post Msg(kind: mkWatched, watched: @[seen])
+
+proc setLength(st: var AppState; ms: float64; freeze = false) =
+  ## Sets the first window's length and whether it is frozen, in one command.
+  var params = st.plots[0].params
+  params.windowMs = ms
+  st.apply Command(kind: ckPlotDisplay, plot: st.plots[0].id, plotParams: params,
+    plotFrozen: freeze)
+
+proc freezes(st: var AppState; frozen = true) =
+  st.setLength(st.plots[0].params.windowMs, frozen)
+
+proc letGo(st: var AppState; path: string; typed = 0.0) =
+  ## The file is cut short: it is closed until it stops changing. A length `typed` before
+  ## that is never answered, for the close lies first in the inbox.
+  st.sees(path, changing = true, cut = true)
+  if typed > 0:
+    st.setLength(typed)
+    doAssert st.plots[0].waiting, "the typed length did not request an answer"
+  discard st.drainInbox()
+  doAssert st.sessions.len == 0 and not st.plots[0].waiting, "the file was not let go of"
+
+proc ofOnePiece(st: AppState; what: string; ms = 128.0) =
+  ## The first window waits for nothing and holds what its picture, of `ms`, is of.
+  let w = st.plots[0]
+  doAssert not w.waiting, what & ": it still waits"
+  doAssert w.params.windowMs == ms and w.result.pick.params.windowMs == ms, what &
+    ": settings of " & $w.params.windowMs & " ms over the picture of " &
+    $w.result.pick.params.windowMs
+  doAssert w.traces == w.result.pick.traces and w.record == w.result.pick.record and
+    w.file == w.result.pick.file, what & ": traces of " & w.record & " over the picture of " &
+    w.result.pick.record
+
+proc frozenWhileAway(fx: Fixtures) =
+  ## Freezes a window while the file it asked for is away, before and after that.
+  let path = canonical(fx.dir / "away.sgy")
+  oneRecord(path, 11)
+  template withWindow(body: untyped) =
+    block:
+      var st {.inject.} = initAppState(watchEvery = initDuration(hours = 1))
+      defer: st.shutdown()
+      st.showsSpectrogram(path)
+      body
+  withWindow:
+    st.letGo(path, typed = 256)
+    st.freezes()
+    st.ofOnePiece("frozen while the file was away")
+    st.sees(path)
+    doAssert st.settle(st.sessions.len == 1 and st.mainView.laidOut and st.jobs.active.len == 0)
+    st.ofOnePiece("the file back under a frozen window")
+    st.freezes(false)
+    doAssert st.settle(st.plots[0].traces == @[st.at(0, 0)] and not st.plots[0].waiting)
+    st.ofOnePiece("following again")
+  withWindow:
+    st.letGo(path)
+    st.setLength(256)
+    st.freezes()
+    st.ofOnePiece("typed and frozen while the file was away")
+  withWindow:
+    st.letGo(path)
+    st.setLength(256, freeze = true)
+    st.ofOnePiece("typed as it was frozen while the file was away")
+  withWindow:
+    st.letGo(path, typed = 256)
+    st.sees(path, exists = false)
+    discard st.drainInbox()
+    st.sees(path, changing = true)
+    discard st.drainInbox()
+    st.setLength(256)
+    st.freezes()
+    st.ofOnePiece("typed once the file was back")
+  withWindow: # frozen before the close
+    st.sees(path, changing = true, cut = true)
+    st.setLength(256)
+    st.freezes()
+    discard st.drainInbox()
+    st.ofOnePiece("frozen before the close")
+    var params = st.plots[0].params
+    params.floorDb = -40
+    st.apply Command(kind: ckPlotDisplay, plot: st.plots[0].id, plotParams: params,
+      plotFrozen: true)
+    doAssert st.plots[0].params.floorDb == -40, "a frozen window lost the colours' range set on it"
+  withWindow: # no answer yet
+    st.sees(path, changing = true, cut = true)
+    st.apply Command(kind: ckOpenPlot, plotView: avEnvelope, plotTraces: @[st.at(0, 0)])
+    st.apply Command(kind: ckClosePlot, plot: st.plots[0].id)
+    doAssert st.plots.len == 1 and st.plots[0].waiting
+    discard st.drainInbox()
+    doAssert st.sessions.len == 0 and st.plots[0].result.gen == 0
+    st.setLength(256)
+    st.freezes()
+    doAssert st.plots[0].params.windowMs == 256, "a window without an answer lost its setting"
+    doAssert st.plots[0].result.problem == "its file was closed"
+
+  withWindow: # the file is there, only busy: the answer under way is still taken
+    st.setLength(256, freeze = true)
+    discard st.jobs.submit(JobSpec(title: "Rewrite", lane: jlInteractive, exclusive: @[path]),
+      closeWork())
+    st.setLength(512, freeze = true)
+    doAssert st.plots[0].waiting and st.plots[0].asked >= st.plots[0].since,
+      "a busy file dropped the request under way"
+
+proc frozenOncePutOff(fx: Fixtures) =
+  ## Freezes a window whose request waits for the order of the record just shown, and one
+  ## whose file was read again a moment ago.
+  let records = canonical(pilotRecordsSegy(fx.dir))
+  block:
+    var st = initAppState(watchEvery = initDuration(hours = 1))
+    defer: st.shutdown()
+    st.showsSpectrogram(records)
+    st.apply Command(kind: ckGather, panel: MainPanel, gather: 1)
+    st.setLength(256)
+    doAssert st.plots[0].waiting and st.plots[0].asked < st.plots[0].since,
+      "the request was not put off"
+    st.freezes()
+    st.ofOnePiece("put off")
+  block:
+    let path = canonical(fx.dir / "carried.sgy")
+    oneRecord(path, 11)
+    var st = initAppState(watchEvery = initDuration(hours = 1))
+    defer: st.shutdown()
+    st.showsSpectrogram(path)
+    let old = st.onShow.id
+    st.apply Command(kind: ckReopen, reopenPath: path, openChoice: OpenChoice(verifyAll: true))
+    doAssert waitUntil(st.jobs.active.len == 0), "the reread did not finish"
+    st.setLength(256)
+    doAssert waitUntil((discard st.drainInbox(); st.sessions.anyIt(it.id != old)))
+    # (asked already, the answer of 256 ms comes; still put off, the picture stays of 128)
+    let asked = st.plots[0].asked >= st.plots[0].since
+    st.freezes()
+    doAssert st.settle(not st.plots[0].waiting and st.jobs.active.len == 0)
+    st.ofOnePiece("frozen after the return", if asked: 256.0 else: 128.0)
+    doAssert st.plots[0].traces == @[st.at(0, 0)], "the frozen window lost the same traces"
+
+proc frozenAwayInProject(fx: Fixtures) =
+  ## Steps to the next record, freezes while the file is away, and opens the project again.
+  privateAccess(AppState)
+  let project = fx.dir / "Away"
+  let path = canonical(pilotRecordsSegy(fx.dir))
+  var st = initAppState(watchEvery = initDuration(hours = 1))
+  defer: st.shutdown()
+  st.rememberFilesIn(fx.dir / "away-config")
+  st.apply Command(kind: ckNewProject, projectPath: project)
+  doAssert st.settle(st.inProject and st.jobs.active.len == 0)
+  st.apply Command(kind: ckShowFile, panel: MainPanel, path: path)
+  doAssert st.settle(st.mainView.shown.len == PilotSeismic and st.jobs.active.len == 0)
+  st.folderWatch.stop()
+  st.apply Command(kind: ckSelect, traces: @[st.at(0, 2)], mode: smReplace)
+  st.apply Command(kind: ckOpenPlot, plotView: avSpectrogram)
+  doAssert st.settle(st.plots[0].result.gen > 0 and not st.plots[0].waiting)
+  let count = st.onShow.len
+  let index = st.at(0, 2) - st.onShow.base
+  let next = st.at(1, 2)
+  st.sees(path, changing = true, cut = true)
+  st.apply Command(kind: ckGather, panel: MainPanel, gather: 1)
+  doAssert st.plots[0].waiting and st.plots[0].traces == @[next]
+  discard st.drainInbox()
+  doAssert not st.plots[0].waiting
+  st.freezes()
+  doAssert "trace 3 · FFID 1" in st.plots[0].title, st.plots[0].title
+  doAssert st.settle(st.closing.len == 0 and st.jobs.active.len == 0)
+  let kept = st.plotBook.book.resolveTraces(kpAnalysis, st.plots[0].id, count)
+  st.apply Command(kind: ckNewProject, projectPath: fx.dir / "Other")
+  doAssert st.settle(st.project.dir == fx.dir / "Other" and st.plots.len == 0 and
+    st.jobs.active.len == 0)
+  st.apply Command(kind: ckOpenProject, projectPath: project)
+  doAssert st.settle(st.project.dir == project and st.plots.len == 1 and st.jobs.active.len == 0)
+  st.freezes() # a window that waits to be restored stays as it is
+  st.apply Command(kind: ckShowFile, panel: MainPanel, path: path)
+  doAssert st.settle(st.sessions.len == 1 and st.mainView.laidOut and st.jobs.active.len == 0 and
+    st.plots[0].result.gen > 0 and not st.plots[0].waiting)
+  doAssert st.plots[0].traces == @[st.sessions[0].base + index] and
+    "trace 3 · FFID 1" in st.plots[0].title, "the project shows another record: " &
+    st.plots[0].title & ", it kept " & $kept
+  st.ofOnePiece("the project opened again")
+
+type WaitEnd = enum
+  weBack = "back"
+  weOther = "another file"
+  weRemoved = "removed"
+  weFailed = "cannot be opened"
+  weNoSeismic = "no seismic file"
+  weCancelled = "cancelled"
+
+proc waitEnds(fx: Fixtures; how: WaitEnd; typedAway: bool) =
+  ## A following window's typed length is used by the file that comes, and goes when none does.
+  privateAccess(AppState)
+  privateAccess(Pending)
+  let what = $how & (if typedAway: ", typed while away" else: "")
+  let path = canonical(fx.dir / ("wait " & $ord(how) & $ord(typedAway) & ".sgy"))
+  let other = canonical(fx.dir / "other.sgy")
+  oneRecord(path, 11)
+  oneRecord(other, 22)
+  var st = initAppState(watchEvery = initDuration(hours = 1))
+  defer: st.shutdown()
+  st.showsSpectrogram(path)
+  if typedAway:
+    st.letGo(path)
+    st.setLength(256)
+  else:
+    st.letGo(path, typed = 256)
+  doAssert st.settle(st.closing.len == 0 and st.jobs.active.len == 0)
+  doAssert st.plots[0].params.windowMs == 256, "the typed length did not wait for the file"
+  template opened(name: string): bool =
+    st.sessions.len == 1 and st.sessions[0].path == name and st.mainView.laidOut and
+      st.plots[0].result.pick.file == name.extractFilename and not st.plots[0].waiting and
+      st.plots[0].traces[0] in st.sessions[0]
+  case how
+  of weBack, weOther:
+    if how == weBack: st.sees(path)
+    else: st.apply Command(kind: ckShowFile, panel: MainPanel, path: other)
+    doAssert st.settle(opened(if how == weBack: path else: other)), what & ": not shown"
+    doAssert st.plots[0].params.windowMs == 256, what & ": the typed length was not used"
+    st.ofOnePiece(what, 256)
+  of weRemoved, weFailed, weNoSeismic, weCancelled:
+    case how
+    of weRemoved: st.sees(path, exists = false)
+    of weNoSeismic:
+      writeFile(path, "no seismic file")
+      st.sees(path)
+    else:
+      install()
+      fault(path, if how == weFailed: fkFail else: fkHang,
+        if how == weFailed: {foMapped} else: {foHeaders})
+      st.sees(path)
+    if how == weCancelled:
+      doAssert waitUntil((discard st.drainInbox(); hung() > 0)), "no open was held"
+      doAssert st.plots[0].params.windowMs == 256, "the typed length did not wait for the file"
+      st.apply Command(kind: ckCancelJob, job: st.opening[^1].job)
+      release(path)
+    discard st.drainInbox()
+    doAssert st.settle(st.jobs.active.len == 0 and st.opening.len == 0)
+    if how notin {weRemoved, weNoSeismic}:
+      releaseAll()
+      setFsHook(nil)
+      setIoHook(nil)
+    doAssert st.sessions.len == 0
+    st.ofOnePiece(what)
+    st.setLength(256)
+    discard st.drainInbox()
+    doAssert st.plots[0].params.windowMs == 256, "a setting typed after the wait was undone"
+    st.apply Command(kind: ckShowFile, panel: MainPanel, path: other)
+    doAssert st.settle(opened(other)), what & ": the next file was not shown"
+    st.ofOnePiece("the next file", 256)
+
+proc correlatedCopyCloses(fx: Fixtures) =
+  ## The file changes under its correlated copy and cannot be opened again: the copy closes.
+  let path = canonical(fx.dir / "copy.sgy")
+  oneRecord(path, 11)
+  var st = initAppState(watchEvery = initDuration(hours = 1))
+  defer: st.shutdown()
+  st.apply Command(kind: ckShowFile, panel: MainPanel, path: path)
+  doAssert st.settle(st.sessions.len == 1 and st.mainView.laidOut)
+  st.folderWatch.stop()
+  st.readyArchive(fx.dir / "copy-refs")
+  doAssert st.settle(st.referencesLoaded), "the archive was not read"
+  st.apply Command(kind: ckStoreReference, refStore: StoredReference(name: "short",
+    trace: st.sessions[0].base, fromMs: 0, toMs: 100))
+  doAssert st.settle(st.references.entries.len == 1), "the reference was not stored"
+  st.apply Command(kind: ckSelectReference, refId: st.references.entries[0].id)
+  st.apply Command(kind: ckCorrelate, panel: MainPanel, correlate: true)
+  doAssert st.settle(st.mainView.laidOut and st.onShow.derived and st.jobs.active.len == 0)
+  st.apply Command(kind: ckOpenPlot, plotView: avSpectrogram)
+  doAssert st.settle(st.plots[0].result.gen > 0 and not st.plots[0].waiting)
+  doAssert st.plots[0].traces[0] in st.onShow
+  install()
+  fault(path, fkFail, {foMapped})
+  st.sees(path, cut = true)
+  discard st.drainInbox()
+  doAssert waitUntil(st.jobs.active.len == 0), "the reread did not end"
+  # its failure lies in the inbox, so no answer of the typed length is taken before the close
+  st.setLength(256)
+  doAssert st.plots[0].waiting, "the typed length did not request an answer"
+  doAssert st.settle(st.sessions.len == 0 and st.jobs.active.len == 0), "the copy stayed open"
+  releaseAll()
+  setFsHook(nil)
+  setIoHook(nil)
+  st.ofOnePiece("the correlated copy closed")
+
 proc main*() =
-  ## Check the three ways a file is read again, each with a frozen window too, and what
-  ## the project keeps of a frozen window.
+  ## Check the three ways a file is read again, each with a frozen window too, what the
+  ## project keeps of a frozen window, and a file that is away for a while or for good.
   for freeze in [false, true]:
     readAgain(replace = false, freeze)
     rereadForce(replace = false, freeze)
@@ -311,5 +623,12 @@ proc main*() =
   correlationInProject()
   frozenInProject()
   frozenPickFromAnotherFile()
+  withFixtures fx:
+    fx.frozenWhileAway()
+    fx.frozenOncePutOff()
+    fx.frozenAwayInProject()
+    for how in WaitEnd:
+      for typedAway in [false, true]: fx.waitEnds(how, typedAway)
+    fx.correlatedCopyCloses()
 
 when isMainModule: main()

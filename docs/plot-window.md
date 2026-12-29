@@ -1162,7 +1162,8 @@ the first trace's record name has changed, the window stays empty and says why.
 
 When a file is read again during a calculation, a following window uses the settings you
 entered for its next calculation. A frozen window returns to the settings of its displayed
-result. Closing the file during a calculation also brings back the displayed result's settings.
+result. Closing the file during a calculation also brings back the displayed result's settings,
+and so does a file that is removed, cannot be read or whose reopen is cancelled.
 
 viewSEG recalculates results once traces are available. Held cursors and plot zoom start
 at their defaults.

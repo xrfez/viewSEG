@@ -1611,6 +1611,8 @@ proc onDisk*(state: var AppState; w: WatchedFile) =
         state.log.add(sevInfo, name, name & " is being changed by another program: it is " &
           "shown again once it stops changing.")
   elif state.reopens.anyIt(it.path == w.path):
+    if w.exists: state.onDiskSaid.mgetOrPut(w.path, {}).excl dmGone
+    else: state.onDiskSaid.mgetOrPut(w.path, {}).incl dmGone
     if not w.exists or (w.changing and not w.first): state.waitAgain(w.path)
     elif not w.changing: state.showAgain(w.path)
 
