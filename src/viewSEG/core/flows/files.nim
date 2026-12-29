@@ -551,6 +551,8 @@ proc carryOver(state: var AppState; c: Carry; i: int) =
             # A window can also hold traces from another file.
             for t in state.plots[w].traces.mitems:
               if t in old: t += shift
+            for t in state.plots[w].result.pick.traces.mitems:
+              if t in old: t += shift
             inc state.plots[w].revision
             if not state.plots[w].frozen: state.askReopenedPlot(w)
         for id in c.spectra:

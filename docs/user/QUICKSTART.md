@@ -3272,8 +3272,10 @@ that showed the file keeps its own component filter. A panel opening it for the 
 time starts with all components on.
 The selection and the trace positions in the FFT and analysis windows carry over only
 when viewSEG can confirm the same traces. When a replacement file opens, a following
-window chooses traces in the record now shown and names them. A frozen window keeps its
-picture and name. Kills and polarity reversals stay. The survey is matched again when
+window chooses traces in the record now shown and names them. If the reopen interrupts
+an analysis, a following window uses the settings you entered when it recalculates. A
+frozen window keeps its picture, name and the settings used for that picture. Kills and
+polarity reversals stay. The survey is matched again when
 the trace count is the same. Messages reports the match and any dropped selection or
 survey join. When a correlated copy replaces the one shown, the panel keeps its component
 filter and the selection moves if the raw traces are the same. The file is opened first

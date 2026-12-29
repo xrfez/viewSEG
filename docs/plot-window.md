@@ -1160,6 +1160,10 @@ its trace order and plot filters, and a frozen f-k also keeps its time box. It w
 to open its file, then reads the traces with today's edits. If a saved trace is missing or
 the first trace's record name has changed, the window stays empty and says why.
 
+When a file is read again during a calculation, a following window uses the settings you
+entered for its next calculation. A frozen window returns to the settings of its displayed
+result. Closing the file during a calculation also brings back the displayed result's settings.
+
 viewSEG recalculates results once traces are available. Held cursors and plot zoom start
 at their defaults.
 A cross-correlation or an envelope measured against the record's own reference is measured

@@ -834,13 +834,14 @@ proc watchOpen*(state: var AppState; again = "") =
     if r.path notin paths: paths.add r.path
   if paths.len > 0 or not state.watch.isNil: state.folderWatch.watchOpen(paths, again)
 
-proc dropPick[W: SpectrumWindow | AnalysisWindow](w: var W; since: uint64) =
-  ## The file closed before the reply. Discard the request and any reply already posted:
-  ## the window asks for nothing but what its answer on show is of.
+proc dropPick[W: SpectrumWindow | AnalysisWindow](w: var W; since: uint64; restoreShown = true) =
+  ## Discard the unanswered request. A following analysis window can reuse its pending
+  ## settings when the file is read again.
   w.since = since
   w.waiting = false
-  when w is SpectrumWindow: w.backTo(w.spectrum.pick)
-  else: w.backTo(w.result.pick)
+  if restoreShown:
+    when w is SpectrumWindow: w.backTo(w.spectrum.pick)
+    else: w.backTo(w.result.pick)
   inc w.revision
 
 proc closeSession*(state: var AppState; i: int; quiet = false; keepLayers = false) =
@@ -852,8 +853,8 @@ proc closeSession*(state: var AppState; i: int; quiet = false; keepLayers = fals
   ## entry. The log says "Closed" after the last closing entry for the path is released
   ## if that close was explicit (`quiet` is false), no open or prepare job is in flight
   ## for the path, and no open or prepared session holds it. With `keepLayers`, panels
-  ## keep their display, order and view for the reopened file. They show nothing
-  ## meanwhile. FFT and analysis windows keep the last answer and the traces it names.
+  ## keep their display, order and view for the reopened file. FFT and analysis windows
+  ## keep the last answer. An analysis window that follows keeps its settings for the reread.
   let tookMoves = state.keyHolder(state.sessions[i]) == state.sessions[i].id
   var s = move state.sessions[i]
   state.sessions.delete(i)
@@ -908,7 +909,7 @@ proc closeSession*(state: var AppState; i: int; quiet = false; keepLayers = fals
         pw.since = state.plotGen
         inc pw.revision
       if pw.waiting:
-        pw.dropPick(state.plotGen + 1)
+        pw.dropPick(state.plotGen + 1, restoreShown = not keepLayers or pw.frozen)
         if pw.result.gen == 0:
           pw.result.problem = "its file was closed"
   for k in 0 ..< state.spectra.len:

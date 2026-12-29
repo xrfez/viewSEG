@@ -16,13 +16,17 @@
 ## stamps blind to a frozen window's traces (`plotbook.stamp`), "the project kept traces the
 ## frozen window does not show"; without the options in the stamp, "the project kept options
 ## from the dropped pick".
+## With every reread reverting the pending pick, "reread lost the typed window length"
+## and "reread lost the typed force or target". Without reverting a frozen or closed window,
+## "the abandoned window length was kept".
+## With every id in the displayed pick shifted, "the reread shifted an id from another file".
 
 import std/[assertions, importutils, os, strutils, times]
 import parseSEG
 import viewSEG/core/[openchoice, panels, selection, watch]
 import viewSEG/core/state {.all.}
 import viewSEG/core/app/plotbook
-import utils/[fixtures, lastrecords, waiting]
+import utils/[fixtures, lastrecords, vibfiles, waiting]
 
 const Traces = 5 ## traces in each file of `oneRecord`
 
@@ -76,11 +80,23 @@ proc readAgain(replace, freeze: bool; count = Traces; fromWatch = false) =
       st.mailbox.post Msg(kind: mkWatched, watched: @[changed])
     else:
       st.apply Command(kind: ckReopen, reopenPath: path, openChoice: OpenChoice(verifyAll: true))
+      # Take the reopened file before the answer using the new length.
+      doAssert waitUntil(st.jobs.active.len == 0), "the reread did not finish"
+    var params = plot.params
+    let oldMs = params.windowMs
+    params.windowMs *= 2
+    st.apply Command(kind: ckPlotDisplay, plot: plot.id, plotParams: params, plotFrozen: freeze)
+    doAssert plot.waiting, "the new length did not request an answer"
     doAssert st.settle(st.sessions.len == 1 and st.sessions[0].id != old and
       st.mainView.laidOut and st.jobs.active.len == 0 and not live.waiting)
     doAssert st.plots.len == 1 and st.spectra.len == 2,
       "a changed trace count closed the plot windows"
     doAssert st.settle(not plot.waiting and not fft.waiting)
+    if freeze:
+      doAssert plot.params.windowMs == oldMs, "the abandoned window length was kept"
+    else:
+      doAssert plot.params.windowMs == params.windowMs and
+        plot.result.pick.params.windowMs == params.windowMs, "reread lost the typed window length"
     let now = @[st.at(0, 2)]
     let ffid = if replace and not freeze: "FFID 99" else: "FFID 11"
     doAssert "trace 3 · " & ffid in plot.title,
@@ -211,21 +227,89 @@ proc optionsInProject(freeze: bool) =
       params.windowMs, "the project did not record the pending options"
     st.apply Command(kind: ckClose, file: st.onShow.id)
     doAssert st.settle(st.jobs.active.len == 0)
-    doAssert plot.params.windowMs == shown.params.windowMs and plot.traces == shown.traces
+    doAssert plot.params.windowMs == shown.params.windowMs and plot.traces == shown.traces,
+      "the abandoned window length was kept"
     doAssert copy.restore(st.plotBook.book, startup = false).plots[0].params.windowMs ==
       shown.params.windowMs, "the project kept options from the dropped pick"
+
+proc rereadForce(replace, freeze: bool) =
+  withFixtures fx:
+    let path = fx.vibFourSegy()
+    let other = fx.vibFourAgainSegy()
+    var st = initAppState(watchEvery = initDuration(hours = 1))
+    defer: st.shutdown()
+    st.apply Command(kind: ckShowFile, panel: MainPanel, path: path)
+    doAssert st.settle(st.sessions.len == 1 and st.mainView.laidOut)
+    st.folderWatch.stop()
+    let old = st.onShow.id
+    st.apply Command(kind: ckOpenPlot, plotView: avVibrator, plotTraces: @[st.at(0, 0)])
+    template plot: untyped = st.plots[0]
+    doAssert st.settle(not plot.waiting and plot.result.plots.len > 0)
+    let shown = plot.params
+    if replace: moveFile(other, path)
+    st.apply Command(kind: ckReopen, reopenPath: path, openChoice: OpenChoice(verifyAll: true))
+    doAssert waitUntil(st.jobs.active.len == 0), "the reread did not finish"
+    var params = shown
+    (params.forceHundredPct, params.targetPct) = (12345.0, 60.0)
+    st.apply Command(kind: ckPlotDisplay, plot: plot.id, plotParams: params, plotFrozen: freeze)
+    doAssert plot.waiting and plot.params.forceHundredPct == 12345 and plot.params.targetPct == 60
+    doAssert st.settle(st.sessions.len == 1 and st.onShow.id != old and st.mainView.laidOut and
+      st.jobs.active.len == 0 and not plot.waiting)
+    if freeze:
+      doAssert plot.params == shown, "the abandoned force or target was kept"
+    else:
+      let answered = plot.result.pick.params
+      doAssert plot.params.forceHundredPct == 12345 and plot.params.targetPct == 60 and
+        answered.forceHundredPct == 12345 and answered.targetPct == 60,
+        "reread lost the typed force or target"
+
+proc frozenPickFromAnotherFile() =
+  withFixtures fx:
+    let first = fx.dir / "first.sgy"
+    let second = fx.dir / "second.sgy"
+    oneRecord(first, 11)
+    oneRecord(second, 22)
+    var st = initAppState(watchEvery = initDuration(hours = 1))
+    defer: st.shutdown()
+    st.apply Command(kind: ckShowFile, panel: MainPanel, path: first)
+    doAssert st.settle(st.sessions.len == 1 and st.mainView.laidOut)
+    st.apply Command(kind: ckOpen, paths: @[second])
+    doAssert st.settle(st.sessions.len == 2 and st.mainView.laidOut and st.onShow.path == second)
+    let other = st.onShow
+    st.apply Command(kind: ckOpenPlot, plotView: avEnvelope, plotTraces: @[other.base])
+    st.apply Command(kind: ckPlotDisplay, plot: st.plots[0].id, plotParams: st.plots[0].params,
+      plotFrozen: true)
+    st.apply Command(kind: ckShowFile, panel: MainPanel, path: first)
+    doAssert st.settle(st.sessions.len == 2 and st.mainView.laidOut and st.onShow.path == first)
+    let shown = @[st.at(0, 2)]
+    st.apply Command(kind: ckOpenPlot, plotView: avSpectrogram, plotTraces: shown)
+    template plot: untyped = st.plots[1]
+    doAssert st.settle(not plot.waiting and plot.result.pick.traces == shown)
+    st.apply Command(kind: ckSelect, traces: @[other.base + 2], mode: smReplace)
+    st.apply Command(kind: ckReopen, reopenPath: second, openChoice: OpenChoice(verifyAll: true))
+    doAssert waitUntil(st.jobs.active.len == 0), "the reread did not finish"
+    st.apply Command(kind: ckShowFile, panel: MainPanel, path: second)
+    doAssert plot.waiting and plot.traces == @[other.base + 2],
+      "the window did not ask for the other file"
+    st.apply Command(kind: ckPlotDisplay, plot: plot.id, plotParams: plot.params, plotFrozen: true)
+    doAssert st.settle(st.mainView.laidOut and st.onShow.path == second and
+      st.onShow.id != other.id and not plot.waiting)
+    doAssert plot.result.pick.traces == shown, "the reread shifted an id from another file"
 
 proc main*() =
   ## Check the three ways a file is read again, each with a frozen window too, and what
   ## the project keeps of a frozen window.
   for freeze in [false, true]:
     readAgain(replace = false, freeze)
+    rereadForce(replace = false, freeze)
     when not defined(windows): # replacing an open mapped file requires delete sharing
       readAgain(replace = true, freeze)
       readAgain(replace = true, freeze, Traces + 1)
       readAgain(replace = true, freeze, fromWatch = true)
+      rereadForce(replace = true, freeze)
     optionsInProject(freeze)
   correlationInProject()
   frozenInProject()
+  frozenPickFromAnotherFile()
 
 when isMainModule: main()

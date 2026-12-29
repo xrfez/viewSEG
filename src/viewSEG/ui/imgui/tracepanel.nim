@@ -458,21 +458,24 @@ proc lastPositions(tp: var TracePanelUi; tiles: openArray[Tile]; st: AppState;
   ## The positions of the traces selected last that the tiles hold, as the record
   ## `panels[k]` shows has them (`lastTracesHere`), ascending, each once; found again only
   ## when an answer or the tiles change.
-  var ids = newSeq[uint64](tiles.len)
-  for i in 0..<tiles.len: ids[i] = tiles[i].id
-  let key = (st.lastTracesAsked, ids)
-  if key != tp.lastKey:
-    tp.lastKey = key
+  if st.lastTracesKept == 0:
     tp.lastAt.setLen 0
-    let found = st.lastTracesHere(k).traces.toHashSet
-    if found.len > 0:
-      for t in tiles:
-        let r = t.request
-        for row, trace in t.traces:
-          if row < r.count and trace in found: tp.lastAt.add r.position(row)
-      tp.lastAt.sort()
-      tp.lastAt = tp.lastAt.deduplicate(isSorted = true)
-  tp.lastAt
+  else:
+    var ids = newSeq[uint64](tiles.len)
+    for i in 0..<tiles.len: ids[i] = tiles[i].id
+    let key = (st.lastTracesAsked, ids)
+    if key != tp.lastKey:
+      tp.lastKey = key
+      tp.lastAt.setLen 0
+      let found = st.lastTracesHere(k).traces.toHashSet
+      if found.len > 0:
+        for t in tiles:
+          let r = t.request
+          for row, trace in t.traces:
+            if row < r.count and trace in found: tp.lastAt.add r.position(row)
+        tp.lastAt.sort()
+        tp.lastAt = tp.lastAt.deduplicate(isSorted = true)
+  result = tp.lastAt
 
 proc drawTraceMarkers(at: openArray[int]; last: bool; view: Viewport; layout: PanelLayout;
     m: Turn; plotPos, plotSize: ImVec2_c; flagSpace: float32; t: Theme; marks: var Marks) =

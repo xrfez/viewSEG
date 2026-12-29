@@ -57,12 +57,17 @@
 ## `core/flows/base.nim`: only walking `core/flows/` names it.
 
 ## Without the usable length check the Envelope called a single reference sample usable.
+## Without recording filters before a missing-reference answer, "the correlation report lost
+## the plot filter".
+## Without carrying the displayed pick on reread, "the report names the original file's ids".
+## Without the pick on the missing-file answer, "closing the file erased the correlation title".
 
 import std/[assertions, importutils, json, math, options, os, sequtils, strutils]
 import parseSEG
-import viewSEG/core/[analysis, refdocs, references, state]
+import viewSEG/core/[analysis, processing, refdocs, references, state]
 import viewSEG/core/jobs
 import viewSEG/remote/schema
+from viewSEG/remote/tools import Frontend, stateReport
 import utils/[chosenref, fixtures, waiting]
 
 const
@@ -246,6 +251,20 @@ proc main*() =
       let w = st.openCorr(@[base + 1])
       doAssert st.plots[w].result.problem == NoReferenceChosen, st.plots[w].result.problem
       doAssert st.plots[w].result.plots.len == 0, "none chosen still drew a curve"
+      st.apply Command(kind: ckSelectReference, refId: id)
+
+    block no_reference_reports_the_plots_filter:
+      st.apply Command(kind: ckSelectReference, refId: "")
+      let w = st.openCorr(@[base + 1])
+      st.apply Command(kind: ckProcessing, panel: MainPanel,
+        processing: Processing(band: pbBandPass, f1: 5, f2: 8, f3: 40, f4: 50))
+      let report = parseJson(st.stateReport(Frontend(), """{"parts": ["plots"]}"""))
+      let plots = parseJson(report["content"][0]["text"].getStr)["plots"]
+      doAssert plots[w]["problem"].getStr == NoReferenceChosen
+      doAssert plots[w]["filters"].getStr == "5-8-40-50 Hz",
+        "the correlation report lost the plot filter: " & $plots[w]["filters"]
+      st.apply Command(kind: ckClosePlot, plot: st.plots[w].id)
+      st.apply Command(kind: ckProcessing, panel: MainPanel, processing: Processing())
       st.apply Command(kind: ckSelectReference, refId: id)
 
     block deleted:
@@ -486,6 +505,26 @@ proc main*() =
       doAssert said, "choosing none did not say to choose one"
       discard st.shutdown()
 
+  block record_reference_close_keeps_its_title:
+    withFixtures fx:
+      var st = initAppState()
+      defer: discard st.shutdown()
+      st.readyArchive(fx.dir / "refs")
+      st.apply Command(kind: ckShowFile, panel: MainPanel, path: fx.delayed())
+      doAssert st.settle(st.sessions.len == 1 and st.panel(MainPanel).laidOut and
+        st.referencesLoaded)
+      let base = st.sessions[0].base
+      st.apply Command(kind: ckPilotReference, refFromRecord: PilotRule(name: "record reference",
+        aux: true, trace: 1, startMs: 0, spanMs: 500))
+      doAssert st.settle(st.references.entries.len == 1)
+      st.apply Command(kind: ckSelectReference, refId: st.references.entries[0].id)
+      let w = st.openCorr(@[base + 1])
+      doAssert st.plots[w].result.plots.len > 0, st.plots[w].result.problem
+      let title = st.plots[w].title
+      st.apply Command(kind: ckClose, file: st.sessions[0].id)
+      doAssert st.plots[w].result.problem == NoFilePilot, st.plots[w].result.problem
+      doAssert st.plots[w].title == title, "closing the file erased the correlation title"
+
   block frozen_reopen_keeps_the_picture:
     # Reopen with options shifts the trace ids. A frozen correlation keeps
     # the picture it had; one that is not frozen is asked again.
@@ -566,10 +605,16 @@ proc main*() =
         "a frozen correlation changed its curve"
       doAssert st.plots[held].traces[0] == st.sessions[0].base + 1,
         "the frozen window kept the old ids: " & $st.plots[held].traces
+      template reportedTraces: JsonNode =
+        parseJson(parseJson(st.stateReport(Frontend(),
+          """{"parts": ["plots"]}"""))["content"][0]["text"].getStr)["plots"][held]["traces"]
+      let reopenedTraces = %(@[st.sessions[0].base + 1])
+      doAssert reportedTraces == reopenedTraces, "the report names the original file's ids"
       st.plots[held].panel = NoPanel
       st.apply Command(kind: ckPlotDisplay, plot: st.plots[held].id,
         plotParams: st.plots[held].params, plotFrozen: false)
       doAssert not st.plots[held].waiting, "unfreezing an answered correlation marked it as waiting"
+      doAssert reportedTraces == reopenedTraces, "unfreezing brought back the original file's ids"
       st.apply Command(kind: ckClose, file: st.sessions[0].id)
       st.apply Command(kind: ckPlotDisplay, plot: st.plots[freezing].id,
         plotParams: st.plots[freezing].params, plotFrozen: false)

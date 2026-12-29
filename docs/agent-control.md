@@ -405,6 +405,8 @@ refused when no table part is named, and a non-zero `offset` when more than one 
   with its id and options. Following windows fill when a record is shown. Frozen windows
   wait for their file and its edits, then use the saved traces and filters. The `problem`
   field describes an empty frozen window while it waits or if its saved pick no longer fits.
+  After a reopen confirms the same traces, a frozen analysis reports their ids in the
+  reopened file. A correlation awaiting a reference reports the plot's filter settings.
 - `spectrumOptions`: Use `{"parts":["spectrumOptions"]}` for the controls of every spectrum
   window, the live panel first (`spectrum.0.*`), then each FFT window by its id
   (`spectrum.2.*`), each window's rows in draw order: dB, Linear, Log frequency, Raw,

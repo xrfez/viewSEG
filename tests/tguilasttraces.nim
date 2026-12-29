@@ -8,12 +8,15 @@
 ## Seen to fail: with the outlined markers not drawn, "no light marker in the other file";
 ## with Esc offered only while a trace is selected, "Esc left the light marker".
 ## Without the same check for remembered traces on the map, Esc there left them too.
+## Without skipping the position lookup when none are kept, "an empty selection rebuilt the
+## tile key".
 ##
 ## Needs a display: run under the tester, which gives each file its own.
 
-import std/[monotimes, options, os]
-import viewSEG/core/[geometry, panels, state]
+import std/[assertions, importutils, monotimes, options, os]
+import viewSEG/core/[geometry, panels, state, tiles]
 import viewSEG/ui/imgui/app
+import viewSEG/ui/imgui/tracepanel {.all.}
 import utils/[fixtures, waiting]
 
 const sample = currentSourcePath().parentDir.parentDir / "samples" / "land" / "shots.sgy"
@@ -89,6 +92,13 @@ proc scene(fx: Fixtures; theme: ThemeChoice; name: string) =
 
 proc main*() =
   ## Check the markers and Esc in both themes.
+  block no_traces_remembered:
+    privateAccess(TracePanelUi)
+    let st = AppState()
+    let key = (1, @[1'u64])
+    var panel = TracePanelUi(lastKey: key, lastAt: @[3])
+    doAssert panel.lastPositions([Tile(id: 2)], st, 0).len == 0, "an old marker stayed"
+    doAssert panel.lastKey == key, "an empty selection rebuilt the tile key"
   doAssert fileExists(sample), sample
   withFixtures fx:
     scene(fx, forceDark, "dark")
