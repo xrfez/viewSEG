@@ -5,6 +5,8 @@
 **Target force (%)** in the Vibrator window is greyed until a trace of the sweep is
 selected; before, a value typed without a trace was lost. The limits can be typed at once.
 
+Existing seismic index caches are rebuilt once, when a file is first opened with parseSEG 0.33.0.
+
 Switching a component off and on again brings back the first-break fit of the components
 shown. Before, the model line, the gain around the first break, the flags and the checks
 could keep the fit of another component.
