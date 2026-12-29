@@ -783,7 +783,7 @@ proc sliceOptionsNamed() =
       doAssert not reply.isError and reply.body.hasKey("sliceOptions"),
         "the named Slice read was refused"
       let rows = reply.body["sliceOptions"]["options"]
-      doAssert rows.len == 15
+      doAssert rows.len == 16
       for row in rows:
         let id = row["id"].getStr
         let enabled = if id in ["slice.text", "slice.binary"]: headers
@@ -791,14 +791,16 @@ proc sliceOptionsNamed() =
         doAssert row["available"].getBool == enabled, id & " availability"
         doAssert row.hasKey("whyNot") != enabled, id & " reason"
         doAssert row.hasKey("change") != row.hasKey("refused"), id
-      doAssert rows[10]["value"].getStr == st.windows.slice.name
-      doAssert rows[11]["whyNot"].getStr == st.cutProblem
+      doAssert rows[3]["id"].getStr == "slice.start" and rows[3]["unit"].getStr == "ms"
+      doAssert rows[3]["value"].getStr == $st.windows.slice.startMs
+      doAssert rows[11]["value"].getStr == st.windows.slice.name
+      doAssert rows[12]["whyNot"].getStr == st.cutProblem
     doAssert not st.inProject
     check()
     let rows = st.stateReport(fe, """{"parts":["sliceOptions"]}""").body["sliceOptions"]["options"]
-    doAssert rows[6]["whyNot"].getStr ==
-      "Open or make a writable project to keep text header templates.", "slice.text needs a project"
     doAssert rows[7]["whyNot"].getStr ==
+      "Open or make a writable project to keep text header templates.", "slice.text needs a project"
+    doAssert rows[8]["whyNot"].getStr ==
       "Open or make a writable project to keep binary header sets.", "slice.binary needs a project"
     doAssert not st.stateReport(fe, "{}").body.hasKey("sliceOptions"), "Slice in overview"
     doAssert not st.stateReport(fe, """{"parts":["generateOptions"]}""").body.hasKey(

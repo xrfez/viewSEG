@@ -22,9 +22,8 @@
   for a conversion that keeps source and receiver lines, fractional points and point indices.
   A SEG-Y template uses the station fields its own headers provide.
   [Output](user/QUICKSTART.md#output)
-- **Set a pre-shot start in the Slice by shot log window, slice into receiver
-  gathers or correct clock drift.** The window writes shot records beginning
-  at the shot time. Correct the clock times before slicing. To inspect one
+- **Slice into receiver gathers or correct clock drift.** The window writes
+  shot records. Correct the clock times before slicing. To inspect one
   receiver across shot records, open a receiver gather from the Files list.
   [Slice by shot log](user/slice-by-shot-log.md) ·
   [Receiver gathers](user/QUICKSTART.md#receiver-gather-across-files)

@@ -75,7 +75,7 @@ proc main*() =
     # the project's layout already keeps a choice, as after an earlier session
     proc keep(f: FrameInfo): bool =
       f.apply Command(kind: ckWindows, window: widSlice,
-        windowPatch: WindowPatch(slice: SlicePatch(format: some(sfkSegy),
+        windowPatch: WindowPatch(slice: SlicePatch(startMs: some(-200.5), format: some(sfkSegy),
           order: some(sokStation))))
       true
     var before = ""
@@ -96,8 +96,9 @@ proc main*() =
         f.click(f.markOf(ItemName).centre)
       f.has("cut")
     step("the item opens the dialog", proc (f: FrameInfo): bool = true, openItem)
-    proc shownKept(f: FrameInfo): bool = f.has("cut.format SEG-Y.on")
-    step("the dialog shows the kept format", proc (f: FrameInfo): bool = true, shownKept)
+    proc shownKept(f: FrameInfo): bool =
+      f.has("cut.format SEG-Y.on") and f.has("cut.startMs -200.5")
+    step("the dialog shows the kept format and start", proc (f: FrameInfo): bool = true, shownKept)
     var frames = 0
     proc stillSame(f: FrameInfo): bool =
       inc frames

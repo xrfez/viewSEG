@@ -17,12 +17,13 @@
 ## card after close, "joined-slice: wrong survey positions card". With the command not
 ## handing the units in force to the job, "the survey's unit did not reach the slice: 1".
 
-import std/[assertions, importutils, options, os, sequtils, sets, strutils]
+import std/[assertions, importutils, json, options, os, sequtils, sets, strutils]
 import parseSEG
 import parseSEG/model/traceindex
-import viewSEG/core/[cutgather, jobs, join, outputtext, recordingkind, session, shotlog]
+import viewSEG/core/[agentask, cutgather, jobs, join, outputtext, recordingkind, session, shotlog]
 import viewSEG/core/app/surveystate
 import viewSEG/core/state {.all.}
+import viewSEG/remote/tools
 import utils/waiting
 
 const
@@ -177,6 +178,24 @@ proc main*() =
     doAssert st.settle(not st.cutRunning and st.cutOutcome.startsWith("The slice failed")),
       "the refusal of a name in use was not said: " & st.cutOutcome
     doAssert st.cutWritten.len == 0
+    let beforeShot = dir / "out" / "before-shot.sgd"
+    st.agentLevel = alWrite
+    var applied = false
+    let answer = st.runCommand(Frontend(), $(%*{"kind": "slice by shot log", "cutDest": beforeShot,
+      "cutOptions": {"recordMs": 1000, "startMs": -1200.5}}), applied)
+    let ask = parseJson(parseJson(answer)["content"][0]["text"].getStr)
+    doAssert not applied and ask{"status"}.getStr == "asked", answer
+    doAssert st.answer(ask["ask"].getStr, aaOnce) == ""
+    st.takeAsks()
+    doAssert st.settle(not st.cutRunning and fileExists(beforeShot)), st.cutOutcome
+    var early = openSeismic(beforeShot, keys = true)
+    doAssert early.len == 4, "a shot whose record starts before the file was kept"
+    doAssert early.traceKeys(0).firstSampleUs == some(BaseUs + 799_500),
+      "the fractional start did not reach the SEG-D clock"
+    let samples = early.readTraces(0..0)
+    early.close()
+    doAssert samples.shape[1] == 500 and samples[0, 0] == 400 and samples[0, 499] == 899,
+      "the record ending before the shot did not keep the requested samples"
     discard st.shutdown()
 
   block slice_position_card:

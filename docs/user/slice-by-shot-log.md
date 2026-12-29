@@ -122,8 +122,11 @@ From the top:
   no shots).
 - **Record length (ms):** how long each record is. It starts at 10000. It must be a whole
   number of samples; the window says when it is not, and what the interval is.
-- Every record **begins at the shot's time**, so there is no start to set. The length must be
-  under 2147 s.
+- **Start (ms from the shot; negative is before):** 0 starts at the shot, a negative value
+  includes time before it, and a positive value starts after it. The project remembers the
+  start for both file and folder slices. The alignment handles starts between samples.
+  A record can end before the shot if its length is shorter than the pre-shot interval.
+  The end of the window must be under 2147 s from the shot.
 - **Alignment:** what is done when a record starts between two samples of the recording.
   **Nearest sample** starts at the nearest one and interpolates nothing. **Linear**, **Cubic**
   and **Sinc** shift the part of the start between two samples out by that interpolation; Sinc is the
@@ -175,7 +178,7 @@ slice: the window says how many of its files can be sliced and how many shots th
 recordings of 5 files can be sliced (14 shots)"), and names the files that cannot, with the
 reason: not a SEG-Y, SEG-D or SEG-2 file, a vibrator signature file, not a continuous receiver
 gather (the sentence of the single slice), no shot whose record starts inside the recording, or a slice that would not be written (below). The check is made again when the
-log, the record length, the alignment, the format or the destination changes.
+log, the start, the record length, the alignment, the format or the destination changes.
 
 **Slice the folder** starts one job (the Jobs window shows it and can cancel it). Each
 recording is sliced as a single file is, with the same options, and writes a file of its own
@@ -206,8 +209,8 @@ removes the part file of the one being written; files already finished stay. The
 never changed.
 
 What the check found about each file is kept while the file's size and time and the kind you set
-for it stay as they are, so changing the record length, the alignment, the format or the
-destination does not read the files again; the check waits until you leave the record length
+for it stay as they are, so changing the start, record length, alignment, format or
+destination does not read the files again. The check waits until you leave either time
 box. The facts also change with the vendor header maps in force, so loading a map checks the
 files again. A file replaced by another of the same size and time is not read again until you
 choose the folder again.
@@ -306,8 +309,9 @@ choose the folder again.
   like the start time: if the recording's trigger was some time before or after its first
   sample, that gap is not kept. A trigger field the map gives no unit is set only when, in the
   recording, it held the same value as the start time in the same form; otherwise it keeps the
-  recording's value, and Messages counts those traces. A record begins at the shot's time: its
-  time is the first sample's less the start time of its channel set (0 in most recordings), so
+  recording's value, and Messages counts those traces. A record begins at the shot's time
+  plus the start offset. Its time is the first sample's less the start time of its channel
+  set (0 in most recordings), so
   a reader that adds the set's start finds the first sample there, and a Rev 3 trace's time
   stamp holds its first sample's time. When the channel sets of a record start at different
   times, the record's time goes by the earliest, and Messages says so. A Rev 2 record holds
@@ -342,7 +346,7 @@ is being read and **Slice** is dim.
 
 Messages reports what the slice found, after the file is written.
 
-- **A shot that starts outside the recording.** A start the alignment places on the first
+- **A record that starts outside the recording.** A start the alignment places on the first
   sample is written. A start before that, or one the alignment places on the sample after the
   last (with **Nearest sample**, a start in the last half sample), is not written. Messages
   counts those shots and names the first few ("2 shots
@@ -380,6 +384,7 @@ sweep**. It is dim, and its tooltip says why, when
 
 - no reference is chosen, or the reference file is missing or cannot be read;
 - the project's reference is a **trace of each record**: a recording has no trace for each shot, so choose the project's reference;
+- the start is other than 0 ms;
 - the record length is not longer than the sweep (the record must be the sweep plus the listen
   time you want; the tooltip gives both lengths);
 - the sweep is sampled at another interval than the recording (the tooltip gives both).

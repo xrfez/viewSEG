@@ -770,7 +770,7 @@ the dialog proposes one. The trace order is the saved choice. The tooltip descri
 the order the recording allows.
 
 Use `window settings` with `window: "slice"` and fields under `windowPatch.slice` to set
-`align`, `format`, `order`, `useText`, `useBinary` or `name`. With no project the choices last
+`startMs`, `align`, `format`, `order`, `useText`, `useBinary` or `name`. With no project the choices last
 for this run. The two header boxes appear for SEG-Y when the project has selected the
 corresponding template or set. With no project open, `whyNot` for `slice.text` and
 `slice.binary` explains that you need to open or create a writable project.
@@ -778,8 +778,10 @@ Record length and correlation are user settings.
 
 The **Slice** row checks the shown file, shot table and running slice. Send
 `slice by shot log` with your own `cutOptions` and destination path `cutDest` at write
-level for the user's approval in Messages. The command and job check the supplied values
-and recording. After a successful write, **Open the sliced file** gives the path for
+level for the user's approval in Messages. Give the record length as `cutOptions.recordMs`
+and the start relative to the shot as `cutOptions.startMs`, both in milliseconds. A negative
+start is before the shot. Correlated slices require a start of 0. The command and job check
+the supplied values and recording. After a successful write, **Open the sliced file** gives the path for
 `show file`. The folder run belongs to the user. Its row checks the shot table and
 running file slice. Folder choices,
 destination checks, shot counts and edits still being typed stay in the dialog.

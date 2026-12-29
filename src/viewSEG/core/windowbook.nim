@@ -4,7 +4,7 @@
 ## rules windows' sort orders, the Output window's write choices, the Slice dialog's
 ## choices and a map layer's size scale and show tick are the settings so far.
 
-import std/options
+import std/[math, options]
 import nif
 from mapstate import MinLayerScale, MaxLayerScale, MaxMarksScale, validScale
 
@@ -133,12 +133,13 @@ type
     sokComponent = "component"
 
   SliceDialog* = object
-    ## The Slice dialog's choices: the alignment, the format, the trace order, the two header
-    ## choices of a SEG-Y output and the file name the user typed. The record length (the
+    ## The Slice dialog's choices: the start, alignment, format, trace order, two SEG-Y
+    ## header choices and the file name the user typed. The record length (the
     ## user's settings keep it), the correlated tick, the folders, the shots and every result
     ## are not here. A field is the way a choice departs from an untouched dialog, so that a
     ## default-initialised book is that dialog; read the header choices through `useText` and
     ## `useBinary`.
+    startMs*: float64 ## Milliseconds from the shot. Negative starts before it.
     align*: SliceAlignKind
     format*: SliceFormatKind
     order*: SliceOrderKind
@@ -207,6 +208,7 @@ type
 
   SlicePatch* = object
     ## The Slice dialog's settings a `ckWindows` command sets; `none`: not given.
+    startMs*: Option[float64] ## Finite start relative to the shot in milliseconds.
     align*: Option[SliceAlignKind]
     format*: Option[SliceFormatKind]
     order*: Option[SliceOrderKind]
@@ -397,6 +399,7 @@ proc apply(book: var OutputWindow; patch: OutputPatch) =
   if patch.mirror.isSome: book.noMirror = not patch.mirror.get
 
 func given(book: SliceDialog; asked: SlicePatch): SlicePatch =
+  if asked.startMs.isSome: result.startMs = some(book.startMs)
   if asked.align.isSome: result.align = some(book.align)
   if asked.format.isSome: result.format = some(book.format)
   if asked.order.isSome: result.order = some(book.order)
@@ -405,6 +408,9 @@ func given(book: SliceDialog; asked: SlicePatch): SlicePatch =
   if asked.name.isSome: result.name = some(book.name)
 
 proc apply(book: var SliceDialog; patch: SlicePatch) =
+  if patch.startMs.isSome:
+    let startMs = patch.startMs.get
+    if startMs.classify notin {fcNan, fcInf, fcNegInf}: book.startMs = startMs
   if patch.align.isSome: book.align = patch.align.get
   if patch.format.isSome: book.format = patch.format.get
   if patch.order.isSome: book.order = patch.order.get
@@ -489,6 +495,7 @@ proc apply*(book: var WindowBook; id: WindowId; patch: WindowPatch) =
 
 type SliceKey = enum
   ## The Slice dialog's choices, as `(slice ...)` names them.
+  slkStart = "startMs"
   slkAlign = "align"
   slkFormat = "format"
   slkOrder = "order"
@@ -600,6 +607,10 @@ proc writeWindows*(w: var NifWriter; book: WindowBook) =
   if book.slice != SliceDialog():
     let d = book.slice
     w.open("slice")
+    if d.startMs != 0:
+      w.open("startMs")
+      w.add d.startMs
+      w.close()
     if d.align != SliceDialog().align:
       w.open("align")
       w.ident($d.align)
@@ -841,6 +852,13 @@ proc readSlice(n: NifNode; name: string; problems: var seq[string]): SliceDialog
       seen.incl key.get
       let word = if c.kids.len == 1 and c.kids[0].kind == nkIdent: c.kids[0].text else: ""
       case key.get
+      of slkStart:
+        let value = if c.kids.len == 1: c.kids[0] else: NifNode()
+        case value.kind
+        of nkFloat: result.startMs = value.floatVal
+        of nkInt: result.startMs = float64(value.intVal)
+        else:
+          say(problems, name & " line " & $c.line & ": (startMs) needs one number; skipped.")
       of slkAlign:
         let v = columnNamed[SliceAlignKind](word)
         if v.isSome: result.align = v.get

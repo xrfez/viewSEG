@@ -2,13 +2,13 @@
 ## the times of a loaded shot log into one record per shot and written to a new
 ## file. A floating window. It posts the command that starts the cut; it reads
 ## no file. A job counts the shots whose record starts inside the recording, once,
-## when the log, the record length or the alignment changes; the window does not
+## when the log, the record window or the alignment changes; the window does not
 ## count them itself. Closing the window cancels a count still being made. A count
 ## that has already finished is kept, even when its job is no longer listed.
 ## What it sums up comes from that count and the session.
 ##
 ## The window also slices every recording of a folder in one run (`cutfolderjobs`):
-## a job checks the folder when it is chosen (and again when the log, the length, the
+## a job checks the folder when it is chosen (and again when the log, the record window, the
 ## format or the destination change), and a second job writes. Both are the window's
 ## own, as the Trace quality window's scans are; the window never reads a file itself.
 
@@ -29,7 +29,7 @@ type
   CutUi* = object
     shown*: bool
     bringUp: bool
-    recordMs: cdouble
+    recordMs, startMs: cdouble
     align: SliceAlign
     standard: CutStandard
     correlated: bool           ## the records are correlated with the project's stored sweep
@@ -53,7 +53,7 @@ type
     runFolder: string          ## the folder the run in flight, or the last, was of
     known: KnownFacts          ## what the last job found out about each file of the folder
     left: seq[FolderFlight]    ## jobs given up whose work has not come back yet
-    lengthActive: bool         ## the record length is being typed: no check meanwhile
+    timingActive: bool         ## a record timing field is being typed: no check meanwhile
     haveRan: bool
     heldFlight: HeldFlight     ## the count of shots a slice of the shown file would write
     heldKey: string            ## what that count, in flight or taken, was made for
@@ -135,6 +135,7 @@ proc takeBook(ui: var CutUi; st: AppState) =
   ## buffer unless the buffer holds it already; a book with none brings the proposed name back.
   let b = st.windows.slice
   if b == ui.seen: return
+  ui.startMs = b.startMs
   ui.align = alignOf(b.align)
   ui.standard = standardOf(b.format)
   ui.order = orderOf(b.order)
@@ -167,8 +168,8 @@ proc coloured(text: string; colour: Rgba; width: float32) =
   igPopStyleColor(1)
 
 proc options(ui: CutUi; st: AppState; groupable: bool; dtMs = NaN): CutOptions =
-  result = initCutOptions(ui.recordMs, 0.0, ui.align, ui.standard) # a record begins at the shot
-  if ui.correlated and st.sweepProblem(ui.recordMs, dtMs).len == 0:
+  result = initCutOptions(ui.recordMs, ui.startMs, ui.align, ui.standard)
+  if ui.correlated and st.sweepProblem(ui.recordMs, dtMs, ui.startMs).len == 0:
     let sweep = chosenSweep(st)
     result.sweepPath = sweep.path
     result.sweepName = sweep.name
@@ -267,7 +268,7 @@ proc drawCorrelated(ui: var CutUi; st: AppState; t: Theme; marks: var Marks;
   ## reason when the reference cannot be used and the tick is off; a tick that cannot be
   ## honoured stays clearable, and the window refuses the slice meanwhile. The tick is
   ## remembered in the settings.
-  let why = st.sweepProblem(ui.recordMs, dtMs)
+  let why = st.sweepProblem(ui.recordMs, dtMs, ui.startMs)
   igBeginDisabled(why.len > 0 and not ui.correlated) # a tick whose cause stays can be cleared
   var on = ui.correlated
   if igCheckbox((row.label & "##cut").cstring, addr on):
@@ -433,10 +434,10 @@ proc closeCut(ui: var CutUi; st: AppState) =
 proc considerHeld(ui: var CutUi; st: AppState; opts: CutOptions; facts: RecordingFacts;
     shown: int; canCount: bool): string =
   ## Starts the count when what it depends on changed, and returns the key wanted now ("" when
-  ## none should run, or while the record length is being typed). Reads no file. While the length
-  ## is being typed a count already running is left alone.
+  ## none should run, or while a time is being typed). Reads no file. During typing,
+  ## a count already running is left alone.
   ui.pollHeld(st)
-  if ui.lengthActive: return ""
+  if ui.timingActive: return ""
   if not canCount or shown < 0:
     ui.stopHeld(st)
     ui.heldKey = ""
@@ -466,12 +467,13 @@ proc considerFolder(ui: var CutUi; st: AppState; opts: CutOptions) =
   ## Starts the check of the chosen folder when what it depends on changed. Nothing is
   ## read until a folder is chosen, and nothing is checked while a run writes.
   ui.pollFolder(st)
-  if ui.run.job != NoJob or ui.lengthActive: return
+  if ui.run.job != NoJob or ui.timingActive: return
   let li = st.shotTableListed
   var treated = ""
   for path, kind in st.forcedKinds: treated.add path & ':' & $ord(kind) & ';'
   let key = if ui.srcFolder.len > 0 and li and ui.haveShots and usableRecordMs(ui.recordMs):
-      ui.srcFolder & '\0' & $ui.shotsKey & '\0' & $ui.recordMs & '\0' & $ord(ui.standard) &
+      ui.srcFolder & '\0' & $ui.shotsKey & '\0' & $opts.recordMs & '\0' & $opts.startMs &
+        '\0' & $ord(ui.standard) &
         '\0' & $ord(ui.align) & '\0' & ui.folder & '\0' & treated & '\0' & $st.vendorGen &
         '\0' & $ui.correlated & '\0' & opts.sweepPath
     else: ""
@@ -496,20 +498,20 @@ proc drawFolder(ui: var CutUi; st: AppState; t: Theme; marks: var Marks; wide: f
   wrapped("Folder of recordings: " & (if ui.srcFolder.len > 0: ui.srcFolder else: "not chosen"),
     wide)
   marks.mark("cut.srcFolder " & ui.srcFolder)
+  let sweepWhy = if ui.correlated: st.sweepProblem(ui.recordMs, NaN, ui.startMs) else: ""
   var why = ""
   if ui.srcFolder.len == 0: why = NeedSourceFolder
   elif not st.shotTableListed: why = "Load a shot log first."
   elif not usableRecordMs(ui.recordMs): why = "The record length is not usable."
   elif ui.folder.len == 0: why = NeedFolder
-  elif ui.correlated and st.sweepProblem(ui.recordMs, NaN).len > 0:
-    why = st.sweepProblem(ui.recordMs, NaN)
-  elif ui.check.job != NoJob or ui.checkKey.len == 0 or ui.lengthActive: why = FolderBeingRead
+  elif sweepWhy.len > 0: why = sweepWhy
+  elif ui.check.job != NoJob or ui.checkKey.len == 0 or ui.timingActive: why = FolderBeingRead
   elif ui.checked.reason.len > 0: why = ui.checked.reason
   elif ui.checked.refused.len > 0: why = ui.checked.refused
   elif ui.checked.countSliceable == 0: why = "No recording of the folder can be sliced."
   elif st.cutRunning: why = CutRunning
   if ui.srcFolder.len > 0:
-    if ui.correlated and st.sweepProblem(ui.recordMs, NaN).len > 0:
+    if sweepWhy.len > 0:
       coloured(why, t.roles[rlWarning], wide)
       marks.mark("cut.folderRefused")
     elif ui.check.job != NoJob:
@@ -561,14 +563,25 @@ proc drawCut*(ui: var CutUi; st: AppState; t: Theme; marks: var Marks): CutDraw 
     igSetWindowFocus_Str(CutWindowTitle.cstring)
     ui.bringUp = false
   let vp = igGetMainViewport()
+  let font = igGetFontSize()
+  let rows = st.sliceDocs
+  let style = igGetStyle()
+  let lengthWidth = font * 10
+  let startWidth = font * 7
+  let timingWidth = lengthWidth + startWidth +
+    igCalcTextSize(rows[slLength].label.cstring, nil, false, -1).x +
+    igCalcTextSize(rows[slStart].label.cstring, nil, false, -1).x +
+    2 * (style.WindowPadding.x + style.ItemInnerSpacing.x) +
+    style.ItemSpacing.x + style.ScrollbarSize
   igSetNextWindowPos(ImVec2_c(x: vp.WorkPos.x + igGetFontSize() * 4,
     y: vp.WorkPos.y + igGetFontSize() * 2), ImGui_Cond_FirstUseEver.cint, ImVec2_c(x: 0, y: 0))
-  igSetNextWindowSize(ImVec2_c(x: igGetFontSize() * 40, y: igGetFontSize() * 50),
+  igSetNextWindowSize(ImVec2_c(x: font * 40, y: font * 50),
     ImGui_Cond_FirstUseEver.cint)
-  let wide = igGetFontSize() * 34
+  igSetNextWindowSizeConstraints(ImVec2_c(x: timingWidth, y: 0),
+    ImVec2_c(x: max(timingWidth, vp.WorkSize.x), y: vp.WorkSize.y), nil, nil)
+  let wide = font * 34
   var open = true
   if igBegin(CutWindowTitle.cstring, addr open, ImGui_WindowFlags_NoDocking.cint):
-    let rows = st.sliceDocs
     marks.markWindow("cut")
     wrapped(Intro, wide)
     igSpacing()
@@ -600,17 +613,27 @@ proc drawCut*(ui: var CutUi; st: AppState; t: Theme; marks: var Marks): CutDraw 
     ui.sources(st)
     let facts = st.recordingFacts
     ui.drawLog(st, marks)
-    igSetNextItemWidth(igGetFontSize() * 10)
+    igSetNextItemWidth(lengthWidth)
     if igInputDouble((rows[slLength].label & "##cut").cstring, addr ui.recordMs, 0, 0,
         "%.3f".cstring, 0) and usableRecordMs(ui.recordMs) and
         ui.recordMs != st.settings.cutGather.recordMs:
       var s = st.settings
       s.cutGather.recordMs = ui.recordMs
       result.commands.add Command(kind: ckSettings, settings: s)
-    ui.lengthActive = igIsItemActive()
+    ui.timingActive = igIsItemActive()
     marks.mark("cut.length")
     tip(rows[slLength].explain)
     marks.mark("cut.recordMs " & $ui.recordMs)
+    igSameLine(0, -1)
+    igSetNextItemWidth(startWidth)
+    if igInputDouble((rows[slStart].label & "##cut").cstring, addr ui.startMs, 0, 0, "%.3f", 0):
+      ui.post(SlicePatch(startMs: some(ui.startMs)))
+    ui.timingActive = igIsItemActive() or ui.timingActive
+    let startMin = igGetItemRectMin()
+    marks.markRect("cut.start", startMin,
+      ImVec2_c(x: startMin.x + startWidth, y: igGetItemRectMax().y))
+    marks.mark("cut.startMs " & $ui.startMs)
+    tip(rows[slStart].explain)
     igSetNextItemWidth(igGetFontSize() * 10)
     let groupable = facts.ready and facts.componentCodes >= 2
     let dtMs = if facts.ready: facts.dtMs else: NaN
@@ -628,15 +651,15 @@ proc drawCut*(ui: var CutUi; st: AppState; t: Theme; marks: var Marks): CutDraw 
     if problem.len == 0 and ui.haveShots and ui.shots.shots.len == 0:
       problem = "The shot log has no shot with a time."
     if problem.len == 0 and ui.correlated:
-      problem = st.sweepProblem(ui.recordMs, dtMs) # never an uncorrelated file while the tick is on
+      problem = st.sweepProblem(ui.recordMs, dtMs, ui.startMs)
     let canCount = why.len == 0 and problem.len == 0 and shown >= 0 and facts.ready and
       ui.haveShots and ui.shots.shots.len > 0 and not st.recordingBusy
     let want = ui.considerHeld(st, opts, facts, shown, canCount)
-    if problem.len == 0 and canCount and (ui.lengthActive or want.len > 0):
-      let ready = not ui.lengthActive and ui.haveCount and ui.heldKey == want and
+    if problem.len == 0 and canCount and (ui.timingActive or want.len > 0):
+      let ready = not ui.timingActive and ui.haveCount and ui.heldKey == want and
         ui.heldFlight.job == NoJob
       if not ready:
-        if not ui.lengthActive and ui.heldKey == want and ui.countWhy.len > 0 and
+        if not ui.timingActive and ui.heldKey == want and ui.countWhy.len > 0 and
             ui.heldFlight.job == NoJob:
           problem = ui.countWhy
         else:

@@ -1,4 +1,4 @@
-## The Slice dialog's choices (alignment, format, trace order, the two header choices, the
+## The Slice dialog's choices (start, alignment, format, trace order, the two header choices, the
 ## file name the user typed), kept in the window book (`layout.nif`, `(windows (slice ...))`),
 ## with an open project only.
 ##
@@ -18,6 +18,8 @@
 ## session with no project kept the slice choices ("no project: the book would keep them");
 ## with a name holding a folder separator taken by the book (and not refused when read),
 ## "a name with a folder was taken".
+## The start checks cover resetting an omitted patch field, accepting an infinite
+## start, echoing an unasked field, and reading or writing a malformed start choice.
 
 import std/[json, options, os, strutils]
 import viewSEG/core/[layouts, project, state]
@@ -41,7 +43,8 @@ proc choose(st: var AppState; patch: SlicePatch; origin = coWindow) =
     windowPatch: WindowPatch(slice: patch))
 
 func everything(): SlicePatch =
-  SlicePatch(align: some(sakSinc), format: some(sfkSegy), order: some(sokComponent),
+  SlicePatch(startMs: some(-200.5), align: some(sakSinc), format: some(sfkSegy),
+    order: some(sokComponent),
     useText: some(false), useBinary: some(false), name: some("shots one.sgy"))
 
 proc main*() =
@@ -51,7 +54,8 @@ proc main*() =
     doAssert not compiles(SliceDialog().correlated) and not compiles(SliceDialog().folder) and
       not compiles(SliceDialog().recordMs), "a choice the book must not keep is in it"
     var fresh: SliceDialog # a default-initialised book is the untouched dialog
-    doAssert fresh.align == sakNearest and fresh.format == sfkSegd and fresh.order == sokSource and
+    doAssert fresh.startMs == 0 and fresh.align == sakNearest and fresh.format == sfkSegd and
+      fresh.order == sokSource and
       fresh.useText and fresh.useBinary and fresh.name.len == 0,
       "an untouched dialog is not the default"
     doAssert sliceBook(SlicePatch()).slice == SliceDialog()
@@ -69,11 +73,12 @@ proc main*() =
           let back = readLayout(layoutDocument(l), "x.nif", problems)
           doAssert problems.len == 0, $problems
           doAssert back == l, "the Slice choices did not round-trip"
-          doAssert back.windows.slice.align == align and back.windows.slice.format == format and
+          doAssert back.windows.slice.startMs == -200.5 and back.windows.slice.align == align and
+            back.windows.slice.format == format and
             back.windows.slice.order == order and not back.windows.slice.useText and
             not back.windows.slice.useBinary and back.windows.slice.name == "shots one.sgy"
     # one at a time: the others stay as they were, and only the departure is written
-    for t in 0 .. 5:
+    for t in 0..6:
       var patch: SlicePatch
       var word: string
       case t
@@ -82,7 +87,8 @@ proc main*() =
       of 2: (patch.order, word) = (some(sokStation), "(orderstation)")
       of 3: (patch.useText, word) = (some(false), "(textoff)")
       of 4: (patch.useBinary, word) = (some(false), "(binaryoff)")
-      else: (patch.name, word) = (some("a.sgd"), "(name\"a.sgd\")")
+      of 5: (patch.name, word) = (some("a.sgd"), "(name\"a.sgd\")")
+      else: (patch.startMs, word) = (some(40.5), "(startMs40.5)")
       let l = Layout(name: "T", imgui: "x", windows: sliceBook(patch))
       var problems: seq[string]
       let back = readLayout(layoutDocument(l), "x.nif", problems)
@@ -90,8 +96,8 @@ proc main*() =
       doAssert back == l and back.windows.slice != SliceDialog(), "choice " & $t & " was lost"
       doAssert "(slice" & word & ")" in squeezed(layoutDocument(l)), word
     # choosing the default again writes nothing
-    var b = sliceBook(SlicePatch(align: some(sakCubic)))
-    b.apply(widSlice, WindowPatch(slice: SlicePatch(align: some(sakNearest))))
+    var b = sliceBook(SlicePatch(startMs: some(-200.0), align: some(sakCubic)))
+    b.apply(widSlice, WindowPatch(slice: SlicePatch(startMs: some(0.0), align: some(sakNearest))))
     doAssert b.slice == SliceDialog() and
       "slice" notin squeezed(layoutDocument(Layout(imgui: "x", windows: b)))
 
@@ -102,8 +108,14 @@ proc main*() =
       b.slice.align == sakLinear, "a patch of one field changed another"
     b.apply(widSlice, WindowPatch())
     doAssert b.slice.align == sakLinear, "an empty patch changed the book"
+    b.apply(widSlice, WindowPatch(slice: SlicePatch(startMs: some(-200.0))))
+    b.apply(widSlice, WindowPatch(slice: SlicePatch(startMs: some(Inf))))
+    doAssert b.slice.startMs == -200, "the book took a non-finite start"
+    b.apply(widSlice, WindowPatch(slice: SlicePatch(order: some(sokSource))))
+    doAssert b.slice.startMs == -200, "a patch without a start reset it"
     let given = b.given(widSlice, WindowPatch(slice: SlicePatch(align: some(sakCubic))))
-    doAssert given.slice.align == some(sakLinear) and given.slice.order.isNone and
+    doAssert given.slice.startMs.isNone and given.slice.align == some(sakLinear) and
+      given.slice.order.isNone and
       given.slice.name.isNone, "given prefilled what was not asked"
     # another window's patch never touches the Slice choices, nor the reverse
     var c = sliceBook(SlicePatch(format: some(sfkSegy)))
@@ -147,6 +159,14 @@ proc main*() =
     let long = head & "(windows (slice (name \"" & 'q'.repeat(400) & "\"))))"
     doAssert readLayout(long, "long.nif", problems).windows.slice.name.len == SliceNameBytes
     doAssert problems.len == 1 and "over 255 bytes" in problems[0], $problems
+    problems.setLen 0
+    let badStart = head & "(windows (slice (startMs -200 1))))"
+    doAssert readLayout(badStart, "start.nif", problems).windows.slice.startMs == 0
+    doAssert problems.len == 1 and "(startMs) needs one number" in problems[0], $problems
+    problems.setLen 0
+    let integerStart = head & "(windows (slice (startMs -200))))"
+    doAssert readLayout(integerStart, "start.nif", problems).windows.slice.startMs == -200
+    doAssert problems.len == 0, $problems
 
   let tmp = getTempDir() / ("viewseg_tslicebook_" & $getCurrentProcessId())
   removeDir(tmp)
@@ -188,13 +208,14 @@ proc main*() =
     let fe = Frontend()
     var applied = false
     let command = %*{"kind": "window settings", "window": "slice",
-      "windowPatch": {"slice": {"useText": false}}}
+      "windowPatch": {"slice": {"useText": false, "startMs": -200.5}}}
     let answer = st.runCommand(fe, $command, applied)
     doAssert applied, $command & ": " & answer
     doAssert not st.windows.slice.useText and st.windows.slice.align == sakCubic and
-      st.windows.slice.order == sokStation, "a partial patch reset another field"
+      st.windows.slice.order == sokStation and st.windows.slice.startMs == -200.5,
+      "a partial patch reset another field or dropped the start"
     st.flushFiles()
-    doAssert "(slice(orderstation)(textoff))" in
+    doAssert "(slice(startMs-200.5)(orderstation)(textoff))" in
       squeezed(readFile(job / ProjectLayoutName)), readFile(job / ProjectLayoutName)
     st.shutdown()
 
@@ -244,7 +265,7 @@ proc main*() =
     doAssert st.windows.slice == SliceDialog(), "the session's choice was shown in A"
     st.choose(everything())
     st.flushFiles()
-    doAssert "(slice(alignsinc)(formatsegy)(ordercomponent)(textoff)(binaryoff)" &
+    doAssert "(slice(startMs-200.5)(alignsinc)(formatsegy)(ordercomponent)(textoff)(binaryoff)" &
       "(name\"shotsone.sgy\"))" in squeezed(readFile(jobA / ProjectLayoutName)),
       readFile(jobA / ProjectLayoutName)
     st.apply Command(kind: ckNewProject, projectPath: jobB, dataFolders: @[field])
@@ -259,7 +280,8 @@ proc main*() =
     doAssert "(slice(orderstation))" in squeezed(readFile(jobB / ProjectLayoutName))
     st.apply Command(kind: ckOpenProject, projectPath: jobA)
     doAssert settle(st, st.inProject and st.project.dir == jobA), "project A did not reopen"
-    doAssert st.windows.slice.align == sakSinc and st.windows.slice.name == "shots one.sgy" and
+    doAssert st.windows.slice.startMs == -200.5 and st.windows.slice.align == sakSinc and
+      st.windows.slice.name == "shots one.sgy" and
       st.windows.slice.order == sokComponent, "A's choices did not come back, or B's came"
     st.apply Command(kind: ckCloseProject)
     doAssert settle(st, not st.inProject), "the project did not close"

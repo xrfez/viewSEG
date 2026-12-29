@@ -12,6 +12,7 @@ type SliceOption* = enum
   slFile = "slice.file"
   slSource = "slice.source"
   slLength = "slice.length"
+  slStart = "slice.start"
   slAlign = "slice.align"
   slFormat = "slice.format"
   slOrder = "slice.order"
@@ -37,7 +38,7 @@ const
 func alignTip*(a: SliceAlign): string =
   ## One plain sentence for each alignment.
   case a
-  of saNearest: "Each record starts at the sample nearest the shot; nothing is interpolated."
+  of saNearest: "Each record starts at the sample nearest the requested start."
   of saLinear: "The sub-sample part of the start is shifted out by linear interpolation."
   of saCubic: "The sub-sample part of the start is shifted out by cubic interpolation."
   of saSinc: "Sinc is the most exact and the slowest."
@@ -88,11 +89,12 @@ func orderOf*(k: SliceOrderKind): CutOrder =
   of sokStation: coByFlag
   of sokComponent: coByComponent
 
-func sweepProblem*(st: AppState; recordMs, dtMs: float64): string =
-  ## Returns the reason a slice cannot use the chosen sweep. With an unknown
-  ## interval (NaN), the job checks the sample counts for each recording.
+func sweepProblem*(st: AppState; recordMs, dtMs: float64; startMs = 0.0): string =
+  ## Returns the reason a slice cannot be correlated. It must start at the shot
+  ## (`startMs` = 0). With a NaN interval, each job checks its recording's sample count.
   let sweep = st.chosenSweep
-  if sweep.pilot.isSome: result = CorrelatedPilotWhy
+  if startMs != 0: result = CorrelatedStartWhy
+  elif sweep.pilot.isSome: result = CorrelatedPilotWhy
   elif sweep.why.len > 0: result = sweep.why
   elif not dtMs.isNaN and usableRecordMs(recordMs):
     result = correlationWhy(sweep.samples, sweep.intervalUs, recordMs, dtMs)
@@ -115,7 +117,7 @@ func sliceDocs*(st: AppState): array[SliceOption, OptionDoc] =
   let shown = st.shownFile(st.findPanel(MainPanel))
   let facts = st.recordingFacts
   let dt = if facts.ready: facts.dtMs else: NaN
-  let why = st.sweepProblem(settings.recordMs, dt)
+  let why = st.sweepProblem(settings.recordMs, dt, book.startMs)
   let segd = shown >= 0 and st.sessions[shown].facts.summary.standard == skSegd
   let uncarried = segd and facts.ready and facts.carryHeaderBytes == 0
   let carried = segd and not uncarried and not (settings.correlated and why.len == 0) and
@@ -125,8 +127,12 @@ func sliceDocs*(st: AppState): array[SliceOption, OptionDoc] =
     ChooseFileTip, refused = Picker)
   result[slSource] = row(slSource, "Choose folder...", ChooseFolderTip, refused = Picker)
   result[slLength] = row(slLength, "Record length (ms)",
-    "The length of each record from the shot time, in milliseconds, before correlation.",
+    "The length of each record in milliseconds, before correlation.",
     $settings.recordMs, refused = writeRefused(ckSettings), unit = "ms")
+  result[slStart] = row(slStart, "Start (ms from the shot; negative is before)",
+    "Start each record this many milliseconds from its shot. Use 0 for the shot time, " &
+      "a negative value for time before it, or a positive value for time after it.",
+    $book.startMs, Window & "startMs (milliseconds from the shot).", unit = "ms")
   result[slAlign] = row(slAlign, "Alignment", alignTip(alignOf(book.align)), $book.align,
     Window & "align (nearest, linear, cubic or sinc).")
   result[slFormat] = row(slFormat, "Format",
@@ -161,8 +167,9 @@ func sliceDocs*(st: AppState): array[SliceOption, OptionDoc] =
     book.name, Window & "name (a file name without a folder).")
   result[slRun] = row(slRun, "Slice",
     "Slice the recording and write the file; the Jobs window shows its progress",
-    change = "command \"" & $ckCutGather & "\" with your cutOptions and cutDest for the " &
-      "shown recording. Requires write and approval in Messages.", why = st.cutProblem)
+    change = "command \"" & $ckCutGather & "\" with cutOptions (recordMs and startMs in " &
+      "milliseconds) and cutDest for the shown recording. Requires write and approval " &
+      "in Messages.", why = st.cutProblem)
   result[slClose] = row(slClose, "Close", "Close the Slice by shot log window.",
     refused = "Only the user can close this dialog.")
   result[slOpen] = row(slOpen, OpenCut, "Show the sliced file in the Seismic window.",

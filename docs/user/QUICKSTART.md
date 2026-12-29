@@ -2676,8 +2676,9 @@ button for the recording to slice, and says so until one is shown.
 
 The window takes its shots from the project's shot table (its **Shot log:** line reads "Shot
 table", or "none" while the table has no shots). It asks for the record
-length in milliseconds (a record begins at the shot's time; the length must be a whole
-number of samples, and the window says when it is not), how a start between two samples is dealt
+start and length in milliseconds. A start of 0 is at the shot, and a negative start includes
+time before it. The length must be a whole number of samples. The window also asks how a start
+between two samples is dealt
 with (**Nearest sample**, **Linear**, **Cubic**, **Sinc**: Sinc is the most exact and the
 slowest), the format (SEG-D or SEG-Y), a folder and a file name (the recording's name with
 `_slice`). Under them it sums up what will be written: the shots whose record starts inside the

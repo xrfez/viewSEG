@@ -38,6 +38,8 @@ where they were recorded.
   SEG-Y or SEG-D copy of the shown file or files in a listed folder. SEG-Y Rev 2 conversions
   can keep the station names for a survey join.
   [Projects](docs/project.md) · [Output](docs/user/QUICKSTART.md#output)
+- **Slice continuous recordings by shot log.** Start each record before, at or after the shot.
+  [Slice by shot log](docs/user/slice-by-shot-log.md)
 - On Linux, an AI assistant can drive it through its own local interface,
   within the level you set. [Agent control](docs/agent-control.md)
 

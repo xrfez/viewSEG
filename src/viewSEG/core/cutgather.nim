@@ -30,7 +30,7 @@ type
   CutOptions* = object
     ## What to cut at each shot.
     recordMs*: float64 ## Record length, ms; a whole number of samples.
-    startMs*: float64  ## Start relative to the shot time, ms; may be negative.
+    startMs*: float64  ## Milliseconds from the shot. Negative starts before it. Correlation uses 0.
     align*: SliceAlign
     standard*: CutStandard
     units*: JoinUnits

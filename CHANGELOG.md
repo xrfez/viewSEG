@@ -6,6 +6,8 @@ A saved project or named layout adapts each floating window to the current scale
 screen when it is opened, where the desktop has told that scale by then, and keeps the
 windows inside the main window within it. Docked panel sizes stay in pixels.
 
+**Slice by shot log** can start a record before or after the shot.
+
 Many selected traces close together stay readable: their marks get narrower instead of
 covering each other. One trace selected alone is marked as before.
 

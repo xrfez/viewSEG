@@ -9,6 +9,7 @@
 ## Pointer-based placement overlaps AGC. Dropping either edge constraint on placement lets
 ## the disabled + Notch tip leave the viewport. Dropping the hover check shows help at rest.
 ## Removing the exception for a checked correlation box stops it being cleared.
+## Removing the start check loses the correlation refusal for a nonzero start.
 ## Changing the phase row to a different command fails the store contract.
 ## With the old Name label, the sort row fails the sortable-header label check.
 ## Omitting the one-file scope of choose crs fails the chooser command check.
@@ -301,7 +302,7 @@ proc main*() =
     var st = initAppState()
     defer: st.shutdown()
     let rows = st.sliceDocs
-    const ids = ["file", "source", "length", "align", "format", "order", "text", "binary",
+    const ids = ["file", "source", "length", "start", "align", "format", "order", "text", "binary",
       "correlated", "destination", "name", "run", "close", "open", "folder"]
     for option, row in rows:
       doAssert row.id == "slice." & ids[ord(option)], row.id
@@ -309,7 +310,7 @@ proc main*() =
       doAssert row.available == (row.whyNot.len == 0), row.id
       doAssert (row.change.len > 0) != (row.refused.len > 0), row.id
       case option
-      of slAlign, slFormat, slOrder, slText, slBinary, slName:
+      of slStart, slAlign, slFormat, slOrder, slText, slBinary, slName:
         doAssert "windowPatch.slice." in row.change and offeredKind(row.change), row.id
       of slRun:
         doAssert "slice by shot log" in row.change and "cutOptions" in row.change and
@@ -319,11 +320,16 @@ proc main*() =
       else:
         doAssert row.refused.len > 0, row.id
     doAssert rows[slLength].unit == "ms" and rows[slLength].value == $st.settings.cutGather.recordMs
+    doAssert rows[slStart].unit == "ms" and rows[slStart].value == "0.0"
     doAssert rows[slCorrelated].refused == writeRefused(ckSettings)
     doAssert rows[slFile].label == "Choose file..."
     st.apply Command(kind: ckWindows, window: widSlice, windowPatch: WindowPatch(slice:
-      SlicePatch(align: some(sakSinc), order: some(sokStation), useBinary: some(false))))
+      SlicePatch(startMs: some(-200.5), align: some(sakSinc), order: some(sokStation),
+        useBinary: some(false))))
     let changed = st.sliceDocs
+    doAssert changed[slStart].value == "-200.5"
+    doAssert changed[slCorrelated].whyNot.startsWith("A correlated slice must begin at the shot"),
+      "the correlation refusal omitted the nonzero start"
     doAssert changed[slAlign].value == "sinc" and "Sinc" in changed[slAlign].explain
     doAssert changed[slOrder].value == "station" and changed[slBinary].value == "off"
     doAssert changed[slText].value == "on"

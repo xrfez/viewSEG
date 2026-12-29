@@ -27,6 +27,10 @@
 ## the units in force to the folder job, "the folder slice did not take the units in force:
 ## code 1". With that unit counted as written positions, "an X file alone changed the folder
 ## slice's unit: code 0".
+## Single-file and folder slices take the start typed in the dialog. Forcing zero
+## in its options lost the 200 ms of pre-shot samples in the written SEG-D.
+## Ignoring Start's active state leaves Slice ready while Start is being edited.
+## VIEWSEG_SLICE_START_PICTURES saves the dialog at both starts and both scales.
 ##
 ## The menu item is clicked once: the dialog can open over the item's place, and a
 ## second click there can land on the dialog's shot log list, whose open
@@ -60,7 +64,7 @@
 
 import std/[atomics, monotimes, options, os, strutils]
 import parseSEG
-import viewSEG/core/[cutfolderjobs, geometry, outputbinary, outputtext, references, shotlog,
+import viewSEG/core/[cutcorrelate, cutfolderjobs, geometry, outputbinary, outputtext, references, shotlog,
   state, threads, windowbook]
 import viewSEG/ui/imgui/[app, cutgatherdialog, shell]
 from viewSEG/ui/imgui/explainmenu import TipWidth
@@ -241,6 +245,7 @@ proc main*() =
     createDir(fx.dir / "logs")
     createDir(fx.dir / "in")
     createDir(fx.dir / "out")
+    createDir(fx.dir / "early")
     let rec = fx.dir / "in" / "rec.sgy"
     makeRecording(rec)
     let logPath = fx.dir / "shots.csv"
@@ -393,8 +398,9 @@ proc main*() =
           act: proc (f: FrameInfo) = discard, done: usedCount)
         play("a count taken after its job was cleared", steps, fx.dir / "config-held")
     markWorkerThread()
+    var earlyDest = false
     let hook = proc (kind: DialogKind; location: string): seq[string] =
-      if kind == dkCutDest: @[fx.dir / "out"]
+      if kind == dkCutDest: @[fx.dir / (if earlyDest: "early" else: "out")]
       elif kind == dkCutSourceFolder: @[many]
       elif kind == dkOpenFile: @[rec]
       else: @[]
@@ -522,6 +528,62 @@ proc main*() =
         doAssert f.savePng(dir / "cut-dialog.png"), "cannot save the dialog"
       shot = true
     step("the picture", picture, proc (f: FrameInfo): bool = true)
+    proc editStart(value: string; edited: proc (f: FrameInfo): bool; checkTyping = false) =
+      step("start " & value, proc (f: FrameInfo) =
+        clicks = 0
+        f.click(f.markOf("cut.start").centre), proc (f: FrameInfo): bool =
+        inc clicks
+        if checkTyping and clicks == 3:
+          doAssert f.why == CountingShots, "Slice was ready while Start was active"
+        if clicks == 4: f.typeText(value)
+        if clicks == 8:
+          f.pressKey(skEnter, true)
+          f.pressKey(skEnter, false)
+        clicks > 14 and edited(f))
+    proc startPictures(name: string) =
+      let folder = getEnv("VIEWSEG_SLICE_START_PICTURES")
+      if folder.len > 0:
+        step("the dialog at 100%", proc (f: FrameInfo) =
+          f.moveMouse(vec2(5, 5))
+          f.apply(Command(kind: ckUiSize, uiSize: ui100)), proc (f: FrameInfo): bool =
+          if f.scale == 1:
+            doAssert f.savePng(folder / ("slicestart-" & name & "-100.png"))
+            result = true)
+        step("the dialog at 200%", proc (f: FrameInfo) =
+          f.apply(Command(kind: ckUiSize, uiSize: ui200)), proc (f: FrameInfo): bool =
+          if f.scale == 2:
+            doAssert f.savePng(folder / ("slicestart-" & name & "-200.png"))
+            result = true)
+        step("the dialog returns to 100%", proc (f: FrameInfo) =
+          f.apply(Command(kind: ckUiSize, uiSize: ui100)),
+          proc (f: FrameInfo): bool = f.scale == 1)
+    step("the initial start is zero", proc (f: FrameInfo) = discard,
+      proc (f: FrameInfo): bool = f.hasMark("cut.startMs 0.0"))
+    startPictures("zero")
+    editStart("-200", proc (f: FrameInfo): bool = f.core.windows.slice.startMs == -200 and
+      f.hasMark("cut.startMs -200.0") and f.summary.len > 0 and f.why.len == 0, checkTyping = true)
+    startPictures("minus200")
+    step("the pre-shot destination", proc (f: FrameInfo) =
+      earlyDest = true
+      f.click(f.markOf("cut.changeFolder").centre), proc (f: FrameInfo): bool =
+      f.hasMark("cut.folder " & (fx.dir / "early")) and not f.hasMark("cut.checking"))
+    let earlyPath = fx.dir / "early" / "rec_slice.sgd"
+    step("Slice with a pre-shot start", proc (f: FrameInfo) = f.click(f.markOf("cut.run").centre),
+      proc (f: FrameInfo): bool = f.hasMark("cut.open") and fileExists(earlyPath))
+    step("SEG-D holds the pre-shot samples", proc (f: FrameInfo) = discard,
+      proc (f: FrameInfo): bool =
+      var sliced = openSeismic(earlyPath)
+      defer: sliced.close()
+      let trace = sliced.readTraces(0..0)
+      for i in 0..<100:
+        doAssert trace[0, i] == float32(400 + i), "the slice lost the 200 ms before the shot"
+      true)
+    step("the original destination", proc (f: FrameInfo) =
+      earlyDest = false
+      f.click(f.markOf("cut.changeFolder").centre), proc (f: FrameInfo): bool =
+      f.hasMark("cut.folder " & (fx.dir / "out")))
+    editStart("0", proc (f: FrameInfo): bool = f.core.windows.slice.startMs == 0 and
+      f.summary.len > 0 and f.why.len == 0)
     # The tick that correlates each record with the project's stored sweep: dim with no
     # reference chosen and with a pilot, usable with a stored sweep, remembered, and the cut
     # that follows holds the listen time (500 samples of the record less the sweep's 16).
@@ -556,6 +618,10 @@ proc main*() =
       doAssert f.core.settings.cutGather.correlated, "the tick was not remembered"
       doAssert not f.hasMark("cut.correlate.noCarry"), "a SEG-Y recording has no headers to carry"
       f.hasMark("cut.correlate.on"))
+    editStart("20.5", proc (f: FrameInfo): bool = f.why == CorrelatedStartWhy and
+      f.hasMark("cut.startMs 20.5") and f.core.settings.cutGather.correlated and
+      not f.hasMark("cut.correlate.on"))
+    editStart("0", proc (f: FrameInfo): bool = f.hasMark("cut.correlate.on"))
     var corrShot = false
     proc corrPicture(f: FrameInfo) =
       let dir = getEnv("VIEWSEG_SCREENSHOTS")
@@ -819,6 +885,24 @@ proc main*() =
       doAssert unit == "\0\1", "an X file alone changed the folder slice's unit: code " &
         $ord(unit[1])
       removeFile(fx.dir / "out" / "a_slice.sgy")
+      true)
+    step("scroll to the start box", proc (f: FrameInfo) = discard,
+      proc (f: FrameInfo): bool = f.inView("cut.start"))
+    editStart("-1200", proc (f: FrameInfo): bool =
+      f.hasMark("cut.startMs -1200.0") and
+      f.hasMark("cut.folderCheck 1 recording of 3 files can be sliced (2 shots)."))
+    editStart("-200", proc (f: FrameInfo): bool =
+      f.hasMark("cut.startMs -200.0") and
+      f.hasMark("cut.folderCheck 1 recording of 3 files can be sliced (3 shots)."))
+    pressStep("Slice the folder with a pre-shot start", "cut.runFolder",
+      proc (f: FrameInfo): bool = fileExists(fx.dir / "out" / "a_slice.sgy"))
+    step("the first trace holds the pre-shot samples", proc (f: FrameInfo) = discard,
+      proc (f: FrameInfo): bool =
+      var sliced = openSeismic(fx.dir / "out" / "a_slice.sgy")
+      defer: sliced.close()
+      let trace = sliced.readTraces(0..0)
+      for i in 0..<100:
+        doAssert trace[0, i] == float32(400 + i), "the slice lost the 200 ms before the shot"
       true)
     dimmed("no shot log", "Load a shot log first.", proc (f: FrameInfo) =
       f.apply(Command(kind: ckClearShotLog)),
