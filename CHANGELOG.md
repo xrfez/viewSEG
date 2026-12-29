@@ -1,6 +1,6 @@
 # Release notes
 
-## Unreleased
+## 0.7.0
 
 A detached window no longer rolls up on a double click of viewSEG's own title bar. It came
 back at its smallest height.
@@ -21,7 +21,7 @@ keep each trace's stations in their in-memory SEG-Y headers.
 the sweep is selected, and an agent that gives either is told the same; before, a value given
 without a trace was lost on a `.dat` or `.vib`. The limits can be typed at once.
 
-Existing seismic index caches are rebuilt once, when a file is first opened with parseSEG 0.33.0.
+The first open of each file can take longer once after this update, while its index is rebuilt.
 
 Switching a component off and on again brings back the first-break fit of the components
 shown. Before, the model line, the gain around the first break, the flags and the checks
@@ -154,9 +154,6 @@ Windows floating inside the main window fit into its work area at the new scale 
 return to their previous place and size when you switch back, unless you moved or
 resized them.
 
-The first open of a previously indexed file can take longer after this update while its
-index is rebuilt.
-
 Two multiplexed SEG-D files can open at once. Each gets its own temporary copy.
 
 Headers shows the sensor serial, gain, tilt, GPS lock and first sample time for matching
@@ -179,9 +176,6 @@ open it: a first open after a start no longer reaches past the window's right or
 An error is now seen also when Messages is closed or out of sight: the status bar shows the
 newest one, with a count of the others, until you have seen it. Click the line to open
 Messages at it.
-
-An entry that opens a submenu no longer shows its tooltip over that submenu, in the menu bar
-and in the plot's menus; a greyed entry and one without a submenu keep theirs.
 
 An entry that opens a submenu no longer shows its tooltip over that submenu, in the menu bar,
 in the plot's menus and in the sort popover; a greyed entry and one without a submenu keep theirs.
