@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+Switching a component off and on again brings back the first-break fit of the components
+shown. Before, the model line, the gain around the first break, the flags and the checks
+could keep the fit of another component.
+
 When the trace filter or a hidden killed trace takes the record's first trace out of the plot
 and the next one starts at another time, the first-break bars, the stored marks and the window of
 **Normalized**, **Each trace, around the first break** now stay on their samples. An agent
