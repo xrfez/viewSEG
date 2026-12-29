@@ -994,8 +994,9 @@ read error for that file and removes its partial file. A batch goes on to the ne
 
 When Output builds SEG-Y Rev 2.0 or 2.1 from trace keys, source and receiver lines,
 points (including fractions) and point indices go in a station trace header. The reopened
-file can use these names to join to the survey. A SEG-Y template with the station header
-keeps it. Rev 0 and 1 leave out the station header and the write notes say when it was
+file can use these names to join to the survey. A SEG-Y source with the station header
+keeps it; one without it does not gain one, and the write notes say which names of a joined
+survey were not written. Rev 0 and 1 leave out the station header and the write notes say when it was
 needed. The standard source point still has the precision the chosen revision allows.
 
 **Processing**, the Seismic window's filters, is off every time you
