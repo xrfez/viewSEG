@@ -6,12 +6,9 @@ Output and Slice keep source and receiver line and point names, including fracti
 and point indices, in SEG-Y Rev 2 files written from trace keys. Receiver and CMP gathers
 keep each trace's stations in their in-memory SEG-Y headers.
 
-**Target force (%)** in the Vibrator window is greyed until a trace of the sweep is
-selected; before, a value typed without a trace was lost. The limits can be typed at once.
-
 **Target force (%)** and **100 % force =** in the Vibrator window are greyed until a trace of
 the sweep is selected, and an agent that gives either is told the same; before, a value given
-without a trace was lost. The limits can be typed at once.
+without a trace was lost on a `.dat` or `.vib`. The limits can be typed at once.
 
 Existing seismic index caches are rebuilt once, when a file is first opened with parseSEG 0.33.0.
 
