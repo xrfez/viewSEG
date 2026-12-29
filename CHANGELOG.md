@@ -8,6 +8,9 @@ windows inside the main window within it. Docked panel sizes stay in pixels.
 
 **Slice by shot log** can start a record before or after the shot.
 
+**Slice by shot log** can start a record before or after the shot. A SEG-D slice of a SEG-D
+recording then gets new Rev 3 headers, as copied ones cannot state such a start.
+
 Many selected traces close together stay readable: their marks get narrower instead of
 covering each other. One trace selected alone is marked as before.
 

@@ -30,6 +30,9 @@ const
   NoCarry = "This recording's headers cannot be carried into the output (it has more than " &
     "one record, is in Rev 3 extended recording mode, or its traces state their own shot's " &
     "time): they are built from the options, as Rev 3."
+  StartNoCarry* = "The copied headers cannot state a start other than the shot, so the " &
+    "headers are written anew."
+    ## Explains why a SEG-D slice of a SEG-D recording that starts off the shot is Rev 3.
   ChooseFileTip = "Open the recording to slice; it is shown in the Seismic window"
   OpenCut = "Open the sliced file"
   ChooseFolderTip = "Choose a folder: every recording in it is sliced in one run, each to a " &
@@ -121,7 +124,7 @@ func sliceDocs*(st: AppState): array[SliceOption, OptionDoc] =
   let segd = shown >= 0 and st.sessions[shown].facts.summary.standard == skSegd
   let uncarried = segd and facts.ready and facts.carryHeaderBytes == 0
   let carried = segd and not uncarried and not (settings.correlated and why.len == 0) and
-    book.format == sfkSegd
+    book.format == sfkSegd and book.startMs == 0
   let order = if facts.ready and facts.componentCodes >= 2: orderOf(book.order) else: coAsSource
   result[slFile] = row(slFile, if shown >= 0: "Choose another file..." else: "Choose file...",
     ChooseFileTip, refused = Picker)
@@ -136,7 +139,9 @@ func sliceDocs*(st: AppState): array[SliceOption, OptionDoc] =
   result[slAlign] = row(slAlign, "Alignment", alignTip(alignOf(book.align)), $book.align,
     Window & "align (nearest, linear, cubic or sinc).")
   result[slFormat] = row(slFormat, "Format",
-    if uncarried: NoCarry else: "Write the sliced recording as SEG-D or SEG-Y.",
+    if uncarried: NoCarry
+    elif segd and book.format == sfkSegd and book.startMs != 0: StartNoCarry
+    else: "Write the sliced recording as SEG-D or SEG-Y.",
     $book.format, Window & "format (segd or segy).")
   result[slOrder] = row(slOrder, "Trace order",
     if order != coAsSource and carried: OrderKeepsHeaders else: orderTip(order),

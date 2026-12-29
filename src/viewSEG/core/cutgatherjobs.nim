@@ -313,9 +313,6 @@ func cutLines(res: CutResult; opts: CutOptions): seq[string] =
       "header blocks are the source's, taken from the segment that holds the first sample " &
       "of the shot's window (from the first segment the window reads when it starts in a " &
       "gap or before the recording)."
-    if opts.startMs != 0:
-      result.add "Each record's time is its first sample's: the shot time plus the start of " &
-        $opts.startMs & " ms."
     if res.sourceFormat != 0:
       const exact = [8015, 8022, 8024, 8036, 8042, 8044]
       result.add "The source's samples are in format " & $res.sourceFormat &
@@ -748,6 +745,8 @@ proc cutGather*(ctx: JobContext; file: ptr SeismicFile; source, dest: string;
       var noCarry =
         if correlating: "correlated records are not the length of the recording's"
         elif opts.standard == csSegy: "the output is SEG-Y"
+        # a copied channel set keeps its start, so a reader would draw the shot off 0 ms
+        elif opts.startMs != 0: "the copied headers cannot state a start other than the shot"
         else: ""
       if noCarry.len == 0:
         readingSource:
@@ -844,8 +843,8 @@ proc cutGather*(ctx: JobContext; file: ptr SeismicFile; source, dest: string;
       # The one place the way of writing is chosen. A SEG-D source cut into SEG-D is
       # written like the source, so its extended header, channel sets and trace
       # header blocks (a vendor's own among them) are kept and the revision is its
-      # own; everything else, and a source the writer cannot copy (`carryRefusal`),
-      # builds its headers from keys.
+      # own; everything else, a slice that starts off the shot and a source the writer
+      # cannot copy (`carryRefusal`) among it, builds its headers from keys.
       let why = if candidate: openCarry(part, file[], vendors, w) else: noCarry
       let carry = why.len == 0
       var written = receiverOrder(plan, coAsSource).order

@@ -39,7 +39,7 @@ import viewSEG/core/[cutcarry, cutfile, cutfolderjobs, cutgather, cutgatherjobs,
   recordingkind, recordtime, segmentclock, shotlog, vendormaps]
 from viewSEG/core/filejobs import openSession
 from viewSEG/core/references import ReferenceOrigin, writeReferenceFile
-from viewSEG/core/session import close, filePtr
+from viewSEG/core/session import close, filePtr, sourceSpan
 from viewSEG/core/threads import markWorkerThread
 from viewSEG/core/writeest import setDriveFree
 import viewSEG/view/cutwords
@@ -55,7 +55,6 @@ const
   BaseUs = 1_772_323_200_000_000'i64 # 2026-03-01T00:00:00 UTC
   Leap = 18'i64                      # GPS minus UTC in 2026
   GpsEpochUs = 315_964_800_000_000'i64
-  StartMs = -20.0                    ## ten samples before the shot
   LengthMs = 60.0                    ## thirty samples
   Window = 30
   # the first sample of each window: segment 0 whole, segments 2 and 3, segment 5
@@ -186,7 +185,7 @@ proc makeSegy(path: string; comps: int; holeAfter = -1; holeSteps = 0) =
   discard w.close()
 
 proc shotUs(i: int): int64 =
-  sampleUs(FirstSamples[i]) - int64(StartMs * 1000) + 123 * int64(i)
+  sampleUs(FirstSamples[i]) + 123 * int64(i)
 
 proc shotsOf(withFiles: bool): CutShots =
   var text = ""
@@ -246,7 +245,7 @@ proc check(dir: string; jobs: Jobs; comps: int; reg: VendorRegistry) =
   defer:
     src.close()
     ref0.close()
-  let opts = initCutOptions(LengthMs, StartMs)
+  let opts = initCutOptions(LengthMs)
   let sh = shotsOf(true)
   doAssert sh.shots.len == 3
 
@@ -293,7 +292,7 @@ proc check(dir: string; jobs: Jobs; comps: int; reg: VendorRegistry) =
     # the file number and the time of the shot log
     doAssert rec.gh1.fileNumber == Files[s], "file number of record " & $s
     # the record's time is its first sample's (Rev 2 holds whole seconds)
-    let firstUs = shotUs(s) + int64(StartMs * 1000)
+    let firstUs = shotUs(s)
     let t = fromUnix(firstUs div 1_000_000).utc
     doAssert rec.gh1.year == t.year mod 100 and rec.gh1.julianDay == t.yearday + 1 and
       rec.gh1.hour == t.hour and rec.gh1.minute == t.minute and rec.gh1.second == t.second,
@@ -331,7 +330,7 @@ proc check(dir: string; jobs: Jobs; comps: int; reg: VendorRegistry) =
   let clock = segmentClock(g, reg)
   doAssert clock.fromHeaders and clock.leftOut == 0
   for o in 0 ..< g.len:
-    doAssert clock.times[o] == toPosixSeconds(shotUs(o div comps) + int64(StartMs * 1000)),
+    doAssert clock.times[o] == toPosixSeconds(shotUs(o div comps)),
       "clock of trace " & $o
 
   # sequential numbers when the log has none
@@ -383,7 +382,7 @@ proc checkGapsAndRefusals(dir: string; jobs: Jobs) =
   makeRecording(path, comps)
   var src = openSeismic(path, keys = true)
   defer: src.close()
-  let opts = initCutOptions(LengthMs, StartMs)
+  let opts = initCutOptions(LengthMs)
   let all = gapShots()
   doAssert all.shots.len == 6, "the log kept " & $all.shots.len & " shots"
   let dest = dir / "out" / "gaps.sgd"
@@ -431,8 +430,8 @@ proc checkGapsAndRefusals(dir: string; jobs: Jobs) =
   defer:
     holeSrc.close()
     holeRef.close()
-  let gapUs = BaseUs + 140_000 # window [+120 ms, +180 ms), the hole is [+80 ms, +240 ms)
-  let liveUs = BaseUs + 280_000 # window starts 10 samples into the shifted segment 1
+  let gapUs = BaseUs + 120_000 # window [+120 ms, +180 ms), the hole is [+80 ms, +240 ms)
+  let liveUs = BaseUs + 260_000 # window starts 10 samples into the shifted segment 1
   let gapCut = runCut(jobs, holeSrc, hole, dir / "out" / "hole.sgd",
     namedShots([(210, gapUs), (211, liveUs)]), opts)
   doAssert gapCut.st == jsDone and gapCut.res.carried, gapCut.error & gapCut.res.reason
@@ -468,7 +467,7 @@ proc checkSourceFormat(dir: string; jobs: Jobs) =
   var src = openSeismic(path, keys = true)
   defer: src.close()
   let got = runCut(jobs, src, path, dir / "out" / "int.sgd", shotsOf(true),
-    initCutOptions(LengthMs, StartMs))
+    initCutOptions(LengthMs))
   doAssert got.st == jsDone and got.res.carried and got.res.sourceFormat == 8036, $got.res
   doAssert "format 8036" in got.res.lines.join("|") and
     "32-bit floats" in got.res.lines.join("|"), got.res.lines.join("|")
@@ -629,7 +628,7 @@ proc checkRev2SourcePlace(dir: string; jobs: Jobs) =
     var src = openSeismic(path, keys = true)
     defer: src.close()
     let got = runCut(jobs, src, path, dir / "out" / ("src2-" & name & ".sgd"), sh,
-      initCutOptions(LengthMs, StartMs))
+      initCutOptions(LengthMs))
     doAssert got.st == jsDone and got.res.carried and got.res.shotsWritten == 3,
       name & ": " & got.error & got.res.reason
     let said = got.res.lines.join("|")
@@ -644,7 +643,7 @@ proc checkRoundedFormat(dir: string; jobs: Jobs) =
   var src = openSeismic(path, keys = true)
   defer: src.close()
   let got = runCut(jobs, src, path, dir / "out" / "ibm.sgd", shotsOf(true),
-    initCutOptions(LengthMs, StartMs))
+    initCutOptions(LengthMs))
   doAssert got.st == jsDone and got.res.carried and got.res.sourceFormat == 8048, $got.res
   let said = got.res.lines.join("|")
   doAssert "format 8048" in said and "values beyond 24 bits of precision are rounded" in said,
@@ -652,8 +651,7 @@ proc checkRoundedFormat(dir: string; jobs: Jobs) =
 
 proc checkRev2Time(dir: string; jobs: Jobs; csUs = 0'i64) =
   ## The first sample on a whole second: a Rev 2 record holds whole seconds, and the
-  ## reader gives the first sample's time exactly. Fails with the record time left at
-  ## the shot's ("record time of trace 0 is 0.02 s late"). With a channel set that starts
+  ## reader gives the first sample's time exactly. With a channel set that starts
   ## 4 ms after time zero, the record's time is 4 ms before the first sample, so the
   ## second before it: seen failing "1.0 s late" with the record's time the first sample's.
   base = BaseUs - 20_000
@@ -663,18 +661,16 @@ proc checkRev2Time(dir: string; jobs: Jobs; csUs = 0'i64) =
   makeRecording(path, 1, csUs = csUs)
   var src = openSeismic(path, keys = true)
   defer: src.close()
-  let shotUs = BaseUs + 20_000 # first sample 10: start -20 ms, so the sample is at BaseUs
-  var text = "101," & $shotUs & "\n"
+  var text = "101," & $BaseUs & "\n" # sample 10
   var m = initShotLogMap()
   m.hasHeader = false
   m.roles = @[crFileNumber, crTime]
   m.dateTimePattern = EpochMicros
   let sh = shotsInTime(shots(parseShotLog(text, m), m).rows)
   let dest = dir / "out" / ("t2cs" & $csUs & ".sgd")
-  let got = runCut(jobs, src, path, dest, sh, initCutOptions(LengthMs, StartMs))
+  let got = runCut(jobs, src, path, dest, sh, initCutOptions(LengthMs))
   doAssert got.st == jsDone and got.res.carried, got.error & got.res.reason
   doAssert "The headers were built" notin got.res.lines[0], "a carried slice reported a fallback"
-  doAssert "start of -20.0 ms" in got.res.lines.join("|"), got.res.lines.join("|")
   var g = openSeismic(dest, keys = true)
   defer: g.close()
   let want = if csUs == 0: float64(BaseUs div 1_000_000) else: float64(BaseUs div 1_000_000 - 1)
@@ -684,43 +680,36 @@ proc checkRev2Time(dir: string; jobs: Jobs; csUs = 0'i64) =
   let x = samplesOf(g, 0)
   for j in 0 ..< Window: doAssert x[j] == value(0, 10 + j), "sample " & $j & " is " & $x[j]
 
-proc checkRev3(dir: string; jobs: Jobs; comps: int; startMs: float64; origin: int64;
-    csUs = 0'i64) =
+proc checkRev3(dir: string; jobs: Jobs; comps: int; origin: int64; csUs = 0'i64) =
   ## Rev 3: the Timestamp block, the vendor start and General Header #3's time zero equal
-  ## the slice's first sample to the microsecond, for a start before, at and after the
-  ## shot, also across a GPS leap second (origin 2016-12-31 23:59:59.8 UTC). Fails with the
-  ## Timestamp left at the shot's instant ("timestamp of trace 0 is 20000 us off"). With a
-  ## channel set that starts `csUs` after time zero, the Timestamp is still the first
-  ## sample's: seen failing 4000 us off with the Timestamp override never sent (the
-  ## writer's own patch adds the set's start to the record's time), and the samples are the
-  ## first sample's: seen failing two samples early ("sample 0 of trace 0 is 8.0") with the
-  ## headers' first-sample times taken as the traces' time zero; General Header #3's time
-  ## zero plus the set's start is the first sample: seen failing "4000 us off" with the
-  ## record's time set to the first sample's.
+  ## the slice's first sample to the microsecond, also across a GPS leap second (origin
+  ## 2016-12-31 23:59:59.8 UTC). With a channel set that starts `csUs` after time zero, the
+  ## Timestamp is still the first sample's: seen failing 4000 us off with the Timestamp
+  ## override never sent (the writer's own patch adds the set's start to the record's time),
+  ## and the samples are the first sample's: seen failing two samples early ("sample 0 of
+  ## trace 0 is 8.0") with the headers' first-sample times taken as the traces' time zero;
+  ## General Header #3's time zero plus the set's start is the first sample: seen failing
+  ## "4000 us off" with the record's time set to the first sample's.
   base = origin
   defer: base = BaseUs
   let reg = publishMaps(dir, [rev2Map(""), Rev3Map])
-  let tag = "r3c" & $comps & "s" & $int(startMs) & "o" & $(origin div 100_000_000_000_000) &
-    "cs" & $csUs
+  let tag = "r3c" & $comps & "o" & $(origin div 100_000_000_000_000) & "cs" & $csUs
   let path = dir / "rec" / (tag & ".sgd")
   makeRev3(path, comps, csUs)
   var src = openSeismic(path, keys = true)
   defer: src.close()
   var text = ""
   for i in 0 ..< 3:
-    text.add $(100 + i) & "," & $(sampleUs(FirstSamples[i]) - int64(startMs * 1000) +
-      123 * int64(i)) & "\n"
+    text.add $(100 + i) & "," & $shotUs(i) & "\n"
   var m = initShotLogMap()
   m.hasHeader = false
   m.roles = @[crFileNumber, crTime]
   m.dateTimePattern = EpochMicros
   let sh = shotsInTime(shots(parseShotLog(text, m), m).rows)
   let dest = dir / "out" / (tag & ".sgd")
-  let got = runCut(jobs, src, path, dest, sh, initCutOptions(LengthMs, startMs))
+  let got = runCut(jobs, src, path, dest, sh, initCutOptions(LengthMs))
   doAssert got.st == jsDone and got.res.carried, got.error & got.res.reason
   doAssert got.res.startRewritten == 3 * comps and got.res.startMissing == 0, $got.res
-  doAssert (startMs != 0) == ("Each record's time is its first sample's" in
-    got.res.lines.join("|")), got.res.lines.join("|")
   var g = openSeismic(dest, keys = true)
   defer: g.close()
   doAssert g.len == 3 * comps
@@ -746,6 +735,74 @@ proc checkRev3(dir: string; jobs: Jobs; comps: int; startMs: float64; origin: in
     doAssert clock.times[o] == toPosixSeconds(sampleUs(FirstSamples[o div comps]) +
       123 * int64(o div comps))
 
+proc checkStarts(dir: string; jobs: Jobs) =
+  ## The shot is at 0 ms in the sliced file, opened as the plot opens it, for a start before,
+  ## at and after the shot: a Rev 3, a Rev 2 and a SEG-Y recording into both formats, from the
+  ## file as a window or an agent holds it and from its folder. A SEG-D slice copies the
+  ## recording's headers only for a start of 0, and says why it does not for another.
+  ## Seen failing with the headers copied whatever the start: "rev3 into .sgd, start -200.0,
+  ## file: the shot is drawn at 200.0 ms".
+  const LongMs = 300.0 # holds the shot of a start 200 ms before it
+  base = BaseUs
+  discard publishMaps(dir, [rev2Map(""), Rev3Map])
+  for source in ["rev3", "rev2", "segy"]:
+    let folder = dir / "rec" / ("starts-" & source)
+    createDir(folder / "in")
+    let path = folder / "in" / ("rec" & (if source == "segy": ".sgy" else: ".sgd"))
+    case source
+    of "rev3": makeRev3(path, 1)
+    of "rev2": makeRecording(path, 1)
+    else: makeSegy(path, 1)
+    for standard in CutStandard:
+      for startMs in [-200.0, 0.0, 200.0]:
+        let opts = initCutOptions(LongMs, startMs, standard = standard)
+        var text = ""
+        for i in 0 ..< 3:
+          text.add $Files[i] & "," & $(sampleUs(FirstSamples[i]) - int64(startMs * 1000)) & "\n"
+        var m = initShotLogMap()
+        m.hasHeader = false
+        m.roles = @[crFileNumber, crTime]
+        m.dateTimePattern = EpochMicros
+        let log = shots(parseShotLog(text, m), m).rows
+        for wholeFolder in [false, true]:
+          let name = source & " into " & standardExt(standard) & ", start " & $startMs &
+            (if wholeFolder: ", folder" else: ", file")
+          let outDir = folder / ("out" & standardExt(standard) & $startMs & $wholeFolder)
+          createDir(outDir)
+          var dest = outDir / ("rec" & standardExt(standard))
+          var said = ""
+          if wholeFolder:
+            var flight = jobs.startFolder(FolderPlan(folder: folder / "in", destFolder: outDir,
+              rows: log, opts: opts, cacheDir: dir / "cache", write: true), KnownFacts())
+            doAssert waitUntil(flight.over(jobs)), name & " did not finish"
+            let (res, _) = flight.take()
+            doAssert res.files.len == 1 and res.files[0].written, name & ": " & $res.files
+            dest = res.files[0].dest
+            said = res.files[0].line
+          else:
+            let got = runCutOpened(jobs, path, dest, shotsInTime(log), opts, session = true)
+            doAssert got.st == jsDone, name & ": " & got.error & got.res.reason
+            said = got.res.lines[0]
+          let s = openSession(dest)
+          defer: discard s.close()
+          doAssert s.filePtr[].len == 3, name & " has " & $s.filePtr[].len & " traces"
+          for o in 0 ..< 3:
+            let fromMs = s.sourceSpan(o).a # where the plot draws the first sample
+            doAssert abs(fromMs - startMs) < 1e-6, name & ": the shot is drawn at " &
+              $(fromMs - startMs) & " ms"
+            let x = samplesOf(s.filePtr[], o)
+            for j in 0 ..< x.len:
+              let k = FirstSamples[o] + j
+              doAssert x[j] == (if k < Segments * SegLen: value(0, k) else: 0'f32),
+                name & ": sample " & $j & " of trace " & $o & " is " & $x[j]
+          let segdBoth = source != "segy" and standard == csSegdRev3
+          doAssert ("the copied headers cannot state a start other than the shot" in said) ==
+            (segdBoth and startMs != 0), name & ": " & said
+          if segdBoth:
+            let revision = s.filePtr[].index.segdRecords[0].revision
+            doAssert (revision.major == 2) == (source == "rev2" and startMs == 0),
+              name & " is Rev " & $revision.major
+
 proc checkTimingWord(dir: string; jobs: Jobs; wordMs: float64; skew: uint8) =
   ## A Rev 3 recording whose traces have a first timing word or a sample skew: a reader adds
   ## both to the Timestamp, which holds the slice's first sample, so the slice has them at 0
@@ -760,13 +817,13 @@ proc checkTimingWord(dir: string; jobs: Jobs; wordMs: float64; skew: uint8) =
   doAssert src.traceKeys(0).firstSampleUs == some(sampleUs(0) + 1000),
     name & ": the source's first sample is not 1 ms after its Timestamp"
   let dest = dir / "out" / (name & ".sgd")
-  let got = runCut(jobs, src, path, dest, shotsOf(true), initCutOptions(LengthMs, StartMs))
+  let got = runCut(jobs, src, path, dest, shotsOf(true), initCutOptions(LengthMs))
   doAssert got.st == jsDone and got.res.carried and got.res.shotsWritten == 3, $got.res
   var g = openSeismic(dest, keys = true)
   defer: g.close()
   for o in 0 ..< 3:
     let k = g.traceKeys(o)
-    let firstUs = shotUs(o) + int64(StartMs * 1000)
+    let firstUs = shotUs(o)
     doAssert k.firstSampleUs == some(firstUs), name & ": first sample of trace " & $o &
       " reads " & $(k.firstSampleUs.get(0) - firstUs) & " us late"
     doAssert k.t0Ms == 0, name & ": delay of trace " & $o & " is " & $k.t0Ms
@@ -785,7 +842,7 @@ proc checkMixedStarts(dir: string; jobs: Jobs) =
   var src = openSeismic(path, keys = true)
   defer: src.close()
   let got = runCut(jobs, src, path, dir / "out" / "mixed.sgd", shotsOf(true),
-    initCutOptions(LengthMs, StartMs))
+    initCutOptions(LengthMs))
   doAssert got.st == jsDone and got.res.carried and got.res.shotsWritten == 3, $got.res
   let said = got.res.lines.join("|")
   doAssert "The channel sets' start times differ" in said and "time stamp" in said, said
@@ -793,7 +850,7 @@ proc checkMixedStarts(dir: string; jobs: Jobs) =
   defer: g.close()
   doAssert g.len == 6
   for s in 0 ..< 3:
-    let firstUs = shotUs(s) + int64(StartMs * 1000)
+    let firstUs = shotUs(s)
     doAssert g.index.segdRecords[s].gh3.timeZero == utcUsToGpsUs(firstUs),
       "time zero of record " & $s
     for o in 2 * s ..< 2 * s + 2:
@@ -819,7 +876,7 @@ proc checkTimestampKeys(dir: string; jobs: Jobs; csUs: int64; standard: CutStand
   let path = dir / "rec" / (name & ".sgd")
   makeRev3(path, 1, csUs = csUs, componentNumbers = true)
   let correlating = sweepPath.len > 0
-  var opts = initCutOptions(LengthMs, (if correlating: 0.0 else: StartMs), standard = standard)
+  var opts = initCutOptions(LengthMs, standard = standard)
   opts.sweepPath = sweepPath
   if correlating: opts.sweepName = "test sweep"
   let dest = dir / "out" / name
@@ -876,7 +933,7 @@ proc checkOwnShotOutput(dest, name: string) =
     let k = g.traceKeys(o)
     doAssert k.timeZeroOfRecord(g.kind) == some(shotUs(o)), name & ": shot time of trace " &
       $o & " is " & $k.timeZeroOfRecord(g.kind)
-    doAssert k.firstSampleUs == some(shotUs(o) + int64(StartMs * 1000)),
+    doAssert k.firstSampleUs == some(shotUs(o)),
       name & ": first sample of trace " & $o & " is at " & $k.firstSampleUs
     let x = samplesOf(g, o)
     doAssert x.len == Window
@@ -901,7 +958,7 @@ proc checkOwnShot(dir: string; jobs: Jobs; fromKeys, mapped: bool; infoType: uin
   if fromKeys: makeFromKeys(path)
   else: makeRev3(path, 1, componentNumbers = true, shotUs = sampleUs(0) - 500_000,
     infoType = infoType, differentShots = true)
-  let opts = initCutOptions(LengthMs, StartMs, standard = standard)
+  let opts = initCutOptions(LengthMs, standard = standard)
   if way == byFolder:
     var text = ""
     for i in 0 ..< 3: text.add $Files[i] & "," & $shotUs(i) & "\n"
@@ -937,7 +994,7 @@ proc checkRelativeTime(dir: string; jobs: Jobs; way: OwnShotWay) =
   createDir(folder / "out")
   let path = folder / "in" / "relative.sgd"
   makeRev3(path, 1, componentNumbers = true, relative = true)
-  let opts = initCutOptions(LengthMs, StartMs)
+  let opts = initCutOptions(LengthMs)
   if way == byFolder:
     var text = ""
     for i in 0..<3: text.add $Files[i] & "," & $shotUs(i) & "\n"
@@ -975,7 +1032,7 @@ proc checkOwnShotStop(dir: string) =
   defer: src.close()
   let recording = planRecording(addr src, path, float64(DtUs) / 1000, VendorRegistry())
   let plan = planSlices(recording.streams, shotsOf(true).shots,
-    SliceWindow(startMs: StartMs, lengthMs: LengthMs), soShotRecords, saNearest)
+    SliceWindow(lengthMs: LengthMs), soShotRecords, saNearest)
   let rows = carryRows(plan)
   doAssert carryRefusal(src, plan, rows).len == 0
   doAssertRaises(JobCancelledError):
@@ -998,7 +1055,7 @@ proc checkOwnShotDrive(dir: string; jobs: Jobs) =
   setFsHook(failingRead)
   defer: setFsHook(nil)
   let got = runCut(jobs, src, path, dir / "out" / "own-drive.sgd", shotsOf(true),
-    initCutOptions(LengthMs, StartMs))
+    initCutOptions(LengthMs))
   doAssert got.st == jsFailed and "Reading the recording failed" in got.res.reason,
     got.res.reason
   doAssert "partial file" notin got.res.reason, "an output was begun: " & got.res.reason
@@ -1037,7 +1094,7 @@ proc checkTimestampCount(dir: string; jobs: Jobs) =
   var src = openSeismic(path, keys = true)
   defer: src.close()
   var flight = startHeldCount(jobs, addr src, path, shotsOf(true),
-    initCutOptions(LengthMs, StartMs), nil, path)
+    initCutOptions(LengthMs), nil, path)
   doAssert waitUntil(flight.over(jobs)), "the shot count did not finish"
   let counted = flight.take()
   doAssert counted.reason.len == 0, counted.reason
@@ -1056,7 +1113,7 @@ proc checkCutBeforeJob(dir: string; jobs: Jobs; reg: VendorRegistry) =
   defer: src.close()
   writeFile(path, readFile(path)[0 ..< int(src.traceEntry(2).offset + 10)])
   let dest = dir / "out" / "cut.sgd"
-  let got = runCut(jobs, src, path, dest, shotsOf(true), initCutOptions(LengthMs, StartMs))
+  let got = runCut(jobs, src, path, dest, shotsOf(true), initCutOptions(LengthMs))
   doAssert got.st == jsFailed, $got.st
   doAssert cutWords(false) in got.res.reason, got.res.reason
   doAssert not fileExists(dest) and not fileExists(dest & ".part")
@@ -1094,7 +1151,7 @@ proc checkNoSourcePlace(dir: string; jobs: Jobs) =
   var src = openSeismic(path, keys = true)
   defer: src.close()
   let got = runCut(jobs, src, path, dir / "out" / "noplace.sgd", shotsOf(true),
-    initCutOptions(LengthMs, StartMs))
+    initCutOptions(LengthMs))
   doAssert got.st == jsDone and got.res.carried, got.error & got.res.reason
   let said = got.res.lines.join("|")
   doAssert "no place in the output" in said and "source line and point" in said, said
@@ -1118,7 +1175,7 @@ proc checkSourcePlace(dir: string; jobs: Jobs) =
   var src = openSeismic(path, keys = true)
   defer: src.close()
   let got = runCut(jobs, src, path, dir / "out" / "place.sgd", shotsOf(true),
-    initCutOptions(LengthMs, StartMs))
+    initCutOptions(LengthMs))
   doAssert got.st == jsDone and got.res.carried, got.error & got.res.reason
   let said = got.res.lines.join("|")
   doAssert "no place in the output" notin said and "source description" notin said, said
@@ -1154,12 +1211,12 @@ proc checkTrigger(dir: string; jobs: Jobs) =
   for (unit, name) in [("us GPS", "both"), ("", "startonly"), ("ms of day", "other")]:
     discard publishMaps(dir, [rev2Map(unit)])
     let got = runCut(jobs, src, path, dir / "out" / ("trig-" & name & ".sgd"), shotsOf(true),
-      initCutOptions(LengthMs, StartMs))
+      initCutOptions(LengthMs))
     doAssert got.st == jsDone and got.res.carried, got.error & got.res.reason
     var g = openSeismic(dir / "out" / ("trig-" & name & ".sgd"), keys = true)
     defer: g.close()
     for s in 0 ..< 3:
-      let firstUs = shotUs(s) + int64(StartMs * 1000)
+      let firstUs = shotUs(s)
       let a = g.headerBytes(s)
       let b = src.headerBytes(FirstSamples[s] div SegLen)
       doAssert a.get64(52) == gpsOf(firstUs), name & ": start of trace " & $s
@@ -1198,13 +1255,13 @@ proc checkTriggerNoUnit(dir: string; jobs: Jobs) =
     var src = openSeismic(path, keys = true)
     defer: src.close()
     let dest = dir / "out" / ("trig-" & name & ".sgd")
-    let got = runCut(jobs, src, path, dest, shotsOf(true), initCutOptions(LengthMs, StartMs))
+    let got = runCut(jobs, src, path, dest, shotsOf(true), initCutOptions(LengthMs))
     doAssert got.st == jsDone and got.res.carried, got.error & got.res.reason
     var g = openSeismic(dest, keys = true)
     defer: g.close()
     let said = got.res.lines.join("|")
     for s in 0 ..< 3:
-      let firstUs = shotUs(s) + int64(StartMs * 1000)
+      let firstUs = shotUs(s)
       let a = g.headerBytes(s)
       let b = src.headerBytes(FirstSamples[s] div SegLen)
       doAssert a.get64(52) == gpsOf(firstUs), name & ": start of trace " & $s
@@ -1232,7 +1289,7 @@ proc checkTriggerOtherMap(dir: string; jobs: Jobs) =
   var src = openSeismic(path, keys = true)
   defer: src.close()
   let got = runCut(jobs, src, path, dir / "out" / "trig-own.sgd", shotsOf(true),
-    initCutOptions(LengthMs, StartMs))
+    initCutOptions(LengthMs))
   doAssert got.st == jsDone and got.res.carried, got.error & got.res.reason
   let said = got.res.lines.join("|")
   doAssert got.res.startRewritten == 3 and got.res.triggerRewritten == 0 and
@@ -1249,7 +1306,7 @@ proc checkFallback(dir: string; jobs: Jobs) =
   var src = openSeismic(path, keys = true)
   defer: src.close()
   let got = runCut(jobs, src, path, dir / "out" / "two.sgd", shotsOf(true),
-    initCutOptions(LengthMs, StartMs))
+    initCutOptions(LengthMs))
   doAssert got.st == jsDone and not got.res.carried, got.error & got.res.reason
   let said = got.res.lines.join("|")
   doAssert "The headers were built from the options, not carried from the source: " &
@@ -1338,7 +1395,7 @@ proc checkOrder(dir: string; jobs: Jobs) =
   var src = openSeismic(path, keys = true)
   defer: src.close()
   let got = runCut(jobs, src, path, dir / "out" / "order.sgd", shotsOf(true),
-    initCutOptions(LengthMs, StartMs))
+    initCutOptions(LengthMs))
   doAssert got.st == jsDone and got.res.carried and got.res.shotsRefused == 0, $got.res
   var g = openSeismic(dir / "out" / "order.sgd", keys = true)
   defer: g.close()
@@ -1372,13 +1429,10 @@ proc main*() =
   checkRev2Time(dir, jobs)
   checkRev2Time(dir, jobs, csUs = 4000)
   for comps in [1, 3]:
-    for startMs in [-20.0, 0.0, 10.0]:
-      checkRev3(dir, jobs, comps, startMs, BaseUs)
-  # a shot before a GPS leap second whose first sample comes after it
-  checkRev3(dir, jobs, 3, 10.0, 1_483_228_799_800_000'i64)
-  checkRev3(dir, jobs, 1, 100.0, 1_483_228_799_800_000'i64)
-  for comps in [1, 3]:
-    checkRev3(dir, jobs, comps, 0.0, BaseUs, csUs = 4000)
+    checkRev3(dir, jobs, comps, BaseUs)
+    checkRev3(dir, jobs, comps, 1_483_228_799_800_000'i64) # over a GPS leap second
+    checkRev3(dir, jobs, comps, BaseUs, csUs = 4000)
+  checkStarts(dir, jobs)
   checkNoSourcePlace(dir, jobs)
   checkSourcePlace(dir, jobs)
   checkMixedStarts(dir, jobs)

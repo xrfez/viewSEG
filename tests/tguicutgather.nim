@@ -65,7 +65,7 @@
 import std/[atomics, monotimes, options, os, strutils]
 import parseSEG
 import viewSEG/core/[cutcorrelate, cutfolderjobs, geometry, outputbinary, outputtext, references, shotlog,
-  state, threads, windowbook]
+  slicedocs, state, threads, windowbook]
 import viewSEG/ui/imgui/[app, cutgatherdialog, shell]
 from viewSEG/ui/imgui/explainmenu import TipWidth
 import viewSEG/view/[cutwords, outputwords]
@@ -562,6 +562,11 @@ proc main*() =
     startPictures("zero")
     editStart("-200", proc (f: FrameInfo): bool = f.core.windows.slice.startMs == -200 and
       f.hasMark("cut.startMs -200.0") and f.summary.len > 0 and f.why.len == 0, checkTyping = true)
+    step("a SEG-Y recording has no headers to copy", proc (f: FrameInfo) = discard,
+      proc (f: FrameInfo): bool =
+      doAssert not f.hasMark("cut.start.noCarry"), "the window speaks of copied headers"
+      doAssert f.core.sliceDocs[slFormat].explain != StartNoCarry, "the agent reads of them"
+      true)
     startPictures("minus200")
     step("the pre-shot destination", proc (f: FrameInfo) =
       earlyDest = true

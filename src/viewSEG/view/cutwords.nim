@@ -6,8 +6,9 @@
 import std/[math, strutils]
 import ../core/[cutgather, writeest]
 from ../core/outputbinary import hasStationName
-from ../core/slicedocs import alignTip, orderTip, CorrelatedPilotWhy, OrderOneComponent
-export alignTip, orderTip, CorrelatedPilotWhy, OrderOneComponent
+from ../core/slicedocs import alignTip, orderTip, CorrelatedPilotWhy, OrderOneComponent,
+  StartNoCarry
+export alignTip, orderTip, CorrelatedPilotWhy, OrderOneComponent, StartNoCarry
 export cutRefusal, standardExt, defaultName
 import processSEG/continuous/slice
 

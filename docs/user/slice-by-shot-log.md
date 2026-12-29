@@ -126,13 +126,16 @@ From the top:
   includes time before it, and a positive value starts after it. The project remembers the
   start for both file and folder slices. The alignment handles starts between samples.
   A record can end before the shot if its length is shorter than the pre-shot interval.
-  The end of the window must be under 2147 s from the shot.
+  The end of the window must be under 2147 s from the shot. With a start other than 0, a
+  SEG-D recording's headers are not kept in a SEG-D slice (see
+  [What the file holds](#what-the-file-holds)); the window says so.
 - **Alignment:** what is done when a record starts between two samples of the recording.
   **Nearest sample** starts at the nearest one and interpolates nothing. **Linear**, **Cubic**
   and **Sinc** shift the part of the start between two samples out by that interpolation; Sinc is the
   most exact and the slowest. Hover an entry for the same in a sentence.
 - **Format:** **SEG-D** or **SEG-Y**. SEG-D reads "SEG-D (the source's revision)" when the
-  recording is SEG-D (its headers are kept, see below) and "SEG-D Rev 3" otherwise.
+  recording is SEG-D and the start is 0 (its headers are kept, see below) and "SEG-D Rev 3"
+  otherwise.
 - **Trace order:** the order of the traces in each record. **As in the recording** keeps the
   recording's order (by station, then channel). **By flag** puts all the components of one
   station together, the stations in order; **By component** puts all the vertical traces
@@ -238,8 +241,9 @@ choose the folder again.
   and Messages counts the shots that were written that way.
 - **The samples** are written as 32-bit floats.
 - **Filters, gain and sensor, and a note about the slice.** An output whose headers are built from
-  the options (SEG-Y, or SEG-D from a SEG-Y recording or one the writer cannot copy) takes from
-  the recording's own headers what the output has a field for, for each trace from the segment
+  the options (SEG-Y, or SEG-D from a SEG-Y recording, from one the writer cannot copy or with
+  a start other than 0) takes from the recording's own headers what the output has a field
+  for, for each trace from the segment
   that holds its first sample, so a recording whose gain or filters change between segments
   gives each shot its own: the low-cut, alias (high-cut), notch and high-cut filters with their
   slopes, the gain type and the instrument and initial gain, and the sensor type (hydrophone,
@@ -290,10 +294,11 @@ choose the folder again.
   revision (2.1) cannot hold is left out with a note, and a template or set the library refuses
   to write is dropped with its reason, the file being written without it. A SEG-D output uses
   neither, and the boxes are not shown for it.
-- **What the output keeps of a SEG-D recording's headers.** When the recording is SEG-D and the
-  format is SEG-D, the file is written in the recording's own revision (Rev 2.1, say, not
-  Rev 3) and its headers are the recording's: the general and extended headers, the channel sets
-  with their filter and gain fields, and each trace's header blocks, a manufacturer's own among
+- **What the output keeps of a SEG-D recording's headers.** When the recording is SEG-D, the
+  format is SEG-D and the start is 0, the file is written in the recording's own revision (Rev
+  2.1, say, not Rev 3) and its headers are the recording's: the general and extended headers,
+  the channel sets with their filter and gain fields, and each trace's header blocks, a
+  manufacturer's own among
   them, taken from the segment that holds the first sample of the shot's window (the first
   segment the window reads, when it starts in a gap or before the recording). What changes is
   what belongs to the slice: the file number (the log's, else 1 to the number of shots), the
@@ -309,9 +314,8 @@ choose the folder again.
   like the start time: if the recording's trigger was some time before or after its first
   sample, that gap is not kept. A trigger field the map gives no unit is set only when, in the
   recording, it held the same value as the start time in the same form; otherwise it keeps the
-  recording's value, and Messages counts those traces. A record begins at the shot's time
-  plus the start offset. Its time is the first sample's less the start time of its channel
-  set (0 in most recordings), so
+  recording's value, and Messages counts those traces. A record begins at the shot. Its
+  time is the first sample's less the start time of its channel set (0 in most recordings), so
   a reader that adds the set's start finds the first sample there, and a Rev 3 trace's time
   stamp holds its first sample's time. When the channel sets of a record start at different
   times, the record's time goes by the earliest, and Messages says so. A Rev 2 record holds
@@ -331,6 +335,12 @@ choose the folder again.
   For a Rev 3 record that uses relative time, the slice builds absolute-time headers from the
   shot log when it can place the samples on that clock, for example using vendor start times.
   A shot the writer refuses is left out and named in Messages; the others are written.
+- **A start other than 0 and a SEG-D recording's headers.** The copied headers cannot state a
+  start other than the shot: the shot would be drawn off 0 ms. So a SEG-D slice of a SEG-D
+  recording with such a start builds its headers from the options and the log, as Rev 3, and the
+  shot is at 0 ms. The recording's extended header, its channel sets' filter and gain
+  fields and the manufacturer's header blocks are then not in the file. The window says so
+  under **Format**, and Messages gives the reason, also for a folder.
 
 When a vendor header map names each trace's start time (see `vendormaps/README.md`), the slice
 reads the segments' start times from the trace headers and says so in Messages. A trace

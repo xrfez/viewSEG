@@ -675,7 +675,11 @@ proc drawCut*(ui: var CutUi; st: AppState; t: Theme; marks: var Marks): CutDraw 
     ui.drawAlign(marks, rows[slAlign])
     let segd = shown >= 0 and st.sessions[shown].facts.summary.standard == skSegd
     let uncarried = segd and facts.ready and facts.carryHeaderBytes == 0
-    ui.drawFormat(marks, segd and not uncarried and not corr, rows[slFormat])
+    let offShot = opts.startMs != 0 ## the headers are written anew, as correlated ones are
+    ui.drawFormat(marks, segd and not uncarried and not corr and not offShot, rows[slFormat])
+    if segd and not uncarried and offShot and ui.standard == csSegdRev3:
+      coloured(StartNoCarry, t.roles[rlTextDim], wide)
+      marks.mark("cut.start.noCarry")
     ui.drawOrder(marks, groupable, rows[slOrder])
     ui.drawHeaders(st, marks, rows[slText], rows[slBinary])
     result.commands.add ui.drawCorrelated(st, t, marks, dtMs, wide, segd, rows[slCorrelated])
@@ -712,7 +716,7 @@ proc drawCut*(ui: var CutUi; st: AppState; t: Theme; marks: var Marks): CutDraw 
       var samples = int(round(opts.recordMs / facts.dtMs))
       if corr: samples = listenSamples(chosenSweep(st).samples, opts.recordMs, facts.dtMs)
       summary = summaryWords(ui.counted.held, facts.components, samples, opts,
-        if corr: 0'i64 else: facts.carryHeaderBytes, ui.counted.outside)
+        if corr or offShot: 0'i64 else: facts.carryHeaderBytes, ui.counted.outside)
     if summary.len > 0:
       wrapped(summary, wide)
       marks.mark("cut.summary " & summary)

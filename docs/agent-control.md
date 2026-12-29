@@ -767,7 +767,8 @@ Request `{"parts":["sliceOptions"]}` for the [Slice by shot log](user/slice-by-s
 labels and tooltips in draw order. Each row describes a control, including buttons.
 The read uses accepted choices even when the dialog is closed. An empty file name means
 the dialog proposes one. The trace order is the saved choice. The tooltip describes
-the order the recording allows.
+the order the recording allows. With a start other than 0, the Format row of a SEG-D
+recording sliced to SEG-D says that its headers are written anew.
 
 Use `window settings` with `window: "slice"` and fields under `windowPatch.slice` to set
 `startMs`, `align`, `format`, `order`, `useText`, `useBinary` or `name`. With no project the choices last
