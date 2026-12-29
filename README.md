@@ -74,9 +74,6 @@ server, and it works without a network. Run `viewSEG` on Linux or
 Find the guide for the job you want to do or the code you want to change.
 [Documentation index](docs/index.md) · [Building and testing](docs/building.md)
 
-The brute stack job checks its memory budget before decoding samples.
-[Background jobs](docs/architecture.md#jobs)
-
 The Spectrogram opens on a single trace by default and averages several when selected.
 [Spectrogram and other analysis plots](docs/plot-window.md#new-plot)
 
