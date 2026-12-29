@@ -47,6 +47,13 @@ proc runQuality*(st: var AppState): string =
   st.reportRunsOf.started(frQuality, st.jobCounts.previewJob(jcQualityFolder), v.folder,
     v.subfolders, sink)
 
+func visibleJob*(st: AppState; job: JobInfo): JobInfo =
+  ## Shows a successful Trace quality folder job as running until the inbox announces its end.
+  result = job
+  let run = st.folderRun(frQuality)
+  if job.state == jsDone and job.id == run.job and run.stage == rsRunning:
+    result.state = jsRunning
+
 proc vibratorRunWhy*(st: AppState; config: VibQcConfig): string =
   ## Why Vibrator QC does not run now with `config` (`vibQcConfig`); "" when it can.
   let refusal = runRefusal(st)

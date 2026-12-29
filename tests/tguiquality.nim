@@ -54,9 +54,11 @@
 ## Removing the mode from the cache key kept All from showing clean stations. Removing the
 ## clean result or its unmeasured counts lost the corresponding message. Removing the CSV
 ## scope check described an empty filter as a match. Without the close reset, All stayed on.
+## With the worker's end shown before the inbox takes it, "the Folder counts appeared
+## before the drain" fails.
 
 import support/viewmenu
-import std/[assertions, json, math, monotimes, options, os, strutils, times]
+import std/[assertions, json, math, monotimes, options, os, sequtils, strutils, times]
 import parseSEG
 from processSEG/qc/amplitude import AmplitudeParams
 import viewSEG/core/[geometry, jobs, noisearea, settings, state]
@@ -398,17 +400,38 @@ proc main*() =
           doAssert t != "Trace quality in line", "a folder job before Run"
     step("Folder... chooses the folder", chooseFolder, folderChosen)
 
+    viewStep("open Jobs beside Trace quality", "Windows", "menu.window.jobs",
+      proc (f: FrameInfo): bool = f.has("jobs"))
     proc run(f: FrameInfo) = f.click(f.markOf("quality.run").centre)
+    const FolderJob = "Trace quality in line"
+    const FolderDone = FolderJob & " is done."
+    defer: holdFinished(0)
+    proc runHoldingEnd(f: FrameInfo) =
+      holdFinished(int.high)
+      f.run()
+    proc workerFinished(f: FrameInfo): bool =
+      let job = f.core.jobs.info(f.core.folderRun(frQuality).job)
+      result = false
+      if job.isSome: result = job.get.state == jsDone
+    proc takeFolderEnd(f: FrameInfo) =
+      doAssert not f.has("quality.ready"), "the Folder counts appeared before the drain"
+      doAssert f.has("jobs.running " & FolderJob),
+        "Jobs shows the Folder run finished before it is announced"
+      holdFinished(0)
     proc folderOff(f: FrameInfo): bool =
       result = f.has("quality.ready") and f.has("quality.counts 1 file, 5 traces")
       if result:
-        doAssert f.said("Trace quality in line is done"), "the Folder run is announced"
+        doAssert f.said(FolderDone), "the Folder run is announced"
+        doAssert f.core.notices.anyIt(it.text == FolderDone) and f.has("notice"),
+          "the Folder run has a corner notice"
+        doAssert f.has("jobs.finished " & FolderJob), "Jobs shows the Folder run finished"
         doAssert f.has("quality.stat Receiver stations in the files: 3"),
           $f.markNames("quality.stat ")
         doAssert f.has("quality.station 40 1 1 0 1 1 2 1"), $f.markNames("quality.station ")
         doAssert f.markNames("quality.station 100 ").len == 0, "the subfolder was read"
         doAssert f.savePng(shots / "quality-folder.png"), "folder shot was not written"
-    step("Run: the folder without its subfolders", run, folderOff)
+    step("the Folder worker returns", runHoldingEnd, workerFinished)
+    step("Run: the folder without its subfolders", takeFolderEnd, folderOff)
 
     proc tick(f: FrameInfo) = f.click(f.markOf("quality.subfolders").centre)
     proc dropped(f: FrameInfo): bool =

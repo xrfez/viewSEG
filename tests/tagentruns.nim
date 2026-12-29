@@ -46,6 +46,8 @@
 ## that used the dropped temporary station move.
 ## With a constant join revision outside projects, a second scan skipped the moved receiver.
 ## Without memo reuse, every read compared the moves again at the same revision.
+## With the worker's state sent directly to the jobs part, the quality job read as done
+## before the completion message was available.
 
 import std/[algorithm, assertions, json, options, os, sequtils, strutils]
 import parseSEG
@@ -409,11 +411,31 @@ proc main*() =
       doAssert all["state"].getStr == "done" and all["rows"].len == 0, $all
 
       # Trace quality: one page of one row, then the next
+      proc jobState(id: int): string =
+        result = ""
+        for row in st.part("jobs"):
+          if row["id"].getInt == id: return row["state"].getStr
+      gate.close()
+      defer: gate.open()
+      discard st.jobs.submit(JobSpec(title: "Hold", lane: jlBackground, auto: true), held)
       let quality = st.command(%*{"kind": "run trace quality"})
       doAssert not quality.isError, quality
-      doAssert st.settle(st.ended("quality")), "the trace quality run did not end"
+      let qualityId = quality.body["job"].getInt
+      doAssert jobState(qualityId) == "queued", "a queued quality job must read as queued"
+      gate.open()
+      doAssert waitUntil(st.jobs.info(JobId(qualityId)).get.state == jsDone),
+        "the quality worker did not finish"
+      doAssert jobState(qualityId) == "running", "the quality job read as done before its message"
+      doAssert jobState(job) == "done", "another finished job read as running"
+      doAssert st.runOf("quality")["state"].getStr == "running"
+      doAssert "a job's end, to be taken in" in st.busy(Frontend())
+      const Done = "Trace quality in shots is done."
+      doAssert Done notin st.part("messages").texts
+      discard st.drainInbox()
       let first = st.runOf("quality", %*{"rows": 1})
       doAssert first["state"].getStr == "done", $first
+      doAssert jobState(qualityId) == "done", "the quality job still reads as running"
+      doAssert Done in st.part("messages").texts, "the quality run ended without its message"
       let columns = first["columns"].mapIt(it.getStr)
       doAssert columns[0 .. 1] == @["line", "point"] and "clipped" in columns and
         "seen" in columns, $columns

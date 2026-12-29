@@ -1281,6 +1281,8 @@ Running writes no file. The user saves the report with an export control.
 (and `listJob` for Vibrator QC), `folder` and `subfolders`. The id `run vibrator qc` answers
 is that listing. Use `listJob` with `cancel job` to ask that run to stop during listing or
 judging. For a run started with the window's Run button, use its `job` to ask judging to stop.
+When a Trace quality job reports `done` in `jobs` and `quality.run`, its completion line is
+available in `messages` in the same state read.
 When a run is done, the parts give the table, a row per station
 (Missing traces: the side the window shows; Trace quality: every station of the
 side with more traces, named by `side`, not the window's "With a problem" filter)

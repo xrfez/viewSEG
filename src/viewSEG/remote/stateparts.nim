@@ -21,6 +21,7 @@ from ../core/leapfile import dateText, pathLine
 from ../core/qclimits import LimitsKeepCounts, snrLimitOf
 from ../core/records/jobcountread import MaxCountPage, crAll
 from ../core/records/queries import keepsSomething
+from ../core/reportrun import visibleJob
 from ../core/shortcutdocs import ShortcutOptions
 import protocol, schema, agenttables, reportparts, toolargs
 
@@ -1382,7 +1383,8 @@ proc reportOf(state: AppState; fe: Frontend; arguments: string; counts: JsonNode
       "count": selected.len, "selected": clipped(selected, limit)}
   if "jobs" in wanted:
     var jobs = newJArray()
-    for j in state.jobs.list:
+    for job in state.jobs.list:
+      let j = state.visibleJob(job)
       jobs.add %*{"id": int(j.id), "title": j.spec.title, "lane": $j.spec.lane,
         "state": $j.state, "done": j.progress.done, "total": j.progress.total,
         "phase": j.progress.phase, "error": j.error, "cancellable": j.spec.cancellable}
@@ -1584,6 +1586,7 @@ proc stateReport*(state: AppState; fe: Frontend; arguments: string): string =
   ## `rows` and `offset` are refused when no table part is named, a non-zero `offset` when
   ## more than one is.
   ## Its survey and project parts include missing grid names and URLs.
+  ## A successful Trace quality folder job is done in `jobs` once `messages` has its end.
   ## File memory includes stored pick counts per file and across the database.
   ## The project counts stored display presets. The displayPresets part lists
   ## the presets in effect, including temporary changes.

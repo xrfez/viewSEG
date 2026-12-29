@@ -7,10 +7,11 @@
 ## and the job title's tooltip shows the full detail. The status bar's job
 ## field, the toolbar and View > Windows > Jobs bring the window forward.
 
-import std/[monotimes, strutils]
+import std/[monotimes, sequtils, strutils]
 import imguin/cimgui
 from explainmenu import TipWidth
 import ../../core/[geometry, state]
+from ../../core/reportrun import visibleJob
 import ../../view/[joblist, theme]
 import chrome, icons, style
 from windows import awJobs, beginClosable
@@ -57,7 +58,7 @@ proc drawJobs*(title: string; st: AppState; t: Theme; marks: var Marks): JobsOut
   ## The window, docked or floating like any other, titled `title`.
   if beginClosable(awJobs, title.cstring):
     marks.markWindow("jobs")
-    let rows = jobRows(st.jobs.list, st.jobs.queues, getMonoTime())
+    let rows = jobRows(st.jobs.list.mapIt(st.visibleJob(it)), st.jobs.queues, getMonoTime())
     let style = igGetStyle()
     igSeparatorText("Running")
     if rows.running.len == 0: igTextDisabled("Nothing is running.")

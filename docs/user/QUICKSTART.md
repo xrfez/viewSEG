@@ -679,6 +679,8 @@ this folder.** The tab hides the answer after a change to the folder, subfolder 
 station moves (including when lowering agent access drops temporary moves), or another scan input.
 **Run** measures again.
 A run is a background job with its progress bar and **Stop**.
+When a run finishes successfully, the Folder counts and the finished Jobs row appear with
+the completion line in Messages and a short notice in the lower-right corner.
 When Missing traces is running the same scan, **Stop** ends it for both.
 
 With shots in the shot table, the File and Folder tabs also say how many of the traces measured

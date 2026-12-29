@@ -251,15 +251,17 @@ proc poll(ui: var QualityUi; s: var Scan; st: AppState) =
   if info.isNone:
     s.job = NoJob
     s.running = false
-  elif info.get.state in {jsQueued, jsRunning}:
-    s.running = true
-    s.done = info.get.progress.done
-    s.total = info.get.progress.total
-    let phase = info.get.progress.phase
-    s.status = if phase.len > 0: phase else: Scanning
   else:
-    ui.finish(s, info.get.state, info.get.error)
-    s.job = NoJob
+    let job = st.visibleJob(info.get)
+    if job.state in {jsQueued, jsRunning}:
+      s.running = true
+      s.done = job.progress.done
+      s.total = job.progress.total
+      let phase = job.progress.phase
+      s.status = if phase.len > 0: phase else: Scanning
+    else:
+      ui.finish(s, job.state, job.error)
+      s.job = NoJob
 
 proc forcedKey(st: AppState; only = ""): string =
   ## The kinds of recording the user set in the Files window (those of file `only`, when
