@@ -230,9 +230,9 @@ choose the folder again.
 - **Record numbers.** The shots' file numbers, when they are whole numbers that rise strictly
   in time order. Otherwise the records are numbered 1 to the number of shots, and Messages and
   the window say so.
-- **SEG-Y** has no place for the source line or the point index, and Messages says once that
-  they are left out. A point index outside 0 to 255 is written as 0, and Messages counts
-  the shots that were written that way.
+- **SEG-Y** Rev 2.1 stores the shot's and receiver's station names and indices in a trace
+  header extension when they are known. A point index outside 0 to 255 is written as 0,
+  and Messages counts the shots that were written that way.
 - **The samples** are written as 32-bit floats.
 - **Filters, gain and sensor, and a note about the slice.** An output whose headers are built from
   the options (SEG-Y, or SEG-D from a SEG-Y recording or one the writer cannot copy) takes from

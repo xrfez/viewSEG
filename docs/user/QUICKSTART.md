@@ -991,6 +991,13 @@ what each file gets. The choice is remembered for each format; one the ticked fi
 are on: polarity reversals, dropping killed traces, each trace's own filter, time shifts,
 and the plot's sort. If a Start time sort cannot read a trace header, Output gives the
 read error for that file and removes its partial file. A batch goes on to the next file.
+
+When Output builds SEG-Y Rev 2.0 or 2.1 from trace keys, source and receiver lines,
+points (including fractions) and point indices go in a station trace header. The reopened
+file can use these names to join to the survey. A SEG-Y template with the station header
+keeps it. Rev 0 and 1 leave out the station header and the write notes say when it was
+needed. The standard source point still has the precision the chosen revision allows.
+
 **Processing**, the Seismic window's filters, is off every time you
 start the program, so a band-pass on the plot is never written unasked. Tick it and a line
 under the boxes says what will be written (for example "The written traces will be

@@ -246,7 +246,7 @@ func recordNumbers*(shots: CutShots): tuple[numbers: seq[int], fromFileNumber: b
     result.numbers[i] = if ok: int(shots.shots[i].id) else: i + 1
 
 func estimateBytes*(opts: CutOptions, shots, components, samplesPerTrace: int,
-    withSourceStation, withSourceXY, withReceiverXY: bool): int64 =
+    withSourceStation, withSourceXY, withReceiverXY: bool; stationHeader = false): int64 =
   ## The size of the output, one record per shot of `components` traces.
   ## SEG-D Rev 3: per record 96 bytes of general headers, 96 of channel-set
   ## descriptor, 64 for the coordinate reference block the writer always adds,
@@ -255,12 +255,14 @@ func estimateBytes*(opts: CutOptions, shots, components, samplesPerTrace: int,
   ## sample. The estimate uses the channel-set delay to give the slice's first
   ## sample relative to the shot time, with no per-trace Timestamp. SEG-Y:
   ## 3600 bytes of file headers and 3200 of extended text, then per trace
-  ## 240 of header, 240 of header extension and 4 per sample.
+  ## 240 of header, 240 of header extension and 4 per sample. `stationHeader`
+  ## adds one 3200-byte Layout record and one 240-byte extension per trace.
   let traces = int64(shots) * int64(components)
   let samples = int64(samplesPerTrace)
   case opts.standard
   of csSegy:
     result = 3600'i64 + 3200 + traces * (480'i64 + samples * 4)
+    if stationHeader: result += 3200 + traces * 240
   of csSegdRev3:
     var record = 96'i64 + 96 + 64
     if withSourceStation: record += 32

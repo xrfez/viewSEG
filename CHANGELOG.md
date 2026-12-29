@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+Output and Slice keep source and receiver line and point names, including fractional points
+and point indices, in SEG-Y Rev 2 files written from trace keys. Receiver and CMP gathers
+keep each trace's stations in their in-memory SEG-Y headers.
+
 **Target force (%)** in the Vibrator window is greyed until a trace of the sweep is
 selected; before, a value typed without a trace was lost. The limits can be typed at once.
 

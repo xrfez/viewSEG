@@ -48,12 +48,26 @@
 ## ("line and point numbers only (SEG-Y): code 0, wanted 1"; the batch: "Coordinates are in
 ## two units"). With the source point of a trace left out counted, the card was written
 ## ("the card with the joined trace left out: true").
+## With the standard-headers-only SEG-Y writer, the SEG-D round trip lost
+## station keys and the survey matched none of the written traces.
+## Writing joined keys alone in the template path drops the station extension.
+## Counting a dropped or absent station reserved a needless extension. Allowing
+## the extension in older revisions refused the write. Reporting loss in Rev 2
+## or overlooking an older write's template station block gave the wrong notes.
+## Scanning a template's keys as a conversion reported station loss for a source
+## point stored in the standard header.
+## Treating the retained Layout of a downgraded file as a Rev 2 template reported
+## the same station loss when it was copied again.
 
-import std/[assertions, math, options, os, strutils, tempfiles]
+import std/[assertions, math, options, os, sequtils, strutils, tempfiles]
 when not defined(windows):
   import std/atomics
 import parseSEG
 import parseSEG/model/traceindex
+from viewSEG/core/filejobs import openSession
+from viewSEG/core/pick import Pick
+from viewSEG/core/readout import text, rfSource, rfReceiver
+from viewSEG/core/session import close, file, filePtr
 import viewSEG/core/[edits, filememory, filesystem, jobs, join, outputbatch, outputjobs,
   outputbinary, sigtypes, stationmoves]
 when not defined(windows):
@@ -84,6 +98,158 @@ proc loadSurvey(paths: SpsPaths): SurveyGeometry =
   result.addSps(paths.s)
   result.addSps(paths.r)
   result.addSps(paths.x)
+
+proc stationTemplate(fx: Fixtures; outDir: string) =
+  let src = fx.dir / "station-template.sgy"
+  let log = convertFile(fx.stationsSegd(), src)
+  doAssert not log.isFatal
+  var source = openSeismic(src, keys = true)
+  defer: source.close()
+  let original = source.traceKeys(1)
+  doAssert not original.srcLine.isNaN and not original.rcvPoint.isNaN
+  let point = original.rcvPoint + 0.25
+  source.mindex.keys[1].rcvPoint = point
+  source.mindex.markJoined(1, {jgReceiverStation})
+  let dest = outDir / "station-template-output.sgy"
+  let got = runWrite(source, src, dest, OutputOptions(format: ofSegy, writeSessionPositions: true))
+  doAssert got.st == jsDone, got.wrote.reason & " " & got.error
+  var written = openSeismic(dest, keys = true)
+  defer: written.close()
+  let back = written.traceKeys(1)
+  doAssert back.srcLine == original.srcLine, "the template source line was lost"
+  doAssert back.rcvLine == original.rcvLine, "the template receiver line was lost"
+  doAssert back.rcvPoint == point, "the joined fractional receiver point was lost"
+  doAssert back.rcvIndex == original.rcvIndex, "the template receiver index was lost"
+  let olderDir = outDir / "downgraded"
+  createDir(olderDir)
+  let older = olderDir / "station-template-rev1.sgy"
+  let downgraded = runWrite(source, src, older,
+    OutputOptions(format: ofSegy, revision: orSegy1))
+  doAssert downgraded.st == jsDone, downgraded.wrote.reason & " " & downgraded.error
+  doAssert downgraded.wrote.lines.anyIt("leave out the station extension" in it),
+    "the older revision did not report template station loss"
+  var plain = openSeismic(older, keys = true)
+  defer: plain.close()
+  doAssert plain.traceKeys(1).srcPoint == original.srcPoint
+  let copied = runWrite(plain, older, outDir / "station-template-rev1-copy.sgy",
+    OutputOptions(format: ofSegy, revision: orSegy1))
+  doAssert copied.st == jsDone, copied.wrote.reason & " " & copied.error
+  doAssert not copied.wrote.lines.anyIt("leave out the station extension" in it),
+    "the template kept its standard source point but reported station loss"
+
+proc stationRoundTrip(fx: Fixtures; outDir: string) =
+  let path = fx.stationsSegd()
+  let source = openSession(path)
+  defer: discard source.close()
+  let dest = outDir / "stations-round-trip.sgy"
+  let got = runWrite(source.filePtr[], path, dest, OutputOptions(format: ofSegy))
+  doAssert got.st == jsDone, got.wrote.reason & " " & got.error
+
+  let written = openSession(dest)
+  defer: discard written.close()
+  doAssert written.file.index.segy.revision == SegyRevision(major: 2, minor: 1)
+  doAssert written.file.len == source.file.len, "the SEG-D round trip changed the trace count"
+  var failures: seq[string] = @[]
+  for t in 0..<source.file.len:
+    let a = source.file.traceKeys(t)
+    let b = written.file.traceKeys(t)
+    for (name, want, read) in [("source line", a.srcLine, b.srcLine),
+        ("source point", a.srcPoint, b.srcPoint), ("receiver line", a.rcvLine, b.rcvLine),
+        ("receiver point", a.rcvPoint, b.rcvPoint),
+        ("source index", float64(a.srcIndex), float64(b.srcIndex)),
+        ("receiver index", float64(a.rcvIndex), float64(b.rcvIndex))]:
+      if not near(want, read, 0):
+        failures.add "trace " & $t & " " & name & " read as " & $read & ", expected " & $want
+
+  # S and R points exercise the station keys without falling back to an X record.
+  let paths = fx.surveySps()
+  var survey = initSurveyGeometry()
+  survey.addSps(paths.s)
+  survey.addSps(paths.r)
+  let before = planJoin(source.filePtr, survey, JoinOptions(), proc (done, total: int): bool = true)
+  doAssert before.matched == SegdChannels, "the survey fixture did not match the SEG-D stations"
+  let after = planJoin(written.filePtr, survey, JoinOptions(), proc (done, total: int): bool = true)
+  if after.matched != before.matched:
+    failures.add "survey matched " & $after.matched & " written traces, expected " & $before.matched
+  doAssert failures.len == 0, failures.join("\n")
+  let pick = Pick(inside: true, found: true, keys: written.file.traceKeys(1))
+  doAssert pick.text(rfSource) == "1 / 1001", "the plot's source readout lost its line or point"
+  doAssert pick.text(rfReceiver) == "100 / 101", "the plot's receiver readout lost its line or point"
+  let bytes = readFile(dest)
+  doAssert bytes[3506..3507] == "\0\2", "Rev 2.1 binary extension count"
+  doAssert "PSEGD001" in bytes[3600..<int(written.file.index.segy.firstTraceOffset)]
+  var legacy = openSeismicWriterBytes(SegyOutputOptions(traceSorting: 1,
+    measurementSystem: written.file.index.segy.binary.measurementSystem))
+  for t in 0..<source.file.len:
+    let row = source.file.readTraces(t..t)
+    var samples = newSeq[float32](row.shape[1])
+    for i in 0..<samples.len: samples[i] = row[0, i]
+    legacy.writeTrace(source.file.traceKeys(t), samples)
+  let oldBytes = legacy.finishBytes()
+  var old = openSeismicBytes(oldBytes, "standard-headers.sgy")
+  defer: old.close()
+  for i in 3200..<3600:
+    if i notin 3504..3507:
+      doAssert byte(bytes[i]) == oldBytes[i], "the binary header changed at byte " & $(i + 1)
+  for t in 0..<written.file.len:
+    let entry = written.file.traceEntry(t)
+    let start = int(entry.offset)
+    doAssert entry.headerBytes == 720 and bytes[start + 396..start + 397] == "\0\2",
+      "each trace must state its two additional headers"
+    doAssert bytes[start + 712..start + 719] == "PSEGD001"
+    let oldStart = int(old.traceEntry(t).offset)
+    for i in 0..<480:
+      if i notin 396..397:
+        doAssert byte(bytes[start + i]) == oldBytes[oldStart + i],
+          "a standard trace header changed at byte " & $(i + 1)
+    for i in 0..<int(entry.numSamples) * 4:
+      doAssert byte(bytes[start + 720 + i]) == oldBytes[oldStart + 480 + i],
+        "a sample changed"
+
+proc stationRevisions(fx: Fixtures; outDir: string) =
+  let path = fx.stationsSegd()
+  var source = openSeismic(path, keys = true)
+  defer: source.close()
+  let point = source.traceKeys(1).rcvPoint + 0.125
+  source.mindex.keys[1].rcvPoint = point
+  source.mindex.markJoined(1, {jgReceiverStation})
+  for revision in [orSegy0, orSegy1, orSegy20]:
+    let dest = outDir / ($revision & "-stations.sgy")
+    let got = runWrite(source, path, dest,
+      OutputOptions(format: ofSegy, revision: revision, writeSessionPositions: true))
+    doAssert got.st == jsDone, got.wrote.reason & " " & got.error
+    var back = openSeismic(dest, keys = true)
+    defer: back.close()
+    doAssert back.index.segy.revision.major == revision.major
+    if revision == orSegy20:
+      let bytes = readFile(dest)
+      doAssert bytes[3506..3509] == "\0\0\0\2", "Rev 2.0 binary extension count"
+      let start = int(back.traceEntry(1).offset)
+      doAssert bytes[start + 396..start + 397] == "\0\2", "Rev 2.0 trace extension count"
+      doAssert back.traceKeys(1).rcvPoint == point, "Rev 2.0 fractional point"
+      doAssert not got.wrote.lines.anyIt("leave out the station extension" in it),
+        "Rev 2 reported station loss"
+    else:
+      doAssert back.traceKeys(1).rcvPoint.isNaN and back.traceEntry(1).headerBytes == 240
+      doAssert got.wrote.lines.anyIt("leave out the station extension" in it),
+        "the older revision did not report station loss"
+
+  let unnamedPath = fx.numberedSetsSegd()
+  var unnamed = openSeismic(unnamedPath, keys = true)
+  defer: unnamed.close()
+  unnamed.mindex.keys[1].rcvLine = 5
+  unnamed.mindex.markJoined(1, {jgReceiverStation})
+  var edits: FileEdits
+  doAssert edits.change(teKilled, [1], true) == 1
+  for keepOwn in [false, true]:
+    let dest = outDir / ("no-written-station-" & $keepOwn & ".sgy")
+    let got = runWrite(unnamed, unnamedPath, dest, OutputOptions(format: ofSegy,
+      writeSessionPositions: not keepOwn, dropKilled: not keepOwn), edits)
+    doAssert got.st == jsDone, got.wrote.reason & " " & got.error
+    var back = openSeismic(dest, keys = true)
+    defer: back.close()
+    doAssert back.index.segy.binary.maxAddlTraceHeaders == 1,
+      "a station absent from the written keys reserved an extension"
 
 proc twoTimes(dir: string; name = "two-times.sgy"; first = FirstRecord): string =
   ## Two shots, two channels, header coordinates (1, 1), so a join replaces
@@ -707,6 +873,13 @@ proc runJoinedConversionCases(outDir: string) =
     let got = runWrite(f, name, dest, opts)
     doAssert got.st == jsDone, got.wrote.reason
     checkRelationOutput(dest, card = false)
+    var back = openSeismic(dest, keys = true)
+    defer: back.close()
+    let joined = f.traceKeys(0)
+    let saved = back.traceKeys(0)
+    doAssert saved.srcLine == joined.srcLine and saved.srcPoint == joined.srcPoint and
+      saved.rcvLine == joined.rcvLine and saved.rcvPoint == joined.rcvPoint,
+      "the SEG-2 conversion lost the joined stations"
     doAssert ord(readFile(dest)[3255]) == 2, "SEG-2 feet"
 
 type LandPoint = object
@@ -899,6 +1072,12 @@ proc partSurveyCases(dir: string) =
           referenceName: "short"))
       let got = runWrite(f, src, dest, opts, edits)
       doAssert got.st == jsDone, said & got.wrote.reason & got.error
+      if segd and correlate:
+        var back = openSeismic(dest, keys = true)
+        defer: back.close()
+        doAssert back.traceKeys(0).srcLine == f.traceKeys(0).srcLine and
+          back.traceKeys(0).rcvPoint == f.traceKeys(0).rcvPoint,
+          "the correlated conversion lost the joined stations"
       let bytes = readFile(dest)
       let code = ord(bytes[3254]) * 256 + ord(bytes[3255])
       if code != want: wrong.add said & ": code " & $code & ", wanted " & $want
@@ -1105,6 +1284,9 @@ proc main*() =
   let outDir = createTempDir("viewseg-outpos-", "")
   try:
     withFixtures fx:
+      stationTemplate(fx, outDir)
+      stationRoundTrip(fx, outDir)
+      stationRevisions(fx, outDir)
       runCases(fx, outDir)
       runBatchCases(fx, outDir)
     unitCases(outDir)

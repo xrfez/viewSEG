@@ -18,6 +18,10 @@
   SEG-D needs a recording time in the years 1950 to 2049. If the writer cannot
   supply one, it refuses the write and explains why.
   [Output](user/QUICKSTART.md#output)
+- **Store the station extension in SEG-Y Rev 0 or 1.** Choose Rev 2.0 or 2.1
+  for a conversion that keeps source and receiver lines, fractional points and point indices.
+  A SEG-Y template uses the station fields its own headers provide.
+  [Output](user/QUICKSTART.md#output)
 - **Set a pre-shot start in the Slice by shot log window, slice into receiver
   gathers or correct clock drift.** The window writes shot records beginning
   at the shot time. Correct the clock times before slicing. To inspect one

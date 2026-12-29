@@ -95,9 +95,6 @@ type
       ## what the project's text template and binary set did in the SEG-Y output, as sentences
     textReplaced*: int
       ## characters of the file names that the output's character set cannot hold ("?")
-    sourceKeysDropped*: bool
-      ## SEG-Y output of shots that have a source line or a point index, which
-      ## SEG-Y has no place for
     carried*: bool
       ## SEG-D from SEG-D: the output is in the source's revision, made of the
       ## source's own headers (`cutcarry`)
@@ -387,8 +384,6 @@ func cutLines(res: CutResult; opts: CutOptions): seq[string] =
   if res.pointIndexOutOfRange > 0:
     result.add plural(res.pointIndexOutOfRange, "shot has", "shots have") &
       " a point index the file cannot hold (written as 0)."
-  if res.sourceKeysDropped:
-    result.add "SEG-Y does not store the source line or the point index; they are left out."
   if res.overlapsCompared > 0:
     var line = "Compared " & plural(res.overlapsCompared, "overlap", "overlaps") &
       " between recording segments: " & $res.overlapsMatched & " match, " &
@@ -737,14 +732,16 @@ proc cutGather*(ctx: JobContext; file: ptr SeismicFile; source, dest: string;
         else: planSlices(streams, held.shots, window, soShotRecords, opts.align)
       let comps = plan.receiverCount
       let numbered = recordNumbers(held)
-      var anyStation, anySourceXY, anyReceiverXY, anySourceKey = false
+      var anyStation, anySourceXY, anyReceiverXY, anySourceKey, stationHeader = false
       for s in held.shots:
         if not s.srcLine.isNaN or s.srcIndex != 0: anySourceKey = true
         if not (s.srcLine.isNaN or s.srcPoint.isNaN): anyStation = true
         if not (s.srcX.isNaN or s.srcY.isNaN): anySourceXY = true
+        stationHeader = stationHeader or hasStationName(s.srcLine, s.srcPoint, s.srcIndex)
       for r in 0 ..< comps:
         let k = plan.receiverKeys(r)
         if not (k.rcvX.isNaN or k.rcvY.isNaN): anyReceiverXY = true
+        stationHeader = stationHeader or hasStationName(k.rcvLine, k.rcvPoint, k.rcvIndex)
       let rows = carryRows(plan)
       # Why the source's headers are not carried (`carryRefusal`), judged before a writer
       # is opened; "" when they can be.
@@ -803,7 +800,8 @@ proc cutGather*(ctx: JobContext; file: ptr SeismicFile; source, dest: string;
           binOver = made.overrides
           binNotes = made.notes
       let keysBytes = estimateBytes(opts, held.shots.len, comps, outSamples, anyStation,
-        anySourceXY, anyReceiverXY) + int64(held.shots.len) * int64(external.len)
+        anySourceXY, anyReceiverXY, stationHeader = stationHeader) +
+        int64(held.shots.len) * int64(external.len)
       var expected = if candidate: carryBytes(file[], plan, rows, held.shots.len)
         else: keysBytes
       var res = CutResult(path: dest, shotsDropped: held.dropped,
@@ -815,8 +813,7 @@ proc cutGather*(ctx: JobContext; file: ptr SeismicFile; source, dest: string;
         recordsFromFileNumbers: numbered.fromFileNumber,
         pointIndexOutOfRange: held.pointIndexOutOfRange, components: comps,
         samples: outSamples, expectedBytes: expected,
-        correlatedWith: (if correlating: opts.sweepName else: ""), sweepSamples: sweep.len,
-        sourceKeysDropped: opts.standard == csSegy and anySourceKey)
+        correlatedWith: (if correlating: opts.sweepName else: ""), sweepSamples: sweep.len)
       ctx.setPhase "slicing"
       if not tell(0, expected): abort(sink, dest, part, false, "Cancelled.", true)
 
@@ -904,7 +901,7 @@ proc cutGather*(ctx: JobContext; file: ptr SeismicFile; source, dest: string;
             unit = sliceUnit(file[], opts.units, surveyStored, anySourceXY)
           res.unitNote = unit.note
           let opened = openKeysSegy(part, cards, cardsEncoding, provenance.lines, binOver,
-            unit.code.get(1'i16))
+            unit.code.get(1'i16), stationHeader)
           w = opened.w
           if opened.textWhy.len > 0: headerNotes.add sliceTextNotUsed(textName, opened.textWhy)
           if opened.binWhy.len > 0: headerNotes.add binaryNotUsed(binName, opened.binWhy)

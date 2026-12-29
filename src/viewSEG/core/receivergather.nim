@@ -88,12 +88,13 @@
 ## The CMP gather's job (`core/cmpgather`) shares the time axis (`GatherAxis`), the summary
 ## and the making of the session (`gatherSession`). It uses the project's unit throughout.
 
-import std/[algorithm, atomics, math, options, os, sets, strutils, times]
+import std/[algorithm, atomics, math, options, os, sequtils, sets, strutils, times]
 import parseSEG
 import parseSEG/model/traceindex # (`mindex`: the keys of the new file are set below)
 import processSEG/core/rows
 from ./recordtime import moveStart
 from ./unknownstart import readTraceKeys
+from ./outputbinary import hasStationKeys
 import components, cutfile, filejobs, filesystem, identity, inbox, itempool, jobs, join, memoryjobs, session,
   stationmoves, survey, surveyjobs, threads
 import app/gathersources
@@ -806,7 +807,8 @@ proc gatherSession*(ctx: JobContext; title: string; rows: var seq[GatherRow];
   ## titled `title` of the files `paths`. `positionUnit` is the receiver survey unit.
   ## `unit` is the unit of the offsets, `sorting` the
   ## binary header's trace sorting code. The keys are the rows' own, so one ensemble needs one
-  ## ensemble number there. Gives the rows' samples back as they are written. A cancel raises
+  ## ensemble number there. The station extension keeps each row's own stations.
+  ## Gives the rows' samples back as they are written. A cancel raises
   ## `JobCancelledError`.
   let key = freshGatherKey(title)
   let system = case unit
@@ -814,7 +816,7 @@ proc gatherSession*(ctx: JobContext; title: string; rows: var seq[GatherRow];
     of suFeet, suUsFeet: 2'i16
     else: 0'i16
   var w = openSeismicWriterBytes(SegyOutputOptions(traceSorting: sorting,
-    measurementSystem: system), key)
+    measurementSystem: system, stationHeader: rows.anyIt(it.keys.hasStationKeys)), key)
   for r in rows.mitems:
     ctx.checkCancelled()
     w.writeTrace(r.keys, r.samples)
@@ -829,8 +831,7 @@ proc gatherSession*(ctx: JobContext; title: string; rows: var seq[GatherRow];
   var left, unknown, own: seq[int] = @[]
   var moved: seq[ReceiverBase] = @[]
   for i, r in rows:
-    # What the SEG-Y headers cannot hold (stations, the receiver's index) is the source
-    # traces' own: set on the keys the viewer reads.
+    # The viewer keeps the exact in-memory keys, including geometry rounded by SEG-Y.
     opened.mindex.keys[i] = r.keys
     opened.mindex.markJoined(i, r.groups) # the survey's positions stay known as its own
     (fileOf[i], traceOf[i], spans[i]) = (r.file, r.trace, r.span)

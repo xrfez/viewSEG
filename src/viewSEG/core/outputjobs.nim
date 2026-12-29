@@ -134,6 +134,9 @@ const
     "SEG-Y Rev 1 written from the trace keys: there is no Trace Header Extension 1, so " &
     "the unscaled coordinates, offset, record and ensemble numbers and the time's " &
     "nanoseconds (Rev 2 only) are not written."
+  RevisionStationLoss =
+    "SEG-Y Rev 0 and Rev 1 leave out the station extension for line and point names " &
+    "and point indices."
   OwnPositionsWritten* =
     "The file's own positions were written from its header keys."
     ## The keys path, with the tick on: geometry came from the file's own headers.
@@ -822,6 +825,7 @@ proc writeOutput*(ctx: JobContext; file: ptr SeismicFile; source, dest: string;
   ## asked as those bytes are written is seen before the rename.
   ## The default SEG-Y text header of a conversion checks a joined source
   ## point against the held input headers when deciding whether to add POSITIONS.
+  ## A SEG-Y Rev 2 conversion writes the station extension if a kept trace names a station.
   ## `sink.result` is set before this returns, fails or is cancelled. A
   ## cancel is looked for at each record and each block of traces, and after
   ## a signature file's own bytes are written; either that or a failure
@@ -1013,7 +1017,7 @@ proc writeOutput*(ctx: JobContext; file: ptr SeismicFile; source, dest: string;
       if srcKind notin {skSegy, skSegd, skSeg2}:
         abort(sink, dest, part, claimed, "The file is not SEG-Y, SEG-D or SEG-2.", false)
       let segyRev =
-        if opts.revision.isSegy and srcKind == skSegy:
+        if opts.revision.isSegy:
           some(SegyRevision(major: opts.revision.major, minor: opts.revision.minor))
         else: none(SegyRevision)
       let byEntry = srcKind == skSegd
@@ -1183,6 +1187,21 @@ proc writeOutput*(ctx: JobContext; file: ptr SeismicFile; source, dest: string;
           file[].readHeaderKeys([trace], own)
           result = withOwnGeometry(result, own[0])
       proc leftOut(trace: int): bool = opts.dropKilled and edits.has(teKilled, trace)
+      var stationHeader = false
+      block findStation:
+        if not like and not segdOut:
+          for first in countup(0, n - 1, TraceBlock):
+            ctx.checkCancelled()
+            for trace in first..<min(first + TraceBlock, n):
+              if not leftOut(trace):
+                if keysToWrite(trace).hasStationKeys:
+                  stationHeader = true
+                  break findStation
+      let newRevision = segyRev.get(SegyOutputOptions().revision)
+      if not segdOut and newRevision.major < 2:
+        if stationHeader or (like and file[].index.segy.revision.major >= 2 and
+            file[].index.segy.layout.entries.anyIt(it.extension == "PSEGD001")):
+          lines.add RevisionStationLoss
       var sources = initRecordSources(n, keysToWrite, leftOut)
       var samples = newSeq[float32]()
       var plans: TracePlans # one compiled filter per interval, not per trace
@@ -1244,8 +1263,6 @@ proc writeOutput*(ctx: JobContext; file: ptr SeismicFile; source, dest: string;
         else:
           let rev =
             if segyRev.isSome: segyRev.get
-            elif opts.revision.isSegy:
-              SegyRevision(major: opts.revision.major, minor: opts.revision.minor)
             elif like: file[].index.segy.revision
             else: SegyRevision(major: 2, minor: 1)
           let made = overridesOf(b, rev,
@@ -1291,10 +1308,10 @@ proc writeOutput*(ctx: JobContext; file: ptr SeismicFile; source, dest: string;
             if not t0.isNaN: o.time = t0
             w = openSeismicWriter(part, o)
           else:
-            var o = SegyOutputOptions(traceSorting: 1, measurementSystem: unit.code.get(1'i16),
-              fullText: cards, textEncoding: cardsEncoding, binaryOverrides: fields)
-            if opts.revision.isSegy:
-              o.revision = SegyRevision(major: opts.revision.major, minor: opts.revision.minor)
+            let o = SegyOutputOptions(revision: newRevision, traceSorting: 1,
+              measurementSystem: unit.code.get(1'i16), fullText: cards,
+              textEncoding: cardsEncoding, binaryOverrides: fields,
+              stationHeader: newRevision.major >= 2 and stationHeader)
             w = openSeismicWriter(part, o)
         var textWhy = ""
         var binWhy = ""
@@ -1421,6 +1438,8 @@ proc writeOutput*(ctx: JobContext; file: ptr SeismicFile; source, dest: string;
             applyPreparedTrace(samples, file[].traceKeys(t), dtMs, reversed, shiftMs,
               opts.processing, opts.applyProcessing, own, opts.applyOwnFilters, plans)
           if like:
+            # A station extension lives in the template trace. Pass it even when keys
+            # replace the joined geometry, so the extension and Layout stay together.
             if correlating:
               var over = correlatedOver
               if shifted and not segdOut:

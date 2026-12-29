@@ -5,6 +5,7 @@
 
 import std/[math, strutils]
 import ../core/[cutgather, writeest]
+from ../core/outputbinary import hasStationName
 from ../core/slicedocs import alignTip, orderTip, CorrelatedPilotWhy, OrderOneComponent
 export alignTip, orderTip, CorrelatedPilotWhy, OrderOneComponent
 export cutRefusal, standardExt, defaultName
@@ -74,16 +75,18 @@ func summaryWords*(shots: CutShots; components, samples: int; opts: CutOptions;
   ## "N shots (M rows have no time and are left out) (K shots start outside the file and are
   ## left out), C components, about X GB to write." `shots` are the ones a slice would write;
   ## `outside` is how many timed shots start outside the file and are left out.
-  var anyStation, anySourceXY = false
+  var anyStation, anySourceXY, stationHeader = false
   for s in shots.shots:
     if not (s.srcLine.isNaN or s.srcPoint.isNaN): anyStation = true
     if not (s.srcX.isNaN or s.srcY.isNaN): anySourceXY = true
+    stationHeader = stationHeader or hasStationName(s.srcLine, s.srcPoint, s.srcIndex)
   let bytes =
     if opts.standard == csSegdRev3 and carryHeaderBytes > 0:
       # headers carried from the source: its own bytes, then float32 samples
       int64(shots.shots.len) * (carryHeaderBytes + int64(components) * int64(samples) * 4)
     else:
-      estimateBytes(opts, shots.shots.len, components, samples, anyStation, anySourceXY, false)
+      estimateBytes(opts, shots.shots.len, components, samples, anyStation, anySourceXY, false,
+        stationHeader = stationHeader)
   result = plural(shots.shots.len, "shot", "shots")
   if shots.dropped > 0:
     result.add " (" & plural(shots.dropped, "row has", "rows have") &

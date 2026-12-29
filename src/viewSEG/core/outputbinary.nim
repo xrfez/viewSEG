@@ -26,6 +26,15 @@ import outputnames
 const
   MaxBinaryName* = MaxPatternName ## the set's name, in characters
 
+func hasStationName*(line, point: float64; index: int16): bool {.inline.} =
+  ## Whether a SEG-Y station extension would carry a line, point or point index.
+  (not line.isNaN and line != 0) or (not point.isNaN and point != 0) or index != 0
+
+func hasStationKeys*(keys: TraceKeys): bool {.inline.} =
+  ## Whether either station has a line, point or point index to write.
+  hasStationName(keys.srcLine, keys.srcPoint, keys.srcIndex) or
+    hasStationName(keys.rcvLine, keys.rcvPoint, keys.rcvIndex)
+
 type
   BinaryKind* = enum
     ## How a field's value is typed and checked.

@@ -18,6 +18,7 @@
 ## Refusing degrees alone stacked a survey in arc seconds or DMS. Without the station
 ## lookup nothing said that traces lay where their headers put them. Reading the join's
 ## change marks, or passing over the station moves, counted traces of known positions.
+## Saying that the stack left station names blank even with no section gave a false note.
 
 import std/[assertions, atomics, math, options, os, sequtils, strutils, tempfiles, times]
 import parseSEG
@@ -206,6 +207,7 @@ proc main*() =
     let got = jobs.collect(ask).answer
     let s = got.opened
     doAssert not s.file.inMemory and not s.gathered, "the stack was not an ordinary disk file"
+    doAssert "leaves the source and receiver station names blank" in got.said
     doAssert s.file.len == 3 and got.filesStacked == 2 and
       got.tracesStacked == 4 and got.binsWithFold == 2, "wrong inline membership"
     doAssert not s.derived and s.gatherSource(0) == "" and
@@ -226,6 +228,8 @@ proc main*() =
     for i in 0..2:
       let want = stack.stackKeys(i)
       let k = s.file.traceKeys(i)
+      doAssert k.srcLine.isNaN and k.srcPoint.isNaN and k.rcvLine.isNaN and k.rcvPoint.isNaN,
+        "a stack bin claimed a source or receiver station"
       doAssert k.ensemble == want.ensemble and k.status == want.status and
         k.intervalUs == want.intervalUs and k.t0Ms == want.t0Ms and k.inline == want.inline and
         k.crossline == want.crossline and k.cmpX == want.cmpX and k.cmpY == want.cmpY and
@@ -379,6 +383,8 @@ proc main*() =
     let killed = jobs.collect(joined).answer
     doAssert killed.path.len == 0 and "1 trace killed" in killed.said,
       "a kill rule left the trace in the stack"
+    doAssert "leaves the source and receiver station names blank" notin killed.said,
+      "an unwritten section reported its station headers"
     var moved = ask
     moved.files = @[input]
     moved.component = joined.component

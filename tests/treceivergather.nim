@@ -8,6 +8,7 @@
 ## - Every gathered trace equals the source trace bit for bit, in record-time order (the
 ##   files' order is the reverse), and the session names the file of each trace; the traces
 ##   keep their own source stations.
+##   Without the station extension the written headers lost the shared receiver.
 ## - A file with no trace at the station is counted and said, a file of another sample
 ##   interval is skipped and named, a longer trace is cut and a shorter one padded with
 ##   zeros, and the sentence says each.
@@ -136,6 +137,7 @@ import viewSEG/core/records/schema
 import viewSEG/core/store/db
 from viewSEG/core/coords import HaveCoords
 from viewSEG/core/vendormaps import publishVendors
+from viewSEG/core/unknownstart import readHeaderKeys
 from utils/kindfiles import clockRegistry, clockStart, writeClockRecording
 import viewSEG/view/[displayheader, headerviews]
 import utils/[fixtures, gatherpositions, shotclocks, steps, waiting, tilefixtures]
@@ -601,6 +603,8 @@ proc main*() =
       let order = [2, 1, 0, 5, 6]
       let records = [1, 2, 3, 900, 4, 5, 6]
       doAssert s.len == order.len, $s.len & ": " & said
+      var headers: array[5, TraceKeys]
+      s.file.readHeaderKeys([0, 1, 2, 3, 4], headers)
       for i, f in order:
         doAssert s.gatherSource(i) == paths[f], "trace " & $i & " is from " & s.gatherSource(i)
         let want = sourceTrace(paths[f], 4).fitted(Samples)
@@ -608,6 +612,10 @@ proc main*() =
         let k = s.file.index.keys[i]
         doAssert k.srcPoint == 1000.0 + float64(records[f]) and k.rcvPoint == 105.0 and
           k.rcvLine == 100.0, "keys of trace " & $i & ": " & $k.srcPoint
+        # With the station extension disabled, only the in-memory keys had the receiver.
+        doAssert headers[i].rcvLine == k.rcvLine and headers[i].rcvPoint == k.rcvPoint,
+          "the gather headers lost the shared receiver"
+        doAssert headers[i].srcPoint == k.srcPoint, "the gather changed the row's source"
       doAssert s.gatherSource(order.len).len == 0 and s.gatherSources.len == 5
       doAssert "Gathered 5 traces" in said and "from 5 files of the 7 listed" in said, said
       doAssert "d-other.sgy" notin said and "1 file has no trace at the station" in said, said

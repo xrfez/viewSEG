@@ -12,7 +12,9 @@
 ## refused the header); the sentence of what has no field not added ("Not written");
 ## the external header not passed ("external header of record 0"); the SEG-Y source's fields
 ## not read ("gain constant of trace 0: 0 vs 24"); and, for a source with no such facts, the
-## bytes after the text header differ from the code before the change (`NoFactsHash`).
+## bytes after the text header differ from the code before the change (`NoFactsHash`),
+## after removing the station extension and its Layout and restoring their counts.
+## With the station extension disabled, the named receiver's Layout and count check failed.
 ## Seen failing: a start three days before the file still written as a dead trace
 ## ("gap.len == 4"); a start in a gap between segments counted outside ("shotsWritten 1").
 ## Forcing metres on a slice with no known unit failed "unknown measurement system".
@@ -369,16 +371,35 @@ proc check(dir: string; jobs: Jobs) =
     $o1.intField(0, "traceIdCode")
   doAssert o1.intField(0, "lowCutFreq") == 3
 
-  # --- a source with none of these facts: only the cards and the unit may differ
+  # --- a source with none of these facts: the old fields are unchanged except for the
+  # unit and the counts needed to store its receiver station
   let bare = dir / "rec" / "c.sgd"
   makeSegd(bare, facts = false)
   let c = cut(jobs, bare, dir / "out" / "c.sgy", csSegy)
-  let bytes = readFile(dir / "out" / "c.sgy")
-  doAssert bytes.len >= 3256
-  var tail = bytes[3200 .. ^1]
+  let bareOut = dir / "out" / "c.sgy"
+  let bytes = readFile(bareOut)
+  var placed = openSeismic(bareOut, keys = true)
+  defer: placed.close()
+  let first = int(placed.index.segy.firstTraceOffset)
+  doAssert first == 10000 and bytes[3504..3507] == "\0\2\0\2",
+    "the slice omitted the receiver's Layout and station extension"
+  var tail = bytes[3200..<3600] & bytes[first - 3200..<first]
   doAssert tail[54] == '\0' and tail[55] == '\0', "unknown measurement system"
-  # Restore the old metre label for the checksum of all the other fields.
+  # Check the old metre label and header counts against the existing byte fixture.
   tail[55] = '\1'
+  tail[305] = '\1'
+  tail[307] = '\1'
+  for t in 0..<placed.len:
+    let entry = placed.traceEntry(t)
+    let start = int(entry.offset)
+    let header = int(entry.headerBytes)
+    doAssert header == 720 and bytes[start + 396..start + 397] == "\0\2"
+    let k = placed.traceKeys(t)
+    doAssert k.rcvLine == 2000 and k.rcvPoint == 100 and k.rcvIndex == 1
+    let at = tail.len
+    tail.add bytes[start..<start + 480]
+    tail[at + 397] = '\1'
+    tail.add bytes[start + header..<start + header + 4 * int(entry.numSamples)]
   doAssert fnv(tail) == NoFactsHash, "bytes after the text header: " & $fnv(tail)
   let saidC = c.res.lines.join("|")
   doAssert "Filters and gain" notin saidC and "Not written" notin saidC, saidC

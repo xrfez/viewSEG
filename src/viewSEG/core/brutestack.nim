@@ -433,10 +433,13 @@ func countWords(counts: Counts): seq[string] =
       result.add n.plural("trace") & " " & $finding
 
 proc summary(answer: BruteStackResult; title: string; files: seq[BruteStackFile];
-    findings: seq[FileFindings]; intervalUs: float64): string =
+    findings: seq[FileFindings]; intervalUs: float64; sectionWritten: bool): string =
   result = title & " stacked " & answer.tracesStacked.plural("trace") & " from " &
     answer.filesStacked.plural("file") & " into " & answer.binsWithFold.plural("bin") &
     " with fold."
+  if sectionWritten:
+    result.add " The stack stores bin positions and leaves the source and receiver station " &
+      "names blank."
   var total: Counts
   var names: seq[string] = @[]
   var unreadable, empty, offLine = 0
@@ -634,7 +637,7 @@ proc bruteStackWork*(ask: sink BruteStackAsk; target: pointer;
               precision = writeSection(part, stack, system)
             except CatchableError as e:
               raise newException(IOError, "Cannot write " & base & ".sgy. " & firstLine(e.msg))
-    answer.said = summary(answer, title, mine.files, findings, axis.dt) & precision
+    answer.said = summary(answer, title, mine.files, findings, axis.dt, part.len > 0) & precision
     clearCycleRoots()
     ctx.setPhase "publishing the stack"
     if not ctx.commit(): raise newException(JobCancelledError, "cancelled")

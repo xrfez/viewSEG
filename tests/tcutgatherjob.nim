@@ -30,6 +30,9 @@
 ## With the slice's unit asking only for the shot log's X/Y, joined receivers in metres
 ## kept a feet label ("joined receivers code 2"). The note advised Output's Keep the
 ## file's own positions, which a slice does not have.
+## With the station extension off, a slice lost the shot's line and point index.
+## Ignoring receiver stations lost their names when the shot log had no station.
+## Counting an extension on unnamed traces overestimated the slice.
 
 import std/[assertions, atomics, math, monotimes, os, sequtils, strutils, times]
 import parseSEG
@@ -60,7 +63,7 @@ func ramp(comp, k: int): float32 =
 proc makeRecording(path: string; differ: bool; xy = false; z = false): Recording =
   ## The continuous file. With `differ`, the later trace of each component
   ## disagrees with the earlier one over the 50 overlapping samples. Each component has its
-  ## own trace code: SEG-Y keeps no line or station, and an uncoded channel that changes
+  ## own trace code: this fixture has no station extension, and an uncoded channel that changes
   ## reads as a shot gather.
   result.path = path
   var w = openSeismicWriter(path, SegyOutputOptions(traceSorting: 1, measurementSystem: 1))
@@ -491,7 +494,11 @@ proc main*() =
         let k = back.traceKeys(0)
         doAssert k.srcX == 900 and k.rcvX == 1000 and k.offset == 100, $k.offset
     # Receivers the survey placed count as the shot log's X/Y do.
-    for t in 0..<f.len: f.mindex.markJoined(t, {jgReceiverXy})
+    for t in 0..<f.len:
+      f.mindex.keys[t].rcvLine = 25
+      f.mindex.keys[t].rcvPoint = 301.125
+      f.mindex.keys[t].rcvIndex = 3
+      f.mindex.markJoined(t, {jgReceiverXy, jgReceiverStation})
     for (xy, whose) in [(false, "survey positions"),
         (true, "survey positions and the shot log's X/Y")]:
       var o = initCutOptions(LengthMs, StartMs, standard = csSegy)
@@ -503,6 +510,9 @@ proc main*() =
       defer: back.close()
       doAssert back.index.segy.binary.measurementSystem == 0,
         "joined receivers code " & $back.index.segy.binary.measurementSystem
+      let k = back.traceKeys(0)
+      doAssert k.rcvLine == 25 and k.rcvPoint == 301.125 and k.rcvIndex == 3,
+        "the slice lost the joined receiver station"
       let said = got.res.lines.join(" ")
       doAssert "(recording in feet, " & whose & " in metres)" in said, said
       doAssert "Keep the file's own" notin said, said
@@ -576,9 +586,8 @@ proc main*() =
     doAssert writeFailure("No space left on device") ==
       "Writing the file failed: No space left on device."
 
-  block segy_cannot_store_source_line:
-    # Fails when the line is silently dropped from SEG-Y output (no line says
-    # so) or the line is said for SEG-D, which keeps it.
+  block segy_keeps_source_station:
+    # With the station header disabled, the SEG-Y slice lost the source line and index.
     var m = initShotLogMap()
     m.hasHeader = false
     m.roles = @[crFileNumber, crTime, crSourceLine, crShotPoint, crPointIndex]
@@ -588,10 +597,15 @@ proc main*() =
       raw.add $Files[i] & "," & $(BaseUs + Offsets[i]) & ",5," & $(100 + i) & "," & $i & "\n"
     let placed = shotsInTime(shots(parseShotLog(raw, m), m).rows)
     let segy = initCutOptions(LengthMs, StartMs, standard = csSegy)
-    let withLine = runCut(jobs, srcSame, same.path, outDir / "line.sgy", placed, segy)
+    let dest = outDir / "line.sgy"
+    let withLine = runCut(jobs, srcSame, same.path, dest, placed, segy)
     doAssert withLine.st == jsDone, withLine.error
-    doAssert withLine.res.lines.countIt("not store the source line" in it) == 1,
-      $withLine.res.lines
+    var back = openSeismic(dest, keys = true)
+    defer: back.close()
+    let station = back.traceKeys(withLine.res.components)
+    doAssert station.srcLine == placed.shots[1].srcLine, "the slice lost the source line"
+    doAssert station.srcPoint == placed.shots[1].srcPoint, "the slice lost the source point"
+    doAssert station.srcIndex == placed.shots[1].srcIndex, "the slice lost the point index"
     let without = runCut(jobs, srcSame, same.path, outDir / "noline.sgy", shots, segy)
     doAssert without.st == jsDone, without.error
     doAssert not without.res.lines.anyIt("source line" in it), $without.res.lines

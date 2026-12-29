@@ -32,7 +32,8 @@ where they were recorded.
 - **Keep the evidence.** Save the survey, references and trace edits in a
   project. What it finds it reports, and it never corrects your data by itself.
   No window writes into a source file; selected edits go into a separate
-  SEG-Y or SEG-D copy of the shown file or files in a listed folder.
+  SEG-Y or SEG-D copy of the shown file or files in a listed folder. SEG-Y Rev 2 conversions
+  can keep the station names for a survey join.
   [Projects](docs/project.md) · [Output](docs/user/QUICKSTART.md#output)
 - On Linux, an AI assistant can drive it through its own local interface,
   within the level you set. [Agent control](docs/agent-control.md)
