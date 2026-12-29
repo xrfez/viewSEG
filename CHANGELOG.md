@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+A detached window no longer rolls up on a double click of viewSEG's own title bar. It came
+back at its smallest height.
+
 When the vendor maps in force change, Messages names the open SEG-D files that can be read
 with the new maps using **File > Reopen with options...**. Stepping to a file prepared under
 earlier maps reads it again.

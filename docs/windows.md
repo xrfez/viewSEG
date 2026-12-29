@@ -14,6 +14,9 @@ Import survey fits inside the main window each time it opens and can be dragged 
 On Linux with X11 or Xwayland, a detached panel opens as a borderless utility window,
 so tiling desktops can let it float at its own size. Drag it by its viewSEG title bar.
 
+A double click on viewSEG's own title bar rolls a window up only inside the main window;
+a detached one keeps its size.
+
 On Linux, detached windows stay separate when the main window covers them, even
 those pushed out when you shrank it and those the desktop's own move puts over it.
 On Windows and macOS, a detached window returns inside when the main window fully covers it.
