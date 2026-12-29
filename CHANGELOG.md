@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+**Target force (%)** in the Vibrator window is greyed until a trace of the sweep is
+selected; before, a value typed without a trace was lost. The limits can be typed at once.
+
 Switching a component off and on again brings back the first-break fit of the components
 shown. Before, the model line, the gain around the first break, the flags and the checks
 could keep the fit of another component.
