@@ -1239,7 +1239,7 @@ func plotsCanOpen*(state: AppState; panel: PanelId): bool =
   k >= 0 and state.shownFile(k) >= 0
 
 func settleOpeningForce(s: Session; params: var AnalysisParams) =
-  # An explicit value has the same source whether or not a trace is selected yet.
+  # Use the file's sweep owner when recording the source of a force given on open.
   let sweep = AnalysisWindow(file: s.name, forces: (if s.isSignature: foSignature else: foUser))
   discard sweep.settleHundred(sigVibrator(s), params)
 
@@ -1264,6 +1264,7 @@ proc openPlot*(state: var AppState; cmd: Command) =
   ## `ckOpenPlot` uses `cmd.plotTraces`, the file's selection or the trace under the pointer.
   ## Without a choice, a Spectrogram takes the first shown trace neither killed nor dead
   ## (the first shown trace if all are). A window without traces awaits selection.
+  ## A Vibrator force change reports a missing trace before a missing target force.
   ## Node orientation without named traces uses all shown traces in order.
   ## An envelope keeps the first trace. A vibrator signature opened on one trace takes
   ## the record's coded traces when its first traces carry the vibrator codes. A `.vib`
@@ -1281,12 +1282,6 @@ proc openPlot*(state: var AppState; cmd: Command) =
     return
   if state.plots.len >= MaxAnalysisWindows:
     state.ignore(cmd, $MaxAnalysisWindows & " plot windows are open; close one first")
-    return
-  var problem = settingProblem(cmd.plotParams, cmd.plotView, state.sessions[i].isSignature)
-  if problem.len == 0 and cmd.plotView == avVibrator:
-    problem = targetFirstProblem(AnalysisParams(), cmd.plotParams, foUser)
-  if problem.len > 0:
-    state.ignore(cmd, problem)
     return
   let s = state.sessions[i]
   var ids = cmd.plotTraces
@@ -1306,10 +1301,17 @@ proc openPlot*(state: var AppState; cmd: Command) =
     else: inc outside
   traces = deduplicate(traces)
   if ids.len == 0 and cmd.plotView == avSpectrogram: (traces, _) = state.defaultTrace(k, i)
+  var problem = settingProblem(cmd.plotParams, cmd.plotView, s.isSignature)
+  if problem.len == 0 and cmd.plotView == avVibrator:
+    if ids.len == 0 and changesForce(AnalysisParams(), cmd.plotParams):
+      problem = AnalysisWindow().targetForceWhyNot
+    else:
+      problem = targetFirstProblem(AnalysisParams(), cmd.plotParams, foUser)
+  if problem.len > 0:
+    state.ignore(cmd, problem)
+    return
   if traces.len == 0 and ids.len == 0:
-    if cmd.plotView == avVibrator and changesForce(AnalysisParams(), cmd.plotParams):
-      state.ignore(cmd, AnalysisWindow().targetForceWhyNot)
-    else: state.openEmptyPlot(cmd, k, i)
+    state.openEmptyPlot(cmd, k, i)
     return
   if traces.len == 0:
     state.ignore(cmd, "none of the traces is in " & s.name)
@@ -1494,6 +1496,7 @@ proc showPlot*(state: var AppState; cmd: Command) =
   ## User edits to a sweep's QC limits and QC window update the project and no other window.
   ## When they start the project's first profile, it takes the window's harmonics.
   ## Reset options and Use this window's (`resetOptions`) send every limit and the QC window.
+  ## Other Vibrator force changes report a missing trace before a missing target force.
   ## A user edit to the 100 % force of a converter's made ground force updates the
   ## project and its other converter windows. Each window keeps its own target.
   ## Changed options request new numbers and apply to a reopened file's deferred request.
@@ -1506,10 +1509,11 @@ proc showPlot*(state: var AppState; cmd: Command) =
   let signature = sigFile >= 0 and state.sessions[sigFile].isSignature
   var problem = settingProblem(cmd.plotParams, pw.view, signature or pw.forces == foSignature)
   if problem.len == 0 and pw.view == avVibrator:
-    problem = targetFirstProblem(pw.params, cmd.plotParams, pw.forces)
     # (Reset options changes them on a waiting window too: that gives no value to lose)
-    if problem.len == 0 and not cmd.resetOptions and changesForce(pw.params, cmd.plotParams):
+    if not cmd.resetOptions and changesForce(pw.params, cmd.plotParams):
       problem = pw.targetForceWhyNot
+    if problem.len == 0:
+      problem = targetFirstProblem(pw.params, cmd.plotParams, pw.forces)
   if problem.len > 0:
     state.ignore(cmd, problem)
     return

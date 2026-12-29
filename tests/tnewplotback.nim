@@ -17,6 +17,7 @@
 ## Without reloading a returning sweep's profile, the typed drive disappears.
 ## Filling missing forces gives two frozen SEG-Y windows the same force.
 ## Merging a partial change leaves the user's mass in place after Reset.
+## Omitting the button's resetOptions flag refuses force changes in both awaiting Resets.
 ## Asking for an awaiting spectrogram logs a busy file on a floor change.
 ## With queued plot reads released only by the reader destructors, shutdown leaves file holds.
 
@@ -55,9 +56,10 @@ proc create(config, project: string): AppState =
   result.apply Command(kind: ckNewProject, projectPath: project)
   doAssert result.settle(result.project.dir == project)
 
-proc change(st: var AppState; w: int; params: AnalysisParams; frozen: bool) =
+proc change(st: var AppState; w: int; params: AnalysisParams; frozen: bool; resetOptions = false) =
   # The command owns its options: `params` may be the window's own, which `apply` replaces.
-  var cmd = Command(kind: ckPlotDisplay, plot: st.plots[w].id, plotFrozen: frozen)
+  var cmd = Command(kind: ckPlotDisplay, plot: st.plots[w].id, plotFrozen: frozen,
+    resetOptions: resetOptions)
   cmd.plotParams = params
   st.apply cmd
 
@@ -551,7 +553,7 @@ proc main*() =
         doAssert st.user.reactionMassKg == 2500 and st.user.has(5000, 70)
         let w = st.plots[0]
         doAssert w.traces.len == 0 and w.forces == foUser and w.params.has(5000, 70)
-        st.change(0, w.builtin(w.params), frozen = false)
+        st.change(0, w.builtin(w.params), frozen = false, resetOptions = true)
         doAssert PlotOptions(vibrator: st.user) == PlotOptions(), "a partial Reset"
 
       for (frozen, typed) in [(false, false), (true, false), (false, true)]:
@@ -615,7 +617,7 @@ proc main*() =
           (expected.vibrator.forceHundredPct, expected.vibrator.targetPct) = (5000.0, 70.0)
           doAssert PlotOptions(vibrator: st.user) == expected,
             "Details did not remember the window's options with the user's force"
-          st.change(0, w.builtin(w.params), frozen)
+          st.change(0, w.builtin(w.params), frozen, resetOptions = true)
           doAssert st.plots[0].params.unset, "Reset gave the sweep a drive"
           doAssert PlotOptions(vibrator: st.user) ==
             PlotOptions(vibrator: VibratorOptions(forceHundredPct: 5000, targetPct: 70))
@@ -694,10 +696,10 @@ proc main*() =
             st.show(four)
             st.apply Command(kind: ckClosePlot, plot: 1)
             st.apply Command(kind: ckOpenPlot, plotView: avVibrator,
-              plotParams: AnalysisParams(harmonics: 4, targetPct: 60))
+              plotParams: AnalysisParams(harmonics: 4))
             doAssert st.plots[0].id == 1 and st.plots[0].traces.len == 0
             st.details(true)
-            doAssert st.user.harmonics == 4 and st.user.targetPct == 60,
+            doAssert st.user.harmonics == 4,
               "a new window with a restored one's id was taken for it"
 
 when isMainModule: main()

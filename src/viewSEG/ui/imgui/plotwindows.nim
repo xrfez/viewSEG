@@ -497,9 +497,9 @@ proc drawQcTable(name: string; q: QcReport; judged: string;
   ## The limits table, always shown (`force`: the unit the average force is also told in,
   ## `forceLimitOf`): a row per limit with the measured value, the limit and
   ## a sign as text (a tick, a cross, or a dash when not judged), then where the worst
-  ## window is, or why the limit was not judged.
-  # columns drag to a width (ImGui keeps them for the session), and the sign is the first
-  # column, so a narrow window never cuts it off. The last column's room is reserved first:
+  ## window is, or why the limit was not judged. Scrolls sideways below its minimum width.
+  # Columns drag to a width (ImGui keeps them for the session). The sign starts at the left.
+  # The last column's room is reserved first:
   # the measured force, the long one, wraps in what is left
   const flags = ImGui_TableFlags_SizingFixedFit.cint or
       ImGui_TableFlags_BordersInnerH.cint or ImGui_TableFlags_Resizable.cint or
@@ -514,15 +514,20 @@ proc drawQcTable(name: string; q: QcReport; judged: string;
   for i, row in rows:
     if row.status != qsNotJudged: last.add table[i + 1][4]
   widths[4] = columnWidth(last)
-  for k in 0 .. 3:
+  for k in 0..3:
     var cells: seq[string] = @[]
     for row in table: cells.add row[k]
     widths[k] = columnWidth(cells)
   # (each column has its padding and a border besides)
-  let room = igGetContentRegionAvail().x - widths[0] - widths[1] - widths[3] - widths[4] -
+  let fixedWidth = widths[0] + widths[1] + widths[3] + widths[4] +
     5 * (2 * igGetStyle().CellPadding.x + 1)
-  widths[2] = min(widths[2], max(room, columnWidth([table[0][2]])))
-  if igBeginTable(("##qctable" & name).cstring, 5, flags, ImVec2_c(x: 0, y: 0), 0):
+  let available = igGetContentRegionAvail().x
+  widths[2] = min(widths[2], max(available - fixedWidth, columnWidth([table[0][2]])))
+  let tableWidth = max(available, fixedWidth + widths[2])
+  discard igBeginChild_Str(("##qctable scroll" & name).cstring, ImVec2_c(x: 0, y: 0),
+    ImGui_ChildFlags_AutoResizeY.cint or ImGui_ChildFlags_AlwaysAutoResize.cint,
+    ImGui_WindowFlags_HorizontalScrollbar.cint)
+  if igBeginTable(("##qctable" & name).cstring, 5, flags, ImVec2_c(x: tableWidth, y: 0), 0):
     for k, c in table[0]:
       if k == table[0].high:
         igTableSetupColumn(c.cstring, ImGui_TableColumnFlags_WidthStretch.cint, 0, 0)
@@ -548,7 +553,7 @@ proc drawQcTable(name: string; q: QcReport; judged: string;
           igTextUnformatted(cell.cstring, nil)
           igPopStyleColor(1)
         elif k == 4:
-          # the last column: wrapped, or in a narrow window cut to what is left with the whole
+          # the last column: wrapped, or when resized very narrow, cut with the whole
           # text in a tooltip
           if status == qsNotJudged:
             igPushStyleColor_Vec4(ImGui_Col_Text.cint, vec4(t.roles[rlTextDim]))
@@ -566,6 +571,7 @@ proc drawQcTable(name: string; q: QcReport; judged: string;
         marks.mark(name & ".qc cell " & $i & "." & $k)
     igEndTable()
     marks.mark(name & ".qc table")
+  igEndChild()
   let s = q.stats
   if s.windows > 0:
     var line = $s.windows & " windows of " & plain(s.windowMs, 0) &

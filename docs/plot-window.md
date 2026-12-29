@@ -1608,8 +1608,9 @@ right of that line's first row. A change works it out again.
     Limits..., Details, the settings wheel, Freeze), with the note in the Roles tooltip. The plots share
     one sweep-time range, with tick values on each plot as space permits and the title on the last.
     Hover over a shortened axis label to read it in full.
-    In a short window the plots can scroll together. Stepping to the next record keeps the
-    window's size and place and only updates it.
+    In a narrow window the limits table scrolls sideways. In a short window the plots can
+    scroll together. Stepping to the next record keeps the window's size and place and only
+    updates it.
   - **Set from this sweep** (under **100 % force =**) sets the judged signal's 100 % force to
     this record's average force divided by the target's share (the verdict's average force,
     in the stored unit, over Target force / 100): for a sweep where the vibrator held its

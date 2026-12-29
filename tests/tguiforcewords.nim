@@ -4,6 +4,8 @@
 ## - at the window's default size and at 680 by 590 (times the scale) no cell of the limits table
 ##   runs into the next one or is shortened, and the last column's head fits: of a `.dat`, of a
 ##   `.vib` in its raw unit and of a converter's SEG-Y judged on a made ground force;
+## - at 540 logical pixels (460 at 200 %) each limits table moves sideways to show its last
+##   column;
 ## - the two tables draw each force under the same name, with what it is a percent of (the folder's
 ##   table at 100 % only: at 200 % its docked window has no room for it).
 ##
@@ -14,10 +16,11 @@
 ## the name itself runs into the next cell; with the measured column not kept to the room left,
 ## or not narrowed with the window, "dat in a small window, ...: at 0.5 s is shortened"; with its
 ## cells not wrapped, "... runs into the next cell".
+## With no horizontal scrolling, "... limits table did not scroll sideways".
 ##
 ## Needs a display: run under the tester, which gives each file its own.
 
-import std/[math, monotimes, options, os, strutils]
+import std/[assertions, math, monotimes, options, os, strutils]
 import viewSEG/core/[analysis, geometry, jobs, reportrun, settings, state, vibdocs, vibjudge]
 import viewSEG/core/units
 import parseSSDAT
@@ -86,7 +89,9 @@ proc drawn(doubled: bool) =
       f.apply(Command(kind: ckPlotDisplay, plot: f.core.plots[0].id, plotParams: p,
         origin: coWindow))
     proc measured(f: FrameInfo): bool =
-      f.core.plots.len == 1 and not f.core.plots[0].waiting and f.core.jobs.active.len == 0
+      result = false
+      if f.core.plots.len == 1:
+        result = not f.core.plots[0].waiting and f.core.jobs.active.len == 0
     proc cellsFit(f: FrameInfo; what: string) =
       ## No cell of the limits table runs into the next or is shortened.
       let textHeight = f.markOf("new plot 1.qc cell 0.1").size.y
@@ -116,6 +121,7 @@ proc drawn(doubled: bool) =
         what & ": the last column's head is cut"
 
     step("a project", proc (f: FrameInfo) =
+      f.keepInMainWindow()
       f.apply(Command(kind: ckNewProject, projectPath: fx.dir / "job", projectName: "Job")),
       proc (f: FrameInfo): bool = f.core.inProject)
     if doubled:
@@ -178,6 +184,23 @@ proc drawn(doubled: bool) =
         f.shoot(kind & "-small")
         f.cellsFit(kind & " in a small window")
         true)
+      step(kind & " in a narrow window", proc (f: FrameInfo) =
+        let width = if doubled: 460'f32 else: 540'f32
+        forcedVibratorSize = (width * f.scale, 590'f32 * f.scale), after(20))
+      var lastX = 0.0
+      step(kind & " scrolls sideways", proc (f: FrameInfo) =
+        lastX = f.markOf("new plot 1.qc cell 0.4").pos.x
+        let at = f.markOf("new plot 1.qc cell 0.1").centre
+        f.moveMouse(at)
+        f.scrollWheel(at, 0, sideways = 4), after(20))
+      step(kind & " shows the last column after scrolling", noop, proc (f: FrameInfo): bool =
+        let last = f.markOf("new plot 1.qc cell 0.4")
+        doAssert last.pos.x < lastX, kind & ": the limits table did not scroll sideways"
+        let win = f.markOf("new plot 1")
+        doAssert last.pos.x + last.size.x <= win.pos.x + win.size.x,
+          kind & ": the last column is outside the window after scrolling"
+        f.cellsFit(kind & " in a narrow window")
+        true)
       step("the size back after " & kind, proc (f: FrameInfo) =
         forcedVibratorSize = (780'f32 * f.scale, 980'f32 * f.scale), after(5))
       step("the size free after " & kind, proc (f: FrameInfo) =
@@ -191,23 +214,34 @@ proc drawn(doubled: bool) =
       step(kind & " shown", proc (f: FrameInfo) =
         f.apply(Command(kind: ckShowFile, panel: MainPanel, path: file)),
         proc (f: FrameInfo): bool =
-          f.core.sessionOf(file) >= 0 and
-            f.core.panels[f.core.findPanel(MainPanel)].laidOut)
+          let panel = f.core.findPanel(MainPanel)
+          result = false
+          if f.core.sessionOf(file) >= 0 and panel >= 0:
+            result = f.core.panels[panel].laidOut)
       step(kind & " window", proc (f: FrameInfo) =
         f.apply(Command(kind: ckOpenPlot, plotView: avVibrator,
           plotTraces: @[f.core.sessions[f.core.sessionOf(file)].base],
           plotParams: AnalysisParams())),
-        proc (f: FrameInfo): bool = f.measured and f.core.plots[0].result.qc.rows.len == 6)
+        proc (f: FrameInfo): bool =
+          result = false
+          if f.measured:
+            result = f.core.plots[0].result.qc.rows.len == 6)
       # (a window drawn under the docked ones would not be in its picture)
       step(kind & " in front", proc (f: FrameInfo) = f.bringAllWindows(), after(5))
       step(kind & " with its forces", proc (f: FrameInfo) =
         let w = f.core.plots[0]
         f.change(proc (p: var AnalysisParams) = edit(p, w)), after(30))
       step(kind & " fits", noop, proc (f: FrameInfo): bool =
-        if not f.measured or f.core.plots[0].result.qc.hundredPct.isNaN: return false
-        f.shoot(kind)
-        f.cellsFit(kind)
-        true)
+        result = false
+        if f.measured:
+          if not f.core.plots[0].result.qc.hundredPct.isNaN:
+            let table = f.markOf("new plot 1.qc table")
+            let corner = vec2(table.pos.x + table.size.x, table.pos.y + table.size.y)
+            doAssert f.workArea.contains(table.pos) and f.workArea.contains(corner),
+              kind & ": the limits table is outside the main window"
+            f.shoot(kind)
+            f.cellsFit(kind)
+            result = true)
       small(kind)
     small("dat")
     step("the Vibrator window closed", proc (f: FrameInfo) =

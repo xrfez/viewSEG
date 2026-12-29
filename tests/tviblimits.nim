@@ -21,7 +21,8 @@
 ## - with the partial window copied as a complete profile, "awaiting traces saved made settings".
 ## - without seeding the first incomplete profile's harmonics, "first profile lost harmonics";
 ## - with incomplete windows always writing harmonics, "a partial window replaced harmonics";
-## - without `whole` for made force, "awaiting traces saved a made 100 % force";
+## - without `whole` for made force, "Ref and GF alone replaced the project's made 100 % force";
+## - with target validation first, "select a trace before typing a target" on open and display;
 ## - without the waiting target reason, "the awaiting target tooltip did not ask for a trace";
 ## - without marking the awaiting target unavailable, "the awaiting target option was available";
 ## - with "off" in place of "none", "the project limit that is off must read none";
@@ -343,7 +344,8 @@ proc main*() =
           st.vibSettingTip(st.plots[empty], vsReset),
           "Reset must name the project's limits: " & path
         let hundred = options.filterIt(it["id"].getStr.endsWith(".hundred"))
-        doAssert hundred.len == 1 and not hundred[0]["available"].getBool and
+        doAssert hundred.len == 1, "expected one 100 % force option: " & path
+        doAssert not hundred[0]["available"].getBool and
           hundred[0]{"whyNot"}.getStr == SelectTrace,
           "the awaiting 100 % force was available or gave another reason: " & path
         doAssert st.vibSettingTip(st.plots[empty], vsHundredForce) == SelectTrace,
@@ -358,14 +360,30 @@ proc main*() =
           let said = st.log.len
           st.apply Command(kind: ckPlotDisplay, plot: st.plots[empty].id, plotParams: given,
             origin: coAgent)
-          doAssert st.plots[empty].params == had and st.log.len > said and
-            SelectTrace in st.log[st.log.len - 1].text,
+          doAssert st.plots[empty].params == had and st.log.len > said,
+            "a force given to a window with no trace was not refused: " & path
+          doAssert SelectTrace in st.log[st.log.len - 1].text,
             "a force given to a window with no trace was not refused: " & path
         let open = st.plots.len
         st.apply Command(kind: ckOpenPlot, plotView: avVibrator,
           plotParams: AnalysisParams(targetPct: 60), origin: coAgent)
         doAssert st.plots.len == open and SelectTrace in st.log[st.log.len - 1].text,
           "a window with no trace opened with a target to lose: " & path
+        st.agentLevel = alKeep
+        var applied = false
+        let fromSweep = %*{"forceHundredPct": 5000, "forceHundredUnit": "counts",
+          "forceHundredHow": $hhSweep}
+        let displayProblem = st.runCommand(Frontend(), $(%*{"kind": "plot display",
+          "plot": st.plots[empty].id, "plotParams": fromSweep}), applied)
+        doAssert st.plots[empty].params == had
+        let openProblem = st.runCommand(Frontend(), $(%*{"kind": "open plot",
+          "plotView": $avVibrator, "plotParams": fromSweep}), applied)
+        doAssert st.plots.len == open
+        doAssert parseJson(displayProblem)["isError"].getBool and
+          parseJson(openProblem)["isError"].getBool
+        doAssert SelectTrace in displayProblem and SelectTrace in openProblem,
+          "select a trace before typing a target: " & path & "\ndisplay: " & displayProblem &
+            "\nopen: " & openProblem
         # (Reset options gives no value to lose)
         st.apply Command(kind: ckPlotDisplay, plot: st.plots[empty].id, plotParams: forces[0],
           origin: coWindow, resetOptions: true)
@@ -377,6 +395,10 @@ proc main*() =
           var otherView = st.plots[empty]
           otherView.view = avEnvelope
           doAssert not st.ofSweep(otherView), "only Vibrator windows own sweep limits"
+          var profile = st.project.doc.vibProfile
+          profile.forceHundredWeighted = 2500
+          st.apply Command(kind: ckVibProfile, vibProfile: profile, origin: coWindow)
+          doAssert st.project.doc.vibProfile.forceHundredWeighted == 2500
           let base = st.sessions[st.shownFile(st.findPanel(MainPanel))].base
           st.apply Command(kind: ckOpenPlot, plotView: avVibrator, plotTraces: @[base, base + 3])
           let two = st.plots.high
@@ -385,11 +407,15 @@ proc main*() =
           p = st.plots[two].params
           p.qc.avgPhaseDeg = 40
           p.harmonics = 9
+          p.forceHundredWeighted = 5000
           st.change(two, p)
           doAssert st.project.doc.vibProfile.limits.avgPhaseDeg == 40,
             "a limit set on Ref and GF alone is not the project's"
           doAssert st.project.doc.vibProfile.harmonics == 8,
             "a partial window replaced harmonics"
+          doAssert st.plots[two].params.forceHundredWeighted == 5000
+          doAssert st.project.doc.vibProfile.forceHundredWeighted == 2500,
+            "Ref and GF alone replaced the project's made 100 % force"
         st.shutdown()
 
   block theBoxAgainstTheProject:
