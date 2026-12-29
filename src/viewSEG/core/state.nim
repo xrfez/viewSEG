@@ -4261,6 +4261,7 @@ proc drainInbox*(state: var AppState): bool =
   if state.survey.leftChecks.len > 0: state.survey.leftChecks.keepItIf(state.jobs.workingOn(it.job))
   state.prepareNext() # (once the main panel has its tile; or a prepare ended)
   if state.stoppedWaiting: state.followNewest() # (a stopped .dat's time may be up)
+  state.resumeReturns() # (an open that failed or was cancelled lets a changed file back)
   state.followMap() # a layer came, or went with a file
   state.relink()
   state.followHidden()

@@ -386,7 +386,9 @@ viewSEG looks about once a second: a file replaced by another of the same size a
 between two looks is not noticed.
 If the file was **cut short**, viewSEG stops reading it at once and says so in Messages.
 When the file stops changing, the Seismic window shows it again at the same record
-(or the last one left), unless you choose another file or leave the project.
+(or the last one left), unless you leave the project. A file you chose meanwhile comes
+first: the changed file waits while that one is opened, gives way when it is shown, and
+comes back only if it cannot be opened or you cancel its open.
 If it cannot be opened then (it is still empty, say), Messages says so once, and viewSEG
 tries again each time the file has changed. Cancelling that open in Jobs ends this.
 The Aux window follows the Seismic window, even if you close and reopen Aux or use

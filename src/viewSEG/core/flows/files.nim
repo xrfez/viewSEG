@@ -25,7 +25,7 @@ from ../reads/files import canonical, chosenReference, editsAt, gatherOf, import
   killedInTraces, pilotOfRecord, recordsAccess, recordsOn, rememberedAt, reversedOwnOrRule,
   shownTraces, showsOpen, storeFor, traceRules
 from ../reads/helpers import plural
-from ../reads/panels import fileTrace, findSpectrum, joinedOf, surveyMatchable
+from ../reads/panels import fileTrace, findSpectrum, joinedOf, otherComing, surveyMatchable
 from ../reads/project import preparedCurrent
 from ../reads/settings import keeps, leapFilePath
 from ../reads/spectra import spectraUse
@@ -461,7 +461,9 @@ proc showAgain*(state: var AppState; path: string)
   ## Shows `path` in every panel that waits for it, at the gather it showed: at
   ## once when it is open, which ends their waits, else once an open job opened
   ## it (`adoptOpened`); an open that fails leaves them waiting. For a held
-  ## derived view, opens its origin again for correlation.
+  ## derived view, opens its origin again for correlation. A panel in which another
+  ## file is being opened keeps waiting: `path` never takes the place of a file asked
+  ## for since, and comes back only if that open shows nothing (`resumeReturns`).
 
 proc showPath*(state: var AppState; k: int; path: string; gather = 0; follow = false;
     by: CommandOrigin; asked = OpenChoice(); forced = false)
@@ -469,7 +471,8 @@ proc showPath*(state: var AppState; k: int; path: string; gather = 0; follow = f
   ## one it shows, as `by` asked: at once when it is open, else once an open
   ## job opened it (at `gather`; with `follow`, only if it is whole). With
   ## `forced`, that open uses `asked` rather than the choice already in
-  ## force. Choosing another file withdraws this panel's earlier request.
+  ## force. Choosing another file withdraws this panel's earlier request. A
+  ## file the panel waits for after a change on disk comes at the gather it was on.
   ## An open no panel still waits for is cancelled and dropped if it arrives.
   ## A derived session's key is the file on disk: it is never opened or
   ## watched as a path.
@@ -817,11 +820,14 @@ proc warnStatedCrs(state: var AppState; s: Session) =
   state.crs.warnStatedCrs(s, state.project.dir, state.project.doc.crs, state.log)
 
 proc supersedeOpen(state: var AppState; panel: PanelId; path: string) =
-  # `path` asked for in `panel` withdraws the panel's wait for a changed file
-  # and its open of another file.
-  state.reopens.keepItIf(it.panel != panel or it.path == path)
+  # `path` asked for in `panel` withdraws the panel's open of another file. What the panel
+  # waits for stays until a file is shown there (`supersedeReturn`): a return that gives way
+  # is carried out if nothing comes of `path` (`resumeReturns`).
   for o in state.opening.mitems:
-    if o.panel == panel and o.path != path and not o.unwanted: dropOpen(state.jobs, o)
+    if o.panel == panel and o.path != path and not o.unwanted:
+      dropOpen(state.jobs, o)
+      for r in state.reopens.mitems:
+        if r.path == o.path and r.panel == panel: r.behind = true
 
 proc sayUnknownStarts*(state: var AppState; s: Session) =
   ## Reports how many traces in the opened file or gather are drawn from zero for lack
@@ -1019,7 +1025,7 @@ proc adoptOpened*(state: var AppState; s: sink Session; job: JobId) =
   if state.jump.path == path and k >= 0: # a message's trace, asked for before the file opened
     state.showTrace(k, state.sessions.high, state.jump.trace, state.jump.record)
     state.jump = ("", -1, -1)
-  state.showAgain(path) # every other panel that waits for it, too; nothing waits now
+  state.showAgain(path) # every other panel that waits for it, too
   if swap: state.carryOver(carry, state.sessions.high)
 
 proc closeDerivedOf(state: var AppState; path: string) =
@@ -1432,6 +1438,9 @@ proc showPath*(state: var AppState; k: int; path: string; gather = 0; follow = f
     state.showSurvey(path, by)
     return
   let panel = state.panels[k].id
+  var gather = gather
+  for r in state.reopens:
+    if r.path == path and r.panel == panel: gather = r.gather # the record it was on
   state.supersedeOpen(panel, path)
   if panel == MainPanel: state.choose(path)
   if panel == MainPanel and state.correlateOn and state.derivedShown(path):
@@ -1502,15 +1511,31 @@ proc showListedShot*(state: var AppState; cmd: Command): bool =
   false
 
 proc showAgain*(state: var AppState; path: string) =
-  let waiting = state.reopens.filterIt(it.path == path)
   let open = state.originIndex(path) >= 0
-  state.reopens.keepItIf(it.path != path or not open)
+  var returning: seq[Reopen] = @[]
+  var waits: seq[Reopen] = @[]
+  for r in state.reopens.mitems:
+    if r.path == path:
+      r.behind = state.otherComing(r.panel, path)
+      if not r.behind: returning.add r
+    if r.path != path or r.behind or not open: waits.add r
+  state.reopens = waits
   let by = state.openedBy.getOrDefault(path)
-  for r in waiting:
+  for r in returning:
     if not r.held:
       state.showReturning(path, r.panel, r.gather, by)
       if open: state.switchOff(state.findPanel(r.panel), r.components)
-  if waiting.anyIt(it.held): state.openHeld(path)
+  if returning.anyIt(it.held): state.openHeld(path)
+
+proc resumeReturns*(state: var AppState) =
+  ## Carries out the returns that gave way to another file's open (`showAgain`), once
+  ## nothing else is to come in their panel: that open failed or was cancelled, and the
+  ## panel is not left empty.
+  var paths: seq[string] = @[]
+  for r in state.reopens:
+    if r.behind and r.path notin paths and not state.otherComing(r.panel, r.path):
+      paths.add r.path
+  for path in paths: state.showAgain(path)
 
 proc waitAgain(state: var AppState; path: string) =
   ## `path`, which a panel waits for, changes again: an open of it under way
@@ -1519,6 +1544,8 @@ proc waitAgain(state: var AppState; path: string) =
   ## runs on, as its choice is the user's; one that fails opens the file again
   ## as it was, and `adoptOpened` has the file looked at again after it.
   state.onDiskSaid.mgetOrPut(path, {}).incl dmUnread
+  for r in state.reopens.mitems:
+    if r.path == path: r.behind = false # it comes back when the watch calls it steady
   for o in state.opening.mitems:
     if o.path == path and not o.unwanted and not o.reopened:
       dropOpen(state.jobs, o)

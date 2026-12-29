@@ -82,12 +82,16 @@ type
   Reopen* = object
     ## A panel waiting to show a file once it stops changing. Kept until the file is open
     ## again, the panel shows another file or the user cancels the open: a
-    ## file that cannot be opened yet is tried again when it has changed.
+    ## file that cannot be opened yet is tried again when it has changed. It never takes
+    ## the place of a file asked for since (`behind`).
     path: string
     panel: PanelId
     gather: int
     components: set[uint8] ## components switched off when this panel showed the file
     held: bool ## the derived view stays; the file is opened and correlated, not shown raw
+    behind: bool
+      ## the file is steady, but another file is being opened for the panel: it comes
+      ## back only if that open shows nothing
 
   DiskMark* = enum
     ## What the watch saw of a file since it was read, and what Messages said of it.

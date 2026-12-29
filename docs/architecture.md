@@ -1425,8 +1425,10 @@ A panel's wait (`AppState.reopens`) lasts until the file is open again
 once, and the file is tried again each time it has changed and is steady. A change seen while
 that open runs drops the open, which may have read what was there before (`waitAgain`); a
 reopen with options runs on, and the watch reports the file again after it. The wait ends
-without the file when the panel shows another one (`show`, `showPath`), the user cancels the
-open, or leaves the project.
+without the file when the panel shows another one (`show`), the user cancels the
+open, or leaves the project. A steady file never comes back in front of another file that is
+being opened for the same panel (`showAgain`, `otherComing`): its wait is marked `behind`, and
+`resumeReturns` carries it out if that open ends with nothing shown.
 The Seismic window keeps its gather through the wait, the open and Retry.
 The Aux window follows Seismic through `followAux` and has no wait of its own.
 The panel's reader also `stat`s the file before each read

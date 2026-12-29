@@ -931,13 +931,18 @@ proc watchLook*(state: AppState): Duration {.inline.} =
   ## thread); zero before the first.
   state.watch.lookTime
 
+func otherComing*(state: AppState; panel: PanelId; path: string): bool =
+  ## Whether a file other than `path` is being opened to be shown in `panel`.
+  state.opening.anyIt(it.panel == panel and it.path != path and not it.unwanted)
+
 func reopening*(state: AppState; panel: PanelId): tuple[path: string; waiting: bool] =
   ## The file `panel` lets go of because another program changed it, and
   ## shows again: `waiting` until the file stops changing (and, when it
   ## could not be opened, until it changes again), not while it opens.
+  ## While another file is being opened for the panel, that one, not waiting.
   ## ("", false) for none.
   for r in state.reopens:
-    if r.panel == panel:
+    if r.panel == panel and not state.otherComing(panel, r.path):
       return (r.path, not state.opening.anyIt(it.path == r.path and not it.unwanted))
   let k = state.findPanel(panel)
   if k >= 0 and state.shownFile(k) < 0 and state.panels[k].layers.len > 0 and

@@ -5,6 +5,10 @@
 A detached window no longer rolls up on a double click of viewSEG's own title bar. It came
 back at its smallest height.
 
+When a file shown in a window changes on disk while another one you chose is opening there, the
+one you chose is shown; the changed file comes back, at its record, if the other cannot be
+opened or you choose it again.
+
 When the vendor maps in force change, Messages names the open SEG-D files that can be read
 with the new maps using **File > Reopen with options...**. Stepping to a file prepared under
 earlier maps reads it again.
