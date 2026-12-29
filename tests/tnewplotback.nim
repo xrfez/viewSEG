@@ -2,6 +2,7 @@
 ## Without restoring saved analysis windows, the spectrogram and frozen f-k are absent.
 ## Without retaining trace order and the f-k box, the restored request changes.
 ## Without matching the path, bounds and record, a different file can feed a frozen plot.
+## With windows deleted on a count change, "reopen lost the frozen analysis window".
 ## Without waiting for edits, the restored analysis request misses a remembered kill.
 ## Without waiting for the archive, a frozen correlation cannot use its reference.
 ## Without opening a signature pick with its file, its roles are lost. With the force taken
@@ -242,7 +243,9 @@ proc main*() =
       var st = start(config)
       defer: st.shutdown()
       st.openStartupProject(some(project), coWindow, @[path])
-      doAssert st.settle(st.plots.len == 6 and st.plots[1].asks == 1)
+      doAssert st.settle(st.plots.len == 6 and st.plots[1].result.gen > 0)
+      let frozenTraces = st.plots[1].traces
+      let frozenTitle = st.plots[1].title
       let traceBytes = original.len - readFile(short).len
       doAssert traceBytes > 0 and traceBytes mod (48 - 12) == 0
       var more: File
@@ -252,8 +255,11 @@ proc main*() =
       more.close()
       st.apply Command(kind: ckReopen, reopenPath: path, openChoice: OpenChoice(verifyAll: true))
       doAssert st.settle(st.sessions.len == 1 and st.sessions[0].len == 49)
-      doAssert 2 notin st.plots.mapIt(it.id), "reopen kept the analysis window of a changed file"
-    doAssert "(plot 2 " notin readFile(layout), "reopen kept the deleted analysis window on disk"
+      doAssert st.plots.len == 6 and st.plots[1].id == 2 and st.plots[1].frozen,
+        "reopen lost the frozen analysis window"
+      doAssert st.plots[1].traces == frozenTraces and st.plots[1].title == frozenTitle,
+        "reopen changed the frozen analysis picture"
+    doAssert "(plot 2 " in readFile(layout), "reopen lost the frozen analysis window on disk"
 
     block changedFile:
       writeFile(layout, saved)

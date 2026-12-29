@@ -3270,12 +3270,12 @@ Point at each option for what it does. **Reopen** reads the file again
 in the Seismic window at the same record, with the Aux window following it. Each panel
 that showed the file keeps its own component filter. A panel opening it for the first
 time starts with all components on.
-The selection follows only if viewSEG can confirm the same traces. After a disk
-replacement it does not, and Messages says so if traces were selected. Kills and polarity
-reversals stay. The FFT and plot windows and survey join carry over when the file has
-as many traces as before. Messages reports the result of matching the survey again and
-what was dropped if the trace count changed. A frozen plot window keeps the picture it
-showed. When a correlated copy replaces the one shown, the panel keeps its component
+The selection and the trace positions in the FFT and analysis windows carry over only
+when viewSEG can confirm the same traces. When a replacement file opens, a following
+window chooses traces in the record now shown and names them. A frozen window keeps its
+picture and name. Kills and polarity reversals stay. The survey is matched again when
+the trace count is the same. Messages reports the match and any dropped selection or
+survey join. When a correlated copy replaces the one shown, the panel keeps its component
 filter and the selection moves if the raw traces are the same. The file is opened first
 and replaces the one shown only when it has traces: if
 the options read it as nothing (a SEG-Y file named SEG-D), the file stays as it was, one

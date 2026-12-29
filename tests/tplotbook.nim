@@ -14,6 +14,7 @@
 ## Without saving the force's source with the window, the file and drive it was set at are lost.
 ## Without fitting options in the byte budget, the reader skips every window.
 ## Without counting the compare entry in that budget, the reader skips every window.
+## Without comparing held trace ids, "a changed trace at the end of the pick was lost".
 
 import std/[assertions, math, options, os, sequtils, strutils]
 import viewSEG/core/app/plotbook
@@ -280,6 +281,17 @@ proc main*() =
     windows[1].frozen = true
     discard state.update(windows, @[], none(CompareOptions), log)
     doAssert log.len == 2, "a second freeze did not report that the pick cannot be kept"
+
+  block changedPick:
+    var state: PlotBookState
+    var log = initMessageLog()
+    var spectra = @[SpectrumWindow(id: LiveSpectrum),
+      SpectrumWindow(id: 1, path: path, frozen: true, first: 1, traces: @[1, 2, 3])]
+    doAssert state.update(spectra, @[], none(CompareOptions), log)
+    spectra[1].traces[^1] = 4
+    doAssert state.update(spectra, @[], none(CompareOptions), log),
+      "a changed trace at the end of the pick was lost"
+    doAssert state.book.resolveTraces(kpFft, 1, 5) == @[1, 2, 4]
 
   block writerBytes:
     var state: PlotBookState

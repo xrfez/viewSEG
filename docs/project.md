@@ -1333,7 +1333,9 @@ The project keeps its open FFT and analysis windows in `layout.nif`, and the Com
 window while it is open. They return at their saved positions and sizes with their display
 choices; Compare's slots are empty. Each Vibrator window keeps its force
 and drive values, who owns them, and where the force was set. The layout is saved about a second
-after changes settle and at quit. Starting with `--reset-windows` discards the saved plot
+after changes settle and at quit. If a file closes while a frozen window is waiting for
+new results, the layout keeps the traces and settings of the picture still on show.
+Starting with `--reset-windows` discards the saved plot
 windows, including their frozen picks and filters. Messages gives the number discarded.
 Named layouts and exported layouts carry the window arrangement. The project alone keeps
 which plot windows are open. See [New plot](plot-window.md#new-plot) and

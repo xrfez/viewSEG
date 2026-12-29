@@ -1,6 +1,6 @@
 ## Open a file from the list or a shot, show it in a panel and reopen it when its
 ## contents or options change. Reopening the same traces can keep the selection.
-## A matching trace count can restore the survey join and update the plots.
+## A matching trace count can restore the survey join. Plot positions need matching traces.
 ##
 ## Identify opened files before applying remembered edits, mirror edits into
 ## receiver and CMP gathers, and queue time reads after a leap-second change. The file on
@@ -528,8 +528,9 @@ proc switchOff(state: var AppState; k: int; components: set[uint8]) =
     state.newSource(k)
 
 proc carryOver(state: var AppState; c: Carry; i: int) =
-  ## Transfers the selection to the same traces, and carries the join and windows
-  ## by trace count. A frozen window keeps its picture. Reports what was kept or dropped.
+  ## Transfers the selection and plot positions when the traces match, and the
+  ## survey join when the counts match. Following windows choose again after an
+  ## unconfirmed reopen. Frozen windows keep their pictures.
   let s = state.sessions[i]
   var kept, dropped: seq[string]
   let windows = c.plots.len + c.spectra.len
@@ -538,32 +539,30 @@ proc carryOver(state: var AppState; c: Carry; i: int) =
     if c.count == s.len:
       let shift = s.base - c.oldBase
       let old = c.oldBase..<c.oldBase + c.count
-      if c.selected.len > 0:
-        if c.sameTraces:
+      if c.sameTraces:
+        if c.selected.len > 0:
           var ids = newSeq[int](c.selected.len)
           for k, t in c.selected: ids[k] = t + shift
           state.selection.select(ids, smAdd)
           kept.add "the selection"
-        else:
-          dropped.add "the selection"
-      for id in c.plots:
-        let w = state.findPlot(id)
-        if w >= 0:
-          # A window may mix this file's traces with another's: only this
-          # file's ids move.
-          for t in state.plots[w].traces.mitems:
-            if t in old: t += shift
-          inc state.plots[w].revision
-          # Frozen: the picture it had stays. Asking again would recompute it.
-          if not state.plots[w].frozen: state.askReopenedPlot(w)
-      for id in c.spectra:
-        let w = state.findSpectrum(id)
-        if w >= 0:
-          for t in state.spectra[w].traces.mitems:
-            if t in old: t += shift
-          inc state.spectra[w].revision
-          discard state.askAgain(w)
-      if windows > 0: kept.add wordsOf
+        for id in c.plots:
+          let w = state.findPlot(id)
+          if w >= 0:
+            # A window can also hold traces from another file.
+            for t in state.plots[w].traces.mitems:
+              if t in old: t += shift
+            inc state.plots[w].revision
+            if not state.plots[w].frozen: state.askReopenedPlot(w)
+        for id in c.spectra:
+          let w = state.findSpectrum(id)
+          if w >= 0:
+            for t in state.spectra[w].traces.mitems:
+              if t in old: t += shift
+            inc state.spectra[w].revision
+            discard state.askAgain(w)
+        if windows > 0: kept.add wordsOf
+      elif c.selected.len > 0:
+        dropped.add "the selection"
       if c.joined:
         if state.importing:
           dropped.add "the survey join (an import is under way)"
@@ -575,17 +574,6 @@ proc carryOver(state: var AppState; c: Carry; i: int) =
     else:
       if c.selected.len > 0: dropped.add "the selection"
       if c.joined: dropped.add "the survey join"
-      for id in c.plots:
-        let w = state.findPlot(id)
-        if w >= 0:
-          if not state.analysisReader.isNil: state.analysisReader.cancel(id)
-          state.plots.delete w
-      for id in c.spectra:
-        let w = state.findSpectrum(id)
-        if w >= 0:
-          if not state.spectrumReader.isNil: state.spectrumReader.cancel(id)
-          state.spectra.delete w
-      if windows > 0: dropped.add wordsOf
   if (kept.len > 0 and not s.derived) or dropped.len > 0:
     var text = s.name & " opened again:"
     if kept.len > 0: text &= " kept " & kept.join(", ")
@@ -1612,8 +1600,8 @@ proc reopenWith*(state: var AppState; path: string; requested: ReopenChoice; by:
   ## Later opens take those options too. The Seismic window keeps its
   ## display, view and record when it already shows the file. The new open
   ## runs first in the background. It replaces the old file only when it has
-  ## opened with traces (`adoptOpened`). The selection needs the same traces.
-  ## The geometry join and plot windows need the same trace count. If it fails,
+  ## opened with traces (`adoptOpened`). The selection and plot positions need
+  ## the same traces. The geometry join needs the same trace count. If it fails,
   ## the file and its choice stay as they were. The choice is written only once
   ## the new open is taken in. A superseded or cancelled reopen leaves the
   ## choice in force. An open of the file under way is no longer wanted.

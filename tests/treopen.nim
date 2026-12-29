@@ -26,8 +26,8 @@
 ## when it opened with traces: a SEG-Y file named SEG-D leaves the file, the
 ## record shown, the selection and the kills as they were, says once that it
 ## failed, and the choice is not kept (a later open reads the file as before).
-## A reopen with the same traces keeps the selection. A matching count keeps
-## the join and frozen FFT windows at the new ids. A replacement of the same size
+## A reopen with the same traces keeps the selection and moves frozen FFT windows
+## to the new ids. A matching count keeps the join. A replacement of the same size
 ## and time with reordered traces drops the selection and says so.
 ##
 ## A reopen whose open has already posted is not adopted after the file was
@@ -580,11 +580,10 @@ proc main*() =
           "the FFT window kept the old ids: " &
         $st.spectra[1].traces
       doAssert st.log.has("kept the selection")
-      # a file of another trace count: all dropped, and said
       st.apply Command(kind: ckSelect, traces: @[s.base + 3], mode: smReplace)
       st.shutdown()
 
-  block anotherTraceCountDropsWhatItKept:
+  block anotherTraceCountKeepsTheWindow:
     withFixtures fx:
       let path = fx.surveySegy()
       var st = initAppState()
@@ -609,8 +608,10 @@ proc main*() =
       doAssert st.settle(st.sessions.len == 1 and st.sessions[0].len == count + 1 and
         st.panel(MainPanel).laidOut), "not reopened"
       doAssert st.selection.selectedCount == 0, "the selection of another file's ids was kept"
-      doAssert st.spectra.len == 1, "the FFT window of the old traces was kept"
-      doAssert st.log.has("dropped the selection, 1 plot window (it has " & $(count + 1) &
+      doAssert st.spectra.len == 2, "a changed trace count closed the FFT window"
+      doAssert st.settle(not st.spectra[1].waiting and
+        st.spectra[1].traces == @[st.sessions[0].base + 3]), "the FFT did not choose again"
+      doAssert st.log.has("dropped the selection (it has " & $(count + 1) &
         " traces, it had " & $count & " traces)"), "what was dropped was not said"
       st.shutdown()
 

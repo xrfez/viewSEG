@@ -45,14 +45,25 @@ type
     windows: seq[KeptWindow]
     compare: Option[CompareOptions] ## `some`: the compare window is open
 
+  FrozenStamp = object
+    active: bool
+    path, record: string
+    traces: seq[int]
+    first: int
+    processing: Processing
+    chosen: SpectrumOf
+    time: Span
+    axisT0: float64
+
   WindowStamp = object
-    # A frozen pick keeps its file indices even if reopening gives it new session IDs.
     id, revision: int
     kind: KeptPlotKind
-    display: SpectrumDisplay
     frozen: bool
-    accelSet: Option[AccelSet] # a followed file can change it without a display command
+    display: SpectrumDisplay
+    view: AnalysisView
+    params: AnalysisParams
     forces: ForceOwner
+    held: FrozenStamp
 
   PlotBookState* = object
     ## The last derived book and the window settings it was derived from.
@@ -517,17 +528,49 @@ func resolveTraces*(book: PlotBook; kind: KeptPlotKind; id, traceCount: int): se
       if run.b >= traceCount: return @[]
       for t in run: result.add t
 
-func stamp(w: SpectrumWindow): WindowStamp =
-  WindowStamp(kind: kpFft, id: w.id, display: w.display, frozen: w.frozen,
-    revision: w.freezeApplies)
+func keepsLivePick[W: SpectrumWindow | AnalysisWindow](w: W): bool {.inline.} =
+  w.frozen and w.restore == srNone
 
-func stamp(w: AnalysisWindow): WindowStamp =
-  WindowStamp(kind: kpAnalysis, id: w.id, frozen: w.frozen, revision: w.optionsRevision,
-    accelSet: w.shownSet, forces: w.forces)
+func stamp[W: SpectrumWindow | AnalysisWindow](w: W): WindowStamp =
+  result = WindowStamp(id: w.id, kind: w.kindOf, frozen: w.frozen)
+  when W is SpectrumWindow:
+    result.revision = w.freezeApplies
+    result.display = w.display
+  else:
+    result.revision = w.optionsRevision
+    result.view = w.view
+    result.params = w.params
+    result.forces = w.forces
+  if w.keepsLivePick:
+    # Keep an exact snapshot. Reopen can edit the window's trace ids in place.
+    result.held = FrozenStamp(active: true, path: w.path, record: w.record,
+      first: w.first, processing: w.processing, traces: w.traces)
+    when W is SpectrumWindow:
+      result.held.chosen = w.chosen
+      result.held.time = w.visibleMs
+      result.held.axisT0 = w.axisT0Ms
+
+func matches[W: SpectrumWindow | AnalysisWindow](stamp: WindowStamp; w: W): bool =
+  result = stamp.id == w.id and stamp.kind == w.kindOf and stamp.frozen == w.frozen
+  when W is SpectrumWindow:
+    result = result and stamp.revision == w.freezeApplies and stamp.display == w.display
+  else:
+    result = result and stamp.revision == w.optionsRevision and stamp.view == w.view and
+      stamp.params == w.params and stamp.forces == w.forces
+  template held: untyped = stamp.held
+  result = result and held.active == w.keepsLivePick
+  if result and held.active:
+    result = held.path == w.path and held.record == w.record and held.first == w.first and
+      held.processing == w.processing and held.traces == w.traces
+    when W is SpectrumWindow:
+      func sameTime(a, b: float64): bool {.inline.} = a == b or (a.isNaN and b.isNaN)
+      result = result and held.chosen == w.chosen and
+        sameTime(held.time.lo, w.visibleMs.lo) and sameTime(held.time.hi, w.visibleMs.hi) and
+        sameTime(held.axisT0, w.axisT0Ms)
 
 proc update*(state: var PlotBookState; spectra: seq[SpectrumWindow]; plots: seq[AnalysisWindow];
     compare: Option[CompareOptions]; log: var MessageLog): bool =
-  ## Derives the book after a list, option or freeze change, using stamps before reading traces.
+  ## Derives the book when the windows, their settings or their frozen picks change.
   ## `compare` holds the compare window's options while it is open.
   let count = max(spectra.len - 1, 0) + plots.len
   var changed = state.stamps.len != count or state.book.windows.len != count or
@@ -536,18 +579,19 @@ proc update*(state: var PlotBookState; spectra: seq[SpectrumWindow]; plots: seq[
     var at = 0
     block checking:
       forPlotWindows(spectra, plots, i, w):
-        if state.stamps[at] != w.stamp:
+        if not state.stamps[at].matches(w):
           changed = true
           break checking
         inc at
   if changed:
     let book = kept(spectra, plots, compare, state, log)
-    state.stamps.setLen 0
+    state.stamps.setLen count
     var said: typeof(state.said)
+    var at = 0
     forPlotWindows(spectra, plots, i, w):
-      let at = state.stamps.len
       let kind = book.windows[at].kind
-      state.stamps.add w.stamp
+      if not state.stamps[at].matches(w):
+        state.stamps[at] = w.stamp
       if w.frozen:
         if w.id in state.said[kind]:
           said[kind].incl w.id
@@ -555,6 +599,7 @@ proc update*(state: var PlotBookState; spectra: seq[SpectrumWindow]; plots: seq[
           log.add(sevWarning, PlotSources[ord(kind)], w.title &
             " cannot be kept frozen. It will follow the plot when the project opens again.")
           said[kind].incl w.id
+      inc at
     state.said = said
     result = book != state.book
     if result: state.book = book

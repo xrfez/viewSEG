@@ -45,8 +45,10 @@ if all are killed or dead. Selecting several traces shows their power average.
 With nothing selected, the Envelope follows the same trace as the Spectrogram.
 
 Opening the same file again, by **Reopen with options** or because it changed on disk,
-restores the component filter in each panel that showed it. Selections carry over only
-when viewSEG can confirm the same traces. A correlated copy stays on screen while the
+restores the component filter in each panel that showed it. Selections and plot positions
+carry over only when viewSEG can confirm the same traces. When a replacement opens, a
+following window chooses its traces and name again, and a frozen window keeps its picture
+and name. A correlated copy stays on screen while the
 raw file is reopened. When the new copy is ready, the panel keeps its filter and the
 selection moves if both copies came from the same raw traces.
 

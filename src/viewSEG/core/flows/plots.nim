@@ -682,6 +682,7 @@ proc askPlot*(state: var AppState; w: int): bool =
       blocked = state.chosenReferenceFor(w, s, dtMs, edits, a)
     if pw.view == avCorrelation and blocked.problem.len > 0:
       pw.sweep = identityOf(s.signature)
+      pw.path = if s.derived or s.gathered: "" else: s.path
       state.showCorrelationProblem(w, blocked.problem, blocked.name)
       return true
     if pw.view == avEnvelope:
