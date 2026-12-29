@@ -1196,9 +1196,9 @@ proc followInspect(state: var AppState) =
   ## (other traces, another record, their edits or the plot's processing
   ## when they are shown as displayed, their keys after a geometry join
   ## or a station move).
-  ## Each file it reads is held first; a
-  ## trace of a file that cannot be held (a job needs it to itself) is
-  ## answered as busy. With nothing on screen, nothing is read.
+  ## Each file it reads is held first. A trace whose file cannot be held is
+  ## answered as busy. Ask again when any refused file is free. With nothing
+  ## on screen, nothing is read.
   template ins: untyped = state.inspect
   let view = state.settings.headers
   # With traces selected, the tab is about them: the pointer moving (the
@@ -1298,7 +1298,8 @@ proc followInspect(state: var AppState) =
       want.shown == was.shown and want.record == was.record and
       want.vendor == was.vendor and want.vendorGen == was.vendorGen and
       want.flow == was.flow and want.around == was.around and
-      want.display.sameProcessing(was.display, want.flow[2]):
+      want.display.sameProcessing(was.display, want.flow[2]) and
+      was.refused.allIt(state.jobs.exclusivePending(it)):
     return
   state.asked = want
   if want.record[0] == NoSession and want.traces.len == 0 and want.tableOf[0] == NoSession and
@@ -1315,18 +1316,21 @@ proc followInspect(state: var AppState) =
   inc state.inspectGen
   var req = InspectRequest(gen: state.inspectGen, headers: ipTraceHeaders in ins.parts,
     samples: ipTraceSamples in ins.parts, vendorGen: want.vendorGen)
-  var held: seq[SessionId] # by `req.files`' index; NoSession for a file that could not be held
+  var held: seq[SessionId] # by `req.files`' index
   proc fileOf(state: var AppState; req: var InspectRequest; held: var seq[SessionId];
       i: int): int =
     ## The index in `req.files` of open file `sessions[i]`, held on first use;
     ## -1 when it cannot be held.
     let s = state.sessions[i]
     result = held.find(s.id)
-    if result < 0 and state.jobs.hold(s.path):
-      req.files.add InspectFile(file: s.filePtr, path: s.path, session: s.id, size: s.size,
-        view: s.correlatedView)
-      held.add s.id
-      result = held.high
+    if result < 0:
+      if state.jobs.hold(s.path):
+        req.files.add InspectFile(file: s.filePtr, path: s.path, session: s.id, size: s.size,
+          view: s.correlatedView)
+        held.add s.id
+        result = held.high
+      else:
+        state.asked.refused.incl s.path
   if want.record[0] != NoSession:
     req.recordAt = state.fileOf(req, held, state.findSession(want.record[0]))
     req.record = want.record[1]

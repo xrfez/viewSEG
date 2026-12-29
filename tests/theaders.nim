@@ -46,14 +46,19 @@
 ## With the Rev 1 limits removed, trace edit 2 and array forming 17 gained
 ## names in Rev 0. Without testing for GH2, Rev 0 became Rev 1.
 ## Using record zero's rules for every trace gave the Rev 3.0 trace Rev 2.1 rules.
+## With refused files forgotten, `inspectorRetriesWhenAFileIsFree` found
+## "the inspector did not ask again". Retrying while the exclusive job still held the
+## file gave "the inspector asked again while the file was busy".
 
-import std/[assertions, intsets, monotimes, os, strutils, times]
+import std/[assertions, intsets, monotimes, options, os, strutils, times]
 import parseSEG
 from parseSEG/model/traceindex import mindex
 import processSEG/pipeline
 import viewSEG/core/[channelsets, fielddocs, headercodes, inspector, properties, state]
 import viewSEG/view/[byteview, headerviews]
 import utils/[fixtures, waiting]
+
+var inspectGate: Gate
 
 func valueOf(lines: openArray[SummaryLine]; label: string; nth = 0): string =
   ## The value of the `nth` line labelled `label`; "" when there is none.
@@ -102,6 +107,51 @@ proc rulesFor(kind: HeaderBlock; major, minor: int): HeaderRules =
   result = f.rulesOf()
 
 proc main*() =
+
+  block inspectorRetriesWhenAFileIsFree:
+    withFixtures fx:
+      var st = initAppState()
+      defer: st.shutdown()
+      let other = st.shown(fx.mapShotSegy(0, 1))
+      let path = fx.surveySegy()
+      st.apply Command(kind: ckOpen, paths: @[path])
+      let k = st.findPanel(MainPanel)
+      doAssert st.settle(st.sessions.len == 2 and st.panel(MainPanel).laidOut and
+        st.shownFile(k) == 1), "the second file was not shown"
+      let trace = st.sessions[1].base + 3
+      inspectGate.close()
+      defer: inspectGate.open()
+      let job = st.jobs.submit(JobSpec(title: "Hold the file", exclusive: @[path]),
+        proc(ctx: JobContext) {.gcsafe.} = inspectGate.waitAt(ctx))
+      # Changing gather lets the plot reader release its hold while the file stays shown.
+      st.apply Command(kind: ckGather, panel: MainPanel, gather: 1)
+      doAssert waitUntil(st.jobs.info(job).get.state == jsRunning), "the exclusive job did not run"
+      st.apply Command(kind: ckSelect, traces: @[other.base, trace], mode: smReplace)
+      let view = TableView(fields: @["keys.channel"], scope: tsFile, rows: 3..3)
+      st.apply Command(kind: ckInspect, inspect: {ipTraceHeaders, ipTraceSamples, ipTable},
+        table: view)
+      # The inspector posts before releasing its hold on the other file.
+      doAssert waitUntil(st.jobs.held(other.path) == 0), "the inspector's hold did not end"
+      discard st.drainInbox()
+      let busy = st.inspection.answer
+      doAssert busy.traces.len == 2, "no busy answer"
+      doAssert busy.traces[0].id == other.base and busy.traces[0].rows.len > 0,
+        "the other file's trace was not read while this file was busy"
+      doAssert busy.traces[1].problem == "its file is busy" and busy.table.path.len == 0
+      doAssert not st.inspection.waiting, "the inspector asked again while the file was busy"
+      inspectGate.open()
+      doAssert waitUntil(st.jobs.info(job).get.state == jsDone), "the exclusive job did not end"
+      discard st.drainInbox()
+      doAssert st.inspection.waiting, "the inspector did not ask again"
+      doAssert st.settle(st.inspection.answer.gen > busy.gen), "no answer after the file freed"
+      let answer = st.inspection.answer
+      doAssert answer.table.path == path and answer.table.values == @[@[4.0]]
+      let d = answer.traces[1]
+      doAssert d.id == trace and d.problem.len == 0, d.problem
+      doAssert d.rows.rowOf("trace", "fieldRecord").value == $FirstRecord
+      doAssert d.samples.len == Samples and d.samples[0] == surveySample(0, 4, 0)
+      doAssert answer.gen == busy.gen + 1 and not st.inspection.waiting,
+        "the inspector asked more than once after the file was free"
 
   block revisionCodeWords:
     withFixtures fx:

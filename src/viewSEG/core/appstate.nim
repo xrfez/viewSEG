@@ -198,6 +198,8 @@ type
     table: TableView ## the trace table's, when on screen
     tableOf: (SessionId, Slice[int])
       ## the trace table's file and the traces it has rows for; NoSession for none
+    refused: HashSet[string]
+      ## paths this request could not hold
 
   LiveKey* = object
     ## What the live spectrum panel was asked for: a new request when it

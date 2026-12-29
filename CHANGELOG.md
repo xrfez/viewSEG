@@ -9,6 +9,8 @@ When a file shown in a window changes on disk while another one you chose is ope
 one you chose is shown; the changed file comes back, at its record, if the other cannot be
 opened or you choose it again.
 
+The Headers window retries a read blocked by a busy file as soon as the file is free.
+
 When the vendor maps in force change, Messages names the open SEG-D files that can be read
 with the new maps using **File > Reopen with options...**. Stepping to a file prepared under
 earlier maps reads it again.
