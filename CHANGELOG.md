@@ -13,6 +13,10 @@ windows inside the main window within it. Docked panel sizes stay in pixels.
 **Slice by shot log** can start a record before or after the shot. A SEG-D slice of a SEG-D
 recording then gets new Rev 3 headers, as copied ones cannot state such a start.
 
+With **Pick** on (`B`) in the Seismic window, a click on a trace makes or moves your own
+first-break pick, and Delete removes it. The project keeps your picks, and they stay
+beside the program's when the file is opened again.
+
 Many selected traces close together stay readable: their marks get narrower instead of
 covering each other. One trace selected alone is marked as before.
 
@@ -101,10 +105,6 @@ and layouts stored the same Absolute value for the default and for an explicit c
 Both open as Followed. Older Signed choices and newly saved choices are kept.
 The Envelope shows phase only against a usable reference. Otherwise it shows amplitude
 and instantaneous frequency and asks you to choose a reference.
-
-With **Pick** on (`B`) in the Seismic window, a click on a trace makes or moves your own
-first-break pick, and Delete removes it. The project keeps your picks, and they stay
-beside the program's when the file is opened again.
 
 In a continuous record whose traces have their own start times, the status bar now says
 "start" instead of "shot", and the menus say "From this trace on".
