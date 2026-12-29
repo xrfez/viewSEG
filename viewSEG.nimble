@@ -12,7 +12,7 @@ bin           = @["viewSEG"]
 
 requires "nim >= 2.4.2"
 requires "https://github.com/xrfez/parseSEG >= 0.33.0"
-requires "https://github.com/xrfez/processSEG >= 0.24.0"
+requires "https://github.com/xrfez/processSEG >= 0.27.0"
 requires "https://github.com/xrfez/nimJPEGio >= 0.6.0"
 requires "https://github.com/xrfez/nimDeflate >= 0.6.0"
 requires "https://github.com/xrfez/nimPDFio >= 0.1.0"
