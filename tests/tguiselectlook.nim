@@ -8,15 +8,23 @@
 ## On a land record (wiggles, `samples/land/shots.sgy`) two traces apart make two
 ## markers, and handtest-select-wiggle.png.
 ##
+## With 1400 traces at the opening view, a pixel apart, all selected leave no
+## more of the plot in its commonest colour than none selected (the lines do
+## not cover each other), and one selected alone is still a line in the
+## selection colour. Seen to fail: with a selected trace's line two pixels at
+## any spacing, "all selected turned the plot to one colour"; with the step
+## between selected traces not passed to `styleFor` but taken as 1, "the lone
+## selected trace shows no line".
+##
 ## Seen to fail: with the line recoloured wherever it is drawn (`BandPx` taken
 ## out of the shader), "the sweep turned to the selection colour: 61 of 64 pixels";
 ## with the tint pass left out, "the column is not tinted".
 ##
 ## Needs a display: run under the tester, which gives each file its own.
 
-import std/[monotimes, options, os, sequtils, strutils]
+import std/[monotimes, options, os, sequtils, strutils, tables]
 import viewSEG/core/[geometry, panels, state]
-import viewSEG/view/theme
+import viewSEG/view/[plotink, theme]
 import viewSEG/ui/imgui/app
 import utils/[fixtures, waiting]
 
@@ -106,12 +114,74 @@ proc scene(fx: Fixtures; path, shot: string; picks: seq[int]; sweep: bool) =
     doAssert failed.len == 0, failed
     doAssert stage == 2, "the selection was not drawn"
 
+proc dense(fx: Fixtures) =
+  ## 1400 traces at the opening view: none, all, and one of them selected.
+  let path = fx.manyTracesSegy(1400, samples = 200)
+  var wait, stage = 0
+  var since = getMonoTime()
+  var failed = ""
+  var none = 0.0
+  proc plot(f: FrameInfo): tuple[commonest: float; selected: int] =
+    ## The share of the plot's commonest colour (16 steps a channel), and how
+    ## many of its pixels are near the selection colour.
+    let data = f.markOf("plot.data")
+    let shown = f.core.panels[f.core.findPanel(MainPanel)].layers[0].display
+    let sel = f.theme.plotInk(shown).wiggle.selected
+    var counts: CountTable[(uint8, uint8, uint8)]
+    var n = 0
+    for y in countup(int(data.pos.y) + 2, int(data.pos.y + data.size.y) - 3, 7):
+      for x in int(data.pos.x) + 2 ..< int(data.pos.x + data.size.x) - 2:
+        let c = f.readPixel(x, y)
+        counts.inc((c.r shr 4, c.g shr 4, c.b shr 4))
+        if c.near(sel, 20): inc result.selected
+        inc n
+    result.commonest = counts.largest.val / n
+  proc onFrame(f: FrameInfo) =
+    inc wait
+    let k = f.core.findPanel(MainPanel)
+    if k >= 0 and f.core.panels[k].laidOut and f.core.panels[k].shown.len > 0 and wait > 12:
+      case stage
+      of 0:
+        var d = f.core.panels[k].layers[0].display
+        d.mode = dmWiggle
+        f.apply Command(kind: ckDisplay, panel: MainPanel, display: d)
+        f.moveMouse(vec2(2, 2)) # no trace hovered
+      of 1:
+        let shown = f.core.panels[k].view.traces.width
+        doAssert f.markOf("plot.data").size.x < 1.1 * shown, "the traces are not close"
+        none = f.plot.commonest
+        f.apply Command(kind: ckSelect, all: true, mode: smReplace)
+      of 2:
+        let all = f.plot.commonest
+        if f.core.selection.selectedCount != 1400: failed = "not all selected"
+        elif all > none + 0.1:
+          failed = "all selected turned the plot to one colour: " & $all & ", none " & $none
+        f.apply Command(kind: ckSelect, traces: @[f.core.sessions[0].base + 100],
+          mode: smReplace)
+      else:
+        if f.plot.selected < 40:
+          failed = "the lone selected trace shows no line: " & $f.plot.selected & " pixels"
+        f.stop()
+      if failed.len > 0: f.stop()
+      inc stage
+      wait = 0
+    if overdue(wait, 600, since):
+      failed = "nothing drawn at stage " & $stage
+      f.stop()
+  let code = run(RunOptions(openPaths: @[path], windowSize: (900, 900), theme: forceDark,
+    userThemeDir: some(fx.dir / "no-user-themes"), indexCacheDir: some(fx.dir / "dense-cache"),
+    persist: true, configDir: some(fx.dir / "dense-config"), logDir: some(fx.dir / "logs"),
+    onFrame: onFrame))
+  doAssert code == 0, "run() exit code " & $code
+  doAssert failed.len == 0, failed
+  doAssert stage == 4, "stopped at stage " & $stage
 
 proc main*() =
   withFixtures fx:
     scene(fx, sample, "handtest-select-sweep.png", @[5], true)
     scene(fx, currentSourcePath().parentDir.parentDir / "samples" / "land" / "shots.sgy",
       "handtest-select-wiggle.png", @[3, 9], false)
+    dense(fx)
   echo "tguiselectlook: ok"
 
 when isMainModule: main()

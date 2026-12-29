@@ -314,7 +314,7 @@ proc warmUp(r: var PlotRenderer) =
   for (density, wiggles) in [(true, false), (false, true)]:
     discard r.render(PlotFrame(view: view, density: density, wiggles: wiggles, scale: 1,
       style: WiggleStyle(scale: 1, overlap: 1, pixelsPerTrace: 1, msPerPixel: 1,
-      lineWidth: 1, markedWidth: 2, fills: {wfPositive})), [t], [tt])
+      lineWidth: 1, markedWidth: 2, selectedWidth: 2, fills: {wfPositive})), [t], [tt])
   tt.free()
   r.last = PlotFrame()
   r.lastTiles.setLen 0

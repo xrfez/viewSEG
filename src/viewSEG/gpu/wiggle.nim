@@ -47,7 +47,8 @@ type
     wuHoverRow = "hoverRow", wuMarkedOnly = "markedOnly", wuCount = "count",
     wuFirstMs = "firstMs", wuStepMs = "stepMs", wuScale = "scale", wuOverlap = "overlap",
     wuPxPerPos = "pxPerPos", wuMsPerPx = "msPerPx", wuLineHalf = "lineHalf",
-    wuMarkedHalf = "markedHalf", wuFills = "fills", wuLine = "lineColour",
+    wuMarkedHalf = "markedHalf", wuSelectedHalf = "selectedHalf", wuFills = "fills",
+        wuLine = "lineColour",
     wuPositive = "positiveColour", wuNegative = "negativeColour", wuHover = "hoverColour",
     wuSelected = "selectedColour", wuComponentInk = "componentInk",
     wuCompColour = "compColour[0]", wuTintPass = "tintPass", wuTintAlpha = "tintAlpha"
@@ -104,7 +105,7 @@ const float bandPx = """ & $BandPx & """;
 uniform sampler2D series;
 uniform int count;
 uniform float firstMs, stepMs; // times relative to the view's top edge, as tMs
-uniform float scale, overlap, pxPerPos, msPerPx, lineHalf, markedHalf;
+uniform float scale, overlap, pxPerPos, msPerPx, lineHalf, markedHalf, selectedHalf;
 uniform int tintPass;
 uniform float tintAlpha;
 uniform float swingSign; // 1, or -1: the wiggle mirrored about its baseline
@@ -147,7 +148,7 @@ void main() {
     colour = vec4(c.rgb, 1.0) * (marked == 2 ? 0.6 * tintAlpha : tintAlpha);
     return;
   }
-  float halfWidth = marked != 0 ? markedHalf : lineHalf;
+  float halfWidth = marked == 2 ? markedHalf : marked == 1 ? selectedHalf : lineHalf;
   float x = swingSign * xOff * pxPerPos; // pixels towards a positive swing
   float x0 = x - 0.5, x1 = x + 0.5;
   vec4 ink = vec4(0.0);
@@ -215,6 +216,7 @@ proc use*(w: WiggleProgram; view: Viewport; m: Turn; st: WiggleStyle; ink: Wiggl
   glUniform1f(loc(wuMsPerPx), float32(st.msPerPixel))
   glUniform1f(loc(wuLineHalf), float32(st.lineWidth / 2))
   glUniform1f(loc(wuMarkedHalf), float32(st.markedWidth / 2))
+  glUniform1f(loc(wuSelectedHalf), float32(st.selectedWidth / 2))
   glUniform1i(loc(wuFills), GLint((if wfPositive in st.fills: 1 else: 0) or
     (if wfNegative in st.fills: 2 else: 0)))
   uniform4(loc(wuLine), ink.line)

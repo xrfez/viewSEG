@@ -491,8 +491,11 @@ signals can start time across.
 - **Order:** the tint of the hovered and selected traces' columns first, then each trace
   over the one before it; the hovered and selected traces once more, on top, so a
   neighbour's fill never hides a highlight. The line is one pixel
-  wide (at 100 %), two for a hovered or selected trace, and never wider than a quarter of
-  the trace spacing: where traces are a few pixels apart a full line would cover the
+  wide (at 100 %) and never wider than a quarter of the trace spacing. The trace under the
+  pointer is two wide. A selected trace's is two wide too, but no more than a quarter of the
+  spacing of the selected traces (the closest two of them), so one selected alone stands
+  out and many close together do not cover each other. The ordinary line is bounded because,
+  where traces are a few pixels apart, a full line would cover the
   fills, and at one pixel a trace every column would be line, a black plot; a thinner
   line shows as a light grey, so a whole shot reads as a variable-area section.
 

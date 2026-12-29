@@ -151,6 +151,7 @@ type
     selected: seq[bool] ## scratch: a tile's selected rows
     markerKey: (int, seq[uint64], int) ## what `markerAt` was found for: revision, tiles, base
     markerAt: seq[int] ## the positions of the selected traces the tiles hold, sorted
+    markerStep: int ## the smallest step between those (`closestStep`)
     lastKey: (int, seq[uint64]) ## what `lastAt` was found for: `lastTracesAsked`, tiles
     lastAt: seq[int] ## the positions of the traces selected last the tiles hold, sorted
     lit: seq[bool] ## scratch: a tile's rows the map's pointer lights up
@@ -451,6 +452,7 @@ proc selectedPositions(tp: var TracePanelUi; tiles: openArray[Tile]; base: int;
           tp.markerAt[n] = p
           inc n
       tp.markerAt.setLen n
+    tp.markerStep = closestStep(tp.markerAt)
   tp.markerAt
 
 proc lastPositions(tp: var TracePanelUi; tiles: openArray[Tile]; st: AppState;
@@ -1349,6 +1351,8 @@ proc drawPlot(tp: var TracePanelUi; st: AppState; k: int; t: Theme; fonts: Fonts
         else:
           marks.markRect(name, ImVec2_c(x: pos.x - tw.x, y: at.y - tw.y / 2),
             ImVec2_c(x: pos.x, y: at.y + tw.y / 2))
+    # sets `markerStep` too
+    let picked = tp.selectedPositions(tiles, base, st.selection)
     if tp.gpuError.len == 0 and tp.started:
       let faces = buttonFaces(p.componentCodes, p.componentSensors, p.componentCounts)
       let slots = componentSlots(faces)
@@ -1359,14 +1363,16 @@ proc drawPlot(tp: var TracePanelUi; st: AppState; k: int; t: Theme; fonts: Fonts
       let (sx, sy) = (Span(lo: lim2.X.Min, hi: lim2.X.Max), Span(lo: lim2.Y.Min, hi: lim2.Y.Max))
       (shown.traces, shown.timeMs) = if turn.axisAlong(saX) == axTraces: (sx, sy) else: (sy, sx)
       # one pixel of line at 100 % (no more than a quarter of a trace spacing:
-      # `styleFor`), two for a hovered or selected trace
+      # `styleFor`), two for a hovered or selected trace (selected ones close
+      # together: bounded too)
       let width = max(1.0, round(float64(fb.x)))
       let multi = p.componentCodes.len > 1
       let cols = drawnComponentColours(st.settings.componentColours, ink.background)
       let tex = tp.renderer.render(PlotFrame(view: shown, turn: turn,
         background: ink.background, density: d.drawsDensity, colourMap: d.colourMap,
         wiggles: d.drawsWiggles, scale: scale,
-        style: d.styleFor(shown, scale, width, 2 * width), ink: ink.wiggle,
+        style: d.styleFor(shown, scale, width, 2 * width, tp.markerStep),
+        ink: ink.wiggle,
         tint: DensityTint, marks: tp.marks, componentInk: multi and d.drawsWiggles,
         componentColours: cols,
         bandPx: (if multi and d.drawsDensity and not d.drawsWiggles: densityBandPx(fb.x)
@@ -1386,7 +1392,7 @@ proc drawPlot(tp: var TracePanelUi; st: AppState; k: int; t: Theme; fonts: Fonts
     let stride = if p.pending.isEmpty: 1 else: p.pending.stride
     tp.drawHeader(tiles, fields, stride, view, p.layout, turn, bands, headerTop, pos, size, t,
       marks)
-    drawTraceMarkers(tp.selectedPositions(tiles, base, st.selection), false, view, p.layout,
+    drawTraceMarkers(picked, false, view, p.layout,
       turn, pos, size, flagSpace, t, marks)
     drawTraceMarkers(tp.lastPositions(tiles, st, k), true, view, p.layout, turn, pos, size,
       flagSpace, t, marks)

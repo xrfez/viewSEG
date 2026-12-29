@@ -170,12 +170,30 @@ proc main*() =
         $columns & " columns: " & $st.lineWidth
     doAssert lineWidthFor(2, 40) == 2 and lineWidthFor(2, 2) == 0.5
 
+  block selectedLineBoundedByItsNeighbours:
+    # selected traces close together take the plain line's share of their own
+    # spacing; one alone, or far from the next, keeps the marked width
+    doAssert closestStep([]) == high(int) and closestStep([7]) == high(int)
+    doAssert closestStep([1, 9, 11, 30]) == 2
+    let v = fitAll(PanelLayout(traces: 1000, samples: 100, dtMs: 2), 1000, 300)
+    for (step, want) in [(1, 0.25), (2, 0.5), (8, 2.0), (high(int), 2.0)]:
+      let st = DisplaySettings().styleFor(v, 1, 1, 2, step)
+      doAssert st.selectedWidth == want and st.markedWidth == 2,
+        "step " & $step & ": " & $st.selectedWidth
+    # the reference draws the selected line that wide, the hovered one its own
+    let t = tileOf([0'f32, 0, 0], 1, dtMs = 1)
+    let ink = WiggleInk(selected: Rgba(r: 255, a: 255), hover: Rgba(b: 255, a: 255))
+    let st = WiggleStyle(scale: 1, overlap: 1, pixelsPerTrace: 1, msPerPixel: 1,
+      markedWidth: 2, selectedWidth: 0.25)
+    doAssert t.traceInk(t.series, 0, 0, 1, st, ink, tmSelected).a == 0.25
+    doAssert t.traceInk(t.series, 0, 0, 1, st, ink, tmHovered).a == 1
+
   block lineAndFillCoverage:
     # one trace: a positive lobe then a negative one, 1 ms samples
     let t = tileOf([0'f32, 1, 0, -1, 0], 1, dtMs = 1)
     let s = t.series # vertices at 0, 1, 2, ... ms
     let st = WiggleStyle(scale: 1, overlap: 1, pixelsPerTrace: 20, msPerPixel: 0.1,
-      lineWidth: 1, markedWidth: 2, fills: {wfPositive})
+      lineWidth: 1, markedWidth: 2, selectedWidth: 2, fills: {wfPositive})
     let ink = WiggleInk(line: Rgba(r: 0, g: 0, b: 0, a: 255),
       positive: Rgba(r: 0, g: 0, b: 255, a: 255), negative: Rgba(r: 255, g: 0, b: 0, a: 255),
       hover: Rgba(r: 255, g: 128, b: 0, a: 255), selected: Rgba(r: 0, g: 160, b: 0, a: 255))
@@ -239,7 +257,7 @@ proc main*() =
     for fills in [{}, {wfPositive}, {wfNegative}, {wfPositive, wfNegative}]:
       for swing in [1.0, -1.0]:
         let st = WiggleStyle(scale: 1, overlap: 1, pixelsPerTrace: 20, msPerPixel: 0.1,
-          lineWidth: 1, markedWidth: 2, fills: fills, swing: swing)
+          lineWidth: 1, markedWidth: 2, selectedWidth: 2, fills: fills, swing: swing)
         for row in 0 .. 2:
           for tMs in [0.5, 1.0, 1.5]:
             let c = t.traceInk(s, row, 0, tMs, st, ink)

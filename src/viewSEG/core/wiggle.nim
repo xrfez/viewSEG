@@ -62,7 +62,8 @@ type
     pixelsPerTrace*: float64 ## the trace spacing on screen
     msPerPixel*: float64     ## the time one pixel spans
     lineWidth*: float64      ## pixels; 0 draws no line
-    markedWidth*: float64    ## pixels, for a hovered or selected trace's line
+    markedWidth*: float64    ## pixels, for a hovered trace's line
+    selectedWidth*: float64  ## pixels, for a selected trace's line
     fills*: set[WiggleFill]
     swing*: float64 = 1
       ## 1: a positive amplitude swings towards later positions; -1: towards
@@ -221,13 +222,16 @@ func traceInk*(t: Tile; s: Series; row: int; xPx, tMs: float64; st: WiggleStyle;
   ## fill, then its line over it; nothing for a killed trace, which is drawn
   ## blank. A trace the file marks dead (all zeros) is drawn: its flat line at
   ## the baseline. A hovered or selected trace keeps its ink for the fills, and
-  ## its line takes the mark's colour (and `markedWidth`) only where it reads
+  ## its line takes the mark's colour (and `markedWidth` or `selectedWidth`) only where it reads
   ## as a line (not a band, `BandPx`); the tint of its column is `tintInk`.
   ## With `st.swing` -1 the wiggle is mirrored about its baseline.
   if t.isKilled(row): return Ink()
   let xPx = xPx * st.swing # pixels towards where a positive amplitude swings
   let (line, positive, negative) = (ink.line, ink.positive, ink.negative)
-  let width = if mark == tmNone: st.lineWidth else: st.markedWidth
+  let width = case mark
+    of tmNone: st.lineWidth
+    of tmHovered: st.markedWidth
+    of tmSelected: st.selectedWidth
   let (x0, x1) = (xPx - 0.5, xPx + 0.5)
   var fill = Ink()
   if st.fills != {}:
@@ -263,18 +267,27 @@ func lineWidthFor*(width, pixelsPerTrace: float64): float64 {.inline.} =
   ## of lines).
   min(width, LineShare * pixelsPerTrace)
 
+func closestStep*(at: openArray[int]): int =
+  ## The smallest step between neighbours of `at`, ascending and distinct;
+  ## `high(int)` with fewer than two.
+  result = high(int)
+  for i in 1 ..< at.len: result = min(result, at[i] - at[i - 1])
+
 func styleFor*(d: DisplaySettings; view: Viewport; scale: float32; lineWidth,
-    markedWidth: float64): WiggleStyle =
+    markedWidth: float64; selectedStep = high(int)): WiggleStyle =
   ## The wiggle style of a layer drawn with `d` in `view` at display gain
   ## `scale`, lines `lineWidth` pixels wide (`markedWidth` when hovered or
   ## selected), at its `effectiveOverlap`, swinging as its orientation says.
   ## The plain line is never wider than `LineShare` of a trace spacing
-  ## (`lineWidthFor`); a hovered or selected trace keeps `markedWidth`, so
-  ## it stands out.
+  ## (`lineWidthFor`). A selected one is bounded the same way by the spacing
+  ## of the selected traces, `selectedStep` trace spacings (`closestStep`):
+  ## a lone one keeps `markedWidth` and stands out, neighbours do not cover
+  ## each other. The hovered trace, one alone, keeps `markedWidth`.
   let ppt = pixelsPerTrace(view)
   WiggleStyle(scale: scale, overlap: d.effectiveOverlap, pixelsPerTrace: ppt,
     msPerPixel: view.timeMs.width / float64(max(view.rows, 1)),
-    lineWidth: lineWidthFor(lineWidth, ppt), markedWidth: markedWidth, fills: d.fills,
+    lineWidth: lineWidthFor(lineWidth, ppt), markedWidth: markedWidth,
+    selectedWidth: lineWidthFor(markedWidth, ppt * float64(selectedStep)), fills: d.fills,
     swing: d.turn.swing)
 
 func hoverRow*(t: Tile; base, hover: int): int =
