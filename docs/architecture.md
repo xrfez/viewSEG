@@ -1415,6 +1415,8 @@ found gone or other than the open has it (`Pending.looks`). That open walks the 
 its index cache anew (`renewIndex`), and a file prepared unseen is let go of when it goes or
 changes. A file replaced or rewritten between two looks by one of the same size and time is not
 noticed.
+An unlisted file is forgotten when it leaves the open-file watch. Closing and quickly
+showing it again does not report it missing on disk.
 An open file in a listed folder that cannot be read for a while (a drive that went) counts as
 gone; its row in the list stays.
 A panel's wait (`AppState.reopens`) lasts until the file is open again

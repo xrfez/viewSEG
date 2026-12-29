@@ -20,6 +20,9 @@
 ## Seen to fail: with the windows locked to the traces that opened them,
 ## "the spectrogram did not follow the selection".
 ## Without the open-file check, a frozen FFT tried to read the closed file and raised IndexDefect.
+## Without the shown-session check in `shownAndLaidOut`, the empty panel read sessions[-1].
+## Without the listed/open check in the watch, closing an unlisted file was reported as a removal.
+## Waiting only for layout could report "an unfrozen window did not follow the new file".
 ## With the no-selection open left empty, a Spectrogram on a 24-trace
 ## record did not show trace 1 alone.
 ## Skipping the kill or dead check picks the first killed or dead trace.
@@ -37,14 +40,22 @@
 ## keeps the traces it was opened on: "the FFT window did not follow the
 ## selection"). The same skip in `followPlots` fails the New plot blocks.
 
-import std/[assertions, importutils, os, strutils]
-import viewSEG/core/[state, tracerules]
+import std/[assertions, importutils, options, os, sequtils, strutils, times]
+import viewSEG/core/[inbox, jobs, state, tracerules, watch]
 import utils/[fixtures, waiting]
 
 const Land = currentSourcePath().parentDir.parentDir / "samples" / "land" / "shots.sgy"
 
+var openLane: Gate
+
 template settle(st: var AppState; cond: untyped): bool =
   waitUntil((discard st.drainInbox(); cond))
+
+proc shownAndLaidOut(st: AppState; path: string): bool =
+  let i = st.shownFile(st.findPanel(MainPanel))
+  result = false
+  if i >= 0:
+    result = st.sessions[i].path == path and st.panel(MainPanel).laidOut
 
 proc answered(st: AppState; w: int): bool =
   w < st.plots.len and st.plots[w].result.gen > 0 and not st.plots[w].waiting
@@ -58,6 +69,22 @@ proc main*() =
   withFixtures fx:
     var st = initAppState()
     let path = fx.surveySegy()
+    block watchWithdrawsAnOpenFile:
+      let pilot = fx.pilotSegy()
+      let box = initInbox()
+      let watcher = newFolderWatch(box.poster, initDuration(days = 1))
+      var mail: seq[Msg] = @[]
+      template saw(wanted: string): bool =
+        block:
+          box.drainInto(mail)
+          mail.anyIt(it.watched.anyIt(it.path == wanted and it.exists))
+      watcher.watchOpen(@[path, pilot])
+      doAssert waitUntil(saw(pilot)), "the watch missed the open pilot"
+      watcher.watchOpen(@[path], again = path)
+      doAssert waitUntil(saw(path)), "the watch missed the changed open-file list"
+      doAssert not mail.anyIt(it.watched.anyIt(it.path == pilot and not it.exists)),
+        "closing an unlisted file was reported as a removal"
+
     st.apply Command(kind: ckShowFile, panel: MainPanel, path: path)
     doAssert st.settle(st.sessions.len == 1 and st.panel(MainPanel).laidOut and
       st.panel(MainPanel).shown.len > 0)
@@ -231,28 +258,42 @@ proc main*() =
         "a frozen window followed the selection"
       doAssert st.plots[1].traces == ids(s, @[8]), "the unfrozen envelope did not follow"
       let other = fx.pilotSegy()
+      # Return to the first file both before the next open runs and after it posts.
+      for posted in [false, true]:
+        openLane.close()
+        defer: openLane.open()
+        discard st.jobs.submit(JobSpec(title: "Hold the open lane", lane: jlInteractive),
+          proc (ctx: JobContext) = openLane.waitAt(ctx))
+        st.apply Command(kind: ckShowFile, panel: MainPanel, path: other)
+        let queued = st.jobs.queued(jlInteractive)
+        doAssert queued.len > 0, "the next open was not queued"
+        if posted:
+          openLane.open()
+          doAssert waitUntil(st.jobs.info(queued[^1]).get.state == jsDone),
+            "the next open did not post"
+        doAssert st.shownAndLaidOut(path), "the plot switched before taking the open"
+        st.apply Command(kind: ckShowFile, panel: MainPanel, path: path)
+        openLane.open()
+        doAssert st.settle(not st.jobBusy() and st.shownAndLaidOut(path) and st.sessions.len == 1),
+          "a superseded open replaced the first file"
       st.apply Command(kind: ckShowFile, panel: MainPanel, path: other)
-      doAssert st.settle(st.sessions.len >= 1 and st.panel(MainPanel).laidOut and
-        st.sessions[st.shownFile(st.findPanel(MainPanel))].path == other)
+      doAssert st.settle(st.shownAndLaidOut(other) and st.plots[1].file != file),
+        "an unfrozen window did not follow the new file: " & st.plots[1].file
       doAssert st.plots[0].traces == frozen and st.plots[0].file == file,
         "a frozen window followed the new file: " & st.plots[0].file & " " & $st.plots[0].traces
       doAssert st.findTrace(frozen[0]) >= 0, "the frozen window's file was closed under it"
-      doAssert st.plots[1].file != file, "an unfrozen window did not follow the new file: " &
-        st.plots[1].file
       # unfreezing follows at once
       st.apply Command(kind: ckPlotDisplay, plot: st.plots[0].id, plotParams: p, plotFrozen: false)
       doAssert not st.plots[0].frozen and st.plots[0].file != file,
         "unfreezing did not follow: " & st.plots[0].file
       st.apply Command(kind: ckShowFile, panel: MainPanel, path: path)
-      doAssert st.settle(st.panel(MainPanel).laidOut and
-        st.sessions[st.shownFile(st.findPanel(MainPanel))].path == path)
+      doAssert st.settle(st.shownAndLaidOut(path))
       s = st.sessions[st.shownFile(st.findPanel(MainPanel))]
 
     block cannotFeedThenRecovers:
       let vib = fx.pilotSegy()
       st.apply Command(kind: ckShowFile, panel: MainPanel, path: vib)
-      doAssert st.settle(st.sessions.len >= 1 and st.panel(MainPanel).laidOut and
-        st.sessions[st.shownFile(st.findPanel(MainPanel))].path == vib)
+      doAssert st.settle(st.shownAndLaidOut(vib))
       let vibS = st.sessions[st.shownFile(st.findPanel(MainPanel))]
       st.apply Command(kind: ckSelect, traces: @[vibS.base], mode: smReplace)
       st.apply Command(kind: ckOpenPlot, plotView: avVibrator)
@@ -262,15 +303,12 @@ proc main*() =
       doAssert st.settle(st.answered(vw) and st.plots[vw].result.problem == ""),
         st.plots[vw].result.problem
       st.apply Command(kind: ckShowFile, panel: MainPanel, path: path)
-      doAssert st.settle(st.panel(MainPanel).laidOut and
-        st.sessions[st.shownFile(st.findPanel(MainPanel))].path == path)
+      doAssert st.settle(st.shownAndLaidOut(path) and
+        st.plots[vw].result.problem == "this record has no aux reference" and
+        not st.plots[vw].waiting), st.plots[vw].result.problem
       doAssert st.plots[vw].view == avVibrator, "the window was closed"
-      doAssert st.plots[vw].result.problem == "this record has no aux reference",
-        st.plots[vw].result.problem
-      doAssert not st.plots[vw].waiting
       st.apply Command(kind: ckShowFile, panel: MainPanel, path: vib)
-      doAssert st.settle(st.panel(MainPanel).laidOut and
-        st.sessions[st.shownFile(st.findPanel(MainPanel))].path == vib and
+      doAssert st.settle(st.shownAndLaidOut(vib) and
         st.answered(vw) and st.plots[vw].result.problem == ""),
         "it did not recover: " & st.plots[vw].result.problem
       st.apply Command(kind: ckClosePlot, plot: st.plots[vw].id)
@@ -280,8 +318,7 @@ proc main*() =
       ## fail while `followFfts` left its traces as opened: "the FFT window
       ## did not follow the selection".
       st.apply Command(kind: ckShowFile, panel: MainPanel, path: path)
-      doAssert st.settle(st.panel(MainPanel).laidOut and
-        st.sessions[st.shownFile(st.findPanel(MainPanel))].path == path)
+      doAssert st.settle(st.shownAndLaidOut(path))
       s = st.sessions[st.shownFile(st.findPanel(MainPanel))]
       st.apply Command(kind: ckSelect, traces: ids(s, @[0, 1]), mode: smReplace)
       st.apply Command(kind: ckSpectrum, spectrumTraces: @[s.base])
@@ -316,8 +353,7 @@ proc main*() =
         "a frozen FFT window followed the selection"
       let other = fx.pilotSegy()
       st.apply Command(kind: ckShowFile, panel: MainPanel, path: other)
-      doAssert st.settle(st.sessions.len >= 1 and st.panel(MainPanel).laidOut and
-        st.sessions[st.shownFile(st.findPanel(MainPanel))].path == other)
+      doAssert st.settle(st.shownAndLaidOut(other))
       doAssert st.spectra[fw].traces == frozen and st.spectra[fw].file == file,
         "a frozen FFT window followed the new file: " & st.spectra[fw].file
       doAssert st.findTrace(frozen[0]) >= 0, "the frozen FFT window's file was closed under it"
@@ -331,8 +367,7 @@ proc main*() =
       ## another record. Seen to fail while `liveTraces` took any selected
       ## trace of the file: "the live panel stayed on the other record".
       st.apply Command(kind: ckShowFile, panel: MainPanel, path: path)
-      doAssert st.settle(st.panel(MainPanel).laidOut and
-        st.sessions[st.shownFile(st.findPanel(MainPanel))].path == path)
+      doAssert st.settle(st.shownAndLaidOut(path))
       s = st.sessions[st.shownFile(st.findPanel(MainPanel))]
       st.apply Command(kind: ckGather, panel: MainPanel, gather: 0)
       doAssert st.settle(st.panel(MainPanel).laidOut)
@@ -349,8 +384,7 @@ proc main*() =
     block otherPlotKindsFollow:
       ## Correlation and f-k use the same follow as the other New plot kinds.
       st.apply Command(kind: ckShowFile, panel: MainPanel, path: path)
-      doAssert st.settle(st.panel(MainPanel).laidOut and
-        st.sessions[st.shownFile(st.findPanel(MainPanel))].path == path)
+      doAssert st.settle(st.shownAndLaidOut(path))
       s = st.sessions[st.shownFile(st.findPanel(MainPanel))]
       st.apply Command(kind: ckGather, panel: MainPanel, gather: 0)
       doAssert st.settle(st.panel(MainPanel).laidOut)
@@ -372,8 +406,7 @@ proc main*() =
 
     block closeFrozenFile:
       st.apply Command(kind: ckShowFile, panel: MainPanel, path: path)
-      doAssert st.settle(st.panel(MainPanel).laidOut and
-        st.sessions[st.shownFile(st.findPanel(MainPanel))].path == path)
+      doAssert st.settle(st.shownAndLaidOut(path))
       s = st.sessions[st.shownFile(st.findPanel(MainPanel))]
       # a frozen spectrum and a frozen analysis window of this file
       st.apply Command(kind: ckSelect, traces: @[s.base], mode: smReplace)
@@ -392,6 +425,7 @@ proc main*() =
       st.apply Command(kind: ckClose, file: s.id)
       doAssert st.settle(st.sessions.len == 0 or
         st.findSession(s.id) < 0)
+      doAssert not st.shownAndLaidOut(path), "a closed file still counted as shown"
       let sw = st.findSpectrum(specId)
       doAssert sw >= 0, "the frozen spectrum window was closed"
       doAssert not st.spectra[sw].waiting, "a frozen spectrum window still waits"

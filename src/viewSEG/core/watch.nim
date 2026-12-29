@@ -265,8 +265,8 @@ proc look(w: var Watcher): seq[WatchedFile] =
         except OSError as e:
           problem = problemText(p, e.msg)
   for p in w.open: w.see(p, false, result, pause)
-  # What this look did not see is gone, unless a folder could not be read, or cannot
-  # be any more: it may have gone away after it was listed.
+  # A file still watched but unseen is gone, unless the folder could not be read.
+  # A file dropped from the open list may still be on disk.
   var gone: seq[string] = @[]
   if problem.len == 0 and not incomplete:
     for path, s in w.seen:
@@ -278,7 +278,7 @@ proc look(w: var Watcher): seq[WatchedFile] =
     for path in gone:
       let s = w.seen[path]
       w.seen.del path
-      if s.known or path in w.open:
+      if (s.listed and s.known) or path in w.open:
         result.add WatchedFile(path: path, exists: false, kind: s.kind, listed: s.listed)
   else:
     # The rows stay, but an open file that is not there is gone for who has it open.
@@ -442,7 +442,8 @@ proc unwatch*(x: FolderWatch) =
 proc watchOpen*(x: FolderWatch; paths: seq[string]; again = "") =
   ## The open files: each is reported at the next look, then when it changes.
   ## One that was among them already is reported only when it changes, except
-  ## `again`, which has just been opened anew.
+  ## `again`, which has just been opened anew. Unlisted files dropped from
+  ## `paths` are forgotten without a removal report.
   if x.p != nil:
     withLock x.p.lock:
       x.p.open = paths
