@@ -17,6 +17,8 @@
 import std/[math, tables]
 import imguin/cimgui
 import ../../core/[explain, optiondocs, spectrumdocs, state]
+from ../../core/geometry import Rect, vec2
+from ../../core/screens import fitOnto
 export responseTip
 import ../../view/[curveplot, spectrumview, theme]
 import chrome, curveplot as curves, explainmenu, fftstrips, icons, marks, overflow,
@@ -26,6 +28,8 @@ from windows import awSpectrum, beginClosable
 const
   SpectrumWindowTitle* = IconPulse & "  Spectrum###spectrum"
   FftSize = (720'f32, 600'f32) ## an FFT window's first size, at 100 %
+  TraceMin = 118'f32           ## FFT waveform frame height in pixels at 100 %
+  CurveMin = 110'f32           ## FFT amplitude frame height in pixels at 100 %
 
 type
   KeptPlot = object
@@ -227,7 +231,7 @@ template keep(kept: var KeptPlot; current: PlotKey; make: CurvePlot) =
     inc kept.made
 
 proc drawBody(ui: var SpectraUi; st: AppState; w: SpectrumWindow; t: Theme; marks: var Marks;
-    res: var SpectraOutput) =
+    res: var SpectraOutput; scale = 1'f32; shortenYLabel = true) =
   ## A window's contents: its controls, its words (with a click that
   ## filters the auxiliary traces when they were not), its plot and reading.
   let name = w.markName
@@ -252,6 +256,8 @@ proc drawBody(ui: var SpectraUi; st: AppState; w: SpectrumWindow; t: Theme; mark
   template p: untyped = ui.kept[w.id].plot
   let lineH = igGetTextLineHeightWithSpacing()
   let avail = igGetContentRegionAvail()
+  # A narrow FFT dock needs its width for the frequency axis.
+  p.legendInside = w.id != LiveSpectrum and avail.x < 12 * igGetFontSize()
   template sp: untyped = w.spectrum
   # Fitted again for other data: another scale, axis or bins (the linear
   # live panel at each answer, its range moves with the traces).
@@ -262,19 +268,18 @@ proc drawBody(ui: var SpectraUi; st: AppState; w: SpectrumWindow; t: Theme; mark
     else: $w.display) & $p.isEmpty & $sp.nfft & $sp.binHz &
     (if w.display.scale == ssLinear and live: $sp.gen else: "")
   let gap = igGetStyle().ItemSpacing.y
-  # A panel too low for its words and these least heights scrolls.
-  let curveMin = curves.plotMinHeight(8, curves.legendRowHeight())
-  let traceMin = curves.plotMinHeight(6, curves.xLabelHeight()) # (six: a waveform, with a title)
-  let h = max(curveMin, avail.y - lineH)
-  let traceH = max(traceMin, round((h - gap) * 0.4))
-  let spectrumH = max(curveMin, h - gap - traceH)
+  let h = avail.y - lineH
+  # A low dock scrolls to preserve the plot frames and their axis labels.
+  let traceH = max(TraceMin * scale, round((h - gap) * 0.4))
+  let spectrumH = if live: max(curves.plotMinHeight(8, curves.legendRowHeight()), h)
+                  else: max(CurveMin * scale, h - gap - traceH)
   let aligned = not live and ImPlot_BeginAlignedPlots(name.cstring, true)
   if not live:
     ui.strips.mgetOrPut(w.id, FftStripsUi()).drawTrace(w, t, name & ".trace",
       ImVec2_c(x: avail.x, y: traceH), marks)
   let o = ui.plots.mgetOrPut(w.id, CurvePlotUi()).drawCurvePlot(name, p, t,
-    ImVec2_c(x: avail.x, y: (if live: h else: spectrumH)), key, marks, w.cursor,
-    follow = not live)
+    ImVec2_c(x: avail.x, y: spectrumH), key, marks, w.cursor,
+    follow = not live, shortenYLabel = shortenYLabel)
   explainMenu(name & ".explain", o.plotPos, t, marks, st.explainSpectrum(w))
   var text = p.readoutText(o.reading)
   if aligned: ImPlot_EndAlignedPlots()
@@ -311,8 +316,13 @@ proc drawFfts*(ui: var SpectraUi; st: AppState; t: Theme; scale: float32; marks:
   ## The FFT windows, each with its close button; the first time one of a
   ## number is shown, beside the middle of the main window, a step lower
   ## and to the right for each number, inside it (`placement`). Inside the main
-  ## viewport the minimum size gives way to its work area.
+  ## viewport the minimum size gives way to its work area. A floating FFT that
+  ## grows to its minimum is moved just enough to fit.
   let main = igGetMainViewport()
+  # The bars have already reserved this frame's work area, including after a scale change.
+  let area = ImGuiViewportP_GetBuildWorkRect(cast[ptr ImGuiViewportP](main))
+  let work = Rect(pos: vec2(area.Min.x, area.Min.y),
+    size: vec2(area.Max.x - area.Min.x, area.Max.y - area.Min.y))
   var ids: seq[int]
   for i in 0 ..< st.spectra.len:
     # by index: a `for` over `st.spectra` copies every window and its answer in every frame
@@ -323,17 +333,33 @@ proc drawFfts*(ui: var SpectraUi; st: AppState; t: Theme; scale: float32; marks:
       let title = w.fftTitle
       let win = igFindWindowByName(title.cstring)
       let inMain = if win == nil: true else: win.ViewportId == main.ID
-      var minimum = ImVec2_c(x: 510 * scale, y: 460 * scale)
+      var minimum = ImVec2_c(x: floor(510 * scale), y: floor(460 * scale))
+      let floating = win == nil or win.DockId == 0
+      let compact = floating and inMain and minimum.y > work.size.y
       if inMain:
-        minimum.x = min(minimum.x, main.WorkSize.x)
-        minimum.y = min(minimum.y, main.WorkSize.y)
+        minimum.x = min(minimum.x, work.size.x)
+        minimum.y = min(minimum.y, work.size.y)
+        if win != nil:
+          if win.DockId == 0 and (win.SizeFull.x < minimum.x or win.SizeFull.y < minimum.y):
+            let grown = Rect(pos: vec2(win.Pos.x, win.Pos.y),
+              size: vec2(max(win.SizeFull.x, minimum.x), max(win.SizeFull.y, minimum.y)))
+            let fitted = grown.fitOnto(work)
+            igSetNextWindowPos(ImVec2_c(x: fitted.pos.x, y: fitted.pos.y),
+              ImGui_Cond_Always.cint, ImVec2_c())
+            igSetNextWindowSize(ImVec2_c(x: fitted.size.x, y: fitted.size.y),
+              ImGui_Cond_Always.cint)
       igSetNextWindowSizeConstraints(minimum,
         ImVec2_c(x: high(cint).float32, y: high(cint).float32), nil, nil)
+      if compact:
+        let style = igGetStyle()
+        igPushStyleVarY(ImGui_StyleVar_WindowPadding.cint, style.WindowPadding.y * 0.5)
+        igPushStyleVarY(ImGui_StyleVar_ItemSpacing.cint, style.ItemSpacing.y * 0.5)
       var open = true
       if igBegin(title.cstring, addr open, 0):
-        ui.drawBody(st, w, t, marks, res)
+        ui.drawBody(st, w, t, marks, res, scale, shortenYLabel = not floating)
         marks.markOverflow(w.markName)
       igEnd()
+      if compact: igPopStyleVar(2)
       if not open: res.commands.add Command(kind: ckCloseSpectrum, spectrum: w.id)
   # The plots of windows that went.
   var gone: seq[int]

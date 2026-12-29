@@ -151,7 +151,7 @@ proc topLegendMinHeight*(): float32 =
 
 proc drawCurvePlot*(ui: var CurvePlotUi; id: string; p: CurvePlot; t: Theme; size: ImVec2_c;
     fitKey: string; marks: var Marks; held = PlotCursor(); follow = true;
-    tickRow = xLabelHeight()): CurveOutput =
+    tickRow = xLabelHeight(); shortenYLabel = true): CurveOutput =
   ## Draws `p` in a plot of `size` (ImPlot's: 0 or less takes the room
   ## left); `id` names it (`marks`: `id & ".data"`, the plotting area).
   ## The axes are fitted by `view/axisfit`'s rule: both whenever `fitKey`
@@ -162,6 +162,8 @@ proc drawCurvePlot*(ui: var CurvePlotUi; id: string; p: CurvePlot; t: Theme; siz
   ## A top legend leaves one row of clearance above the data in the fitted range.
   ## For stacked plots, `tickRow` is the height in pixels reserved on every plot for
   ## horizontal tick labels. At zero only the plot with the x title shows them.
+  ## With `shortenYLabel` false the vertical axis title may use the margins above and
+  ## below the data area.
   result.reading = Reading(index: -1, x: NaN)
   let flags = ImPlot_Flags_NoTitle.cint or ImPlot_Flags_NoMenus.cint or
     ImPlot_Flags_NoMouseText.cint or (if p.legend: 0 else: ImPlot_Flags_NoLegend.cint)
@@ -193,9 +195,9 @@ proc drawCurvePlot*(ui: var CurvePlotUi; id: string; p: CurvePlot; t: Theme; siz
   let labelRoom = if p.legendAbove: plotHeight + tickRow else: size.y - igGetFontSize() * 4.5
   # (on a short plot the unit's bracket goes before the word is cut: "Phase", not "Phase (...")
   var upFit = upLabel
-  if size.y > 0 and textWidth(upLabel) > labelRoom and " (" in upLabel:
+  if shortenYLabel and size.y > 0 and textWidth(upLabel) > labelRoom and " (" in upLabel:
     upFit = upLabel[0 ..< upLabel.find(" (")]
-  let upShown = if size.y > 0: shortenEnd(upFit, labelRoom) else: upLabel
+  let upShown = if shortenYLabel and size.y > 0: shortenEnd(upFit, labelRoom) else: upLabel
   ImPlot_SetupAxis(ImAxis_X1.cint, (if turned: p.yLabel else: p.xLabel).cstring,
     axisFlags or (if hideXTitle: ImPlot_AxisFlags_NoLabel.cint else: 0) or
     (if hideXTitle and tickRow == 0: ImPlot_AxisFlags_NoTickLabels.cint else: 0))

@@ -35,7 +35,10 @@
 ## Phase tick".
 ## With the FFT asking the analysis reader, "opening an FFT started an analysis reader".
 ## Seen to fail with the original amplitude-only window: "the FFT trace strip is missing".
-## With the FFT curve's least height at 110 pixels, "the small FFT squeezes a plot".
+## With the live panel's plot minimums used for the FFT, "the small FFT clips its readout"
+## at 125 %. With no compact spacing in a short work area, the same check fails at 200 %.
+## With the floating FFT's vertical label shortened, "the small FFT shortens its amplitude
+## axis at 125 %".
 ## With waveform preparation enabled for the live panel, "the live Spectrum computed an FFT
 ## waveform". With the analysis span shaded over the whole trace too, "the whole trace is marked". Without
 ## the lines at its ends, or with them under the trace, "no line at the span's start in
@@ -48,7 +51,7 @@ import support/viewmenu
 import imguin/cimgui
 import std/[assertions, importutils, math, monotimes, options, os, strutils]
 from viewSEG/core/analysisreader import isNil
-import viewSEG/core/[geometry, state]
+import viewSEG/core/[geometry, settings, state]
 import viewSEG/view/[curveplot, spectrumview, theme]
 import viewSEG/ui/imgui/[app, icons]
 import utils/[fixtures, waiting]
@@ -80,7 +83,6 @@ proc main*() =
 
   withFixtures fx:
     let shots = getEnv("VIEWSEG_FFT_SCREENSHOTS")
-    let evidenceSize = if shots.len > 0: (1920, 1080) else: (1400, 900)
     var steps: seq[Step]
     var pointAt: Vec2
     var asks = 0
@@ -381,24 +383,46 @@ proc main*() =
         let width = f.markOf("fft 1.trace.span").size.x
         doAssert width > 0 and width < f.markOf("fft 1.trace.data").size.x * 0.5,
           "the marked span is not the visible time: " & $width)
-    step("resize the FFT to its minimum", proc (f: FrameInfo) =
-      igSetWindowSize_Str("###fft-1", ImVec2_c(x: 1, y: 1), ImGui_Cond_Always.cint), after(5))
-    step("the small FFT shows the trace and curve", noop, proc (f: FrameInfo): bool =
-      let win = f.markOf("fft 1")
-      let top = f.markOf("fft 1.trace.data")
-      let curve = f.markOf("fft 1.data")
-      let readout = f.markOf("fft 1.readout")
-      doAssert win.size.x in 500'f32..525'f32 and win.size.y in 450'f32..470'f32,
-        "the FFT did not reach its minimum size: " & $win.size
-      # six text lines of waveform and eight of spectrum (15 pixels each at 100 %);
-      # they do not fit at this size, so the window scrolls to its readout
-      doAssert top.size.y >= 6 * 15 and curve.size.y >= 8 * 15,
-        "the small FFT squeezes a plot: " & $(top.size.y, curve.size.y)
-      let scroll = igFindWindowByName("###fft-1").ScrollMax.y
-      doAssert readout.size.y > 0 and
-        readout.pos.y + readout.size.y - scroll <= win.pos.y + win.size.y,
-        "the small FFT's readout is out of reach: " & $(scroll, readout, win)
-      true)
+    proc checkMinimum(size: UiSize; percent: int) =
+      let scale = float32(percent) / 100
+      step("FFT size at " & $percent & " %", proc (f: FrameInfo) =
+        f.apply(Command(kind: ckUiSize, uiSize: size)), proc (f: FrameInfo): bool =
+        f.scale == scale)
+      step("resize the FFT to its minimum", proc (f: FrameInfo) =
+        igSetWindowSize_Str("###fft-1", ImVec2_c(x: 1, y: 1), ImGui_Cond_Always.cint), after(8))
+      step("the small FFT shows the trace and curve", noop, proc (f: FrameInfo): bool =
+        let win = f.markOf("fft 1")
+        let top = f.markOf("fft 1.trace.data")
+        let curve = f.markOf("fft 1.data")
+        let readout = f.markOf("fft 1.readout")
+        let fft = igFindWindowByName("###fft-1")
+        doAssert not fft.ScrollbarY and readout.size.y > 0 and
+          readout.pos.y + readout.size.y <= win.pos.y + win.size.y,
+          "the small FFT clips its readout at " & $percent & " %: " &
+            $(fft.ScrollMax.y, readout, win)
+        let work = igGetMainViewport()
+        let leastHeight = min(460 * scale, work.WorkSize.y)
+        let leastWidth = min(510 * scale, work.WorkSize.x)
+        doAssert abs(win.size.x - leastWidth) <= 1 and abs(win.size.y - leastHeight) <= 1,
+          "the FFT did not reach its minimum size: " & $win.size
+        doAssert min(top.size.y, curve.size.y) >= 28 * scale,
+          "the small FFT has no room for a plot: " & $(top.size.y, curve.size.y)
+        let label = f.markOf("fft 1.ylabel").size.y
+        # The callback is outside the window's scaled font scope.
+        let full = igCalcTextSize("Amplitude (dB)", nil, false, -1).x * scale
+        doAssert label >= full - 2,
+          "the small FFT shortens its amplitude axis at " & $percent & " %: " & $(label, full)
+        echo "FFT minimum ", percent, ": window ", win.size, " trace ", top.size,
+          " curve ", curve.size
+        true)
+      if shots.len > 0:
+        step("show the small FFT readout", proc (f: FrameInfo) =
+          f.moveMouse(f.markOf("fft 1.data").centre), after(4))
+        step("capture the small FFT", noop, proc (f: FrameInfo): bool =
+          doAssert f.savePng(shots / "fft-" & $percent & "-minimum.png")
+          true)
+    for (size, percent) in [(ui125, 125), (ui200, 200), (ui100, 100)]:
+      checkMinimum(size, percent)
     proc spanLinesDrawn(f: FrameInfo; t: Theme): bool =
       ## False until the strip is drawn in theme `t`. Then checks the line at each end of the
       ## span from the bottom to the top of the strip, over a trace dense enough to fill it.
@@ -506,7 +530,7 @@ proc main*() =
               "FFT position " & $f.markOf("fft 1").pos & ")"
           f.stop()
     let code = run(RunOptions(openPaths: @[fx.spectrumSegy()],
-      windowSize: evidenceSize, theme: forceDark, userThemeDir: some(fx.dir / "no-user-themes"),
+      windowSize: (1920, 1080), theme: forceDark, userThemeDir: some(fx.dir / "no-user-themes"),
       indexCacheDir: some(fx.dir / "cache"), onFrame: onFrame))
     doAssert code == 0, "run() exit code " & $code
     doAssert failed.len == 0, failed

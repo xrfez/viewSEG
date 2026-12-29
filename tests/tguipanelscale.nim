@@ -4,16 +4,22 @@
 ## eight text lines (the panel scrolls when there is no room), and the Summary's
 ## label column takes at most half of the table, so that a value keeps room for
 ## about ten characters; a cut label says itself whole when pointed at.
+## Floating FFT windows fit on first open and when scaled in place. A low dock scrolls
+## and the plots keep their scaled frame heights.
 ##
 ## Seen to fail: with the live panel's least height put back to 80 pixels, "the
-## data area is 149.5 at 125 %"; with the FFT window's curve and trace at 110 and
-## 118 pixels, "the FFT's data area is 100.75" and "the FFT's trace area is
-## 55.25"; with the label column as wide as its longest label, "the label column
-## takes 0.598"; with no ten characters kept for the value, "the value is 110
-## wide at 200 % narrow"; with no least label column, "the labels are gone"; with
-## the label not shortened, or no tooltip for a cut one, "a tooltip is missing".
+## data area is 149.5 at 125 %"; with the label column as wide as its longest
+## label, "the label column takes 0.598"; with no ten characters kept for the
+## value, "the value is 110 wide at 200 % narrow"; with no least label column,
+## "the labels are gone"; with the label not shortened, or no tooltip for a cut
+## one, "a tooltip is missing".
+## With no waveform frame minimum, "fft 1 squeezes a plot at 200 %"; with no curve
+## frame minimum, "the docked FFT's curve frame is 1.0 px"; with no refit when the
+## floating FFT grows, "fft 1 leaves the work area at 200 % (scale change)".
+## With the legend outside the narrow dock's plot, "the docked FFT's readout is
+## out of reach" (the curve area is -32 pixels wide).
 ##
-## Needs a display. `VIEWSEG_SCREENSHOTS=<dir>` saves panels200-*.png there.
+## Needs a display. `VIEWSEG_SCREENSHOTS=<dir>` saves the measurements as PNGs there.
 import std/[assertions, math, monotimes, options, os, strutils]
 import imguin/cimgui
 import viewSEG/core/[geometry, settings, state]
@@ -22,6 +28,15 @@ import viewSEG/ui/imgui/[app]
 import utils/[fixtures, waiting]
 
 type Step = proc (f: FrameInfo; wait: int): bool {.closure.}
+
+proc plotFrameHeight(win: ptr ImGuiWindow; title: string): float32 =
+  let pool = addr ImPlot_GetCurrentContext().Plots
+  let id = igImHashStr(title.cstring, 0, win.ID)
+  let index = ImGuiStorage_GetInt(addr pool.Map, id, -1)
+  doAssert index in 0..<pool.Buf.Size, "missing plot " & title
+  let plots = cast[ptr UncheckedArray[ImPlotPlot]](pool.Buf.Data)
+  let frame = plots[index].FrameRect
+  frame.Max.y - frame.Min.y
 
 proc main*() =
   let shots = getEnv("VIEWSEG_SCREENSHOTS")
@@ -66,7 +81,9 @@ proc main*() =
     proc spectrum(percent: int; size: UiSize; dock: string) =
       settle("spectrum at " & $percent, 30, proc (f: FrameInfo) =
         f.apply(Command(kind: ckUiSize, uiSize: size))
-        f.apply(Command(kind: ckSpectrumPanel, onScreen: true, origin: coAgent)))
+        f.apply(Command(kind: ckSpectrumPanel, onScreen: true, origin: coAgent))
+        if percent == 200 and dock.len == 0:
+          igSetScrollY_WindowPtr(igFindWindowByName("###spectrum"), 0))
       step("spectrum measured " & $percent & dock, proc (f: FrameInfo; wait: int): bool =
         let data = f.markOf("spectrum.data")
         let summary = f.markOf("spectrum.summary")
@@ -75,6 +92,8 @@ proc main*() =
         let readout = f.markOf("spectrum.readout")
         # a panel too low for its words and plot scrolls: down to the readout
         let below = readout.pos.y + readout.size.y > window.pos.y + window.size.y
+        if percent == 200 and dock.len == 0 and shots.len > 0 and wait == 1:
+          doAssert f.savePng(shots / "spectrum-200-top.png")
         if below: f.scrollDown(window, wait)
         result = f.core.spectra[0].spectrum.averaged > 0 and summary.size.x > 0 and
           readout.size.y > 0 and not below and wait >= 8
@@ -82,24 +101,45 @@ proc main*() =
           echo "spectrum ", percent, " ", dock, ": window ", f.markOf("spectrum").size,
             " text ", summary.size, " data ", data.size, " line ", line
           f.shoot("spectrum-" & $percent & dock)
+          if percent == 200 and dock.len == 0 and shots.len > 0:
+            doAssert f.savePng(shots / "spectrum-200-plot.png")
           doAssert data.size.y >= 8 * line, "the data area is " & $data.size & " at " &
             $percent & " %" & dock)
-    proc fft(percent: int; size: UiSize) =
-      settle("fft at " & $percent, 30, proc (f: FrameInfo) =
+    proc fft(id, percent: int; size: UiSize; first: bool) =
+      let name = "fft " & $id
+      let scale = float32(percent) / 100
+      let stage = if first: "first" else: "scale change"
+      settle("FFT scale " & $percent, 30, proc (f: FrameInfo) =
         f.apply(Command(kind: ckUiSize, uiSize: size)))
-      step("fft measured " & $percent, proc (f: FrameInfo; wait: int): bool =
-        let curve = f.markOf("fft 1.data")
-        let trace = f.markOf("fft 1.trace.data")
-        result = curve.size.x > 0 and trace.size.x > 0
+      if first:
+        settle("open " & name, 8, proc (f: FrameInfo) =
+          f.apply(Command(kind: ckSpectrum, spectrumOf: MainPanel)))
+      step(name & " " & stage & " at " & $percent, proc (f: FrameInfo; wait: int): bool =
+        let win = f.markOf(name)
+        let curve = f.markOf(name & ".data")
+        let trace = f.markOf(name & ".trace.data")
+        let readout = f.markOf(name & ".readout")
+        if wait == 1 and first and shots.len > 0:
+          f.moveMouse(vec2(curve.pos.x + curve.size.x / 2, curve.pos.y + curve.size.y / 2))
+        result = wait >= 8 and curve.size.x > 0 and trace.size.x > 0
         if result:
-          let line = igGetFontSize() * float32(percent) / 100
-          echo "fft ", percent, ": window ", f.markOf("fft 1").size, " trace ", trace.size,
-            " curve ", curve.size
-          f.shoot("fft-" & $percent)
-          doAssert curve.size.y >= 8 * line, "the FFT's data area is " & $curve.size &
-            " at " & $percent & " %"
-          doAssert trace.size.y >= 6 * line, "the FFT's trace area is " & $trace.size &
-            " at " & $percent & " %")
+          let fft = igFindWindowByName(("###fft-" & $id).cstring)
+          let work = igGetMainViewport()
+          doAssert not fft.ScrollbarY and readout.size.y > 0 and
+            readout.pos.y + readout.size.y <= win.pos.y + win.size.y,
+            name & " clips its readout at " & $percent & " % (" & stage & ")"
+          doAssert min(trace.size.y, curve.size.y) >= 28 * scale,
+            name & " squeezes a plot at " & $percent & " %: " & $(trace.size, curve.size)
+          doAssert fft.Pos.x >= work.WorkPos.x and fft.Pos.y >= work.WorkPos.y and
+            fft.Pos.x + fft.Size.x <= work.WorkPos.x + work.WorkSize.x and
+            fft.Pos.y + fft.Size.y <= work.WorkPos.y + work.WorkSize.y,
+            name & " leaves the work area at " & $percent & " % (" & stage & "): " &
+              $(win, (work.WorkPos.x, work.WorkPos.y, work.WorkSize.x, work.WorkSize.y))
+          if first:
+            echo "FFT first ", percent, ": window ", win.size, " trace ", trace.size,
+              " curve ", curve.size
+            if shots.len > 0:
+              doAssert f.savePng(shots / "fft-" & $percent & "-first.png"))
     proc headers(percent: int; size: UiSize; dock: string) =
       settle("headers at " & $percent, 30, proc (f: FrameInfo) =
         f.apply(Command(kind: ckUiSize, uiSize: size))
@@ -121,13 +161,16 @@ proc main*() =
             $percent & " %" & dock)
     step("the record", proc (f: FrameInfo; wait: int): bool =
       f.markOf("plot.data").size.x > 0 and wait >= 20)
-    settle("an FFT window", 3, proc (f: FrameInfo) =
-      f.apply(Command(kind: ckSelect, traces: @[0], mode: smReplace))
-      f.apply(Command(kind: ckSpectrum, spectrumOf: MainPanel)))
-    for (percent, size) in [(100, ui100), (125, ui125), (200, ui200)]:
-      fft(percent, size)
-    settle("the FFT closed", 5, proc (f: FrameInfo) =
-      f.apply(Command(kind: ckCloseSpectrum, spectrum: 1))
+    settle("select a trace", 3, proc (f: FrameInfo) =
+      f.apply(Command(kind: ckSelect, traces: @[0], mode: smReplace)))
+    fft(1, 100, ui100, first = true)
+    fft(1, 125, ui125, first = false)
+    fft(2, 125, ui125, first = true)
+    fft(1, 200, ui200, first = false)
+    fft(3, 200, ui200, first = true)
+    settle("the FFT windows closed", 5, proc (f: FrameInfo) =
+      for id in 1..3:
+        f.apply(Command(kind: ckCloseSpectrum, spectrum: id))
       f.apply(Command(kind: ckClearSelection)))
     for (percent, size) in [(100, ui100), (125, ui125), (200, ui200)]:
       spectrum(percent, size, "")
@@ -148,16 +191,26 @@ proc main*() =
     settle("the docked FFT in front", 10, proc (f: FrameInfo) =
       igSetWindowFocus_Str("###fft-1"))
     step("fft measured narrow", proc (f: FrameInfo; wait: int): bool =
+      let fft = igFindWindowByName("###fft-1")
       let window = f.markOf("fft 1")
       let readout = f.markOf("fft 1.readout")
-      let below = readout.pos.y + readout.size.y > window.pos.y + window.size.y
-      if below: f.scrollDown(window, wait)
       let curve = f.markOf("fft 1.data")
-      result = curve.size.x > 0 and not below and wait >= 8
+      if wait == 1:
+        doAssert fft.DockIsActive, "the FFT is outside the low dock"
+        let traceH = plotFrameHeight(fft, "###fft 1.trace")
+        let curveH = plotFrameHeight(fft, "##fft 1")
+        doAssert traceH >= 236, "the docked FFT's waveform frame is " & $traceH & " px"
+        doAssert curveH >= 220, "the docked FFT's curve frame is " & $curveH & " px"
+        doAssert fft.ScrollbarY, "the low dock cannot scroll"
+        igSetScrollY_WindowPtr(fft, fft.ScrollMax.y)
+      result = wait >= 8
       if result:
+        doAssert fft.Scroll.y > 0 and curve.size.x > 0 and readout.size.y > 0 and
+          readout.pos.y + readout.size.y <= window.pos.y + window.size.y,
+          "the docked FFT's readout is out of reach: " & $(fft.Scroll.y, fft.ScrollMax.y,
+            window, curve, readout)
         echo "fft 200 narrow: window ", window.size, " curve ", curve.size
-        f.shoot("fft-200 narrow")
-        doAssert curve.size.y >= 8 * 30, "the FFT's data area is " & $curve.size)
+        f.shoot("fft-200 narrow"))
     # at 125 % in the narrow dock: a cut label says itself whole, one that fits
     # says nothing
     settle("125 % for the tooltips", 30, proc (f: FrameInfo) =

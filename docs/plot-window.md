@@ -2509,6 +2509,11 @@ shots.sgy"). Unticked, it follows the plot at once. A record that cannot feed it
 the window open and says why. Closing one (its ×) drops its work if it is still being computed. A
 new FFT window takes the lowest free number and uses the place the layout kept for it.
 
+The floating FFT's first and minimum sizes grow with Window > Size so the waveform,
+spectrum, axes and readout fit together. The space between items is tighter when the
+main work area is short. A low dock scrolls to keep both plot heights, and a narrow
+dock places the legend inside the spectrum plot.
+
 When you reopen a project, its open FFT windows come back in their saved places, at their
 saved sizes, with their display choices. A following window fills when you show a record.
 A frozen window keeps its title and says its file is not open until you open that

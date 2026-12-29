@@ -46,6 +46,9 @@ missing checks. [Vibrator QC](docs/user/QUICKSTART.md#vibrator-qc-of-a-folder)
 
 ![FFT window of a shot trace: the recorded trace and its amplitude spectrum](docs/images/spectrum.png)
 
+Floating FFT windows scale to keep the recorded waveform, amplitude spectrum and
+readout in view. [Spectra](docs/plot-window.md#spectra)
+
 ## Get it
 
 Download the Linux or Windows archive and unpack it: one folder, no installer.
