@@ -20,9 +20,9 @@
 ##   axis moved to the layout's (`plotShift`), and a pick also by the trace's edit shift
 ##   (`displayShiftMs`). The model is not moved by an edit. `fileTime` is the way back,
 ##   from what is under the pointer.
-## - A hand pick is a filled dot, the same size at every zoom, on a full-width bar where a
-##   trace has room for one. Where the marks are lines, hand picks side by side become a line
-##   of their own with a dot at each end (`addHandPicks`).
+## - Hand picks have full-width bars at three pixels a trace or more. Below that, a thin line
+##   connects picks on consecutive displayed traces at any time step. Dots keep their size
+##   and are spaced by two dot widths in both screen axes together.
 ##   The program's pick on that trace stays faint. Killing the trace hides the hand pick.
 ##   It needs nothing of the program's result: its place is its file time on its trace's own
 ##   start (`ownShift`), so it is drawn while the picks are waiting, being made or failed.
@@ -63,10 +63,10 @@ type
     bmUnjudged ## "cannot judge": a half-length tick at the centre
     bmOverride ## a stored override: a bar at its time, linked to the live pick
     bmHand     ## the user's pick bar, line or link in stored ink
-    bmHandDot  ## the filled dot of a hand pick, at `a`
+    bmHandDot  ## a hand-pick dot centred at `a`
 
   BreakMark* = object
-    ## A segment, in screen pixels.
+    ## A segment or a dot with an optional outgoing segment, in screen pixels.
     kind*: MarkKind
     a*, b*: Vec2
     position*: int ## the plot's position of the trace (a line's: of its first end)
@@ -74,6 +74,8 @@ type
     faint*: bool   ## a weak pick or the program pick under a hand pick
     heavy*: bool   ## a pick that disagrees with the model
     stale*: bool   ## a stored mark that no longer matches the shown picks
+    joinsNext: bool
+    handLineOpacity: float32 = 1
 
   BreakGeometry* = object
     marks*: seq[BreakMark]
@@ -112,11 +114,13 @@ func isStored*(k: MarkKind): bool {.inline.} =
   k in bmKept .. bmHandDot
 
 func markOpacity*(m: BreakMark): float32 {.inline.} =
-  ## The opacity of a mark's ink in both renderers. A stale stored mark keeps its shape.
+  ## The opacity of a mark's ink in both renderers. Crowded hand-pick lines let the traces
+  ## show through. A stale stored mark keeps its shape.
   case m.kind
   of bmLink: 0.55'f32
   of bmPick: (if m.faint: 0.45'f32 else: 1'f32)
-  of bmModel, bmHand, bmHandDot: 1'f32
+  of bmModel, bmHandDot: 1'f32
+  of bmHand: m.handLineOpacity
   of bmKept, bmRefused, bmUnjudged, bmOverride: (if m.stale: 0.7'f32 else: 1'f32)
 
 func staleIn*(b: FirstBreaks; rows: openArray[PickMark]; traces: Slice[int]; basis: uint64): bool =
@@ -168,37 +172,51 @@ func ownShift*(keys: openArray[TraceKeys]; trace: int; plotT0Ms: float64): float
     plotT0Ms - (if start.isNaN: 0.0 else: start)
   else: NaN
 
-func addHandPicks(o: var seq[BreakMark]; dots: openArray[BreakMark]; time: ScreenAxis;
-    radius: float32) =
-  ## Adds the hand picks of a view whose marks are lines: `dots`, one for each pick, in order
-  ## along the traces, each of `radius` pixels. Picks whose dots half cover each other along
-  ## the traces and touch along `time` form a run, drawn as a line through their times with a
-  ## dot at each end: a dot on each would make a long run a band. Any other pick is its dot.
+iterator glyphs*(g: BreakGeometry): BreakMark =
+  ## The segments and dots to paint. A hand pick can carry its outgoing line in the same mark.
+  for mark in g.marks:
+    var glyph = mark
+    if mark.joinsNext:
+      glyph.joinsNext = false
+      glyph.kind = bmHand
+      yield glyph
+      glyph.kind = bmHandDot
+      glyph.b = glyph.a
+    yield glyph
+
+func addHandPicks(g: var BreakGeometry; picks: seq[BreakMark]; time: ScreenAxis;
+    size: BreakSize; ui: float32) =
+  ## Add at most one mark per pick, in displayed trace order. A dot only competes with
+  ## dots already accepted within two dot widths in screen space.
   let traces = time.other
-  func joined(p, q: Vec2): bool =
-    ## Whether picks at `p` and `q`, one after the other, are in one run.
-    abs(q.along(traces) - p.along(traces)) <= radius and
-      abs(q.along(time) - p.along(time)) <= 2 * radius
-  var before = false # whether the pick at hand is in one run with the one before it
-  var start = 0'f32 # where the pick's own piece of the line begins
-  for i, dot in dots:
-    let (c, y) = (dot.a.along(traces), dot.a.along(time))
-    var after = i < dots.high
-    if after: after = joined(dot.a, dots[i + 1].a)
-    if not before: start = c
-    if after:
-      let next = dots[i + 1].a
-      let mid = (c + next.along(traces)) / 2
-      o.add BreakMark(kind: bmHand, a: traces.at(start, y), b: traces.at(mid, y),
-        position: dot.position, trace: dot.trace)
-      o.add BreakMark(kind: bmHand, a: traces.at(mid, y), b: traces.at(mid, next.along(time)),
-        position: dot.position, trace: dot.trace)
-      start = mid
-    elif before:
-      o.add BreakMark(kind: bmHand, a: traces.at(start, y), b: dot.a,
-        position: dot.position, trace: dot.trace)
-    if not (before and after): o.add dot
-    before = after
+  let spacing = 4 * barThickness(size, bmHandDot, false, g.lines) * ui
+  let thickness = barThickness(size, bmHand, false, true) * ui
+  var drawn: seq[Vec2] = @[]
+  for i, pick in picks:
+    var dot = true
+    for j in countdown(drawn.high, 0):
+      let dx = abs(pick.a.along(traces) - drawn[j].along(traces))
+      if dx > spacing: break
+      let dy = pick.a.along(time) - drawn[j].along(time)
+      if dx * dx + dy * dy <= spacing * spacing:
+        dot = false
+        break
+    var mark = pick
+    if dot:
+      drawn.add pick.a
+    else:
+      mark.kind = bmHand
+    if g.lines and i < picks.high:
+      let next = picks[i + 1]
+      if next.position == pick.position + 1:
+        mark.b = next.a
+        mark.joinsNext = dot and mark.a != mark.b
+        let dy = abs(mark.b.along(time) - mark.a.along(time))
+        # Where steep strokes overlap, limit the ink to a trace's share of the stroke.
+        let across = thickness * dy / max(hypot(g.perPosition, dy), 1e-9'f32)
+        mark.handLineOpacity = g.perPosition / max(max(g.perPosition, across), 1e-9'f32)
+    if dot or mark.a != mark.b:
+      g.marks.add mark
 
 func breakGeometry*(b: FirstBreaks; shown: openArray[int]; layout: PanelLayout;
     view: Viewport; m: Turn; plot: Rect; size = bzMedium; ui = 1'f32;
@@ -219,8 +237,8 @@ func breakGeometry*(b: FirstBreaks; shown: openArray[int]; layout: PanelLayout;
   ## (`killed`: the traces a project rule kills too, ascending).
   ## A reversal changes no time. `stored` holds marks in file trace order on a record
   ## or gather trace order on a receiver gather. `basis` identifies the picker inputs
-  ## (`basisOf`). Agent marks use `staleOf` for their shade; a hand pick is never stale. Line mode
-  ## appends stored marks after the pick lines and skips that pass when `stored` is empty.
+  ## (`basisOf`). Agent marks use `staleOf` for their shade; a hand pick is never stale.
+  ## Use `glyphs` to draw the optional line from a hand-pick dot to the next pick.
   result = BreakGeometry()
   let done = b.state == bkDone
   if (not done and stored.len == 0) or shown.len == 0 or layout.traces <= 0: return
@@ -253,7 +271,7 @@ func breakGeometry*(b: FirstBreaks; shown: openArray[int]; layout: PanelLayout;
       hands: var seq[BreakMark]) =
     ## The stored marks of file trace `trace` at position `p`, centre `c`, a bar of half
     ## length `h`. The caller passes the record's rows as `rows` and the file's keys as `starts`.
-    ## With `lines` the dot of a hand pick goes to `hands`, for `addHandPicks`.
+    ## Hand-pick dots go to `hands` for spacing by `addHandPicks`.
     var i = rows.lowerBound(int64(trace), proc (mark: PickMark; key: int64): int =
       cmp(mark.trace, key))
     if i < rows.len and rows[i].trace == trace:
@@ -286,11 +304,10 @@ func breakGeometry*(b: FirstBreaks; shown: openArray[int]; layout: PanelLayout;
             if inside(y):
               let dot = BreakMark(kind: bmHandDot, a: tb.other.at(c, y), b: tb.other.at(c, y),
                 position: p, trace: trace)
-              if lines: hands.add dot
-              else:
+              hands.add dot
+              if not lines:
                 let half = perPos / 2
                 put(bmHand, c - half, c + half, y, y, false)
-                o.add dot
             if not lines and not y.isNaN and not liveY.isNaN and liveY != y and
                 (inside(y) or inside(liveY)):
               put(bmHand, c, c, liveY, y, false)
@@ -376,7 +393,7 @@ func breakGeometry*(b: FirstBreaks; shown: openArray[int]; layout: PanelLayout;
     if stored.len > 0:
       for p in vis.a .. min(vis.b, shown.high):
         result.marks.addStored(stored, keys, shown[p], p, centre(p), 2, true, hands)
-      result.marks.addHandPicks(hands, tb, barThickness(size, bmHandDot, false, true) * ui)
+  result.addHandPicks(hands, tb, size, ui)
 
 proc breakGeometry*(b: FirstBreaks; shown: openArray[int]; layout: PanelLayout;
     view: Viewport; m: Turn; plot: Rect; size = bzMedium; ui = 1'f32;

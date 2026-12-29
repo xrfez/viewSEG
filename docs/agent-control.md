@@ -1255,9 +1255,10 @@ the plot shows (change the view with command `view`), and a strip outside the vi
 with a sentence. The bars are painted at the overlay's size for the display's scale and in its
 colours (a flagged trace's link and a weak pick lighter), and the record's or receiver gather's
 stored marks (including hand picks) in their own colour,
-dimmed when stale as on the plot. With the traces closer than three pixels the overlay's lines
-are painted instead of bars, and a hand pick is still its dot; the Aux window draws no
-overlay, so its strip is refused
+dimmed when stale as on the plot. The strip shows the overlay's lines where traces are
+closer than three pixels and uses the plot's
+[hand-pick lines and dot spacing](plot-window.md#pick-first-breaks-by-hand).
+The Aux window draws no overlay, so its strip is refused
 (receiver gathers and correlated views both support the strip).
 If the plot's image is not the size of the view it was drawn for, or a sort is on its way and
 the image is still in the old order, the strip

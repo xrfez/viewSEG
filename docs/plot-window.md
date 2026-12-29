@@ -683,8 +683,8 @@ becomes stale if the pick settings, guide model or killed traces changed, or if 
 differs from the one judged. A verdict whose trace has no live pick sits at the time it judged.
 Polarity is never drawn. With the picks hidden or the overlay off, no mark is drawn. Where the
 traces are closer than three pixels, each agent mark keeps its shape
-over the pick lines. A [hand pick](#pick-first-breaks-by-hand) is a dot there too, and never
-goes stale. The key counts marks in the record's file trace range
+over the pick lines. [Hand picks](#pick-first-breaks-by-hand) never go stale.
+The key counts marks in the record's file trace range
 as "marked N" and says "marked N, stale" when any of those marks are stale. The agent's strip
 (`screenshot` with `strip`) uses the same shade on the record's marks.
 With no stored marks, the frame looks up the cache once and skips the stored-mark pass.
@@ -964,11 +964,12 @@ or its picks also leaves the tool.
 
 The project saves your pick in file time, on the source trace of a shot, receiver or CMP
 gather. Reopening the same content brings it back. A header alignment or time-shift edit
-moves the pick with the trace. Killed traces keep their picks hidden. A pick is a dot of the
-same size at every zoom, with a bar across the trace where the traces are at least three
-pixels apart. Both use the stored-mark colour, and the program's pick stays underneath in a
-faint shade. At wider views, picks on neighbouring traces whose dots run into each other
-become a line with a dot at each end.
+moves the pick with the trace. Killed traces keep their picks hidden. Hand-pick dots stay the
+same size at every zoom and are drawn only when the dots already drawn are more than two dot
+widths away, measured across traces and time together. Picks have bars at three pixels a
+trace or more, and a thin line joins picks on neighbouring traces below that spacing at any
+step in time. The marks use the stored-mark colour, and the program's pick stays underneath
+in a faint shade.
 Your pick stays on the plot while the program's picks are waiting, being made again (after a
 kill or a component switch) or could not be made.
 The key counts picks **by hand**, and the status bar keeps your time (**by hand**) at the
