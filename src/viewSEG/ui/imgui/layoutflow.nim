@@ -11,6 +11,7 @@ import imguin/cimgui
 import ../../core/[geometry, screens, state]
 from dpi import knownScale, knownScaleAt
 from frames import windowsArranged
+from layoutscale import scaledLayout
 from spectrumwindow import SpectrumWindowTitle
 import dockback, icons, marks, messages, placement, style, trayflow, windows
 

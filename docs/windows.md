@@ -54,8 +54,9 @@ those inside it, that of its own screen for one outside. If you open a project o
 named layout where a window's screen has a different scale, the window keeps its size in
 UI points. Those inside the main window also keep their position in UI points, and are
 moved, and made smaller when needed, to lie within it. At startup the fit uses the main
-window's initial size. A floating window can open outside it if the desktop gives the
-main window less room. Outside windows start from their saved desktop position.
+window's initial size. When the main window opens maximized, that size is the restored
+one, not the maximized size. A floating window can open outside it if the desktop gives
+the main window less room. Outside windows start from their saved desktop position.
 Under Xwayland, viewSEG gives the desktop up to a tenth of a second to report its scales
 before opening. Where a screen's scale is not known when the layout is read,
 the windows there keep their saved pixels, also when the scale comes later.

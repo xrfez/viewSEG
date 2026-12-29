@@ -19,7 +19,7 @@ import std/[assertions, strutils]
 from viewSEG/core/geometry import Rect
 from viewSEG/core/layouts import readLayout
 from viewSEG/core/screens import rect
-from viewSEG/ui/imgui/windows import scaledLayout
+from viewSEG/ui/imgui/layoutscale import scaledLayout
 
 const Floating =
   "[Window][Map]\r\nPos=-81,42\r\nSize=601,481\r\nCollapsed=0\r\nOtherPair=30,40\r\n"

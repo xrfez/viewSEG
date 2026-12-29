@@ -2758,8 +2758,9 @@ appended to the session log and flushed by the UI thread at once (`ui/imgui/asse
   (`RunOptions.resetWindows`) arranges no layout (default docking) and opens the main window that last way;
   the settings are read as always. **Which windows are hidden** is in the toolkit's text too, in a section
   of the frontend's own (`[viewSEG][Windows]`, `Hidden=` and the windows' IDs), which Dear
-  ImGui writes and reads through a settings handler (`ui/imgui/windows`): a layout without
-  it (a preset, an earlier build's), or one that does not name a window, shows it.
+  ImGui writes and reads through a settings handler (`ui/imgui/windows`; the conversion of
+  that text to the screen's scale is `ui/imgui/layoutscale`): a layout without
+  that section (a preset, an earlier build's), or one that does not name a window, shows it.
 - **The Window menu** (and View's ticks; `ui/imgui/windows`, the frontend's alone: no command, so agents
   cannot rearrange the user's windows, and what it does is saved as the user's
   arrangement). *Reset the windows* builds the default docking arrangement again.
