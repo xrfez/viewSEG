@@ -81,7 +81,8 @@
 ## trace"; with the disk version, stable-read, or disappearance check removed,
 ## "selection survived uncertainty"; with the joining panel taking its former file's
 ## components on retry, "the joining panel carried another file's filter".
-## Without the second panel's open held until the retry, "did not retry".
+## Without the second panel's own open (asked for by its ckShowFile) held until the
+## retry, "did not retry".
 ## With `switchOff` not calling `newSource`, "read unfiltered".
 ##
 ## Seen to fail: with the choice not given to the open job (`openFileWork`
@@ -924,9 +925,11 @@ proc main*() =
       st.shutdown()
 
   block joiningPanelStartsUnfiltered:
-    # The return open is held in its read until the retry is asked: a small
-    # file would otherwise post first, and the retry would say nothing.
+    # The second panel's own open, asked for at the ckShowFile below, is held
+    # in its read until the retry is asked: a small file would otherwise post
+    # first, and the retry would say nothing.
     install()
+    defer: releaseAll()
     withFixtures fx:
       let path = canonical(fx.threeComponentSegd())
       let other = canonical(fx.dir / "other.sgd")
@@ -940,12 +943,12 @@ proc main*() =
       st.switchOff(second, {1'u8})
       st.saw(path, changing = true, size = 1)
       doAssert st.settle(st.sessions.len == 1 and st.sessions[0].path == other)
+      fault(path, fkHang, {foMapped})
       st.apply Command(kind: ckShowFile, panel: second, path: path)
       st.saw(path, changing = true)
       let waitingGen = st.panel(MainPanel).sourceGen
-      fault(path, fkHang, {foMapped})
       st.saw(path)
-      doAssert waitUntil(hung() > 0), "the return was not held in its read"
+      doAssert waitUntil(hung() > 0), "the joining panel's open was not held in its read"
       doAssert st.panel(MainPanel).sourceGen == waitingGen, "filter restored before the file opened"
       st.apply Command(kind: ckRetry, panel: second)
       doAssert st.log.has("Opening " & path.extractFilename & " again."), "did not retry"
@@ -955,7 +958,6 @@ proc main*() =
       doAssert st.off(MainPanel) == {2'u8}, "the returning panel lost its filter on retry"
       doAssert st.off(second) == {}, "the joining panel carried another file's filter"
       st.shutdown()
-    releaseAll()
 
   block eachPanelKeepsItsRecord:
     withFixtures fx:
