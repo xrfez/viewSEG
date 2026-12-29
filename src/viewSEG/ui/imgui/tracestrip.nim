@@ -46,6 +46,7 @@ type
   TraceStripUi* = object                    ## Keeps the strip's inputs and layout between
                                             ## frames, and the gear and Go to popups' state.
     picking: bool
+    refused: bool                           ## asked for hand picking where no pick can be kept
     traceBox, timeBox: ScaleBox
     gainBox: GainBox
     openSort: bool                          ## open the custom sort keys next frame
@@ -226,9 +227,17 @@ func picking*(s: TraceStripUi): bool {.inline.} =
   ## Whether plain left gestures make first-break picks.
   s.picking
 
+func refused*(s: TraceStripUi): bool {.inline.} =
+  ## Whether the status bar says why hand picking is not possible (`toggleRefused`).
+  s.refused
+
 proc leavePicking*(s: var TraceStripUi) {.inline.} =
-  ## Leaves the hand-pick tool.
-  s.picking = false
+  ## Leaves the hand-pick tool, or takes away the words why it is not possible.
+  (s.picking, s.refused) = (false, false)
+
+proc toggleRefused*(s: var TraceStripUi) {.inline.} =
+  ## The tool's key where no hand pick can be kept: shows why, or takes the words away.
+  s.refused = not s.refused
 
 proc togglePicking*(s: var TraceStripUi; p: Panel; commands: var seq[Command]) =
   ## Toggles hand picking and shows the first-break overlay and its picks on entry.
@@ -377,7 +386,8 @@ proc drawControls*(s: var TraceStripUi; st: AppState; p: Panel; t: Theme; marks:
                     if rows[j].source == psUser and rows[j].pickMs.isSome: inc manual
                   stale = breaks.staleIn(rows, traces, basis)
             let chosen = drawBreakKey(breaks, unit, st.breakUnitFromSurvey(pk), d,
-              plotInk(t, d), t, icon, marks, marked, stale, st.gatherMarksChanged(breaks.key.file),
+              plotInk(t, d), t, icon, marks, marked, stale,
+              st.gatherMarksChanged(p.layers[0].source.file),
               hand = manual, restored = p.layers[0].processing.geophone.on and
                 not p.layers[0].processing.raw and s.lowEnd.restores)
             if chosen.changed:

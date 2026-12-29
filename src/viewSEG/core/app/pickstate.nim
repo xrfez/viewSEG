@@ -688,7 +688,9 @@ func handTraceWhy*(file: Session; trace: int; traces: Slice[int]; time: Option[f
       result = "The trace is killed."
     else:
       let span = file.sourceSpan(trace)
-      if not (time.get >= span.a and time.get <= span.b):
+      if span.b.isNaN: # as the last sample's time is when either is not known
+        result = "The trace's start time or sample interval is not known."
+      elif not (time.get >= span.a and time.get <= span.b):
         result = "The pick is outside the trace's samples."
 
 func skippedWords*(picks: openArray[HandPick]; skipped: int; why: string): string =

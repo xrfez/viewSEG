@@ -4,14 +4,20 @@
 ## unconditionally loses the comparison in both modes. Reusing the verdict refusal told the
 ## user to call wait. Removing the source restriction from DELETE removes the agent's row.
 ## Dropping the disk stamp accepts a write after replacement.
+## With the hand picks gated on finished picks again, "with waiting picks no hand pick is drawn";
+## with the picker's shift used for them, "with waiting picks the hand picks moved"; with an
+## agent's verdict or override drawn then, "drew a mark that needs the program's picks"; without
+## the look whether the trace's start is held, an IndexDefect, or "a hand pick was drawn on a trace
+## whose start is not held"; with a NaN start kept, "an unknown start does not count as 0".
 ## Removing an availability guard loses its refusal, and removing the trace bounds, kill
-## or sample checks loses the reason the pick was skipped.
+## or sample checks loses the reason the pick was skipped. Without the check of an unknown
+## start, "a trace with no known start is said to end before the pick".
 ## With a removal taken for a new file, "a removal made a content for a file with none"; with it
 ## left out while a pick waits, "a removal after a waiting pick was lost". With a pick that waits
 ## for the project being opened, "a pick was kept for the project being opened".
 
-import std/[assertions, importutils, json, math, options, os, strutils, times]
-from parseSEG import TraceKeys
+import std/[assertions, importutils, json, math, options, os, sequtils, strutils, times]
+from parseSEG import initTraceKeys, TraceKeys
 import viewSEG/core/[agentlevel, edits, firstbreaks, geometry, identity, inbox, log,
   orientation, session, viewport]
 from viewSEG/core/pick import Pick
@@ -34,6 +40,13 @@ privateAccess(Remembered)
 
 const WaitMs = 30_000
 
+func starting(ms: varargs[float64]): seq[TraceKeys] =
+  ## A file's keys whose traces 0, 1, ... start at `ms`.
+  for start in ms:
+    var keys = initTraceKeys()
+    keys.t0Ms = start
+    result.add keys
+
 proc main*() =
   block userTime:
     let mark = PickMark(source: psUser, pickMs: some(120.5), basis: 7)
@@ -53,8 +66,9 @@ proc main*() =
     let fileMs = Pick(at: at, trace: 3, laterMs: 50).fileTime(edits, layout.dtMs)
     doAssert abs(fileMs - 124) < 0.001, "the press did not undo both shifts"
     let rows = @[PickMark(trace: 3, source: psUser, pickMs: some(fileMs))]
+    let keys = starting(0.0, 0.0, 0.0, 50.0, 0.0)
     let g = breakGeometry(breaks, @[4, 3], layout, view, TimeDown, plot,
-      edits = edits, stored = rows)
+      edits = edits, stored = rows, keys = keys)
     var dots = 0
     for mark in g.marks:
       if mark.kind == bmHandDot:
@@ -67,14 +81,14 @@ proc main*() =
     let zoomed = Rect(size: vec2(4, 200))
     let pair = @[rows[0], PickMark(trace: 4, source: psUser, pickMs: some(140.0))]
     let line = breakGeometry(breaks, @[4, 3], layout, view, TimeDown, zoomed,
-      edits = edits, stored = pair)
+      edits = edits, stored = pair, keys = keys)
     var segments = 0
     for mark in line.marks:
       doAssert mark.kind != bmHandDot, "the zoomed-out overlay drew dots"
       if mark.kind == bmHand: inc segments
     doAssert line.lines and segments >= 2, "two hand picks did not form a separate line"
     let killed = breakGeometry(breaks, @[4, 3], layout, view, TimeDown, plot,
-      edits = edits, killed = @[3], stored = rows)
+      edits = edits, killed = @[3], stored = rows, keys = keys)
     for mark in killed.marks:
       doAssert mark.kind notin {bmHand, bmHandDot}, "a killed trace drew its hand pick"
 
@@ -85,7 +99,8 @@ proc main*() =
     for width in [4, 200]:
       let plot = Rect(size: vec2(width.float32, 600))
       let g = breakGeometry(b, @[0, 1], layout, view, TimeDown, plot, showWeak = false,
-        stored = @[PickMark(trace: 0, source: psUser, pickMs: some(400.0))])
+        stored = @[PickMark(trace: 0, source: psUser, pickMs: some(400.0))],
+        keys = starting(0.0, 0.0))
       var seen = false
       for m in g.marks:
         if m.kind == bmPick:
@@ -106,7 +121,8 @@ proc main*() =
     let fileMs = Pick(at: at, trace: 3).fileTime(FileEdits(), layout.dtMs)
     doAssert abs(fileMs - 120) < 0.001, "the click is not at the time under the pointer"
     let g = breakGeometry(breaks, @[3, 4], layout, view, TimeDown, plot,
-      stored = @[PickMark(trace: 3, source: psUser, pickMs: some(fileMs))])
+      stored = @[PickMark(trace: 3, source: psUser, pickMs: some(fileMs))],
+      keys = starting(0.0, 0.0, 50.0, 0.0, 0.0))
     var seen: set[MarkKind]
     for mark in g.marks:
       if mark.trace == 3 and mark.kind in {bmModel, bmPick, bmHandDot}:
@@ -119,6 +135,58 @@ proc main*() =
           "the program's bar is not where the plot draws its sample: " & $mark.kind & " at " &
             $mark.a.y
     doAssert seen == {bmModel, bmPick, bmHandDot}, $seen
+
+  block noResult:
+    ## The same record, with one more hand pick on a shifted trace and an agent's override:
+    ## his picks stand at one pixel whatever the program's picks are doing, as bars and as a
+    ## line; the program's bars, his link to them and the agent's marks come with the result.
+    let made = FirstBreaks(state: bkDone, first: 2, dtMs: 2, originMs: 50,
+      shiftMs: @[0.0, 50.0, 50.0], pickMs: @[60.0, 131.0, 140.0], modelMs: @[55.0, 122.0, 125.0])
+    var waiting, failed = made
+    waiting.state = bkComputing
+    failed.state = bkFailed
+    var edits = FileEdits()
+    doAssert edits.setTimeShifts(@[4], 8, 2) == 1
+    let layout = PanelLayout(traces: 2, samples: 100, dtMs: 2)
+    let view = Viewport(traces: Span(lo: -0.5, hi: 1.5), timeMs: Span(lo: 0, hi: 200))
+    let keys = starting(0.0, 0.0, 50.0, 0.0, 0.0)
+    let rows = @[PickMark(trace: 3, source: psUser, pickMs: some(120.0)),
+      PickMark(trace: 3, source: psAgent, verdict: pvBad, reason: "r", pickMs: some(90.0),
+        algorithmMs: some(131.0)),
+      PickMark(trace: 4, source: psUser, pickMs: some(150.0))]
+    proc hand(b: FirstBreaks; what: string; width: int; killed: seq[int] = @[]): seq[BreakMark] =
+      ## The hand-pick marks of `b` in a plot `width` pixels wide. Any other mark needs `b` done.
+      let plot = Rect(size: vec2(width.float32, 200))
+      for mark in breakGeometry(b, @[3, 4], layout, view, TimeDown, plot, edits = edits,
+          killed = killed, stored = rows, keys = keys).marks:
+        if mark.kind in {bmHand, bmHandDot}: result.add mark
+        else:
+          doAssert b.state == bkDone, what & " drew a mark that needs the program's picks: " &
+            $mark.kind & " at width " & $width
+    for width in [200, 4]:
+      let want = hand(made, "the made picks", width)
+      var places: seq[float32]
+      for mark in want:
+        if mark.a == mark.b or width == 4: places.add mark.b.y
+      doAssert places.anyIt(abs(it - 120) < 0.01) and places.anyIt(abs(it - 158) < 0.01),
+        "the hand picks are not at their file time and edit shift: " & $places
+      for (b, what) in [(waiting, "waiting picks"), (failed, "failed picks"),
+          (FirstBreaks(), "no result")]:
+        let got = hand(b, what, width)
+        var same = want
+        # his link to the program's pick comes with the result
+        same.keepItIf(it.kind == bmHandDot or it.a.y == it.b.y or width == 4)
+        doAssert got.len > 0, "with " & what & " no hand pick is drawn at width " & $width
+        doAssert got == same, "with " & what & " the hand picks moved at width " & $width &
+          ": " & $got & " for " & $same
+      doAssert hand(waiting, "a kill", width, @[3, 4]).len == 0, "a killed trace drew its hand pick"
+      for b in [waiting, made]:
+        for mark in breakGeometry(b, @[3, 4], layout, view, TimeDown,
+            Rect(size: vec2(width.float32, 200)), edits = edits, stored = rows,
+            keys = starting(0.0, 0.0, 50.0)).marks:
+          doAssert mark.kind notin {bmHand, bmHandDot},
+            "a hand pick was drawn on a trace whose start is not held"
+    doAssert ownShift(starting(NaN), 0, 50) == 50, "an unknown start does not count as 0"
 
   block access:
     var st = initAppState()
@@ -168,6 +236,11 @@ proc main*() =
       doAssert handTraceWhy(valid, 0, 0..1, some(100.0), true) == "The trace is killed."
       doAssert handTraceWhy(shot, 4, 0..3, none(float64), false) ==
         "The trace is not in the record shown."
+      let unknown = gatherSession([0])
+      for start in [NaN, 0.0]: # the second with no known interval
+        unknown.gatherSpans = @[start .. NaN]
+        doAssert "start time" in handTraceWhy(unknown, 0, 0..0, some(100.0), false),
+          "a trace with no known start is said to end before the pick"
       let agent = PickMark(source: psAgent, trace: 1, verdict: pvBad, reason: "late")
       let user = PickMark(source: psUser, trace: 1, pickMs: some(124.0))
       let sent = th.ask(picksWriteRequest(store, content, @[agent, user]), WaitMs)

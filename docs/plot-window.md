@@ -687,10 +687,14 @@ over the pick lines. Hand picks form a separate line and never go stale. The key
 as "marked N" and says "marked N, stale" when any of those marks are stale. The agent's strip
 (`screenshot` with `strip`) uses the same shade on the record's marks.
 With no stored marks, the frame looks up the cache once and skips the stored-mark pass.
-When the overlay shows a finished set of picks, the status bar appends each stored mark
-on the hovered trace to the first-break readout. Both the program's pick and the time
-labelled "by hand" include the trace's display shift. An agent mark shows the source,
-any verdict, up to 60 characters of its reason and why it is stale, if applicable.
+The status bar appends each stored mark on the hovered trace to the first-break readout: a
+hand pick always, an agent's mark when the overlay shows a finished set of picks. A hand
+pick is drawn and read out whatever the program's own picks are doing (waiting behind
+another job, being made, stopped or failed): it is a time on its trace and needs none of
+them. Its link to the program's pick and an agent's marks come with the finished picks.
+Both the program's pick and the time labelled "by hand" include the trace's display shift.
+An agent mark shows the source, any verdict, up to 60 characters of its reason and why it is
+stale, if applicable.
 An agent's override keeps its original time, for example "override 412.0 ms file time".
 
 **On a receiver gather.** Each trace shows the marks of its source file and trace, with
@@ -952,21 +956,25 @@ window forward picks nothing. Use the middle button to pan. Ctrl and Shift click
 select traces.
 
 Press **Delete** over a trace to remove your pick, or over a selected trace to remove your
-picks on the selected traces of the record shown. The plot menu's **Remove my pick** works
-with the tool off too. **Esc** cancels a held gesture first and leaves the tool on the next
-press. Switching off the overlay or its picks also leaves the tool.
+picks on the selected traces of the record shown. The plot menu's **Remove my pick** works with
+the tool off too, where the overlay is on and one of those traces has your pick. **Esc**
+cancels a held gesture first and leaves the tool on the next press. Switching off the overlay
+or its picks also leaves the tool.
 
 The project saves your pick in file time, on the source trace of a shot, receiver or CMP
 gather. Reopening the same content brings it back. A header alignment or time-shift edit
 moves the bar with the trace. Killed traces keep their picks hidden. The bar and its centre
 dot use the stored-mark colour, and the program's pick stays underneath in a faint shade.
+Your pick stays on the plot while the program's picks are waiting, being made again (after a
+kill or a component switch) or could not be made.
 At wide views, hand picks have their own line. The key counts picks **by hand**, and the
 trace readout adds your time (**by hand**) to the program's words, which keep their warnings.
 
 The tool needs a writable project records database. Its tooltip explains an unavailable
-database or a correlated view. A time outside the samples is refused. If a source has
-changed, reopen the file or make the gather again. The first-break fit and the QC rules use
-the program's picks.
+database or a correlated view, and **B** there puts the reason in the status bar until you
+press **B** or **Esc**. A time outside the samples is refused. If a source has changed, reopen
+the file or make the gather again. The first-break fit and the QC rules use the program's
+picks.
 
 ## Polarity
 

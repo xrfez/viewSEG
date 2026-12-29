@@ -53,6 +53,7 @@ import imguin/glad/gl
 import ../../core/[agentask, crashlogs, explain, geometry, leapfile, pickstrip,
   watchdog, writeest]
 import ../../core/state except stopAsked
+from parseSEG import index
 from ../../core/vibfolderqc import FolderRow
 import ../../core/app/relaunch
 from ../../core/app/pickstate import basisOf
@@ -652,6 +653,7 @@ proc shootStrip(ui: var Ui; panel: PanelId; ask: StripAsk; breaks: FirstBreaks;
   ## view) with the first-break marks painted onto it (`view/breakpaint`), in plot time as the
   ## overlay draws them. `region` is where it lies in the image. Not a part of the window's
   ## frame, so another window over the plot, or the plot in a window of its own, changes nothing.
+  ## The caller has the done `breaks` of an open file from the panel (`remote/strips`).
   let main = panel == MainPanel
   let k = ui.core.findPanel(panel)
   let aux = ui.core.auxIndex
@@ -686,7 +688,8 @@ proc shootStrip(ui: var Ui; panel: PanelId; ask: StripAsk; breaks: FirstBreaks;
   let basis = if stored.len == 0: 0'u64 else: basisOf(breaks)
   let g = breakGeometry(breaks, ui.core.panels[k].shown, ui.core.panels[k].layout, view,
     layer.display.turn, plot, layer.display.breakSize, scale, layer.display.breakShowWeak,
-    ui.core.editsOf(k), ui.core.cachedEffective(k).killed, stored, basis)
+    ui.core.editsOf(k), ui.core.cachedEffective(k).killed, stored,
+    ui.core.sessions[ui.core.shownFile(k)].file.index.keys, basis)
   pixels.paintMarks(w, h, g, layer.display.breakSize, scale, layer.display.breakShowPicks,
     layer.display.breakShowModel, ink.breakPick, ink.breakModel, ink.breakKept)
   var cut = newSeq[Rgba](region.w * region.h)

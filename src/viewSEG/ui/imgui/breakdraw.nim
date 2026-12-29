@@ -4,9 +4,9 @@
 ## window's strip beside the overlay's button, a small key naming the two
 ## colours and what the overlay cannot show (never over the traces).
 ## The bars are marked ("plot.first break model N", "plot.first break pick N",
-## "plot.first break link N", and "plot.first break kept N", `refused`, `unjudged` and
-## `override` for agent marks, `by hand` and `hand dot` for hand picks) for the first few
-## in view for tests. The key adds the
+## "plot.first break link N"; "plot.first break kept N", `refused`, `unjudged` and
+## `override` name an agent's marks, `by hand` and `hand dot` a hand pick's): the first few
+## in view, for tests. The key adds the
 ## stored marks' swatch and their count when the record has some, with "stale" when any
 ## is stale. The count is named "plot.first break key marked".
 

@@ -96,7 +96,7 @@
 
 import std/[algorithm, math, options, os, sequtils, sets, strutils, tables]
 import imguin/cimgui
-from parseSEG import TraceKeys, kind
+from parseSEG import index, TraceKeys, kind
 import ../../core/[components, editmarks, explain, geometry, openchoice, state,
   tracerules, wiggle]
 import ../../gpu/[plotimage, textures]
@@ -1113,7 +1113,7 @@ proc handleKeys(tp: var TracePanelUi; after: var Viewport; view: Viewport; plot:
       if tp.drag.kind == dkPan and tp.drag.moved: after = tp.drag.start
       tp.drag = Drag()
     elif not tp.bars.cancel(after):
-      if tp.stripUi.picking: tp.stripUi.leavePicking()
+      if tp.stripUi.picking or tp.stripUi.refused: tp.stripUi.leavePicking()
       elif selected: res.commands.add Command(kind: ckClearSelection)
 
 proc borrowedRows(st: AppState; k: int): lent seq[PickMark] =
@@ -1421,12 +1421,13 @@ proc drawPlot(tp: var TracePanelUi; st: AppState; k: int; t: Theme; fonts: Fonts
           Rect(pos: vec2(pos.x, pos.y), size: vec2(size.x, size.y))), ink, marks)
     block firstBreaks:
       let bi = st.breaksIndex(k)
-      let derived = source >= 0 and not st.sessions[source].findsFirstBreaks
-      if not sorting and layer.display.firstBreaks and bi >= 0 and not derived:
+      let finds = source >= 0 and st.sessions[source].findsFirstBreaks
+      # A hand pick is drawn with no result too (none asked for yet, `bi` < 0, or not done).
+      if not sorting and layer.display.firstBreaks and (bi >= 0 or rows.len > 0) and finds:
         let g = breakGeometry(breaks, p.shown, p.layout, view, turn,
           Rect(pos: vec2(pos.x, pos.y), size: vec2(size.x, size.y)), layer.display.breakSize,
           max(1'f32, igGetFontSize() / 15), layer.display.breakShowWeak, st.editsOf(k),
-          st.cachedEffective(k).killed, rows, basis)
+          st.cachedEffective(k).killed, rows, st.sessions[source].file.index.keys, basis)
         drawBreakMarks(g, ink, layer.display, marks)
     if edited:
       let path = if source >= 0: st.sessions[source].path else: ""
@@ -1525,6 +1526,7 @@ proc drawPlot(tp: var TracePanelUi; st: AppState; k: int; t: Theme; fonts: Fonts
         # The key works over a window without the focus. Its next click is then a pick, not
         # the click that brings the window forward.
         if tp.stripUi.picking: igSetWindowFocus_Nil()
+      else: tp.stripUi.toggleRefused()
     if p.caps.filters and st.chosenReference.len > 0 and not igGetIO_Nil().WantTextInput and
         plotPressed("plot.correlate", hovered):
       res.commands.add Command(kind: ckCorrelate, panel: p.id, correlate: not st.correlateOn)
@@ -1539,29 +1541,30 @@ proc drawPlot(tp: var TracePanelUi; st: AppState; k: int; t: Theme; fonts: Fonts
       res.pick = if held: tp.menus.heldPick
                  else: pick(tiles, p.layout, view, plot, vec2(mouse.x, mouse.y), turn)
       if layer.display.firstBreaks and res.pick.found and res.pick.trace >= 0:
-        let bi = st.breaksIndex(k)
-        if bi >= 0:
-          let trace = res.pick.trace
+        let trace = res.pick.trace
+        if st.breaksIndex(k) >= 0:
           res.pick.breaks = breaks.readoutText(trace, st.editsOf(k),
             st.cachedEffective(k).killed.binarySearch(trace) >= 0)
-          if layer.display.breakShowPicks and breaks.state == bkDone:
-            var i = rows.firstMark(trace)
-            while i < rows.len and rows[i].trace == trace:
-              let mark {.cursor.} = rows[i]
-              let stale = mark.staleOf(basis, breaks.pickOf(trace))
-              if mark.source == psUser and mark.pickMs.isSome:
-                let dead = st.cachedEffective(k).killed.binarySearch(trace) >= 0 or
-                  st.editsOf(k).has(teKilled, trace)
-                if not dead:
-                  # Beside the program's words, in their time: the program still judges by
-                  # its own pick, so its warnings stay.
-                  res.pick.breaks.addSep("; ")
-                  res.pick.breaks.add "by hand " & formatFloat(mark.pickMs.get +
-                    displayShiftMs(st.editsOf(k), trace, p.layout.dtMs), ffDecimal, 1) & " ms"
-              else:
+        if layer.display.breakShowPicks:
+          # A hand pick is read out whatever the program's picks are doing; an agent's mark
+          # is a judgement of them and waits for them.
+          var i = rows.firstMark(trace)
+          while i < rows.len and rows[i].trace == trace:
+            let mark {.cursor.} = rows[i]
+            if mark.source == psUser and mark.pickMs.isSome:
+              let dead = st.cachedEffective(k).killed.binarySearch(trace) >= 0 or
+                st.editsOf(k).has(teKilled, trace)
+              if not dead:
+                # Beside the program's words, in their time: the program still judges by
+                # its own pick, so its warnings stay.
                 res.pick.breaks.addSep("; ")
-                res.pick.breaks.add mark.markWords(stale, gathered = breaks.receiverGather)
-              inc i
+                res.pick.breaks.add "by hand " & formatFloat(mark.pickMs.get +
+                  displayShiftMs(st.editsOf(k), trace, p.layout.dtMs), ffDecimal, 1) & " ms"
+            elif breaks.state == bkDone:
+              let stale = mark.staleOf(basis, breaks.pickOf(trace))
+              res.pick.breaks.addSep("; ")
+              res.pick.breaks.add mark.markWords(stale, gathered = breaks.receiverGather)
+            inc i
       if st.settings.cursorLine and res.pick.inside:
         tp.drawCursorLine(mouse, pos, size, turn, res.pick.at.tMs, p.layout.dtMs, ink, t, marks)
         if res.pick.found and res.pick.position >= 0:
@@ -1602,6 +1605,9 @@ proc drawPlot(tp: var TracePanelUi; st: AppState; k: int; t: Theme; fonts: Fonts
     if tp.stripUi.picking: # after the menu took the readout it holds
       res.pick.breaks.addSep("  ")
       res.pick.breaks.add "Pick: click, Delete, Esc"
+    elif tp.stripUi.refused:
+      res.pick.breaks.addSep("  ")
+      res.pick.breaks.add st.handPickWhy(k)
     tp.cur = after
     if after != p.view:
       res.commands.add Command(kind: ckView, panel: p.id, view: after, remember: remember)
@@ -1744,6 +1750,8 @@ proc drawTracePanel*(tp: var TracePanelUi; id: string; st: AppState; panel: Pane
       if tp.stripUi.picking and
           (not (shown.firstBreaks and shown.breakShowPicks) or st.handPickWhy(k).len > 0):
         tp.stripUi.leavePicking() # a pick made now would not be drawn, or not be kept
+      elif tp.stripUi.refused and st.handPickWhy(k).len == 0:
+        tp.stripUi.leavePicking() # a pick can be kept again: no reason is left to say
       tp.stripUi.drawControls(st, p, t, marks, result, ask, ppi, mon, tp.cur, breaks, rows, basis)
       tp.stripHeight = igGetCursorPosY() - top
       if cramped:

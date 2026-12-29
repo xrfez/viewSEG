@@ -22,6 +22,8 @@
 ##   from what is under the pointer.
 ## - A hand pick is a full-width bar with a filled dot, or a separate line at wide views.
 ##   The program's pick on that trace stays faint. Killing the trace hides the hand pick.
+##   It needs nothing of the program's result: its place is its file time on its trace's own
+##   start (`ownShift`), so it is drawn while the picks are waiting, being made or failed.
 ## - An agent mark (`core/records/pickstore`, read as `PickMark`) of a trace in view is
 ##   drawn on that trace's live pick, in a third ink: kept (`bmKept`) two ticks along time at
 ##   the ends of the pick's bar, refused (`bmRefused`) one across its centre, cannot judge
@@ -39,6 +41,7 @@
 import std/[algorithm, math, options]
 import ../core/[edits, firstbreaks, geometry, orientation, panels, pickstrip, viewport]
 from ../core/pick import Pick
+from parseSEG import TraceKeys
 import ../core/app/pickstate
 import ../core/records/pickstore
 
@@ -151,15 +154,28 @@ func fileTime*(p: Pick; edits: FileEdits; dtMs: float64; killed = false): float6
   ## shift its samples are drawn with. The inverse of where `breakGeometry` draws a pick.
   p.at.tMs + p.laterMs - displayShiftMs(edits, p.trace, dtMs, killed)
 
+func ownShift*(keys: openArray[TraceKeys]; trace: int; plotT0Ms: float64): float64 =
+  ## What the plot adds to a file time of file trace `trace`: the plot draws every row from
+  ## `plotT0Ms`, the layout's origin, and `keys` (the file's, by file trace) hold the trace's
+  ## own start. What `plotShift` gives of a done result, with no result. An unknown start
+  ## counts as 0, as the plot's hover takes it (`core/pick`), so `fileTime` stays its inverse.
+  ## NaN when `keys` do not hold the trace.
+  if trace in 0 ..< keys.len:
+    let start = keys[trace].t0Ms
+    plotT0Ms - (if start.isNaN: 0.0 else: start)
+  else: NaN
+
 func breakGeometry*(b: FirstBreaks; shown: openArray[int]; layout: PanelLayout;
     view: Viewport; m: Turn; plot: Rect; size = bzMedium; ui = 1'f32;
     showWeak = true; edits = FileEdits(); killed: seq[int] = @[];
-    stored: openArray[PickMark]; basis = 0'u64): BreakGeometry =
+    stored: openArray[PickMark]; keys: openArray[TraceKeys]; basis = 0'u64): BreakGeometry =
   ## The marks of the traces of `layout` in `view`, in `plot` (pixels),
   ## turned as `m` says, bars of `size` (`barWidth`; `ui`: the interface
   ## scale). `shown[position]` is the file trace at each position. Without
   ## `showWeak`, a weak pick is hidden unless the trace has a visible hand pick.
-  ## Empty unless `b` is done.
+  ## Unless `b` is done, only the hand picks of `stored` are drawn: each on its trace's own
+  ## start (`keys`: the file's keys by file trace, `ownShift`), whatever `b` holds. The
+  ## program's bars, a hand pick's link to them and an agent's marks need a done `b`.
   ## `modelOf` and `pickOf` are file time. Both are drawn on the layout's axis
   ## (including after filtering, `plotShift`). The pick, including a far-off first-pass
   ## marker (`pickOf`), is then moved by the trace's edit shift
@@ -171,7 +187,8 @@ func breakGeometry*(b: FirstBreaks; shown: openArray[int]; layout: PanelLayout;
   ## (`basisOf`). Agent marks use `staleOf` for their shade; a hand pick is never stale. Line mode
   ## appends stored marks after the pick lines and skips that pass when `stored` is empty.
   result = BreakGeometry()
-  if b.state != bkDone or shown.len == 0 or layout.traces <= 0: return
+  let done = b.state == bkDone
+  if (not done and stored.len == 0) or shown.len == 0 or layout.traces <= 0: return
   let ta = m.along[axTraces]
   let tb = m.along[axTime]
   let perPos = plot.size.along(ta) / max(float32(view.traces.hi - view.traces.lo), 1e-9)
@@ -196,23 +213,25 @@ func breakGeometry*(b: FirstBreaks; shown: openArray[int]; layout: PanelLayout;
       result = mark.trace == trace and mark.source == psUser and mark.pickMs.isSome and
         not edits.has(teKilled, trace) and killed.binarySearch(trace) < 0
   let tick = 3 * ui ## half the length of a verdict's tick along time
-  proc addStored(o: var seq[BreakMark]; rows: openArray[PickMark]; trace, p: int;
-      c, h: float32; lines: bool; previous: var BreakMark) =
+  proc addStored(o: var seq[BreakMark]; rows: openArray[PickMark];
+      starts: openArray[TraceKeys]; trace, p: int; c, h: float32; lines: bool;
+      previous: var BreakMark) =
     ## The stored marks of file trace `trace` at position `p`, centre `c`, a bar of half
-    ## length `h`. The caller passes the record's rows as `rows`.
+    ## length `h`. The caller passes the record's rows as `rows` and the file's keys as `starts`.
     var i = rows.lowerBound(int64(trace), proc (mark: PickMark; key: int64): int =
       cmp(mark.trace, key))
     if i < rows.len and rows[i].trace == trace:
       let dead = killed.binarySearch(trace) >= 0 or edits.has(teKilled, trace)
       let live = b.pickOf(trace)
-      let shift = b.plotShift(trace, layout.t0Ms) + displayShiftMs(edits, trace, layout.dtMs, dead)
+      let edit = displayShiftMs(edits, trace, layout.dtMs, dead)
+      let shift = b.plotShift(trace, layout.t0Ms) + edit
       template put(which: MarkKind; x0, x1, y0, y1: float32; old: bool) =
         o.add BreakMark(kind: which, a: tb.other.at(x0, y0), b: tb.other.at(x1, y1),
           position: p, trace: trace, stale: old)
       while i < rows.len and rows[i].trace == trace:
         template mk: untyped = rows[i]
         let stale = mk.staleOf(basis, live) != msCurrent
-        if mk.verdict != pvNone:
+        if mk.verdict != pvNone and done:
           var y = timeY(live, shift)
           var late = stale
           if y.isNaN and mk.algorithmMs.isSome:
@@ -225,9 +244,9 @@ func breakGeometry*(b: FirstBreaks; shown: openArray[int]; layout: PanelLayout;
             of pvBad: put(bmRefused, c, c, y - tick, y + tick, late)
             else: put(bmUnjudged, c, c, y - tick / 2, y + tick / 2, late)
         if mk.pickMs.isSome and not dead:
-          let y = timeY(mk.pickMs.get, shift)
           let liveY = timeY(live, shift)
           if mk.source == psUser:
+            let y = timeY(mk.pickMs.get, ownShift(starts, trace, layout.t0Ms) + edit)
             if inside(y):
               if lines and previous.kind == bmHand and previous.position == p - 1:
                 let (x0, y0) = (previous.b.along(ta), previous.b.along(tb))
@@ -240,9 +259,11 @@ func breakGeometry*(b: FirstBreaks; shown: openArray[int]; layout: PanelLayout;
                 put(bmHand, c - half, c + half, y, y, false)
               previous = BreakMark(kind: bmHand, b: tb.other.at(c, y), position: p)
               if not lines: put(bmHandDot, c, c, y, y, false)
-            if not lines and not liveY.isNaN and liveY != y and (inside(y) or inside(liveY)):
+            if not lines and not y.isNaN and not liveY.isNaN and liveY != y and
+                (inside(y) or inside(liveY)):
               put(bmHand, c, c, liveY, y, false)
-          else:
+          elif done:
+            let y = timeY(mk.pickMs.get, shift)
             if not y.isNaN and inside(y): put(bmOverride, c - h, c + h, y, y, stale)
             if not y.isNaN and not liveY.isNaN and liveY != y and (inside(y) or inside(liveY)):
               put(bmOverride, c, c, liveY, y, stale)
@@ -271,7 +292,8 @@ func breakGeometry*(b: FirstBreaks; shown: openArray[int]; layout: PanelLayout;
         result.marks.add BreakMark(kind: bmLink, a: tb.other.at(c, ym), b: tb.other.at(c, yp),
           position: p, trace: trace)
       if stored.len > 0:
-        result.marks.addStored(stored, trace, p, c, half * pickShare(size), false, previous)
+        result.marks.addStored(stored, keys, trace, p, c, half * pickShare(size), false,
+          previous)
   else:
     # a line through the times, drawn per pixel column from the earliest to the
     # latest time any trace of the column has (so no trace's time is dropped when
@@ -321,11 +343,13 @@ func breakGeometry*(b: FirstBreaks; shown: openArray[int]; layout: PanelLayout;
             position: -1, trace: -1)
     if stored.len > 0:
       for p in vis.a .. min(vis.b, shown.high):
-        result.marks.addStored(stored, shown[p], p, centre(p), 2, true, previous)
+        result.marks.addStored(stored, keys, shown[p], p, centre(p), 2, true, previous)
 
 proc breakGeometry*(b: FirstBreaks; shown: openArray[int]; layout: PanelLayout;
     view: Viewport; m: Turn; plot: Rect; size = bzMedium; ui = 1'f32;
     showWeak = true; edits = FileEdits(); killed: seq[int] = @[]): BreakGeometry =
   ## As above, with no stored marks.
   const noMarks: seq[PickMark] = @[]
-  breakGeometry(b, shown, layout, view, m, plot, size, ui, showWeak, edits, killed, noMarks, 0)
+  const noKeys: seq[TraceKeys] = @[]
+  breakGeometry(b, shown, layout, view, m, plot, size, ui, showWeak, edits, killed, noMarks,
+    noKeys, 0)

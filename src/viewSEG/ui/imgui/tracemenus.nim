@@ -11,6 +11,8 @@ import imguin/cimgui
 from parseSEG import TraceKeys, kind
 import ../../core/[editmarks, receivergather, seismicdocs, state, tracerules]
 import ../../view/[editwait, maplayers, theme]
+from ../../core/app/pickstate import firstMark
+from ../../core/records/pickstore import psUser
 import tracestrip
 import auxmarkmenu, stationmovemenu, explainmenu, fittext, icons, marks, paneloutput, rulemenu,
   plotfilters, plotgear, plotviews, references, shortcutkeys, style
@@ -220,10 +222,22 @@ func removeHandPicks*(st: AppState; k, under: int): Command =
             if trace in st.selection.selected: result.handPicks.add HandPick(trace: trace)
         else: result.handPicks.add HandPick(trace: under)
 
+proc anyHandPick(st: AppState; k: int; picks: openArray[HandPick]): bool =
+  ## Whether a trace of `picks`, in the record panel `k` shows, has a hand pick in the marks
+  ## read for the overlay (none with the overlay off).
+  result = false
+  let rows {.cursor.} = st.shownPickRows(k)
+  for pick in picks:
+    let trace = pick.trace - st.sessions[st.shownFile(k)].base
+    let at = rows.firstMark(trace) # the user's mark is a trace's first
+    if at < rows.len:
+      if rows[at].trace == trace and rows[at].source == psUser: return true
+
 proc drawTraceMenu(mu: var TraceMenusUi; st: AppState; k: int; marks: var Marks;
     res: var PanelOutput; strip: var TraceStripUi) =
   ## The plot's right-click menu: functions on the data only. Its first
-  ## line says what the trace operations act on, then three or four short
+  ## line says what the trace operations act on, then the two hand-pick rows (the tool, and
+  ## "Remove my pick") where the plot has first breaks, then three or four short
   ## groups: that trace's edits; Analyse (New plot, with the FFT first,
   ## Compare, Store as reference); Find (its own filter, its station on the
   ## map); Whole record (every trace, clearing the edits); last, Undo and Redo.
@@ -244,10 +258,12 @@ proc drawTraceMenu(mu: var TraceMenusUi; st: AppState; k: int; marks: var Marks;
     let removal = st.removeHandPicks(k, under)
     let n = removal.handPicks.len
     let label = if n > 1: "Remove my picks (" & $n & " traces)" else: "Remove my pick"
-    if igMenuItem_Bool(label.cstring, nil, false, n > 0 and why.len == 0):
+    let removable = st.anyHandPick(k, removal.handPicks)
+    if igMenuItem_Bool(label.cstring, nil, false, removable and why.len == 0):
       res.commands.add removal
     marks.mark("plot.menu.remove hand pick")
     if why.len > 0: tipAlways(why)
+    elif not removable: tipAlways("No pick of yours is shown here.")
   # The file's own edits: what a click gives or takes away. A project rule's edit is not
   # undone from the row; its submenu does that.
   let has = st.traceFileEdits(under)

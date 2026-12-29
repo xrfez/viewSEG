@@ -19,13 +19,20 @@
 ## Holding the gather's read past the first frames made the fixed-frame check miss the tick.
 ## Seen to fail: with the strip refused for a gather, "a strip of a gather was refused"; with the
 ## overlay's bars not drawn for a gather, "pick bars drawn: 0".
+## A hand pick on the gather stays drawn and read out while the record's own check or the
+## picker has yet to make the picks. Seen to fail: with hand picks drawn only on finished picks,
+## "the gather's hand pick left the plot while the record's check makes the picks"; with the
+## readout gated on them, "left the readout"; with the agent's words not gated on them, "the
+## agent's verdict is read out while the record's check makes the picks"; with the key's file taken from the program's
+## result, "the key does not say why the gather's hand pick is gone".
 ##
 ## Needs a display: run under `env -u WAYLAND_DISPLAY xvfb-run -a -s "-screen 0 1920x1080x24"`.
 
 import std/[assertions, importutils, json, monotimes, options, os, strutils]
 import parseSEG
 import processSEG/synth
-import viewSEG/core/[command, geometry, join, receivergather, session, state, viewport]
+import viewSEG/core/[command, geometry, jobs, join, mapkinds, receivergather, session, state,
+  viewport]
 from viewSEG/core/app/pickstate import mark
 from viewSEG/core/appstate import Remembered
 from viewSEG/core/pathlist import `[]`
@@ -77,6 +84,18 @@ proc main*() =
     var wait = 0
     var since = getMonoTime()
     var problem = ""
+    var placed = Rect() # the hand pick's dot on finished picks
+    var hold = JobId(0)
+    proc handShown(f: FrameInfo; what: string) =
+      ## The hand pick on `mapped` stands where it stood on finished picks, and is read out.
+      let dot = f.markOf("plot.first break hand dot " & $mapped)
+      doAssert dot.size.x > 0, "the gather's hand pick left the plot while " & what
+      doAssert dot == placed, "the gather's hand pick moved while " & what & ": " & $dot &
+        " for " & $placed
+      doAssert "by hand 200.0 ms" in f.pick.breaks,
+        "the gather's hand pick left the readout while " & what & ": " & f.pick.breaks
+      doAssert "agent:" notin f.pick.breaks,
+        "the agent's verdict is read out while " & what & ": " & f.pick.breaks
     proc onFrame(f: FrameInfo) =
       inc wait
       template next(n: int) = (stage, wait, since) = (n, 0, getMonoTime())
@@ -219,7 +238,53 @@ proc main*() =
         of 9:
           doAssert f.markNames("plot.first break key gather again").len == 0,
             "gather again shown with picks hidden"
-          f.stop()
+          # A hand pick on the gather, its source as it was again; the noisy traces are asked for.
+          let r = f.core.rememberedAt(f.core.sessions[0].gatherSource(mapped))
+          dec f.ui.core.remembered[r].identity.quick
+          var d = f.core.panels[k].layers[0].display
+          d.breakShowPicks = true
+          f.apply(Command(kind: ckDisplay, panel: MainPanel, display: d))
+          var s = f.core.settings
+          s.map.filters = {mfNoisy}
+          f.apply(Command(kind: ckSettings, settings: s))
+          f.apply(Command(kind: ckHandPick, pickPanel: MainPanel, handPicks: @[
+            HandPick(trace: f.core.sessions[0].base + mapped, fileMs: some(200.0))]))
+          next 13
+        of 13:
+          placed = f.markOf("plot.first break hand dot " & $mapped)
+          if wait > 8 and f.core.jobs.active.len == 0 and placed.size.x > 0 and
+              f.core.shownBreaks(k).state == bkDone and "by hand 200.0 ms" in f.pick.breaks:
+            hold = f.core.jobs.submit(JobSpec(title: "long", lane: jlBackground),
+              proc (ctx: JobContext) {.gcsafe.} =
+              while ctx.progress(1, 2): sleep(5))
+            f.apply(Command(kind: ckEdit, panel: MainPanel, edit: teKilled,
+              edited: @[f.core.sessions[0].base + (mapped + 2) mod Shots], on: true))
+            next 14
+        of 14:
+          if wait > 20:
+            doAssert f.core.breaksIndex(k) < 0, "the record's own check does not make the picks"
+            f.handShown("the record's check makes the picks")
+            let r = f.core.rememberedAt(f.core.sessions[0].gatherSource(mapped))
+            inc f.ui.core.remembered[r].identity.quick
+            next 15
+        of 15:
+          if wait > 5:
+            doAssert f.markOf("plot.first break hand dot " & $mapped).size.x == 0,
+              "a changed source kept its hand pick"
+            doAssert f.markNames("plot.first break key gather again").len == 1,
+              "the key does not say why the gather's hand pick is gone"
+            let r = f.core.rememberedAt(f.core.sessions[0].gatherSource(mapped))
+            dec f.ui.core.remembered[r].identity.quick
+            for job in f.core.jobs.active:
+              if job.id != hold: f.apply(Command(kind: ckCancelJob, job: job.id))
+            next 16
+        of 16:
+          if wait > 20:
+            doAssert f.core.breaksIndex(k) >= 0 and f.core.shownBreaks(k).state == bkComputing,
+              "the picks do not wait"
+            f.handShown("the picks wait")
+            f.apply(Command(kind: ckCancelJob, job: hold))
+            f.stop()
         else: f.stop()
       except AssertionDefect as e:
         problem = e.msg
@@ -234,7 +299,7 @@ proc main*() =
       indexCacheDir: some(fx.dir / "cache"), onFrame: onFrame))
     doAssert code == 0, "run() exit code " & $code
     doAssert problem.len == 0, problem
-    doAssert stage == 9, "stopped at stage " & $stage
+    doAssert stage == 16, "stopped at stage " & $stage
 
 when isMainModule:
   main()

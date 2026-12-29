@@ -3,6 +3,8 @@
 ## after a record change keep nothing, and the tool leaves with the overlay or its picks.
 ## Delete on a selection over two records acts on the record shown. The Pick button stands on
 ## the line of the first-break button, as high as it, and the status bar gives the trace first.
+## B with a read-only database says why in the status bar, until B, Esc or a database that can
+## be written. "Remove my pick" acts where a trace it lists has a pick of the user's.
 ##
 ## Seen to fail: with the focus not asked at the press, "a focusing click kept a pick"; with the
 ## release taken anywhere, "a pick dragged off the plot was kept"; with the press kept both by
@@ -10,7 +12,12 @@
 ## the tool left on, "the tool outlived the overlay", "the tool outlived the picks" and "the tool
 ## outlived the store"; with the traces of both records taken, "the menu counts another record's
 ## traces"; with the button as high as a text button, "the Pick button is not on the icons'
-## line"; with the tool's words first, "the tool's words hide the trace's".
+## line"; with the tool's words first, "the tool's words hide the trace's". With B silent, "B
+## says why did not happen"; with Esc or B leaving the words, "Esc takes the words away" and "B
+## takes the words away did not happen"; with the words kept for a later refusal, "the words came
+## back unasked". With the row enabled for any trace, or an agent's mark taken for the
+## user's, "the row acts on a trace with no pick"; with the next trace's mark taken, "the row acts
+## on a trace with no mark".
 ##
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
 
@@ -18,8 +25,9 @@ import std/[assertions, importutils, math, monotimes, options, os, strutils]
 import imguin/cimgui
 from parseSEG import TraceKeys
 import viewSEG/core/[geometry, seismicdocs, state, viewport]
-from viewSEG/core/records/pickstore import psUser
+from viewSEG/core/records/pickstore import psUser, pvCannotJudge
 from viewSEG/core/records/storethread import stop
+from viewSEG/core/records/storeprotocol import StoreState
 import viewSEG/ui/imgui/app
 from viewSEG/ui/imgui/tracemenus import removeHandPicks
 import utils/[breakfiles, defaultproj, fixtures, waiting]
@@ -166,6 +174,75 @@ proc main*() =
       toolOn()
     without(false, true, "the overlay")
     without(true, false, "the picks")
+    # The menu's row, with the tool off: one trace with no pick, then a selection with one.
+    proc menuOn(position: int) =
+      step("the menu on trace " & $position, proc (f: FrameInfo) =
+        let to = f.at(position, 500)
+        f.moveMouse(to)
+        f.pressMouse(to, true, 3)
+        f.pressMouse(to, false, 3), proc (f: FrameInfo): bool =
+        wait > 6 and f.markOf("plot.menu.remove hand pick").size.x > 0)
+      step("the row on trace " & $position, proc (f: FrameInfo) =
+        f.clickAt(f.markOf("plot.menu.remove hand pick").centre), proc (f: FrameInfo): bool =
+        wait > 6 and f.core.pickWritesOut.len == 0)
+    proc tap(name: string; key: ImGuiKey; done: proc (f: FrameInfo): bool) =
+      step(name, proc (f: FrameInfo) =
+        for down in [true, false]: ImGuiIO_AddKeyEvent(igGetIO_Nil(), key, down), done)
+    proc refusedOn(position: int; words: string) =
+      menuOn(position)
+      step("the menu stays", proc (f: FrameInfo) = discard, proc (f: FrameInfo): bool =
+        doAssert f.markOf("plot.menu.remove hand pick").size.x > 0, words
+        true)
+      tap("the menu closes", ImGui_Key_Escape, proc (f: FrameInfo): bool =
+        wait > 3 and f.markOf("plot.menu.remove hand pick").size.x == 0)
+    proc select(traces: varargs[int]) =
+      let wanted = @traces
+      step("a selection", proc (f: FrameInfo) =
+        var ids: seq[int]
+        for trace in wanted: ids.add f.core.sessions[0].base + trace
+        f.apply(Command(kind: ckSelect, mode: smReplace, traces: ids)),
+        proc (f: FrameInfo): bool = f.core.selection.selected.len == wanted.len)
+    tap("Esc leaves the tool", ImGui_Key_Escape,
+      proc (f: FrameInfo): bool = wait > 3 and ToolWords notin f.pick.breaks)
+    step("a pick on trace 4 of record 2", proc (f: FrameInfo) =
+      f.apply(Command(kind: ckHandPick, pickPanel: MainPanel, handPicks: @[
+        HandPick(trace: f.core.sessions[0].base + Half + 4, fileMs: some(700.0))])),
+      proc (f: FrameInfo): bool = f.ready and f.picks == @[(5, 600.0), (Half + 4, 700.0)])
+    step("an agent's mark on trace 9 of record 2", proc (f: FrameInfo) =
+      f.apply(Command(kind: ckPickVerdict, origin: coAgent, panel: MainPanel, reason: "unclear",
+        trace: f.core.sessions[0].base + Half + 9, verdict: pvCannotJudge)),
+      proc (f: FrameInfo): bool =
+        f.ready and f.core.shownPickRows(f.core.findPanel(MainPanel)).len == 3)
+    refusedOn(9, "the row acts on a trace with no pick")
+    refusedOn(2, "the row acts on a trace with no mark") # the next mark is the user's
+    select(5, Half + 2, Half + 3) # trace 5 of record 1 has one
+    refusedOn(2, "the row acts on a selection with no pick here")
+    select(Half + 3, Half + 4)
+    menuOn(3)
+    step("the selection's pick is removed", proc (f: FrameInfo) = discard,
+      settled(@[(5, 600.0)], "the row did not remove a selected trace's pick"))
+    # B where no pick can be kept says why, and the words go with B, Esc and the reason.
+    const Why = "database is read-only"
+    proc access(name: string; to: StoreState; done: proc (f: FrameInfo): bool) =
+      step(name, proc (f: FrameInfo) =
+        privateAccess(FrameInfo)
+        privateAccess(AppState)
+        f.ui.core.recordsState = to, done)
+    proc whySaid(f: FrameInfo): bool =
+      Why in f.pick.breaks and f.markOf("status.firstbreak").size.x > 0
+    proc whyGone(f: FrameInfo): bool = wait > 3 and Why notin f.pick.breaks
+    access("the database is read-only", ssReadOnly, whyGone)
+    for (name, key) in [("B", ImGui_Key_B), ("Esc", ImGui_Key_Escape)]:
+      tap("B says why", ImGui_Key_B, proc (f: FrameInfo): bool =
+        wait > 3 and f.whySaid and ToolWords notin f.pick.breaks)
+      tap(name & " takes the words away", key, whyGone)
+    tap("B says why", ImGui_Key_B, proc (f: FrameInfo): bool = wait > 3 and f.whySaid)
+    access("the database can be written", ssReady, whyGone)
+    access("the database is read-only again", ssReadOnly, proc (f: FrameInfo): bool =
+      result = wait > 3
+      if result: doAssert f.whyGone, "the words came back unasked")
+    access("the database can be written again", ssReady, whyGone)
+    toolOn()
     step("the records thread stops", proc (f: FrameInfo) =
       privateAccess(AppState)
       f.core.records.stop(), proc (f: FrameInfo): bool =

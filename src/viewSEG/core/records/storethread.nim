@@ -28,7 +28,9 @@
 ## lose to: edits (compare-and-set), `setFull`, a treat part only if what is stored
 ## is older (`wkTreatIfOlder`), a sighting that never moves `seen_at` backwards
 ## (`wkSightingIfNewer`), a content, a touch, a pause. `bulkWriteRequest` refuses
-## the others (a `Defect`: the caller's mistake).
+## the others (a `Defect`: the caller's mistake). A hand pick's write or removal
+## first reads its source files' stamps from disk on this thread (`quickIdentity`), so a drive
+## that does not answer holds up every request behind it.
 ##
 ## **Group commit.** The thread takes the whole interactive queue at once (a turn).
 ## A run of consecutive writes in it, to one database, is ONE `writing` transaction,

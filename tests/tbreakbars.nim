@@ -28,6 +28,16 @@ import viewSEG/core/[breakmodel, edits, firstbreaks, geometry, orientation, pane
 import std/options
 import viewSEG/view/[breakbars, breakpaint]
 import viewSEG/core/records/pickstore
+from parseSEG import TraceKeys
+
+proc breakGeometry(b: FirstBreaks; shown: openArray[int]; layout: PanelLayout; view: Viewport;
+    m: Turn; plot: Rect; edits = FileEdits(); killed: seq[int] = @[];
+    stored: openArray[PickMark]; basis = 0'u64): BreakGeometry =
+  ## The marks with an agent's stored ones: they need no trace's start (`keys`), which only a
+  ## hand pick is drawn from (tests/thandpick.nim).
+  const noKeys: seq[TraceKeys] = @[]
+  breakbars.breakGeometry(b, shown, layout, view, m, plot, edits = edits, killed = killed,
+    stored = stored, keys = noKeys, basis = basis)
 
 proc markY(g: BreakGeometry; kind: MarkKind; position: int): float32 =
   result = NaN
