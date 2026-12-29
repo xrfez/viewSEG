@@ -83,9 +83,7 @@
 - **Assuming a map point is a recorder position.** Use the map's **Recorded**
   layer or **Headers** to inspect the file's own coordinates alongside the
   survey. [The map](user/QUICKSTART.md#the-map)
-- **Changing a file that is still open on Windows.** Close it in viewSEG and wait
-  for the **Closed** message before replacing the file.
-  [Files on a network drive](user/QUICKSTART.md#files-on-a-network-drive)
+- **Changing an open file on Windows.** Another program can append to or delete the file, or rename it away and put a replacement at its old path. Close it in viewSEG and wait for **Closed** before overwriting or truncating a memory-mapped file in place, or renaming a replacement directly over a file viewSEG has open. [Files on a network drive](user/QUICKSTART.md#files-on-a-network-drive)
 - **Moving only the project folder to another computer.** Put a database backup
   in the folder first, then import it at the destination.
   [Database backup and import](user/QUICKSTART.md#database-backup-and-import)

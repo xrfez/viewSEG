@@ -394,8 +394,7 @@ Retry in Seismic.
 On Linux and macOS one case remains: a file cut short by another program *while viewSEG is
 reading it* (in the fraction of a second a pan, zoom or new record takes) stops viewSEG
 with "Bus error". Do not copy over or truncate a file viewSEG is reading; copy the new file
-in under a new name, or rename it into place (Windows does not let a program cut a file
-another program is reading).
+in under a new name, or rename it into place.
 
 Looking costs little: a folder of 5 000 files is looked at in about 15 ms, on a thread of
 its own; a slow network folder is looked at less often (ten times as long as a look
@@ -455,16 +454,13 @@ in the background, so the window stays responsive however slow the drive is.
   can cause viewSEG to close without a message if the disk goes away and a read needs it. On Linux
   and macOS, a guard catches a failed read through memory so only that read fails. A hung
   read, as on a share that stops answering, holds only the thread that made it.
-- **On Windows, close a file before another program replaces it.** While viewSEG
-  shows a file opened through memory, Windows lets another program add to it or delete it, but not
-  overwrite it, cut it or rename another file over it: close it in viewSEG first and
-  replace it once Messages says "Closed <file>" (the file is let go a moment after the
-  Close, and the message is the sign; opened again before that, it is not free and no
-  "Closed" comes for that Close). A file being opened or held by
+- **Replacing an open file on Windows.** Wait for Messages to say "Closed <file>"
+  after closing it. If you open it again before then, viewSEG keeps it open and
+  skips the message. A file being opened or held by
   **File > Prepare the next file** counts as open, so "Closed" waits and may go unsaid.
   To allow an overwrite while the file is open, choose **By reads (network or USB drive;
-  the file can be replaced)** in **Reopen with options...**. Close it before renaming
-  another file over it on Windows.
+  the file can be replaced)** in **Reopen with options...**.
+  [Windows file-sharing limits](../limits.md#common-mistakes)
 
 ## Step through the records of a file
 

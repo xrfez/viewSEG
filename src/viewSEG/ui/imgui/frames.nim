@@ -255,10 +255,22 @@ proc onSetWindowTitle(vp: ptr ImGuiViewport; title: cstring) {.cdecl.} =
   let text = desktopTitle($title)
   backendSetTitle(vp, text.cstring)
 
+proc keepViewportExpanded(vp: ptr ImGuiViewport) {.cdecl.} =
+  let w = cast[ptr ImGuiViewportP](vp).Window
+  if w != nil: # The main viewport has no owning ImGui window.
+    # Begin selects the viewport before handling collapse. Once the platform
+    # window shrinks, its resize event overwrites the window's full size.
+    w.Flags = w.Flags or ImGui_WindowFlags_NoCollapse.cint
+    if w.Collapsed:
+      w.Collapsed = false
+      # A drag can create the viewport late in Begin, after Size was set.
+      w.Size = w.SizeFull
+      igMarkIniSettingsDirty_WindowPtr(w)
+
 proc installFrames*(mainWindow: ptr SDL_Window) =
   ## Wraps window creation, titles and focus queries for detached viewports.
-  ## Desktop titles use plain text, and only focusable windows can take
-  ## Dear ImGui's platform focus. Call once, after
+  ## Detached windows stay expanded. Desktop titles use plain text, and only
+  ## focusable windows can take Dear ImGui's platform focus. Call once, after
   ## `ImGui_ImplSDL3_InitForOpenGL` and before any viewport window is made:
   ## the backend's start opens none, and Dear ImGui reads this flag when a
   ## window's viewport is updated. Detached Linux panels are borderless X11 utility
@@ -275,6 +287,7 @@ proc installFrames*(mainWindow: ptr SDL_Window) =
       fullscreenRaise.wakeEvent = SDL_RegisterEvents(1)
   version = windowsVersion()
   let pio = igGetPlatformIO_Nil()
+  pio.Platform_OnChangedViewport = keepViewportExpanded
   if pio.Platform_CreateWindow != nil and pio.Platform_CreateWindow != onCreateWindow:
     backendCreate = pio.Platform_CreateWindow
     pio.Platform_CreateWindow = onCreateWindow

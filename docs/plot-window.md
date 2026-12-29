@@ -2618,8 +2618,8 @@ for the traces it is of. The
 **Freeze** pin, at the right of the first row, keeps the traces and the file it shows;
 the line under the controls names them. If the file closes while the panel is frozen, the
 last displayed spectrum stays and the updating indicator clears. Unfreezing follows at once. It
-works only while it is on screen: hidden, behind another tab or collapsed it asks for
-nothing. A layout saved before the panel came keeps it hidden.
+works only while it is on screen. When hidden, behind another tab or rolled up inside
+the main window, it asks for nothing. A layout saved before the panel came keeps it hidden.
 
 **How many traces.** A spectrum takes at most 4096 traces, and no more than 128 MiB of
 their samples (559 traces of 60 s at 1 ms): more selected or in view are taken evenly
