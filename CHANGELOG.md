@@ -1,5 +1,10 @@
 # Release notes
 
+## Unreleased
+
+Many selected traces close together stay readable: their marks get narrower instead of
+covering each other. One trace selected alone is marked as before.
+
 ## 0.7.0
 
 A detached window no longer rolls up on a double click of viewSEG's own title bar. It came
