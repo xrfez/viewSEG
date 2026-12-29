@@ -119,6 +119,7 @@ type
     leapRead: int
       ## the leap-table generation the keys were read under; -1 when it changed
       ## during the read, so the post queues a re-read
+    vendorRead: int
     zeroKept: int
       ## traces with field record number 0 kept with the record before them
     signature: SignatureFacts
@@ -680,6 +681,11 @@ proc setCheckNote*(s: Session; note: string) =
 
 func checkedAgainst*(s: Session): lent string {.inline.} = s.checkedAgainst
   ## The relation file the records' planned stations come from; "" for none.
+func vendorRead*(s: Session): int {.inline.} = s.vendorRead
+  ## The vendor change number when the read started, or -1 if already stale on arrival.
+proc noteVendorRead*(s: Session; change: int) {.inline.} =
+  ## Records the open's vendor change number before the session is adopted or kept prepared.
+  s.vendorRead = change
 func leapRead*(s: Session): int {.inline.} = s.leapRead
   ## The leap-table generation the keys were read under; -1 when it changed
   ## during the read.

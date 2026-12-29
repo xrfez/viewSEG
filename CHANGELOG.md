@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+When the vendor maps in force change, Messages names the open SEG-D files that can be read
+with the new maps using **File > Reopen with options...**. Stepping to a file prepared under
+earlier maps reads it again.
+
 Output and Slice keep source and receiver line and point names, including fractional points
 and point indices, in SEG-Y Rev 2 files written from trace keys. Receiver and CMP gathers
 keep each trace's stations in their in-memory SEG-Y headers.

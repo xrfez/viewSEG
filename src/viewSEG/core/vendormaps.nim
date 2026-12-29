@@ -23,7 +23,7 @@
 ##   decoded here: parseSEG's index does not keep them, and reading them
 ##   would be a read of the file's map for every trace shown.
 
-import std/[algorithm, locks, os, sequtils, strutils]
+import std/[algorithm, locks, monotimes, os, sequtils, strutils]
 import parseSEG
 import ./[filesystem, identity]
 
@@ -134,6 +134,7 @@ var
   shared: VendorRegistry
   sharedChoice: VendorChoice
   sharedStamp: int
+  sharedChange: tuple[number: int, at: MonoTime, fingerprints: seq[uint64]]
   sharedLock: Lock
 
 initLock(sharedLock)
@@ -168,15 +169,26 @@ func effective*(reg: VendorRegistry; c: VendorChoice): VendorRegistry =
         result.addMap m
         break
 
-proc publishVendors*(reg: VendorRegistry; choice = VendorChoice()) =
-  ## Makes `reg` under `choice` the registry `currentVendors` gives.
+func fingerprint(m: VendorMap): uint64
+proc publishVendors*(reg: VendorRegistry; choice = VendorChoice(); maps: seq[VendorMapInfo] = @[]):
+    bool {.discardable.} =
+  ## Publishes the chosen maps. True if ordered content changed. Pass metadata from `reg`'s load.
   let offered = reg.effective(choice)
+  let fingerprints = if maps.len == 0: offered.maps.mapIt(fingerprint(it)) else:
+    let names = offered.maps.mapIt(it.name)
+    maps.filterIt(it.name in names).mapIt(it.fingerprint)
   {.cast(gcsafe).}:
     withLock sharedLock:
+      result = fingerprints != sharedChange.fingerprints
+      if result: sharedChange = (sharedChange.number + 1, getMonoTime(), fingerprints)
       shared = offered
       sharedChoice = choice
       inc sharedStamp
 
+proc vendorChange*(started = getMonoTime()): int =
+  ## The effective maps' change number, or -1 for a read started before the last change.
+  withLock sharedLock:
+    result = if started < sharedChange.at: -1 else: sharedChange.number
 proc vendorStamp*(): int =
   ## A number that changes with every `publishVendors`: what was made from
   ## the registry of an older one is stale.

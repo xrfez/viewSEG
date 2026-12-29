@@ -235,7 +235,12 @@ export session.headers, session.recordTypes, session.sigtypes, session.Session, 
   session.leapRead, session.noteLeapRead, session.keysRevision, session.setKeysRevision,
   session.setChecks, session.len, session.size, session.modified, session.traceIds,
   session.contains, session.filePtr
-export vendormaps except sameMaps
+export VendorFolderName, VendorReadmeName, MaxVendorMapBytes, VendorGuideName, VendorReadme,
+  VendorGuide, VendorNotes, VendorOrigin, VendorMode, VendorChoice, VendorFolder, VendorFolderInfo,
+  VendorMapInfo, VendorProblem, VendorLoad, VendorFieldFact, VendorBlockFact, VendorShown,
+  choiceWords, parseChoice, ruleWords, effective, publishVendors, vendorStamp, currentVendorSet,
+  currentVendorChoice, currentVendors, appliesTo, prepareVendorDir, loadVendorFolders, summaryLine,
+  problemLine, foldersText, vendorBlocks, vendorTrace
 export project except choicesFor, joinFile, localProjectPath, relocateDataFolder
 export CutOptions, CutOrder, CutStandard, initCutOptions
 export InspectPart, ChosenBy, Chosen, Inspection, MaxInspected, MaxInspectedValues, MaxTableRows
@@ -1534,15 +1539,13 @@ proc refetchVendorLines(state: var AppState) =
 
 proc takeVendor(state: var AppState; m: sink Msg) =
   # Installs the registry under the project's rule and reports the load.
-  # Changed map content gets a summary, with a layout reminder while files are open.
   if m.vendorGen < state.vendor.asked: return # a newer load is on its way
   state.vendor.job = NoJob
   let mapsChanged = not sameMaps(state.vendor.load.maps, m.vendorLoad.maps)
-  let remindLayout = mapsChanged and state.sessions.len > 0
   state.vendor.load = move m.vendorLoad
   inc state.vendor.gen
   template load: untyped = state.vendor.load
-  publishVendors(load.registry, state.vendor.choice)
+  if publishVendors(load.registry, state.vendor.choice, load.maps): state.sayVendorChange()
   state.refetchVendorLines()
   state.rereadKinds()
   state.vendor.mismatched.setLen 0
@@ -1551,23 +1554,11 @@ proc takeVendor(state: var AppState; m: sink Msg) =
   elif load.folders.len > 0:
     said.add (sevInfo, "No vendor header maps found (looked in " & load.foldersText &
       "): the vendor blocks of a file stay as bytes.", "")
-  var reminder = ""
-  if remindLayout:
-    var ending = "."
-    if state.sessions.allIt(not it.gathered):
-      ending = " until they are reopened (File > Reopen with options...)."
-    elif state.sessions.anyIt(not it.gathered):
-      ending = "; a file opened from disk can be reopened (File > Reopen with options...)."
-    reminder = "The open files keep the layout they were opened with" & ending
-    said.add (sevInfo, reminder, "")
   for p in load.problems: said.add (sevWarning, p.problemLine, p.file)
   for line in load.shadowed: said.add (sevInfo, "The vendor header map " & line & ".", "")
   if state.missingMap: said.add (sevWarning, state.missingWords, "")
   var signature = ""
-  # (the reminder follows the change, not the load: left out, the next quiet reload of the
-  # same maps is quiet)
-  for (_, text, _) in said:
-    if text != reminder: signature.add text & "\n"
+  for (_, text, _) in said: signature.add text & "\n"
   if mapsChanged or state.vendor.loud or signature != state.vendor.lastSaid:
     for (severity, text, file) in said:
       # (no map anywhere is said once, however many loads find none)
@@ -1584,7 +1575,8 @@ proc setVendorChoice(state: var AppState; origin: CommandOrigin; c: VendorChoice
   if keeps(origin):
     state.project.doc.vendorChoice = c
     state.projectChanged()
-  publishVendors(state.vendor.load.registry, c)
+  if publishVendors(state.vendor.load.registry, c, state.vendor.load.maps):
+    state.sayVendorChange()
   state.refetchVendorLines()
   state.vendor.mismatched.setLen 0
   inc state.vendor.gen
@@ -2312,10 +2304,15 @@ proc prepareNext(state: var AppState) =
     r.firstSample ..< r.firstSample + r.samples))
   state.preparing = (job, want)
 
-proc takePrepared(state: var AppState; s: sink Session; job: JobId) =
-  ## The file a prepare job opened: kept unshown while it is still wanted,
+proc takeFileOpen(state: var AppState; s: sink Session; job: JobId; finished: openArray[JobInfo]) =
+  ## Adopt an open. A preparation is kept unshown while it is still wanted,
   ## else closed (here, on this thread).
-  if state.settings.files.prepareNext and s.path == state.prepareWanted and
+  let ended = finished.filterIt(it.id == job)
+  let info = if ended.len > 0: ended[0] else: state.jobs.info(job).get(JobInfo(
+      startedAt: getMonoTime()))
+  s.noteVendorRead(vendorChange(info.startedAt))
+  if job != state.preparing.job: state.adoptOpened(s, job)
+  elif state.settings.files.prepareNext and s.path == state.prepareWanted and
       s.file.kind != skUnknown and not state.sessions.anyIt(it.path == s.path) and
       state.preparing.path == s.path:
     state.prepared = (job, s)
@@ -4062,8 +4059,8 @@ proc drainInbox*(state: var AppState): bool =
   for m in state.mail.mitems:
     case m.kind
     of mkOpened:
-      if m.job == state.preparing.job: state.takePrepared(move m.session, m.job)
-      else: state.adoptOpened(move m.session, m.job)
+      # Completed jobs can have left the history before their result comes in.
+      state.takeFileOpen(move m.session, m.job, finished)
     of mkLog:
       if m.entry.source == ImportSwapped or m.entry.source == ImportReopen or
           m.entry.source == ImportIdle or m.entry.source == ImportCloseLeft or

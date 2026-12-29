@@ -859,9 +859,25 @@ proc noteRead(state: var AppState; s: Session; job: JobId) =
   if state.opening.anyIt(it.job == job and it.outdated(s)): state.onDiskSaid[path] = {dmUnread}
   if state.sessions.anyIt(it.derived and it.diskPath == path): state.correlateRef = ""
 
+proc sayVendorChange*(state: var AppState; only: Session = nil) =
+  ## Names open SEG-D files, or just `only` when its open finished late.
+  let files = state.sessions.filterIt(it.openKind == okFile and it.file.kind == skSegd)
+  var names: seq[string] = @[]
+  for s in files:
+    if only.isNil or s == only:
+      var name = s.name
+      if files.countIt(it.name == name) > 1:
+        name = s.path.parentDir.lastPathPart / name
+        if files.countIt(it.path.endsWith(DirSep & name)) > 1: name = s.path
+      names.add name
+  if names.len > 0:
+    state.log.add(sevInfo, "vendor maps", "The vendor maps changed. Opened before that: " &
+      names.join(", ") & ". File > Reopen with options... reads each with the new maps.")
+
 proc registerOpened(state: var AppState; s: sink Session) =
   state.sessions.add s
   state.attachRestoredPlots(state.sessions.high)
+  if s.vendorRead != vendorChange(): state.sayVendorChange(s)
 
 proc adoptOpened*(state: var AppState; s: sink Session; job: JobId) =
   ## Take an opened or prepared file into the session. Show the requested gather,
@@ -1377,10 +1393,11 @@ proc finishLeap*(state: var AppState; job: JobInfo) =
       " were not read again; they use the earlier leap-second table until it is reopened.")
 
 proc preparedAsWanted(state: AppState; path: string): bool =
-  ## Whether the file prepared was decoded as `path` opens now: a signature file with the
+  ## Whether `path` was prepared with current maps and, for a signature file, with the
   ## options and the pair that its open would give it (the list's choice may have changed, or a
   ## `.dat` have been found, since).
   let s = state.prepared.session
+  if s.vendorRead != vendorChange(): return false
   if not s.isSignature: return true
   s.signature.choice == chosenSignature(state.openChoiceOf(path).signature, s.signature.kind) and
     s.signature.pair == state.pairArgOf(path).path

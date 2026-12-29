@@ -69,12 +69,13 @@ show the new decode (the Vendor tab of the Headers window, File headers). Readin
 happens in the background. **Tools > Reload vendor maps** always gives the summary, except
 that no map found anywhere is said once; the reload at a project's open or close is quiet
 when nothing changed. When a reload adds, removes or changes a map, Messages shows a
-summary even with no file open. If files are
-open, Messages also reminds you that they keep the layout they were opened with. Comments,
-blanks and a new file name are no change unless the name or folder changes the order the
-maps load in, which decides between two that fit equally. When an open file can be
-reopened, the reminder points to **File > Reopen with options...** to apply the current
-layout to its receiver and source positions in geometry checks and station moves.
+summary even with no file open. Comments, blanks and a new file name are no change unless
+the name or folder changes the order the maps load in, which decides between two that fit
+equally.
+
+When the maps in force change, Messages names SEG-D files that were already open or finish
+opening under the earlier maps, adding folders where names repeat. Use
+**File > Reopen with options...** to read a named file with the new maps.
 
 ## What the window shows
 
