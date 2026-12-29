@@ -16,6 +16,8 @@
 ##
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
 ## With the keep-own note hidden, "the live source position has no keep-own note".
+## With the old vendor map wording, "Tools > Reload vendor maps names the open SEG-D file did not
+## happen".
 ##
 ## With VIEWSEG_SCREENSHOTS set, the row and the editor are saved as PNG files there.
 
@@ -106,27 +108,6 @@ proc main*() =
       not f.core.fileList.scanning and f.core.fileList.folder.len > 0 and
         f.core.shownFile(f.core.findPanel(MainPanel)) >= 0
     step("the folder is listed and a file shown", browse, listed)
-
-    var beforeReload = 0
-    var reloadFrom = 0
-    proc reloadMaps(f: FrameInfo): bool =
-      beforeReload = f.core.vendorGen
-      reloadFrom = f.core.log.nextSerial
-      # a map dropped into the project's folder: the reload changes the maps
-      createDir(job / "vendormaps")
-      writeFile(job / "vendormaps" / "late.nif", "(.nif27)\n(vendormap \"late\" (version 1) " &
-        "(match (format segy))\n  (doc \"a map for the test\")\n  (target (kind " &
-        "binaryHeaderBytes) (name binaryInfo)\n    (field lateInterval (at 17) (enc u16))))\n")
-      clickWhen(f, "menu.Reload vendor maps")
-    proc vendorReminder(f: FrameInfo): bool =
-      result = false
-      if f.core.vendorGen <= beforeReload: return false
-      for entry in f.core.log.since(reloadFrom):
-        if entry.source == "vendor maps" and "keep the layout they were opened with" in entry.text:
-          return true
-    step("the Tools menu opens", proc (f: FrameInfo): bool = clickWhen(f, "menu.Tools"),
-      proc (f: FrameInfo): bool = f.markOf("menu.Reload vendor maps").size.x > 0)
-    step("Tools > Reload vendor maps reports the open file's layout", reloadMaps, vendorReminder)
 
     var opened = false
     proc openOutput(f: FrameInfo): bool =
@@ -449,6 +430,37 @@ proc main*() =
     proc segdNoRow(f: FrameInfo): bool =
       f.markOf("output.format SEG-D.on").size.x > 0 and f.markOf("output.text.edit").size.x == 0
     step("the row is gone for SEG-D", segd, segdNoRow)
+
+    let segdPath = fx.mapShotSegd(0, 0, name = "shots.sgd")
+    step("the SEG-D file is open", proc (f: FrameInfo): bool =
+      f.apply Command(kind: ckShowFile, panel: MainPanel, path: segdPath)
+      true, proc (f: FrameInfo): bool =
+      let shown = f.core.shownFile(f.core.findPanel(MainPanel))
+      result = false
+      if shown >= 0: result = f.core.sessions[shown].path == segdPath)
+
+    var beforeReload = 0
+    var reloadFrom = 0
+    proc reloadMaps(f: FrameInfo): bool =
+      beforeReload = f.core.vendorGen
+      reloadFrom = f.core.log.nextSerial
+      # A map dropped into the project's folder changes the maps on reload.
+      createDir(job / "vendormaps")
+      writeFile(job / "vendormaps" / "late.nif", "(.nif27)\n(vendormap \"late\" (version 1) " &
+        "(match (format segy))\n  (doc \"a map for the test\")\n  (target (kind " &
+        "binaryHeaderBytes) (name binaryInfo)\n    (field lateInterval (at 17) (enc u16))))\n")
+      clickWhen(f, "menu.Reload vendor maps")
+    proc vendorNotice(f: FrameInfo): bool =
+      const Notice = "The vendor maps changed. Opened before that: shots.sgd. " &
+        "File > Reopen with options... reads each with the new maps."
+      result = false
+      if f.core.vendorGen > beforeReload:
+        for entry in f.core.log.since(reloadFrom):
+          if entry.source == "vendor maps" and entry.text == Notice:
+            return true
+    step("the Tools menu opens", proc (f: FrameInfo): bool = clickWhen(f, "menu.Tools"),
+      proc (f: FrameInfo): bool = f.markOf("menu.Reload vendor maps").size.x > 0)
+    step("Tools > Reload vendor maps names the open SEG-D file", reloadMaps, vendorNotice)
 
     var at = 0
     var started = false

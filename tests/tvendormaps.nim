@@ -1,5 +1,5 @@
 ## Vendor header maps (`core/vendormaps`, docs/user/vendor-maps.md), without a
-## window, on a SEG-Y file written by the fixtures and maps made here:
+## window, on SEG-Y and SEG-D files written by the fixtures and maps made here:
 ##
 ## - the folders are loaded in order of preference: of two maps of one name the
 ##   project's is kept (the program's is said to be left out), the others of
@@ -30,20 +30,20 @@
 ## note in a new project"; with the shipped map's record serial read as 8 bits instead of 12, "12-bit record
 ## serial"; with its phase error unsigned, "negative 24-bit phase error"; with extension 3 shown for every
 ## version, "version 2 with two blocks has no extension 3".
-## With the layout reminder nested under a nonempty map load, it vanished after
-## the last map was removed. Suggesting reopen for every session also covered
-## gathers, which cannot use that command.
+## With the old vendor map wording, a reload did not name the open SEG-D file.
+## With the notice nested under a nonempty map load, it vanished after the last
+## map was removed. Including gathers in the notice offered them an unavailable reopen.
 ## Comparing only map names, paths and target summaries missed a field offset
-## edited in place while a SEG-Y file was open.
-## Said after a changed load, the summary came again on the next quiet reload; the mixed
-## wording lost its branch unseen; a blank-and-comment save read as a changed map.
+## edited in place while a SEG-D file was open.
+## Said after a changed load, the summary came again on the next quiet reload;
+## a blank-and-comment save read as a changed map.
 ## Suppressing a repeated message signature hid a second edit on a quiet reload.
 ## Hashing condition line numbers or including source paths in map equality made a comment
 ## above a conditional field and a file rename report changes on quiet reloads.
 ## Gating content changes on an open file hid the summary after closing the last file.
 ## Comparing fingerprints sorted, so load order was ignored, a quiet reload after renaming
-## a.nif to z.nif said nothing and a loud one omitted the layout reminder; copying b.nif
-## into an earlier folder lost only the reminder in both modes.
+## a.nif to z.nif said nothing and a loud one omitted the open-file notice; copying b.nif
+## into an earlier folder lost only the notice in both modes.
 ## Without the shipped SEG-Y Rev 0 map, "the shipped map did not decode the sensor".
 ## Without the SEG-D Rev 3 map's deadTraceEdit clause, "recorder edit code 3 stayed live".
 import std/[assertions, os, sequtils, strutils]
@@ -56,6 +56,9 @@ import utils/[fixtures, waiting]
 const
   Intervals = 17   ## byte of the binary header holding the sample interval (1-based)
   SampleCount = 21 ## and the samples per trace
+  ChangeNotice = "The vendor maps changed."
+  ShotNotice = ChangeNotice & " Opened before that: shots.sgd. " &
+    "File > Reopen with options... reads each with the new maps."
 
 proc map(name, interval: string; match = "(format segy)"; extra = "";
     intervalOffset = Intervals): string =
@@ -91,6 +94,12 @@ proc shows(st: AppState; field: string): bool =
 proc main*() =
   withFixtures fx:
     let sgy = fx.oneTraceSegy()
+    let shot = fx.mapShotSegd(0, 0, name = "shots.sgd")
+    proc showShotBeside(st: var AppState) =
+      let side = st.addPanel()
+      st.apply Command(kind: ckShowFile, panel: side, path: shot)
+      doAssert st.settle(st.sessions.anyIt(it.path == shot) and st.panel(side).laidOut)
+
     let project = fx.dir / "p" / "vendormaps"
     let user = fx.dir / "u"
     let program = fx.dir / "program" / "vendormaps"
@@ -144,33 +153,35 @@ proc main*() =
       doAssert st.settle(st.vendorGen == 1), "the maps were not loaded"
       doAssert st.vendorLoad.maps.len == 2 and st.vendorLoad.maps[1].name == "same-name"
       doAssert st.vendorLoad.maps[1].origin == voProgram # (the files of a folder by name)
-      doAssert not st.lines.anyIt("keep the layout they were opened with" in it),
-        "layout reminder appeared with no open files"
+      doAssert not st.lines.anyIt(it.startsWith(ChangeNotice)),
+        "map change was reported with no open files"
       doAssert st.lines.len == 2, $st.lines # the count, the broken map
       doAssert st.lines[0] == "2 vendor header maps loaded: 2 beside the program.", $st.lines
       doAssert "broken.nif was not loaded" in st.lines[1], $st.lines
       doAssert st.log.count(sevWarning) == 1, "only the broken map is a warning"
+      st.showShotBeside()
       st.apply Command(kind: ckShowFile, panel: MainPanel, path: sgy)
-      doAssert st.settle(st.sessions.len == 1 and st.panel(MainPanel).laidOut)
+      doAssert st.settle(st.sessions.len == 2 and st.panel(MainPanel).laidOut)
       st.apply Command(kind: ckInspect, inspect: {ipRecord})
       doAssert st.settle(st.shows("fromProgram")), "the file's vendor block was not decoded"
       let answer = st.inspection.answer.vendor
       doAssert answer.path == sgy and answer.blocks[0].map == "same-name"
       # a map dropped in while the program runs, read by Reload vendor maps
       program.put "late.nif", map("late", "lateInterval", "(format segy) (rev 0.0 9.9)")
+      let beforeReload = st.lines.len
       st.apply Command(kind: ckReloadVendors)
       doAssert st.settle(st.vendorGen == 2 and st.vendorLoad.maps.len == 3),
         "the new map was not picked up"
       doAssert st.lines.anyIt(it.startsWith("3 vendor header maps loaded")), $st.lines
-      # the open file keeps the layout it was opened with: said, with how to apply the new one
-      doAssert st.lines.anyIt("keep the layout they were opened with" in it), $st.lines
+      let fresh = st.lines[beforeReload .. ^1]
+      doAssert fresh.filterIt(it.startsWith(ChangeNotice)) == @[ShotNotice], $fresh
       doAssert st.settle(st.shows("lateInterval")), "the open file did not show the new decode"
       # (the map that says more of the file it is for decodes, whatever its folder's place)
       doAssert st.inspection.answer.vendor.blocks[0].map == "late"
       removeFile(program / "late.nif")
       st.shutdown()
 
-    block reloadLayoutReminder:
+    block reloadOpenFileNotice:
       let dir = fx.dir / "reload"
       let mapFile = dir / "last.nif"
       dir.put "last.nif", map("last", "interval")
@@ -183,30 +194,28 @@ proc main*() =
         doAssert applied, reply
       st.setVendorFolders(@[VendorFolder(dir: dir, origin: voProgram)])
       doAssert st.settle(st.vendorGen == 1 and st.vendorLoad.maps.len == 1)
-      st.apply Command(kind: ckShowFile, panel: MainPanel, path: sgy)
+      st.apply Command(kind: ckShowFile, panel: MainPanel, path: shot)
       doAssert st.settle(st.sessions.len == 1 and st.panel(MainPanel).laidOut)
 
-      const Reminder = "The open files keep the layout they were opened with"
-      const Reopen = "File > Reopen with options..."
       writeFile(mapFile, map("last", "interval", intervalOffset = Intervals + 2))
       let beforeEdit = st.lines.len
       st.reload()
       doAssert st.settle(st.vendorGen == 2 and st.vendorLoad.maps.len == 1)
-      doAssert st.lines[beforeEdit .. ^1].countIt(Reminder in it and Reopen in it) == 1,
-        "editing only a map's field offset lost the layout reminder or reopen suggestion"
+      doAssert st.lines[beforeEdit .. ^1].filterIt(it.startsWith(ChangeNotice)) == @[ShotNotice],
+        "editing only a map's field offset did not name the open SEG-D file once"
 
       writeFile(mapFile, map("last", "interval", intervalOffset = Intervals))
       let beforeQuietEdit = st.lines.len
       st.setVendorFolders(@[VendorFolder(dir: dir, origin: voProgram)])
       doAssert st.settle(st.vendorGen == 3 and st.vendorLoad.maps.len == 1)
-      doAssert st.lines[beforeQuietEdit .. ^1].countIt(Reminder in it and Reopen in it) == 1,
-        "a second field offset edit on a quiet reload lost the layout reminder"
+      doAssert st.lines[beforeQuietEdit .. ^1].filterIt(it.startsWith(ChangeNotice)) ==
+        @[ShotNotice], "a second field offset edit on a quiet reload did not name the open file"
 
       let beforeUnchanged = st.lines.len
       st.setVendorFolders(@[VendorFolder(dir: dir, origin: voProgram)])
       doAssert st.settle(st.vendorGen == 4)
-      doAssert not st.lines[beforeUnchanged .. ^1].anyIt(Reminder in it),
-        "reloading an unchanged map said the layout reminder"
+      doAssert not st.lines[beforeUnchanged .. ^1].anyIt(it.startsWith(ChangeNotice)),
+        "reloading an unchanged map named the open file"
       doAssert not st.lines[beforeUnchanged .. ^1].anyIt("vendor header map" in it),
         "a quiet reload with the same maps said the summary again after a changed load"
 
@@ -215,12 +224,9 @@ proc main*() =
       st.reload()
       doAssert st.settle(st.vendorGen == 5 and st.vendorLoad.maps.len == 0)
       let removed = st.lines[beforeRemoval .. ^1]
+      doAssert removed.filterIt(it.startsWith(ChangeNotice)) == @[ShotNotice],
+        "removing the last map did not name the open SEG-D file once"
 
-      st.apply Command(kind: ckClose, file: st.sessions[0].id)
-      let shot = fx.mapShotSegd(0, 0)
-      st.apply Command(kind: ckShowFile, panel: MainPanel, path: shot)
-      doAssert st.settle(st.sessions.len == 1 and st.sessions[0].path == shot and
-        st.panel(MainPanel).laidOut)
       dir.put "last.nif", map("last", "interval")
       st.apply Command(kind: ckBrowse, paths: @[fx.dir])
       doAssert st.settle(not st.fileList.scanning and st.fileList.folder == fx.dir)
@@ -232,13 +238,9 @@ proc main*() =
       st.reload()
       doAssert st.settle(st.vendorGen == 6 and st.vendorLoad.maps.len == 1)
       let gathered = st.lines[beforeGather .. ^1]
-
-      var problems: seq[string] = @[]
-      if removed.countIt(Reminder in it and Reopen in it) != 1:
-        problems.add "removing the last map lost the layout reminder or reopen suggestion"
-      if gathered.countIt(Reminder in it) != 1 or gathered.anyIt(Reopen in it):
-        problems.add "a gather alone needs one layout reminder and no reopen suggestion"
-      doAssert problems.len == 0, problems.join("\n")
+      doAssert not gathered.anyIt(it.startsWith(ChangeNotice) or
+        "File > Reopen with options..." in it),
+        "reloading with only a gather reported a map change for an open file"
 
       # a quiet reload: no map before, none after, a file open: nothing to say
       removeFile(mapFile)
@@ -247,24 +249,24 @@ proc main*() =
       let quietFrom = st.lines.len
       st.setVendorFolders(@[VendorFolder(dir: dir, origin: voProgram)])
       doAssert st.settle(st.vendorGen == 8)
-      doAssert not st.lines[quietFrom .. ^1].anyIt(Reminder in it),
-        "a reload that changed no map said the layout reminder"
+      doAssert not st.lines[quietFrom .. ^1].anyIt(it.startsWith(ChangeNotice)),
+        "a reload that changed no map named an open file"
 
-      # a gather and a SEG-Y file open together: the reopen suggestion names a file from disk
+      # The notice names the open SEG-D file when a gather and a SEG-Y are also open.
       dir.put "last.nif", map("last", "interval")
       st.reload()
       doAssert st.settle(st.vendorGen == 9 and st.vendorLoad.maps.len == 1)
       let side = st.addPanel()
       st.apply Command(kind: ckShowFile, panel: side, path: sgy)
-      doAssert st.settle(st.sessions.len == 2 and st.sessions.anyIt(it.gathered) and
-        st.sessions.anyIt(not it.gathered)), "a gather and a file were not open together"
+      st.showShotBeside()
+      doAssert st.settle(st.sessions.len == 3 and st.sessions.anyIt(it.gathered) and
+        st.sessions.anyIt(it.path == sgy)), "the gather and both disk files were not open together"
       writeFile(mapFile, map("last", "interval", intervalOffset = Intervals + 2))
       let beforeMixed = st.lines.len
       st.reload()
       doAssert st.settle(st.vendorGen == 10)
-      doAssert st.lines[beforeMixed .. ^1].anyIt(Reminder in it and
-        "; a file opened from disk can be reopened (File > Reopen with options...)." in it),
-        "a gather and a file open together lost the mixed reopen wording"
+      doAssert st.lines[beforeMixed .. ^1].filterIt(it.startsWith(ChangeNotice)) == @[ShotNotice],
+        "the map change did not name only the open SEG-D file"
 
       # a save that changes only blanks and a comment is no changed map
       writeFile(mapFile, "; a note\n\n" & map("last", "interval", intervalOffset = Intervals + 2) &
@@ -272,8 +274,8 @@ proc main*() =
       let beforeBlank = st.lines.len
       st.reload()
       doAssert st.settle(st.vendorGen == 11)
-      doAssert not st.lines[beforeBlank .. ^1].anyIt(Reminder in it),
-        "a whitespace and comment only save said the layout reminder"
+      doAssert not st.lines[beforeBlank .. ^1].anyIt(it.startsWith(ChangeNotice)),
+        "a whitespace and comment only save named an open file"
 
     block diagnosticChangesAreQuiet:
       const ConditionalMap = """
@@ -381,10 +383,7 @@ proc main*() =
         "swapped folders of maps that cannot tie were read as no change"
 
     block loadOrderThatDecidesATieIsAChange:
-      const
-        Reminder = "The open files keep the layout they were opened with"
-        Reopen = "File > Reopen with options..."
-        Summary = "2 vendor header maps loaded: 2 beside the program."
+      const Summary = "2 vendor header maps loaded: 2 beside the program."
       proc tieMap(name: string; fieldAt, lineAt: int): string {.nimcall.} =
         """
 (.nif27)
@@ -403,8 +402,9 @@ proc main*() =
         st.setVendorFolders(folders)
         doAssert st.settle(st.vendorGen == 1 and st.vendorLoad.maps.len == 2 and
           st.winner == ("one", 197)), "the earlier file did not win the tie"
+        st.showShotBeside()
         st.apply Command(kind: ckShowFile, panel: MainPanel, path: sgy)
-        doAssert st.settle(st.sessions.len == 1 and st.panel(MainPanel).laidOut)
+        doAssert st.settle(st.sessions.len == 2 and st.panel(MainPanel).laidOut)
         st.apply Command(kind: ckInspect, inspect: {ipRecord})
         doAssert st.settle(st.shows("oneMark") and
           st.inspection.answer.vendor.blocks[0].map == "one"),
@@ -413,8 +413,8 @@ proc main*() =
         let fresh = st.lines[fromLine .. ^1]
         let which = if loud: "loud" else: "quiet"
         if not fresh.anyIt(it == Summary): result.add which & " reload said no summary"
-        if not fresh.anyIt(Reminder in it and Reopen in it):
-          result.add which & " reload said no layout reminder"
+        if fresh.filterIt(it.startsWith(ChangeNotice)) != @[ShotNotice]:
+          result.add which & " reload did not name the open SEG-D file once"
 
       block renameQuiet:
         let dir = fx.dir / "tieRenameQuiet"
