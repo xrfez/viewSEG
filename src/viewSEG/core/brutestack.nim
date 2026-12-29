@@ -42,7 +42,7 @@ type
     folder*: string                     ## Output folder, created when a bin has fold.
     stem*: string                       ## File name with line and velocity, without .sgy.
     cacheDir*: string                   ## Recording index folder. Empty disables caching.
-    memoryBudget*: int64 = 1'i64 shl 30 ## Bytes.
+    memoryBudget*: int64 = 1'i64 shl 30 ## Estimated peak bytes for the stack job.
     workers*: Positive = 1              ## Sample prefetch and correction workers.
 
   BruteStackResult* = object
@@ -74,7 +74,7 @@ type
     Filter = "with their own filter, stacked unfiltered"
     UnknownStart = "with an unknown start used as 0 ms"
     RoundedShift = "with a shift rounded to whole samples"
-    HeaderPosition = "at the header's position (station not in the survey)"
+    HeaderPosition = "using a header position for at least one missing station"
 
   Counts = array[Finding, int]
 
@@ -108,11 +108,13 @@ type
     counts: Counts
     problem: string
     traces: int           ## In the file, of any kind.
+    keySlots, entrySlots: int
     selected, onLine: int ## Live traces of the component, and those of them in a bin of the line.
 
   ReadyFile = object
     index: int
     stamp: FileInfo
+    traces, keySlots, entrySlots, pickSlots, compatible: int
 
   ScanArgs = object
     ask: ptr BruteStackAsk
@@ -275,6 +277,8 @@ proc scan(it: ItemContext; args: ptr ScanArgs; index: int): FileScan {.nimcall, 
         break
     discard it.joinCmpKeys(file, ask.survey, ask.options, ask.moves)
     result.traces = file[].len
+    result.keySlots = file[].index.keys.capacity
+    result.entrySlots = file[].index.entries.capacity
     let rulesKill = ask.rules.anyKill
     for t, bin, key in it.cmpKeys(file[], ask.grid, ask.component):
       inc result.selected
@@ -318,8 +322,8 @@ func samplesFromAnchor(axis: Axis; pick: Pick): float64 {.inline.} =
 func aligned(offset: float64): bool {.inline.} =
   abs(offset - round(offset)) <= 1e-6
 
-proc planAxis(axis: var Axis; picked: seq[Pick]; found: var FileFindings): bool =
-  ## Checks the recorded time grid and sizes the full span without reading samples.
+proc planAxis(axis: var Axis; picked: seq[Pick]; found: var FileFindings): int =
+  ## Counts compatible picks and sizes the full span without reading samples.
   for pick in picked:
     if axis.inSamples == 0:
       axis.dt = pick.dt
@@ -336,28 +340,54 @@ proc planAxis(axis: var Axis; picked: seq[Pick]; found: var FileFindings): bool 
         axis.lo = min(axis.lo, first)
         axis.hi = max(axis.hi, first + float64(pick.samples))
         axis.inSamples = max(axis.inSamples, pick.samples)
-        result = true
+        inc result
 
-proc checkMemory(ask: BruteStackAsk; line: LineGrid; axis: Axis;
-    opts: var BruteStackOptions) =
+proc addMemory(bytes: var int; count, itemSize: int) =
+  if count > (high(int) - bytes) div itemSize:
+    raise newException(ValueError, "the size overflows")
+  bytes += count * itemSize
+
+func memoryWords(bytes: int): string =
+  "The estimate is " & $bytes & " bytes."
+
+proc checkMemory(ask: BruteStackAsk; line: LineGrid; axis: Axis; ready: seq[ReadyFile];
+    opts: var BruteStackOptions): int =
   let bins = line.geometry.len
   let prefix = "The line has " & $bins & " bins. "
   let budget = "The budget is " & $ask.memoryBudget &
     (if ask.memoryBudget == 1: " byte." else: " bytes.")
-  var estimate: int
   try:
     let span = axis.hi - axis.lo
     if not (span < float64(high(int))):
       raise newException(ValueError, "the time span is too large")
     opts.samples = int(span)
     opts.startMs = axis.first + axis.lo * (axis.dt / 1000)
-    estimate = bruteStackMemory(float32, bins, opts.samples, axis.inSamples, opts.workers,
+    result = bruteStackMemory(float32, bins, opts.samples, axis.inSamples, opts.workers,
       opts.chunkTraces, opts.maxRingBytes, opts.velocityCacheBytes)
+    var peak, nextScan = 0
+    # One lookahead scan can hold its index and picks while the current file stacks.
+    for i in countdown(ready.high, 0):
+      let file = ready[i]
+      var indexBytes, pickBytes, joinBytes = 0
+      indexBytes.addMemory(file.keySlots, sizeof(TraceKeys))
+      indexBytes.addMemory(file.entrySlots, sizeof(TraceEntry))
+      pickBytes.addMemory(file.pickSlots, sizeof(Pick))
+      var held = indexBytes
+      held.addMemory(pickBytes, 1)
+      held.addMemory(nextScan, 1)
+      held.addMemory(file.compatible, sizeof(int) + sizeof(TraceCorrection))
+      peak = max(peak, held)
+      # The join releases its copy of the keys before the scan collects picks.
+      joinBytes.addMemory(min(file.traces, JoinPlanChunk), sizeof(TraceKeys))
+      nextScan = indexBytes
+      nextScan.addMemory(max(pickBytes, joinBytes), 1)
+    result.addMemory(peak, 1)
+    result.addMemory(ready.capacity, sizeof(ReadyFile))
+    result.addMemory(ask.files.len, sizeof(FileFindings))
   except ValueError:
     raise newException(RefusedJobError, prefix & "The memory estimate overflows. " & budget)
-  if int64(estimate) > ask.memoryBudget:
-    raise newException(RefusedJobError, prefix & "The estimate is " & $estimate &
-      " bytes. " & budget)
+  if int64(result) > ask.memoryBudget:
+    raise newException(RefusedJobError, prefix & memoryWords(result) & " " & budget)
 
 iterator names(base, extension: string): string =
   yield base & extension
@@ -433,13 +463,15 @@ func countWords(counts: Counts): seq[string] =
       result.add n.plural("trace") & " " & $finding
 
 proc summary(answer: BruteStackResult; title: string; files: seq[BruteStackFile];
-    findings: seq[FileFindings]; intervalUs: float64; sectionWritten: bool): string =
+    findings: seq[FileFindings]; intervalUs: float64; sectionWritten: bool;
+        memory: string): string =
   result = title & " stacked " & answer.tracesStacked.plural("trace") & " from " &
     answer.filesStacked.plural("file") & " into " & answer.binsWithFold.plural("bin") &
     " with fold."
   if sectionWritten:
     result.add " The stack stores bin positions and leaves the source and receiver station " &
       "names blank."
+  result.add memory
   var total: Counts
   var names: seq[string] = @[]
   var unreadable, empty, offLine = 0
@@ -480,10 +512,10 @@ proc summary(answer: BruteStackResult; title: string; files: seq[BruteStackFile]
 proc bruteStackWork*(ask: sink BruteStackAsk; target: pointer;
     reply: BruteStackReply): JobWork {.jobMaker.} =
   ## Uses the first usable trace's interval and time grid. Compatible starts and lengths
-  ## extend the window. The budget is checked from keys alone. Files stack in list order.
+  ## extend the window. Before decoding, checks the kernel and overlapping file buffers
+  ## against the byte budget. Files stack in list order.
   ## Refuses a survey in an angle unit before it reads a file.
-  ## Counts the stacked traces that lie where their headers put them, for want of a station
-  ## in the survey.
+  ## Counts stacked traces using a header position for at least one missing station.
   ## Counts listed files that gave no trace and names up to five with their first read error.
   ## A recording that changes between passes or during accumulation fails the job.
   ## Reports a start rounded by SEG-Y and a bin centre read as unknown at (0, 0).
@@ -533,8 +565,11 @@ proc bruteStackWork*(ask: sink BruteStackAsk; target: pointer;
           findings[i].empty =
             if mine.component.isSome: "without a live trace of the component"
             else: "without a live trace"
-        if axis.planAxis(outcome.value.picked, findings[i]):
-          ready.add ReadyFile(index: i, stamp: outcome.value.stamp)
+        let compatible = axis.planAxis(read.picked, findings[i])
+        if compatible > 0:
+          ready.add ReadyFile(index: i, stamp: read.stamp, traces: read.traces,
+            keySlots: read.keySlots, entrySlots: read.entrySlots, pickSlots: read.picked.capacity,
+            compatible: compatible)
       elif outcome.failure.cancelled:
         raise newException(JobCancelledError, "cancelled")
       else:
@@ -544,11 +579,11 @@ proc bruteStackWork*(ask: sink BruteStackAsk; target: pointer;
       raise newException(JobCancelledError, "cancelled")
     var answer = BruteStackResult()
     let base = mine.folder / mine.stem
-    var part, precision = ""
+    var part, precision, memory = ""
     defer:
       if part.len > 0: fs.removeFile(part)
     if ready.len > 0:
-      mine.checkMemory(line, axis, opts)
+      memory = " " & memoryWords(mine.checkMemory(line, axis, ready, opts))
       args.ready = addr ready
       var acc: StackAccumulator[float32]
       proc take(i: int; outcome: sink ItemOutcome[FileScan]) {.gcsafe.} =
@@ -582,8 +617,9 @@ proc bruteStackWork*(ask: sink BruteStackAsk; target: pointer;
           var stacked = 0
           # The accumulator only counts what a call left out, so the traces to be counted
           # once added go in by calls of their own.
-          for filtered, byPosition in picked:
-            for headerPosition, part in byPosition:
+          for filtered in false..true:
+            for headerPosition in false..true:
+              template part: untyped = picked[filtered][headerPosition]
               if part.traces.len > 0:
                 let (failed, skipped) = (acc.failed, acc.skipped)
                 try:
@@ -637,7 +673,8 @@ proc bruteStackWork*(ask: sink BruteStackAsk; target: pointer;
               precision = writeSection(part, stack, system)
             except CatchableError as e:
               raise newException(IOError, "Cannot write " & base & ".sgy. " & firstLine(e.msg))
-    answer.said = summary(answer, title, mine.files, findings, axis.dt, part.len > 0) & precision
+    answer.said = summary(answer, title, mine.files, findings, axis.dt, part.len > 0, memory) &
+      precision
     clearCycleRoots()
     ctx.setPhase "publishing the stack"
     if not ctx.commit(): raise newException(JobCancelledError, "cancelled")

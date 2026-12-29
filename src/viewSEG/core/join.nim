@@ -611,7 +611,7 @@ func usable(x, y: float64): bool {.inline.} =
   abs(x) < Inf and abs(y) < Inf and not (x == 0 and y == 0)
 
 const
-  PlanChunk = 65_536 ## traces whose keys are copied at a time
+  JoinPlanChunk* = 65_536 ## Maximum number of trace keys copied at a time by planJoin.
   SharedRelations* = compiles((var k = initTraceKeys();
     discard k.applySurvey(initSurveyGeometry(), initSurveyGeometry())))
     ## parseSEG joins with the stations of one geometry and the relations of
@@ -635,7 +635,7 @@ proc planJoin*(file: ptr SeismicFile; g, relations: SurveyGeometry; opts: JoinOp
   ## without keys.
   let n = file[].len
   result = JoinPlan(traces: n, differ: [NaN, NaN])
-  var keys = newSeq[TraceKeys](min(n, PlanChunk))
+  var keys = newSeq[TraceKeys](min(n, JoinPlanChunk))
   # First the coordinates the headers give: every one of them at (0, 0) is a
   # header left empty, and the join fills it as if none were given.
   var t = 0

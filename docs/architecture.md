@@ -1214,14 +1214,17 @@ so the wait the user notices is never behind a long job.
   selection and kill rules as the CMP gather. It takes one inline, one crossline or the
   whole 2D line, with explicit RMS time–velocity pairs and a stretch mute. A header pass
   chooses the first usable sample interval and time grid, sizes the window from compatible
-  traces, and checks processSEG's memory estimate against the budget (1 GiB by default)
-  before decoding samples. Aligned starts extend the window, and an unknown start counts as
-  0 ms. The job reports traces with incompatible timing and files it cannot read, including
-  multiplexed SEG-D that needs a demultiplexed copy.
+  traces, and checks the estimated peak against the budget (1 GiB by default) before decoding
+  samples. It adds the current file's trace index, picks and selections to processSEG's kernel
+  estimate. Lookahead adds the next file's trace index and the larger of its picks and the key
+  copy used by the survey join. Aligned starts
+  extend the window, and an unknown start counts as 0 ms. The job reports traces with
+  incompatible timing and files it cannot read, including multiplexed SEG-D that needs
+  a demultiplexed copy.
   A survey in degrees, arc seconds or DMS is refused before any file is read. Metres, feet
-  and a unit not given are written as the section's measurement system. A stacked trace
-  whose source or receiver station the survey does not have, and which no station move
-  places, lies at its header's position, and the summary counts it once it is added.
+  and a unit not given are written as the section's measurement system. The summary counts
+  a stacked trace once when it is using a header position for at least one missing station.
+  A station move can supply the position for a missing receiver.
   The summary counts listed files that contributed no trace. It names up to five in list
   order, with the first error line from parseSEG when one is available. A recording that
   changes or is cut between the header pass and the end of its sum fails the job. The

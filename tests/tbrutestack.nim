@@ -19,6 +19,9 @@
 ## lookup nothing said that traces lay where their headers put them. Reading the join's
 ## change marks, or passing over the station moves, counted traces of known positions.
 ## Saying that the stack left station names blank even with no section gave a false note.
+## Counting only the kernel let a file whose headers alone exceeded the budget stack.
+## Dropping the checked sum overflowed when file buffers were added to the kernel estimate.
+## Counting only picks during lookahead missed the survey join's copy of the next file's keys.
 
 import std/[assertions, atomics, math, options, os, sequtils, strutils, tempfiles, times]
 import parseSEG
@@ -292,7 +295,7 @@ proc main*() =
         channelIncrement: 1, rcvLine: 10, fromReceiver: receiver, toReceiver: receiver,
         rcvIndex: 1)
     partial.addSps(SpsFile(relations: relations))
-    const words = "at the header's position (station not in the survey)"
+    const words = "using a header position for at least one missing station"
     proc said(name: string; records: seq[int]; moves = StationMoves(); shifted = -1): string =
       var rows: seq[Input] = @[]
       for record in records:
@@ -568,6 +571,68 @@ proc main*() =
       "estimate" in got.info.error and "budget is 1 byte" in got.info.error,
       "over-budget stack was not refused: " & got.info.error
     doAssert decodedFiles.load == 0, "an over-budget stack started decoding"
+
+  block stackMemory:
+    const
+      traceCount = 30_000
+      sampleCount = 2
+      headerBytes = traceCount * sizeof(TraceKeys)
+    let recording = write(dir / "dense.sgy",
+      newSeqWith(traceCount, Input(record: 1, channel: 1, centre: 1000, north: 1000,
+        samples: sampleCount)))
+    var dense = ask
+    dense.files = @[recording]
+    dense.folder = dir / "dense stack"
+    let kernel = bruteStackMemory(float32, 3, sampleCount, sampleCount, dense.workers,
+      velocityCacheBytes = 0)
+    doAssert kernel < headerBytes
+    dense.memoryBudget = headerBytes - 1
+    decodedFiles.store(0)
+    setJobHook(countDecode)
+    let refused = jobs.collect(dense)
+    setJobHook(nil)
+    doAssert refused.replies == 0 and decodedFiles.load == 0,
+      "stacked samples although headers alone exceeded the budget"
+    doAssert not dirExists(dense.folder)
+
+    let words = "The estimate is "
+    let bytes = refused.info.error.split(words)[1].split(' ')[0].parseInt
+    doAssert bytes > kernel + headerBytes, "picks and selections were missing"
+    dense.memoryBudget = bytes - 1
+    let short = jobs.collect(dense)
+    doAssert short.replies == 0 and words & $bytes & " bytes." in short.info.error,
+      "stack accepted a budget one byte short"
+    dense.memoryBudget = bytes
+    let exact = jobs.collect(dense)
+    doAssert exact.info.state == jsDone and exact.answer.tracesStacked == traceCount and
+      words & $bytes & " bytes." in exact.answer.said, "stack refused its exact budget"
+
+    let next = dir / "next dense.sgy"
+    copyFile(recording.path, next)
+    dense.files.add BruteStackFile(path: next)
+    let paired = jobs.collect(dense)
+    doAssert paired.replies == 0 and words in paired.info.error,
+      "the next file's index and picks were missing"
+    let pairedBytes = paired.info.error.split(words)[1].split(' ')[0].parseInt
+    doAssert pairedBytes >= bytes + 2 * headerBytes, "the survey join's key copy was missing"
+
+    dense.files.setLen(1)
+    dense.memoryBudget = 1
+    var lo = 1
+    var hi = high(int) div 2
+    while lo < hi:
+      let mid = lo + (hi - lo + 1) div 2
+      try:
+        discard bruteStackMemory(float32, 3, sampleCount, sampleCount, mid,
+          velocityCacheBytes = 0)
+        lo = mid
+      except ValueError:
+        hi = mid - 1
+    # The largest representable kernel estimate leaves less room than the trace index.
+    dense.workers = lo
+    let overflow = jobs.collect(dense)
+    doAssert overflow.replies == 0 and "The memory estimate overflows." in overflow.info.error,
+      "adding file memory did not report estimate overflow"
 
   block multiplexed:
     var mixed = ask
