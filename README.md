@@ -27,10 +27,8 @@ where they were recorded.
 - **Keep looking while jobs run.** Step through records while folder reports,
   survey imports or output run in the background. Check their progress and
   messages in the [Jobs window](docs/user/QUICKSTART.md#jobs). Panels keep their
-  component filters when returning to the same file. Step between files while frozen
-  plots keep their traces.
-  [Reopen with options](docs/user/QUICKSTART.md#reopen-with-options) ·
-  [New plot](docs/plot-window.md#new-plot)
+  component filters when returning to the same file.
+  [Reopen with options](docs/user/QUICKSTART.md#reopen-with-options)
 - **Keep the evidence.** Save the survey, references and trace edits in a
   project. What it finds it reports, and it never corrects your data by itself.
   No window writes into a source file; selected edits go into a separate
