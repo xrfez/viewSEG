@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+The Seismic plot keeps its zoom when the text size changes.
+
 Vibrator windows show the force at the new scale after **Reset settings** and after settings are
 imported. If a job holds the file, the window warns that the numbers use the previous scale and
 updates them when the file is free, even if the same file is reopened meanwhile.

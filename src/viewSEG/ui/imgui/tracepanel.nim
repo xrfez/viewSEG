@@ -184,6 +184,7 @@ type
     cursorHeader: seq[string] ## the header values it showed over the rows; none for none
     focus: FocusClicks ## a click selects only in a window that had the focus
     turned: Orientation ## the orientation the plot was drawn in last frame
+    textLine: float32 ## the height of a line of text last frame
     headerExtent: float32
       ## how much of the plot's length along time the display header took
       ## last frame (its rows, or its columns when time is across)
@@ -1488,16 +1489,18 @@ proc drawPlot(tp: var TracePanelUi; st: AppState; k: int; t: Theme; fonts: Fonts
     # the plot becomes larger than it), within the limits on the new size; a
     # turn keeps the traces and times shown or refits a fitted view. The
     # display header can change the plot's length along time with the
-    # selected time span left in view.
+    # selected time span left in view; another text size is a new plot size,
+    # whatever it does to the header.
     let limNow = p.viewLimits(view.columns)
     var after = if next.columns == 0 or turn.orientation != tp.turned:
         relimited(view, lim, limNow)
-      elif headerExtent != tp.headerExtent: keptFrom(view, limNow)
+      elif headerExtent != tp.headerExtent and lineH == tp.textLine: keptFrom(view, limNow)
       elif view.columns != next.columns or view.rows != next.rows:
         next.resized(view.columns, view.rows, limNow)
       else: view
     tp.turned = turn.orientation
     tp.headerExtent = headerExtent
+    tp.textLine = lineH
     var click = clNone
     tp.handleMouse(after, view, plot, turn, limNow, hovered, held, t, remember, menu, click,
       p, sorting)
