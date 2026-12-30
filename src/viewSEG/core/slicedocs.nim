@@ -27,9 +27,9 @@ type SliceOption* = enum
   slFolder = "slice.folder"
 
 const
-  NoCarry = "This recording's headers cannot be carried into the output (it has more than " &
-    "one record, is in Rev 3 extended recording mode, or its traces state their own shot's " &
-    "time): they are built from the options, as Rev 3."
+  NoCarry = "This recording's headers cannot be copied. It has more than one record, " &
+    "uses Rev 3 extended recording mode or relative time, or has traces that state their " &
+    "own shot's time. The slice gets new SEG-D Rev 3 headers."
   StartNoCarry* = "The copied headers cannot state a start other than the shot, so the " &
     "headers are written anew."
     ## Explains why a SEG-D slice of a SEG-D recording that starts off the shot is Rev 3.
@@ -139,7 +139,7 @@ func sliceDocs*(st: AppState): array[SliceOption, OptionDoc] =
   result[slAlign] = row(slAlign, "Alignment", alignTip(alignOf(book.align)), $book.align,
     Window & "align (nearest, linear, cubic or sinc).")
   result[slFormat] = row(slFormat, "Format",
-    if uncarried: NoCarry
+    if uncarried and book.format == sfkSegd: NoCarry
     elif segd and book.format == sfkSegd and book.startMs != 0: StartNoCarry
     else: "Write the sliced recording as SEG-D or SEG-Y.",
     $book.format, Window & "format (segd or segy).")

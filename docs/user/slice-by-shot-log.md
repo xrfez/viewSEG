@@ -125,6 +125,11 @@ From the top:
 - **Start (ms from the shot; negative is before):** 0 starts at the shot, a negative value
   includes time before it, and a positive value starts after it. The project remembers the
   start for both file and folder slices. The alignment handles starts between samples.
+  For SEG-Y, the trace header must hold the start exactly. In either direction from the
+  shot, the step is 0.001 ms through 32.767 ms, 0.01 ms through 327.67 ms, 0.1 ms through
+  3276.7 ms, 1 ms through 32767 ms and 10 ms through 327670 ms. Farther out, the step
+  increases again. If the start does not fit, the window gives the nearest value the header
+  can hold. Enter that value or choose SEG-D to keep the start you typed.
   A record can end before the shot if its length is shorter than the pre-shot interval.
   The end of the window must be under 2147 s from the shot. With a start other than 0, a
   SEG-D recording's headers are not kept in a SEG-D slice (see
@@ -134,8 +139,8 @@ From the top:
   and **Sinc** shift the part of the start between two samples out by that interpolation; Sinc is the
   most exact and the slowest. Hover an entry for the same in a sentence.
 - **Format:** **SEG-D** or **SEG-Y**. SEG-D reads "SEG-D (the source's revision)" when the
-  recording is SEG-D and the start is 0 (its headers are kept, see below) and "SEG-D Rev 3"
-  otherwise.
+  recording is SEG-D, its headers can be copied, the start is 0 and correlation is off.
+  Otherwise it reads "SEG-D Rev 3".
 - **Trace order:** the order of the traces in each record. **As in the recording** keeps the
   recording's order (by station, then channel). **By flag** puts all the components of one
   station together, the stations in order; **By component** puts all the vertical traces
@@ -160,7 +165,7 @@ components, about 1.2 MB to write."). The size is an estimate, in decimal units,
 for the shots that will be written. For SEG-D headers built from trace keys, the estimate
 uses the channel-set delay for the shared trace start and counts no separate Timestamp for
 those traces. The count is made in the background when the shot log,
-the record length or the alignment changes, and again when the recording's headers are read
+the start, the record length or the alignment changes, and when the recording's headers are read
 again; the window does not recompute it every frame. A second line says how the records will
 be numbered when it is not by the log's file numbers.
 
@@ -295,7 +300,8 @@ choose the folder again.
   to write is dropped with its reason, the file being written without it. A SEG-D output uses
   neither, and the boxes are not shown for it.
 - **What the output keeps of a SEG-D recording's headers.** When the recording is SEG-D, the
-  format is SEG-D and the start is 0, the file is written in the recording's own revision (Rev
+  format is SEG-D, the headers can be copied, the start is 0 and correlation is off,
+  the file is written in the recording's own revision (Rev
   2.1, say, not Rev 3) and its headers are the recording's: the general and extended headers,
   the channel sets with their filter and gain fields, and each trace's header blocks, a
   manufacturer's own among
@@ -340,7 +346,8 @@ choose the folder again.
   recording with such a start builds its headers from the options and the log, as Rev 3, and the
   shot is at 0 ms. The recording's extended header, its channel sets' filter and gain
   fields and the manufacturer's header blocks are then not in the file. The window says so
-  under **Format**, and Messages gives the reason, also for a folder.
+  under **Format** for a file and above **Slice the folder** for SEG-D recordings in a folder.
+  If the recording itself prevents copying, Messages gives that reason first.
 
 When a vendor header map names each trace's start time (see `vendormaps/README.md`), the slice
 reads the segments' start times from the trace headers and says so in Messages. A trace

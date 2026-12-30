@@ -781,10 +781,12 @@ The **Slice** row checks the shown file, shot table and running slice. Send
 `slice by shot log` with your own `cutOptions` and destination path `cutDest` at write
 level for the user's approval in Messages. Give the record length as `cutOptions.recordMs`
 and the start relative to the shot as `cutOptions.startMs`, both in milliseconds. A negative
-start is before the shot. Correlated slices require a start of 0. The command and job check
-the supplied values and recording. After a successful write, **Open the sliced file** gives the path for
-`show file`. The folder run belongs to the user. Its row checks the shot table and
-running file slice. Folder choices,
+start is before the shot. Correlated slices require a start of 0. For SEG-Y, a start that
+the trace header cannot hold exactly is refused before a job starts. The reply gives the
+nearest value the header can hold, for example -4001 ms for -4000.5 ms. SEG-D accepts
+the original start. The command and job check the supplied values and recording. After
+a successful write, **Open the sliced file** gives the path for `show file`. The folder run
+belongs to the user. Its row checks the shot table and running file slice. Folder choices,
 destination checks, shot counts and edits still being typed stay in the dialog.
 
 ### Leap seconds controls

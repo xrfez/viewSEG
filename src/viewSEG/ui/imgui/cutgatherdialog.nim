@@ -463,7 +463,7 @@ proc considerHeld(ui: var CutUi; st: AppState; opts: CutOptions; facts: Recordin
   if ui.cache != nil: st.holdRef(ui.heldFlight.job, ui.cache)
   want
 
-proc considerFolder(ui: var CutUi; st: AppState; opts: CutOptions) =
+proc considerFolder(ui: var CutUi; st: AppState; opts: CutOptions; canCheck: bool) =
   ## Starts the check of the chosen folder when what it depends on changed. Nothing is
   ## read until a folder is chosen, and nothing is checked while a run writes.
   ui.pollFolder(st)
@@ -471,7 +471,8 @@ proc considerFolder(ui: var CutUi; st: AppState; opts: CutOptions) =
   let li = st.shotTableListed
   var treated = ""
   for path, kind in st.forcedKinds: treated.add path & ':' & $ord(kind) & ';'
-  let key = if ui.srcFolder.len > 0 and li and ui.haveShots and usableRecordMs(ui.recordMs):
+  let key = if canCheck and ui.srcFolder.len > 0 and li and ui.haveShots and
+      usableRecordMs(ui.recordMs):
       ui.srcFolder & '\0' & $ui.shotsKey & '\0' & $opts.recordMs & '\0' & $opts.startMs &
         '\0' & $ord(ui.standard) &
         '\0' & $ord(ui.align) & '\0' & ui.folder & '\0' & treated & '\0' & $st.vendorGen &
@@ -498,20 +499,27 @@ proc drawFolder(ui: var CutUi; st: AppState; t: Theme; marks: var Marks; wide: f
   wrapped("Folder of recordings: " & (if ui.srcFolder.len > 0: ui.srcFolder else: "not chosen"),
     wide)
   marks.mark("cut.srcFolder " & ui.srcFolder)
-  let sweepWhy = if ui.correlated: st.sweepProblem(ui.recordMs, NaN, ui.startMs) else: ""
+  var optionWhy = opts.startProblem
+  if optionWhy.len == 0 and ui.correlated:
+    optionWhy = st.sweepProblem(ui.recordMs, NaN, ui.startMs)
+  ui.considerFolder(st, opts, optionWhy.len == 0)
   var why = ""
   if ui.srcFolder.len == 0: why = NeedSourceFolder
   elif not st.shotTableListed: why = "Load a shot log first."
   elif not usableRecordMs(ui.recordMs): why = "The record length is not usable."
   elif ui.folder.len == 0: why = NeedFolder
-  elif sweepWhy.len > 0: why = sweepWhy
+  elif optionWhy.len > 0: why = optionWhy
   elif ui.check.job != NoJob or ui.checkKey.len == 0 or ui.timingActive: why = FolderBeingRead
   elif ui.checked.reason.len > 0: why = ui.checked.reason
   elif ui.checked.refused.len > 0: why = ui.checked.refused
   elif ui.checked.countSliceable == 0: why = "No recording of the folder can be sliced."
   elif st.cutRunning: why = CutRunning
   if ui.srcFolder.len > 0:
-    if sweepWhy.len > 0:
+    if opts.standard == csSegdRev3 and opts.startMs != 0:
+      coloured("SEG-D recordings in this folder get new Rev 3 headers because the start " &
+        "is off the shot.", t.roles[rlTextDim], wide)
+      marks.mark("cut.folder.noCarry")
+    if optionWhy.len > 0:
       coloured(why, t.roles[rlWarning], wide)
       marks.mark("cut.folderRefused")
     elif ui.check.job != NoJob:
@@ -538,6 +546,7 @@ proc drawFolder(ui: var CutUi; st: AppState; t: Theme; marks: var Marks; wide: f
   if igButton((row.label & "##cut").cstring, ImVec2_c(x: 0, y: 0)): ui.startFolder(st, opts)
   igEndDisabled()
   marks.mark("cut.runFolder")
+  marks.mark("cut.folderWhy " & why)
   tip(if running: "The folder is being sliced; the Jobs window shows its progress"
       elif why.len > 0: why
       else: row.explain)
@@ -762,7 +771,6 @@ proc drawCut*(ui: var CutUi; st: AppState; t: Theme; marks: var Marks): CutDraw 
         marks.mark("cut.open")
         tip(rows[slOpen].explain)
     let folderOpts = ui.options(st, false, NaN) # the grouped orders need a recording's headers
-    ui.considerFolder(st, folderOpts)
     ui.drawFolder(st, t, marks, wide, folderOpts, rows[slFolder])
   igEnd()
   result.commands.add ui.posts

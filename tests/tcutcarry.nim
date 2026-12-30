@@ -7,6 +7,8 @@
 ## one or three components, each trace with two vendor blocks (a map names
 ## `firstSampleTime` in the first, in GPS microseconds).
 ##
+## Without the SEG-Y start check both jobs accepted -4000.5. Rounding a valid delay
+## moved the first sample on reopening. Checking Start first hid the two-record reason.
 ## Seen failing with the keys path forced for every source: "output is Rev 3,
 ## not Rev 2.1", the extended header, the filter fields and the vendor blocks
 ## lost. Seen failing with the start time left as the segment's: "start time of
@@ -29,7 +31,7 @@
 ## With the first timing word, or the sample skew, left as the source's: "first sample of
 ## trace 0 reads 1000 us late".
 
-import std/[algorithm, assertions, options, os, strutils, times]
+import std/[algorithm, assertions, math, options, os, strutils, times]
 import parseSEG
 import parseSEG/model/traceindex
 import parseSEG/segd/[reader, writer, headers, samples, rev3]
@@ -753,12 +755,37 @@ proc checkStarts(dir: string; jobs: Jobs) =
     of "rev3": makeRev3(path, 1)
     of "rev2": makeRecording(path, 1)
     else: makeSegy(path, 1)
+    block refusedStart:
+      const Why = "A SEG-Y header cannot state a start of -4000.5 ms; the nearest it can is " &
+        "-4001 ms."
+      let opts = initCutOptions(LongMs, -4000.5, standard = csSegy)
+      let log = @[Shot(timeUtcUs: some(sampleUs(10) + 4_000_500))]
+      let outDir = folder / "refused"
+      createDir(outDir)
+      let dest = outDir / "one.sgy"
+      let got = runCutOpened(jobs, path, dest, shotsInTime(log), opts, session = true)
+      var flight = jobs.startFolder(FolderPlan(folder: folder / "in", destFolder: outDir,
+        rows: log, opts: opts, cacheDir: dir / "cache", write: true), KnownFacts())
+      doAssert waitUntil(flight.over(jobs))
+      let (res, _) = flight.take()
+      doAssert res.files.len == 1
+      doAssert got.res.reason == Why and res.files[0].skip == Why,
+        "wrong -4000.5 refusal, file: " & got.res.reason & ", folder: " & res.files[0].skip
+      doAssert got.st == jsFailed and not fileExists(dest) and res.countWritten == 0
     for standard in CutStandard:
-      for startMs in [-200.0, 0.0, 200.0]:
+      var starts = @[-200.0, 0.0, 200.0]
+      for sign in [-1.0, 1.0]:
+        for ms in [32.766, 32.767, 32.77, 327.66, 327.67, 327.7, 3276.6, 3276.7, 3277.0,
+            32766.0, 32767.0, 32770.0, 327660.0, 327670.0, 327700.0]:
+          starts.add sign * ms
+      if standard == csSegdRev3:
+        starts.add [-4000.5, -40005.0, -200.345]
+      for startMs in starts:
         let opts = initCutOptions(LongMs, startMs, standard = standard)
         var text = ""
         for i in 0 ..< 3:
-          text.add $Files[i] & "," & $(sampleUs(FirstSamples[i]) - int64(startMs * 1000)) & "\n"
+          text.add $Files[i] & "," &
+            $(sampleUs(FirstSamples[i]) - int64(round(startMs * 1000))) & "\n"
         var m = initShotLogMap()
         m.hasHeader = false
         m.roles = @[crFileNumber, crTime]
@@ -776,7 +803,8 @@ proc checkStarts(dir: string; jobs: Jobs) =
               rows: log, opts: opts, cacheDir: dir / "cache", write: true), KnownFacts())
             doAssert waitUntil(flight.over(jobs)), name & " did not finish"
             let (res, _) = flight.take()
-            doAssert res.files.len == 1 and res.files[0].written, name & ": " & $res.files
+            doAssert res.files.len == 1, name & ": " & $res.files
+            doAssert res.files[0].written, name & ": " & $res.files
             dest = res.files[0].dest
             said = res.files[0].line
           else:
@@ -1311,6 +1339,12 @@ proc checkFallback(dir: string; jobs: Jobs) =
   let said = got.res.lines.join("|")
   doAssert "The headers were built from the options, not carried from the source: " &
     "the traces the shots read lie in more than one record" in said, said
+  let early = runCut(jobs, src, path, dir / "out" / "two-early.sgd", shotsOf(true),
+    initCutOptions(LengthMs, -2.0))
+  doAssert early.st == jsDone
+  let words = early.res.lines.join("|")
+  doAssert "more than one record of the recording, and the copied headers cannot state a start" in
+    words, "missing source or start reason: " & words
   var g = openSeismic(dir / "out" / "two.sgd", keys = true)
   defer: g.close()
   doAssert g.index.segdRecords[0].revision.major == 3

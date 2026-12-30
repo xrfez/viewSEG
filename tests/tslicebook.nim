@@ -162,7 +162,8 @@ proc main*() =
     problems.setLen 0
     let badStart = head & "(windows (slice (startMs -200 1))))"
     doAssert readLayout(badStart, "start.nif", problems).windows.slice.startMs == 0
-    doAssert problems.len == 1 and "(startMs) needs one number" in problems[0], $problems
+    doAssert problems.len == 1, $problems
+    doAssert "(startMs) needs one number" in problems[0], $problems
     problems.setLen 0
     let integerStart = head & "(windows (slice (startMs -200))))"
     doAssert readLayout(integerStart, "start.nif", problems).windows.slice.startMs == -200

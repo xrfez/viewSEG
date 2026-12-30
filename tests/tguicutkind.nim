@@ -6,6 +6,8 @@
 ## of -200 ms they say the headers are written anew, the size told is that file's, the grouped
 ## order is honoured, and Slice writes Rev 3.
 ##
+## With an unconditional carry explanation, SEG-Y promised Rev 3. Omitting relative
+## time left the Format tip incomplete.
 ## Seen to fail: with the slice command leaving the options' `treatKind` empty (the user's kind
 ## not passed to the job), "the cut by the chosen kind wrote nothing". With the start left out
 ## of what decides the Format entry, the size, or the agent's order row: "the dialog did not get
@@ -16,7 +18,7 @@
 ## Needs a display: run under
 ## `env -u WAYLAND_DISPLAY xvfb-run -a -s "-screen 0 1920x1080x24"`.
 
-import std/[monotimes, options, os, strutils]
+import std/[assertions, monotimes, options, os, strutils]
 import parseSEG
 import parseSEG/model/traceindex
 import viewSEG/core/[cutgather, geometry, shotlog, slicedocs, windowbook]
@@ -180,12 +182,21 @@ proc main*() =
       f.post(SlicePatch(startMs: some(-200.0))), proc (f: FrameInfo): bool =
       f.hasMark("cut.startMs -200.0") and not f.hasMark("cut.start.noCarry") and
         f.core.sliceDocs[slFormat].explain.startsWith("This recording's headers cannot"))
+    step("Format names relative time", proc (f: FrameInfo) = discard,
+      proc (f: FrameInfo): bool =
+      doAssert "relative time" in f.core.sliceDocs[slFormat].explain, "missing relative time"
+      true)
+    step("SEG-Y on the same recording", proc (f: FrameInfo) =
+      f.post(SlicePatch(format: some(sfkSegy))), proc (f: FrameInfo): bool =
+      if f.hasMark("cut.format SEG-Y.on"):
+        doAssert "Rev 3" notin f.core.sliceDocs[slFormat].explain, "SEG-Y promises Rev 3"
+        result = true)
     step("a continuous SEG-D recording", proc (f: FrameInfo) =
       var s = f.core.settings
       s.cutGather.recordMs = 400 # small records: the headers show in the size told
       f.apply Command(kind: ckSettings, settings: s)
       f.apply Command(kind: ckShowFile, panel: MainPanel, path: cont)
-      f.post(SlicePatch(startMs: some(0.0), order: some(sokComponent),
+      f.post(SlicePatch(startMs: some(0.0), format: some(sfkSegd), order: some(sokComponent),
         name: some("cont_slice.sgd"))),
       proc (f: FrameInfo): bool =
         keptSummary = f.summary

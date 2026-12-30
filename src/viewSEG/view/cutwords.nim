@@ -58,8 +58,8 @@ const
   CorrelatedNoCarry* = "The recording's own SEG-D headers are not carried: correlated " &
     "records are not the length of the recording's, so the headers are built from the options."
 func standardWords*(s: CutStandard; sourceSegd = false): string =
-  ## The words for a file format. A SEG-D source cut into SEG-D keeps its own
-  ## revision (the headers are its own); any other source gives Rev 3.
+  ## Format label. Set `sourceSegd` when the slice can copy the recording's
+  ## SEG-D headers and keep its revision. New SEG-D headers are Rev 3.
   if s == csSegy: FormatSegy
   elif sourceSegd: FormatSegdKeep
   else: FormatSegd

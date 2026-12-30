@@ -69,8 +69,10 @@ proc finishSps*(state: var AppState; job: JobInfo) =
 proc cutGatherCmd*(state: var AppState; cmd: Command;
     cutProblem: proc(state: AppState): string {.nimcall.}) =
   ## Starts slicing the shown recording at shots from the shot table.
-  ## `cutProblem` supplies any reason the slice must be refused.
-  let why = state.cutProblem()
+  ## Checks the recording and shot table with `cutProblem`, then the requested start
+  ## before queuing the job so the caller gets the reason for a refusal.
+  var why = state.cutProblem()
+  if why.len == 0: why = cmd.cutOptions.startProblem
   if why.len > 0:
     state.ignore(cmd, why)
     return

@@ -30,6 +30,9 @@
 ## Single-file and folder slices take the start typed in the dialog. Forcing zero
 ## in its options lost the 200 ms of pre-shot samples in the written SEG-D.
 ## Ignoring Start's active state leaves Slice ready while Start is being edited.
+## Removing the typing checks queued a count or folder check before Enter. Ignoring Start
+## selected a sweep at 20.5 ms. Without the SEG-Y check the window accepted -4000.5, and
+## without the folder warning a SEG-D slice lost headers without notice.
 ## VIEWSEG_SLICE_START_PICTURES saves the dialog at both starts and both scales.
 ##
 ## The menu item is clicked once: the dialog can open over the item's place, and a
@@ -53,8 +56,7 @@
 ## check after the valid length is restored and the folder is checked.
 ## Swapping "shot log" to "log shot" in that tip also fails the text check.
 ## The enabled button's long tip must match the glyphs laid out at TipWidth.
-## Not covered: a cut running (the file the cut needs is closed there) and a
-## correlation that is not possible (the tick is not drawn without a shown file).
+## Not covered: a cut running (the file the cut needs is closed there).
 ##
 ## Seen to fail: with the index-width assert expecting 2 bytes, the compile
 ## stopped (static assertion failed: "ImDrawIdx is not 2 bytes").
@@ -62,11 +64,12 @@
 ## Needs a display: run under
 ## `env -u WAYLAND_DISPLAY xvfb-run -a -s "-screen 0 1920x1080x24"`.
 
-import std/[atomics, monotimes, options, os, strutils]
+import std/[assertions, atomics, importutils, monotimes, options, os, strutils]
 import parseSEG
-import viewSEG/core/[cutcorrelate, cutfolderjobs, geometry, outputbinary, outputtext, references, shotlog,
-  slicedocs, state, threads, windowbook]
-import viewSEG/ui/imgui/[app, cutgatherdialog, shell]
+import viewSEG/core/[cutcorrelate, cutfolderjobs, geometry, outputbinary, outputtext, references,
+  shotlog, slicedocs, state, threads, windowbook]
+import viewSEG/ui/imgui/[app, shell]
+import viewSEG/ui/imgui/cutgatherdialog {.all.}
 from viewSEG/ui/imgui/explainmenu import TipWidth
 import viewSEG/view/[cutwords, outputwords]
 import imguin/cimgui
@@ -528,13 +531,27 @@ proc main*() =
         doAssert f.savePng(dir / "cut-dialog.png"), "cannot save the dialog"
       shot = true
     step("the picture", picture, proc (f: FrameInfo): bool = true)
+    privateAccess(FrameInfo)
+    const BadStart = "A SEG-Y header cannot state a start of -4000.5 ms; the nearest it can " &
+      "is -4001 ms."
+    proc timingJobs(f: FrameInfo): seq[JobId] =
+      result = @[]
+      for job in f.core.jobs.list:
+        if job.spec.title.startsWith("Count shots") or job.spec.title == "Check folder":
+          result.add job.id
     proc editStart(value: string; edited: proc (f: FrameInfo): bool; checkTyping = false) =
+      var before: seq[JobId] = @[]
       step("start " & value, proc (f: FrameInfo) =
+        before = f.timingJobs
         clicks = 0
         f.click(f.markOf("cut.start").centre), proc (f: FrameInfo): bool =
         inc clicks
-        if checkTyping and clicks == 3:
-          doAssert f.why == CountingShots, "Slice was ready while Start was active"
+        if checkTyping and clicks in 3..8:
+          doAssert f.timingJobs == before, "a count or check started while typing"
+          if f.hasMark("cut.srcFolder " & many):
+            doAssert f.hasMark("cut.folderWhy " & FolderBeingRead), "folder ready while typing"
+          else:
+            doAssert f.why == CountingShots, "Slice was ready while Start was active"
         if clicks == 4: f.typeText(value)
         if clicks == 8:
           f.pressKey(skEnter, true)
@@ -560,6 +577,16 @@ proc main*() =
     step("the initial start is zero", proc (f: FrameInfo) = discard,
       proc (f: FrameInfo): bool = f.hasMark("cut.startMs 0.0"))
     startPictures("zero")
+    proc format(f: FrameInfo; kind: SliceFormatKind) =
+      f.apply Command(kind: ckWindows, window: widSlice,
+        windowPatch: WindowPatch(slice: SlicePatch(format: some(kind))))
+    step("SEG-Y start", proc (f: FrameInfo) = f.format(sfkSegy),
+      proc (f: FrameInfo): bool = f.hasMark("cut.format SEG-Y.on"))
+    editStart("-4000.5", proc (f: FrameInfo): bool =
+      doAssert f.why == BadStart and f.summary.len == 0, "file accepted -4000.5: " & f.why
+      true)
+    step("back to SEG-D", proc (f: FrameInfo) = f.format(sfkSegd),
+      proc (f: FrameInfo): bool = f.hasMark("cut.format SEG-D Rev 3.on"))
     editStart("-200", proc (f: FrameInfo): bool = f.core.windows.slice.startMs == -200 and
       f.hasMark("cut.startMs -200.0") and f.summary.len > 0 and f.why.len == 0, checkTyping = true)
     step("a SEG-Y recording has no headers to copy", proc (f: FrameInfo) = discard,
@@ -623,9 +650,18 @@ proc main*() =
       doAssert f.core.settings.cutGather.correlated, "the tick was not remembered"
       doAssert not f.hasMark("cut.correlate.noCarry"), "a SEG-Y recording has no headers to carry"
       f.hasMark("cut.correlate.on"))
-    editStart("20.5", proc (f: FrameInfo): bool = f.why == CorrelatedStartWhy and
-      f.hasMark("cut.startMs 20.5") and f.core.settings.cutGather.correlated and
-      not f.hasMark("cut.correlate.on"))
+    step("a folder with a valid sweep", proc (f: FrameInfo) =
+      f.click(f.markOf("cut.chooseFolder").centre), proc (f: FrameInfo): bool =
+      f.hasMark("cut.srcFolder " & many) and f.markNames("cut.folderCheck ").len > 0 and
+        f.ui.cut.options(f.core, false).sweepPath.len > 0)
+    editStart("20.5", proc (f: FrameInfo): bool =
+      doAssert f.ui.cut.options(f.core, false).sweepPath.len == 0, "off-shot sweep selected"
+      doAssert f.hasMark("cut.folderRefused") and f.hasMark("cut.folderWhy " & CorrelatedStartWhy),
+        "folder allowed correlation at 20.5"
+      f.why == CorrelatedStartWhy and f.hasMark("cut.startMs 20.5") and
+        f.core.settings.cutGather.correlated and not f.hasMark("cut.correlate.on"))
+    step("clear the folder", proc (f: FrameInfo) = f.ui.cut.setSourceFolder(""),
+      proc (f: FrameInfo): bool = f.hasMark("cut.srcFolder "))
     editStart("0", proc (f: FrameInfo): bool = f.hasMark("cut.correlate.on"))
     var corrShot = false
     proc corrPicture(f: FrameInfo) =
@@ -893,12 +929,29 @@ proc main*() =
       true)
     step("scroll to the start box", proc (f: FrameInfo) = discard,
       proc (f: FrameInfo): bool = f.inView("cut.start"))
+    var checkedBefore: seq[JobId] = @[]
+    step("remember the last folder check", proc (f: FrameInfo) = checkedBefore = f.timingJobs,
+      proc (f: FrameInfo): bool = true)
+    editStart("-4000.5", proc (f: FrameInfo): bool =
+      doAssert f.hasMark("cut.folderRefused"), "folder accepted -4000.5"
+      doAssert f.timingJobs == checkedBefore, "folder checked an invalid start"
+      true)
+    dimmed("inexact SEG-Y start", BadStart, proc (f: FrameInfo) = discard,
+      proc (f: FrameInfo): bool = true)
+    step("SEG-D folder off the shot", proc (f: FrameInfo) = f.format(sfkSegd),
+      proc (f: FrameInfo): bool =
+      if f.hasMark("cut.format SEG-D Rev 3.on"):
+        doAssert f.hasMark("cut.folder.noCarry"), "no folder header warning"
+        result = true)
+    step("back to SEG-Y", proc (f: FrameInfo) = f.format(sfkSegy),
+      proc (f: FrameInfo): bool = f.hasMark("cut.format SEG-Y.on") and f.inView("cut.start"))
     editStart("-1200", proc (f: FrameInfo): bool =
       f.hasMark("cut.startMs -1200.0") and
       f.hasMark("cut.folderCheck 1 recording of 3 files can be sliced (2 shots)."))
     editStart("-200", proc (f: FrameInfo): bool =
       f.hasMark("cut.startMs -200.0") and
-      f.hasMark("cut.folderCheck 1 recording of 3 files can be sliced (3 shots)."))
+      f.hasMark("cut.folderCheck 1 recording of 3 files can be sliced (3 shots)."),
+      checkTyping = true)
     pressStep("Slice the folder with a pre-shot start", "cut.runFolder",
       proc (f: FrameInfo): bool = fileExists(fx.dir / "out" / "a_slice.sgy"))
     step("the first trace holds the pre-shot samples", proc (f: FrameInfo) = discard,

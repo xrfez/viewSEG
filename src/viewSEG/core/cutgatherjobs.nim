@@ -10,14 +10,14 @@
 ## components (the receivers of the plan) as its traces, channel 1 to the
 ## number of components. The record number is the shot's file number when
 ## every shot has a usable one that increases in time order, else 1 to N in
-## time order; the result says which. The output is SEG-D Rev 3 (IEEE
-## float32) or SEG-Y, as `CutOptions.standard` says.
+## time order. The result says which.
 ##
-## Each written trace has the keys of the plan (`sliceKeys`) with the record
-## and channel above. Its time is the instant of its first sample, recorded as
-## such, so the SEG-D header's time zero is the shot instant to the
-## microsecond. A point index that does not fit the writer is written as 0
-## and counted; a shot that is not written is not in that count.
+## SEG-D headers built from trace keys are Rev 3 with time zero at the shot. A slice
+## at the shot without correlation can copy eligible SEG-D headers, keeping the source
+## revision and subtracting the channel-set delay from the first sample's time to set
+## the record time. SEG-Y stores the exact start in its delay and time scalar.
+## A point index that does not fit the writer is written as 0 and counted only for
+## shots that are written.
 ##
 ## The plan is made once for the run. One thread does everything: the job's
 ## own. Shots are cut in time order; after each shot every overlap between
@@ -745,8 +745,6 @@ proc cutGather*(ctx: JobContext; file: ptr SeismicFile; source, dest: string;
       var noCarry =
         if correlating: "correlated records are not the length of the recording's"
         elif opts.standard == csSegy: "the output is SEG-Y"
-        # a copied channel set keeps its start, so a reader would draw the shot off 0 ms
-        elif opts.startMs != 0: "the copied headers cannot state a start other than the shot"
         else: ""
       if noCarry.len == 0:
         readingSource:
@@ -755,6 +753,10 @@ proc cutGather*(ctx: JobContext; file: ptr SeismicFile; source, dest: string;
             fs.mappedRead(source, headers = true)
           noCarry = carryRefusal(file[], plan, rows,
             proc () {.gcsafe.} = ctx.checkCancelled())
+        # A copied channel set keeps its start, so a reader would draw the shot off 0 ms.
+        if opts.startMs != 0:
+          if noCarry.len > 0: noCarry.add ", and "
+          noCarry.add "the copied headers cannot state a start other than the shot"
       let candidate = noCarry.len == 0
       let outSamples = if correlating: listen else: plan.samples
       # What the output says about itself (keys path only): text cards in SEG-Y's textual

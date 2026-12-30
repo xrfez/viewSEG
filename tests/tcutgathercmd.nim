@@ -3,6 +3,7 @@
 ## missing), and with both it starts the cut job, writes the new file, logs the
 ## job's result sentences and keeps the outcome line and the file's path.
 ##
+## Without the command's SEG-Y start check the answer allowed -4000.5 and queued a job.
 ## Seen to fail: with the command doing nothing, "the cut wrote no file". With
 ## the refusal not naming what is missing, "the refusal does not say what is
 ## missing". With the result's sentences not logged, "the result is not in the
@@ -185,7 +186,7 @@ proc main*() =
       "cutOptions": {"recordMs": 1000, "startMs": -1200.5}}), applied)
     let ask = parseJson(parseJson(answer)["content"][0]["text"].getStr)
     doAssert not applied and ask{"status"}.getStr == "asked", answer
-    doAssert st.answer(ask["ask"].getStr, aaOnce) == ""
+    doAssert st.answer(ask["ask"].getStr, aaRun) == ""
     st.takeAsks()
     doAssert st.settle(not st.cutRunning and fileExists(beforeShot)), st.cutOutcome
     var early = openSeismic(beforeShot, keys = true)
@@ -196,6 +197,13 @@ proc main*() =
     early.close()
     doAssert samples.shape[1] == 500 and samples[0, 0] == 400 and samples[0, 499] == 899,
       "the record ending before the shot did not keep the requested samples"
+    let rounded = dir / "out" / "rounded.sgy"
+    let reply = st.runCommand(Frontend(), $(%*{"kind": "slice by shot log", "cutDest": rounded,
+      "cutOptions": {"standard": "csSegy", "recordMs": 1000, "startMs": -4000.5}}), applied)
+    let refusal = parseJson(parseJson(reply)["content"][0]["text"].getStr)
+    doAssert refusal{"ignored"}.getBool and not st.cutRunning, "accepted -4000.5: " & reply
+    doAssert "A SEG-Y header cannot state a start of -4000.5 ms; the nearest it can is -4001 ms." in
+      $refusal["messages"], reply
     discard st.shutdown()
 
   block slice_position_card:

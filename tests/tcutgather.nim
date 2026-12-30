@@ -4,6 +4,8 @@
 ## from the wrong field, the NaN replaced by 0, untimed rows kept, an
 ## unstable sort, `increasing` always true, a size term left out, and the
 ## checks removed.
+## Without the SEG-Y delay check, a start just past each scalar's range was accepted.
+## Applying it to SEG-D refused a valid start.
 ## The SEG-D estimate was also seen overcounting a 32-byte Timestamp per trace.
 ##
 ## The sliding buffer and `cutOne` were seen to fail with: a piece's samples
@@ -164,6 +166,21 @@ proc main*() =
     c.pointIndex = some(-1'i64)
     let sh = shotsInTime([a, b, c, untimed(9)])
     doAssert sh.pointIndexOutOfRange == 2, $sh.pointIndexOutOfRange
+
+  block headerStarts:
+    for sign in ["-", ""]:
+      for (asked, nearest) in [("32.768", "32.77"), ("327.68", "327.7"), ("3276.8", "3277"),
+          ("32768", "32770"), ("327680", "327700"), ("4000.5", "4001"), ("40005", "40010"),
+          ("200.345", "200.35"), ("3276.75", "3277"), ("0.0001", "0")]:
+        let start = parseFloat(sign & asked)
+        let held = if nearest == "0": nearest else: sign & nearest
+        let expected = "A SEG-Y header cannot state a start of " & sign & asked &
+          " ms; the nearest it can is " & held & " ms."
+        doAssert checkOptions(initCutOptions(1000, start, standard = csSegy), 2) == expected,
+          "wrong SEG-Y start advice for " & sign & asked
+        doAssert checkOptions(initCutOptions(1000, start), 2) == "", "SEG-D refused " & sign & asked
+        doAssert checkOptions(initCutOptions(1000, parseFloat(held), standard = csSegy), 2) == "",
+          "SEG-Y refused its suggestion " & held
 
   block check_options:
     doAssert checkOptions(initCutOptions(1000.0), 2.0) == ""

@@ -12,9 +12,11 @@
 
 import std/[algorithm, math, options, sets, strutils, tables, times]
 import parseSEG
+from parseSEG/private/segyencode import scaledTime, timeScalarFor
 import processSEG/continuous/slice
 import processSEG/core/workspace
 from ./join import JoinUnits
+from ./valuetext import exactText
 import ./[components, outputbinary, outputtext, recordingkind, shotlog]
 
 type
@@ -32,7 +34,7 @@ type
     recordMs*: float64 ## Record length, ms; a whole number of samples.
     startMs*: float64
       ## Milliseconds from the shot. Negative starts before it. Correlation uses 0. The headers
-      ## are carried only at 0, else built from keys.
+      ## are carried only at 0, else built from keys. SEG-Y must hold the start exactly.
     align*: SliceAlign
     standard*: CutStandard
     units*: JoinUnits
@@ -316,9 +318,20 @@ func receiverOrder*(plan: SlicePlan, order: CutOrder): tuple[order: seq[int], co
       of coAsSource: discard
       if result == 0: result = cmp(a, b))
 
+func startProblem*(opts: CutOptions): string =
+  ## Gives the nearest start in ms the SEG-Y trace header can state, or "" for an
+  ## exact start or SEG-D. The delay and its scalar must agree with the text header.
+  result = ""
+  if opts.standard == csSegy:
+    let scalar = timeScalarFor([opts.startMs])
+    let nearest = applyScalar(scaledTime(opts.startMs, scalar), scalar)
+    if nearest != opts.startMs:
+      result = "A SEG-Y header cannot state a start of " & exactText(opts.startMs) &
+        " ms; the nearest it can is " & exactText(nearest) & " ms."
+
 func checkOptions*(opts: CutOptions, dtMs: float64): string =
-  ## "" when the options can be cut at sample interval `dtMs`, else a
-  ## sentence saying what is wrong.
+  ## "" when the window fits the sample interval `dtMs` and the output header,
+  ## else a sentence saying what is wrong.
   if dtMs.isNaN or dtMs <= 0:
     result = "The sample interval is not known."
   elif opts.recordMs.isNaN or opts.startMs.isNaN or opts.recordMs.classify == fcInf or
@@ -333,6 +346,8 @@ func checkOptions*(opts: CutOptions, dtMs: float64): string =
         " ms each)."
     elif (opts.startMs + opts.recordMs) * 1000 > MaxEndUs:
       result = "The window ends too late for the file: its end must be under 2147 s."
+    else:
+      result = opts.startProblem
 
 type
   FetchProc* = proc (row, first, count: int, dst: var openArray[float32]): bool {.closure.}
