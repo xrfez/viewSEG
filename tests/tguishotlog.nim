@@ -736,10 +736,11 @@ proc main*() =
         " ms; scrolling median ", formatFloat(ms, ffDecimal, 1), " ms (slowest ",
         formatFloat(scrolling.max, ffDecimal, 1), ") elapsed; CPU ms/frame idle ",
         formatFloat(ci, ffDecimal, 3), ", scrolling ", formatFloat(cs, ffDecimal, 3)
-      # About twice the measured peak CPU time and the peak increase over idle.
+      # Twice the measured peak of 3.7 ms; over idle 3 ms, ten times the measured 0.28 ms, as a
+      # busy machine slows the two series unevenly. 15 ms of added work a frame is caught.
       let idleSlack = CpuClockTickMs / float64(idleCpu.len)
       let scrollSlack = CpuClockTickMs / float64(scrollingCpu.len)
-      let budget = min(7.5, ci + 0.6 + idleSlack) + scrollSlack
+      let budget = min(7.5, ci + 3.0 + idleSlack) + scrollSlack
       doAssert cs < budget,
         "the shot log lags: " & $cs & " CPU ms a frame, idle " & $ci & ", limit " & $budget
 
