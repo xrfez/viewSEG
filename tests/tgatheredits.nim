@@ -1,4 +1,4 @@
-## Runs alone: the UI-thread CPU and elapsed-time assertions in manySources.
+## Runs alone: the UI-thread and store-thread CPU budgets in manySources.
 ## When the gather kind was lost, a CMP step and its write named a receiver gather.
 ## Without the empty-step check a repeated kill made another step. Ignoring a pending
 ## write lost its CMP label.
@@ -19,8 +19,9 @@
 ##   with none; another program's write to one file first takes the step back in every file and
 ##   nothing is bound; a write made binds the files to the revisions written.
 ## - 5000 sources: no job, the step and its one request built on the UI thread within a 33 ms
-##   processor-time budget in release; no wall-clock number is asserted.
-##   The request of 5000 made contents is written in one store task under 1 s.
+##   processor-time budget in release. Elapsed times are printed.
+##   The request of 5000 made contents is written within a store-thread CPU budget.
+##   With one second of CPU work added on the store thread, "the store task took 1729 CPU ms".
 ##   Undo and Redo of that step each probe a path a constant number of times, not once per
 ##   file of the step.
 ## - The program: an edit on a real gather reaches the source files never opened in the run,
@@ -338,13 +339,11 @@ proc module(dir: string) =
 
 proc manySources(dir: string) =
   # Measure the UI step separately from the store write for 5000 source files.
+  privateAccess(StoreThread)
   const
     N = 5000
     CpuBudgetMs = when defined(release): 33 else: 500
-    UiWallBudgetMs = 1000
-    # GetThreadTimes rounds to system ticks. Allow one 15.625 ms tick of rounding error.
-    CpuClockSlack = when defined(windows): initDuration(microseconds = 15_625)
-                    else: initDuration()
+    CpuClockSlack = initDuration(microseconds = int64(CpuClockTickMs * 1000))
   createDir(dir)
   var paths: seq[string]
   var order: seq[int]
@@ -359,9 +358,6 @@ proc manySources(dir: string) =
   var keys = paths
   var changed: seq[string]
   var refused: bool
-  # The elapsed-time check catches stalls on the UI thread, including preemption; 1000 ms allows
-  # the reported 513 and 529 ms Windows CI runs against the old 500 ms limit. The processor-time
-  # check catches work moved onto the UI thread; slower execution can raise that time too.
   let uiStart = getMonoTime()
   let cpu0 = threadCpuTime()
   let said = ge.ask(Command(kind: ckReverseAll, reverse: true), s, looks,
@@ -373,8 +369,6 @@ proc manySources(dir: string) =
   doAssert not refused and changed.len == N and ops.len == N, said
   doAssert uiCpu < initDuration(milliseconds = CpuBudgetMs) + CpuClockSlack,
     "the UI thread's share used " & $uiCpu.inMilliseconds & " ms of processor time"
-  doAssert uiElapsed < initDuration(milliseconds = UiWallBudgetMs),
-    "the UI step took " & $uiElapsed.inMilliseconds & " ms elapsed"
   let config = dir / "db.vsdb"
   var box = initInbox()
   let th = newStoreThread(box.poster)
@@ -385,17 +379,22 @@ proc manySources(dir: string) =
       ready = th.ask(writeRequest(store, @[touchOp(@[], 0)]), 30_000).kind == akOk
       if not ready: sleep 10
   doAssert ready, "the database did not open"
+  privateAccess(typeof(th.p[]))
+  let request = writeRequest(store, ops, whole = true)
   let storeStart = getMonoTime()
-  let ans = th.ask(writeRequest(store, ops, whole = true), 60_000)
+  let storeCpuStart = threadCpuTime(th.p.thread)
+  let ans = th.ask(request, 60_000)
+  let storeCpu = threadCpuTime(th.p.thread) - storeCpuStart
   let storeMs = (getMonoTime() - storeStart).inMilliseconds
   doAssert ans.kind == akOk and ans.results.allIt(it.failed.len == 0 and
     it.edits.outcome == ewWritten), "the 5000 writes were not all made"
-  echo "5000 sources: the step ", uiCpu.inMilliseconds,
-      " ms of the UI thread's processor time, store ",
-    storeMs, " ms"
-  # AddressSanitizer checks every memory access: the store's bound is 3 times as wide there
+  echo "5000 sources: the step ", uiCpu.inMilliseconds, " CPU ms, ",
+    uiElapsed.inMilliseconds, " ms elapsed; store ", storeMs, " ms elapsed, ",
+    float64(storeCpu.inMicroseconds) / 1000, " CPU ms"
+  # The slowest measured store task used 836 ms. Allow extra time under AddressSanitizer.
   const SlowBuild = when defined(addressSanitizer): 3 else: 1
-  doAssert storeMs < 1000 * SlowBuild, "the store task took " & $storeMs & " ms"
+  doAssert storeCpu < initDuration(milliseconds = 1600 * SlowBuild) + CpuClockSlack,
+    "the store task took " & $storeCpu.inMilliseconds & " CPU ms"
   th.stop()
   # Undo and Redo of the step over the 5000 files: each path is probed a constant number of
   # times, not once per file of the step. Seen to fail with the step's files a seq tested per

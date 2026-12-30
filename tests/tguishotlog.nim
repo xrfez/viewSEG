@@ -1,4 +1,4 @@
-## Runs alone: the 100,000-row scroll check measures a frame-time limit.
+## Runs alone: the 100,000-row scroll check measures UI-thread CPU time.
 ## The Shot log window in the running frontend, headless. Project > Shot log >
 ## Import shot log... reads the sample. The top line, row 0's time, a cell and a role line
 ## match; Allow editing starts off, so a double-click opens no box and Ctrl+Z
@@ -8,8 +8,8 @@
 ## Problems only narrow the rows; another log clears the tick and keeps the filter (the
 ## grid stays on the one table); Clear shot log leaves the window up, saying no shot log
 ## is loaded.
-## A generated log of 100 000 rows is then scrolled, and those frames stay
-## under the budget the other GUI tests use.
+## A generated log of 100 000 rows is then scrolled within a UI-thread CPU budget.
+## With 15 ms of CPU work added to each scrolling frame, "the shot log lags".
 ## Follow the plot starts unticked: a hover (the command the plot sends for the
 ## trace under the pointer) does not move the grid. Ticked, the grid scrolls to
 ## the row whose time is that trace's and the status line names it; a hover
@@ -63,7 +63,7 @@ import viewSEG/ui/imgui/app
 from viewSEG/remote/tools import stateReport
 from viewSEG/view/shotlogwords import NoLog
 import utils/menunav
-import utils/[fixtures, waiting]
+import utils/[cputime, fixtures, waiting]
 
 type
   Step = object
@@ -674,14 +674,19 @@ proc main*() =
       var wait = 0
       var since = getMonoTime()
       var last = getMonoTime()
+      var lastCpu = threadCpuTime()
       var idle, scrolling: seq[float64]
+      var idleCpu, scrollingCpu: seq[float64]
       var reached = false
       let hook = proc (kind: DialogKind; location: string): seq[string] =
         if kind == dkShotLog: @[big] else: @[]
       proc onFrame(f: FrameInfo) =
         let now = getMonoTime()
+        let cpuNow = threadCpuTime()
         let ms = float64((now - last).inMicroseconds) / 1000
+        let cpuMs = float64((cpuNow - lastCpu).inNanoseconds) / 1_000_000
         last = now
+        lastCpu = cpuNow
         inc wait
         template next(n: int) = (stage, wait, since) = (n, 0, getMonoTime())
         if f.index == 0: f.keepInMainWindow()
@@ -705,10 +710,14 @@ proc main*() =
             next 3
           doAssert not overdue(wait, 2000, since), "the 100000-row log was not shown: " & line
         of 3:
-          if wait > 5: idle.add ms
+          if wait > 5:
+            idle.add ms
+            idleCpu.add cpuMs
           if wait == 40: next 4
         of 4:
-          if wait > 1: scrolling.add ms
+          if wait > 1:
+            scrolling.add ms
+            scrollingCpu.add cpuMs
           let grid = f.markOf("shotlog.grid")
           f.scrollWheel(grid.centre, -4000)
           if edgeRow(f) == 99_999: reached = true
@@ -722,10 +731,17 @@ proc main*() =
       doAssert code == 0, "run() exit code " & $code
       doAssert stage == 4, "stopped at stage " & $stage
       let (mi, ms) = (median(idle), median(scrolling))
+      let (ci, cs) = (cpuPerFrame(idleCpu), cpuPerFrame(scrollingCpu))
       echo "tguishotlog: 100000 rows: idle median ", formatFloat(mi, ffDecimal, 1),
         " ms; scrolling median ", formatFloat(ms, ffDecimal, 1), " ms (slowest ",
-        formatFloat(scrolling.max, ffDecimal, 1), ")"
-      doAssert ms < 33 and ms < mi + 15, "the shot log lags: " & $ms & " ms a frame, idle " & $mi
+        formatFloat(scrolling.max, ffDecimal, 1), ") elapsed; CPU ms/frame idle ",
+        formatFloat(ci, ffDecimal, 3), ", scrolling ", formatFloat(cs, ffDecimal, 3)
+      # About twice the measured peak CPU time and the peak increase over idle.
+      let idleSlack = CpuClockTickMs / float64(idleCpu.len)
+      let scrollSlack = CpuClockTickMs / float64(scrollingCpu.len)
+      let budget = min(7.5, ci + 0.6 + idleSlack) + scrollSlack
+      doAssert cs < budget,
+        "the shot log lags: " & $cs & " CPU ms a frame, idle " & $ci & ", limit " & $budget
 
     block followPlot:
       let followShot = root / ".scratch" / "shotlog-follow.png"

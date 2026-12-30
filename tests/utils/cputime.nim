@@ -7,8 +7,12 @@
 
 import std/times
 
+const
+  CpuClockTickMs* = when defined(windows): 15.625 else: 0.0
+    ## The tick allowance in milliseconds for the Windows CPU clock.
+
 when defined(windows):
-  import std/winlean
+  import std/[math, winlean]
 
   proc getCurrentThread(): Handle {.stdcall, dynlib: "kernel32", importc: "GetCurrentThread".}
 
@@ -19,21 +23,45 @@ when defined(windows):
     ## 100 ns units.
     (int64(f.dwHighDateTime) shl 32) or int64(uint32(f.dwLowDateTime))
 
-  proc threadCpuTime*(): Duration =
-    ## The kernel and user time the calling thread has used so far. Use differences of readings
-    ## and allow for the system tick (about 15.6 ms) despite FILETIME's 100 ns units.
+  proc threadCpuTime(thread: Handle): Duration =
     var created, exited, kernel, user: FILETIME
-    doAssert getThreadTimes(getCurrentThread(), created, exited, kernel, user) != 0
-    initDuration(nanoseconds = (ticks(kernel) + ticks(user)) * 100)
+    doAssert getThreadTimes(thread, created, exited, kernel, user) != 0
+    result = initDuration(nanoseconds = (ticks(kernel) + ticks(user)) * 100)
+
+  proc threadCpuTime*(): Duration =
+    ## The calling thread's CPU time. Allow for the system tick (about 15.6 ms).
+    threadCpuTime(getCurrentThread())
+
+  proc threadCpuTime*[T](thread: Thread[T]): Duration =
+    ## The live thread's CPU time. Allow for the system tick (about 15.6 ms).
+    threadCpuTime(thread.handle)
 else:
-  import std/posix
+  import std/[algorithm, posix]
+
+  proc threadCpuTime(clock: ClockId): Duration =
+    var ts: Timespec
+    doAssert clock_gettime(clock, ts) == 0
+    result = initDuration(seconds = int64(ts.tv_sec), nanoseconds = int64(ts.tv_nsec))
 
   proc threadCpuTime*(): Duration =
     ## The processor time the calling thread has used so far. Only differences of it mean
     ## something.
-    var ts: Timespec
-    doAssert clock_gettime(CLOCK_THREAD_CPUTIME_ID, ts) == 0
-    initDuration(seconds = int64(ts.tv_sec), nanoseconds = int64(ts.tv_nsec))
+    threadCpuTime(CLOCK_THREAD_CPUTIME_ID)
+
+  proc threadCpuTime*[T](thread: Thread[T]): Duration =
+    ## The processor time the live thread has used so far.
+    var clock: ClockId
+    doAssert pthread_getcpuclockid(Pthread(thread.handle), clock) == 0
+    result = threadCpuTime(clock)
+
+func cpuPerFrame*(samples: openArray[float64]): float64 =
+  ## Summarizes a nonempty series of consecutive frame CPU times in milliseconds.
+  when defined(windows):
+    # Averaging cancels tick rounding between consecutive frames.
+    result = sum(samples) / float64(samples.len)
+  else:
+    let ordered = samples.sorted
+    result = ordered[ordered.len div 2]
 
 template threadCpuTimeOf*(body: untyped): Duration =
   ## The processor time `body` took the calling thread, by `threadCpuTime`.

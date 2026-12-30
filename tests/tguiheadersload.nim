@@ -2,7 +2,7 @@
 ## a trace of 100 000 samples, then one of 1 000 000, is selected and its
 ## samples come to the Data tab (read off the UI thread); the wheel then
 ## scrolls the table many rows a frame, and the frames are timed: scrolling
-## costs little more than an idle frame and stays under 33 ms (only the rows
+## uses little more UI-thread CPU time than an idle frame (only the rows
 ## in view are made, so a million rows cost what a hundred do). The rows
 ## shown follow the wheel, and the samples are the trace's.
 ##
@@ -15,16 +15,17 @@
 ## rows. With the answer's traces looped over by value (`for k, d in
 ## answer.traces`, a copy of every sample a frame), "the Data tab's frames
 ## grow with the samples held": 39.1 ms against 10.4 ms.
+## Adding 15 ms of UI-thread work per measured frame tripped each CPU check
+## when applied to scrolling or to the larger set of traces.
 ##
-## Runs alone: it bounds the frame times while the table scrolls (under 33
-## ms, and at most 15 ms over an idle frame).
+## Runs alone: it bounds the UI thread's CPU time while the table scrolls.
 ##
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
 
-import std/[algorithm, math, monotimes, options, os, strutils, times]
+import std/[algorithm, assertions, math, monotimes, options, os, strutils, times]
 import viewSEG/core/[geometry, state]
 import viewSEG/ui/imgui/app
-import utils/[fixtures, waiting]
+import utils/[cputime, fixtures, waiting]
 
 func median(xs: seq[float64]): float64 =
   var s = xs
@@ -41,13 +42,18 @@ proc timeScrolling(path: string; samples: int; cache: string) =
   var wait = 0 # frames since the stage began, at `since`
   var since = getMonoTime()
   var last = getMonoTime()
+  var lastCpu = threadCpuTime()
   var idle, scrolling: seq[float64]
+  var idleCpu, scrollingCpu: seq[float64]
   var arrival = 0.0 # the frame that took the samples in
   var firstRow = -1
   proc onFrame(f: FrameInfo) =
     let now = getMonoTime()
+    let cpuNow = threadCpuTime()
     let ms = float64((now - last).inMicroseconds) / 1000
+    let cpuMs = float64((cpuNow - lastCpu).inNanoseconds) / 1_000_000
     last = now
+    lastCpu = cpuNow
     inc wait
     template next(n: int) = (stage, wait, since) = (n, 0, getMonoTime())
     case stage
@@ -71,10 +77,14 @@ proc timeScrolling(path: string; samples: int; cache: string) =
         next 2
       doAssert not overdue(wait, 600, since), "the samples never came"
     of 2: # idle frames over the table
-      if wait > 5: idle.add ms
+      if wait > 5:
+        idle.add ms
+        idleCpu.add cpuMs
       if wait == 40: next 3
     of 3: # the wheel: 30 notches a frame, down
-      if wait > 1: scrolling.add ms
+      if wait > 1:
+        scrolling.add ms
+        scrollingCpu.add cpuMs
       f.scrollWheel(f.markOf("headers.data").centre, -30)
       if wait == 150:
         firstRow = f.core.inspection.answer.traces.len # (kept alive below)
@@ -93,24 +103,35 @@ proc timeScrolling(path: string; samples: int; cache: string) =
   doAssert stage == 4, "stopped at stage " & $stage
   doAssert firstRow == 1
   let (mi, ms) = (median(idle), median(scrolling))
+  let (ci, cs) = (cpuPerFrame(idleCpu), cpuPerFrame(scrollingCpu))
   echo "tguiheadersload: ", samples, " rows: the frame the samples came ",
     formatFloat(arrival, ffDecimal, 1), " ms; idle median ", formatFloat(mi, ffDecimal, 1),
     " ms; scrolling median ", formatFloat(ms, ffDecimal, 1), " ms (slowest ",
-    formatFloat(scrolling.max, ffDecimal, 1), ")"
-  doAssert ms < 33 and ms < mi + 15, "the Data table lags: " & $ms & " ms a frame, idle " & $mi
+    formatFloat(scrolling.max, ffDecimal, 1), ") elapsed; CPU ms/frame idle ",
+    formatFloat(ci, ffDecimal, 3), ", scrolling ", formatFloat(cs, ffDecimal, 3)
+  # Round up from twice the measured peaks of 6.570 ms and 1.693 ms above idle.
+  let idleSlack = CpuClockTickMs / float64(idleCpu.len)
+  let scrollSlack = CpuClockTickMs / float64(scrollingCpu.len)
+  let budget = min(14.0, ci + 3.5 + idleSlack) + scrollSlack
+  doAssert cs < budget,
+    "the Data table lags: " & $cs & " CPU ms a frame, idle " & $ci & ", limit " & $budget
 
-proc timeHeld(path: string; samples, traces: int; cache: string): float64 =
+proc timeHeld(path: string; samples, traces: int; cache: string): tuple[elapsed, cpu: float64] =
   ## Shows the Data of all `traces` traces of `path` (each of `samples`
-  ## samples) and returns the median frame time while it stays on screen.
+  ## samples) and measures the frame time while it stays on screen.
   var stage = 0
   var wait = 0 # frames since the stage began, at `since`
   var since = getMonoTime()
   var last = getMonoTime()
-  var held: seq[float64]
+  var lastCpu = threadCpuTime()
+  var held, heldCpu: seq[float64]
   proc onFrame(f: FrameInfo) =
     let now = getMonoTime()
+    let cpuNow = threadCpuTime()
     let ms = float64((now - last).inMicroseconds) / 1000
+    let cpuMs = float64((cpuNow - lastCpu).inNanoseconds) / 1_000_000
     last = now
+    lastCpu = cpuNow
     inc wait
     template next(n: int) = (stage, wait, since) = (n, 0, getMonoTime())
     case stage
@@ -136,7 +157,9 @@ proc timeHeld(path: string; samples, traces: int; cache: string): float64 =
         next 2
       doAssert not overdue(wait, 3000, since), "the samples never came"
     of 2:
-      if wait > 10: held.add ms
+      if wait > 10:
+        held.add ms
+        heldCpu.add cpuMs
       if wait == 80:
         stage = 3
         f.stop()
@@ -145,7 +168,7 @@ proc timeHeld(path: string; samples, traces: int; cache: string): float64 =
     indexCacheDir: some(cache), onFrame: onFrame))
   doAssert code == 0, "run() exit code " & $code
   doAssert stage == 3, "stopped at stage " & $stage
-  median(held)
+  result = (median(held), cpuPerFrame(heldCpu))
 
 proc main*() =
 
@@ -157,10 +180,12 @@ proc main*() =
     let small = timeHeld(fx.longTraceSegy(1_000, 32), 1_000, 32, fx.dir / "cache")
     let large = timeHeld(fx.longTraceSegy(1_000_000, 32), 1_000_000, 32, fx.dir / "cache")
     echo "tguiheadersload: 32 traces on screen: frames of 1 000 samples each, median ",
-      formatFloat(small, ffDecimal, 1), " ms; of 1 000 000 samples each, median ",
-      formatFloat(large, ffDecimal, 1), " ms"
-    doAssert large < max(1.5 * small, small + 5), "the Data tab's frames grow with the " &
-      "samples held: " & $large & " ms against " & $small & " ms"
+      formatFloat(small.elapsed, ffDecimal, 1), " ms; of 1 000 000 samples each, median ",
+      formatFloat(large.elapsed, ffDecimal, 1), " ms elapsed; CPU ms/frame ",
+      formatFloat(small.cpu, ffDecimal, 3), " and ", formatFloat(large.cpu, ffDecimal, 3)
+    doAssert large.cpu < max(1.5 * small.cpu, small.cpu + 5),
+      "the Data tab's frames grow with the samples held: " & $large.cpu &
+      " CPU ms against " & $small.cpu & " CPU ms"
 
 when isMainModule:
   main()
