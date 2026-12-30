@@ -16,8 +16,7 @@ where they were recorded.
   seismic and auxiliary traces throughout each record and name the traces they show.
   [The traces selected last](docs/plot-window.md#the-traces-selected-last)
 - **Check first-break picks.** Compare picks with the model fitted to the components shown
-  and with nearby traces, and see when an earlier onset makes a pick doubtful. The status bar
-  keeps the time of your hand picks in view.
+  and with nearby traces. See when an earlier onset makes a pick doubtful.
   [First-break overlay](docs/plot-window.md#first-break-overlay)
 - **Find stations with trace problems.** Trace quality opens on problem stations, with the
   complete list one click away. The summary and CSV explain the noisy count.
