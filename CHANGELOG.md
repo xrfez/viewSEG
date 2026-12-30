@@ -6,8 +6,6 @@ A saved project or named layout adapts each floating window to the current scale
 screen when it is opened, where the desktop has told that scale by then, and keeps the
 windows inside the main window within it. Docked panel sizes stay in pixels.
 
-**Slice by shot log** can start a record before or after the shot.
-
 **Slice by shot log** can start a record before or after the shot. A SEG-D slice of a SEG-D
 recording then gets new Rev 3 headers, as copied ones cannot state such a start.
 
