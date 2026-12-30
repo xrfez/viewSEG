@@ -98,6 +98,9 @@
   allow. A view that spans the record bounds stays centred. A narrower view keeps
   its top-left corner where possible. Scroll bars let you reach parts of the record
   that fall outside a smaller window.
+- **Changing the text size** keeps the whole record in view along each axis that
+  showed it all. A zoomed axis keeps its scale and starting position as far as
+  the plot limits allow.
 - **Display header along the top** (beside the plot, at its left, when time is across):
   rows of trace header values over the traces (columns beside them), thinned so labels
   never overlap. Any trace header field can be a row (among them the component

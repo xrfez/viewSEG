@@ -14,10 +14,14 @@
 ## Seen to fail: with `resized` keeping the whole record along an axis that
 ## showed it (as it did), "smaller: the scale changed" (the time axis
 ## stretched to the new height).
+## Treating a text change like a window resize cropped a fitted record.
+## Ignoring the dock's next frame cropped time at 125%. Treating a text
+## change like a header change altered the zoomed time scale. Ignoring
+## the header alone changed the time span when the rows came back.
 ##
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
 
-import std/[math, monotimes, options, os, strutils]
+import std/[assertions, math, monotimes, options, os, strutils]
 import viewSEG/core/[geometry, state]
 import viewSEG/ui/imgui/[app, tracestrip]
 import utils/[fixtures, waiting]
@@ -43,6 +47,7 @@ proc main*() =
 
   withFixtures fx:
     let path = fx.surveySegy()
+    let auxPath = fx.spectrumAuxSegy()
     var steps: seq[Step]
     var at = 0
     var started = false
@@ -133,6 +138,76 @@ proc main*() =
         if result:
           doAssert v.sameView(before), "zoomed in, larger again: " & $v & ", was " & $before
           doAssert f.tracePanel.scaleTexts == texts)
+
+    proc textStep(ui: UiSize; whole: set[Axis]) =
+      let name = $ui & "% text, whole axes " & $whole
+      step(name, proc (f: FrameInfo) =
+        if ui == ui125 and whole == {axTraces}:
+          f.apply(Command(kind: ckHeader, panel: MainPanel, header: HeaderChoice(auto: false,
+            fields: @[HeaderRef(field: hfChannel)])))
+        f.apply(Command(kind: ckUiSize, uiSize: ui)), proc (f: FrameInfo): bool =
+        result = f.scale == float32(UiSizePercents[ui]) / 100 and wait >= 6 and f.settled
+        if result:
+          let v = f.tracePanel.drawnView
+          for a in Axis:
+            if a in whole:
+              doAssert v.showsAll(a, f.bounds), name & " cropped " & $a & " " & $v
+            else:
+              let scale = v.span(a).width / float64(v.pixels(a))
+              let old = before.span(a).width / float64(before.pixels(a))
+              doAssert same(scale, old), name & " changed " & $a & " scale " & $v
+              doAssert same(v.span(a).lo, before.span(a).lo), name & " moved " & $a & " " & $v
+          doAssert f.bars == (axTraces notin whole, axTime notin whole), name & " bars " & $f.bars)
+
+    proc textCycle(whole: set[Axis]) =
+      step("100% text, whole axes " & $whole, proc (f: FrameInfo) =
+        var v = fitted(f.bounds, f.panel.view.columns, f.panel.view.rows)
+        if axTraces notin whole: v.traces = Span(lo: 4.5, hi: 12.5)
+        if axTime notin whole: v.timeMs = Span(lo: 100, hi: 300)
+        f.showView(v), proc (f: FrameInfo): bool =
+        result = f.scale == 1 and f.settled
+        if result:
+          f.note()
+          doAssert f.bars == (axTraces notin whole, axTime notin whole), $before)
+      for ui in [ui125, ui200, ui150, ui100]:
+        textStep(ui, whole)
+
+    proc atSize(w, h: int) =
+      # The initial window is capped at 90% of the display.
+      step("text at " & $w & " x " & $h, proc (f: FrameInfo) =
+        f.apply(Command(kind: ckUiSize, uiSize: ui100))
+        f.resizeWindow(w, h), proc (f: FrameInfo): bool =
+        f.windowSize == (w, h) and f.scale == 1 and f.settled)
+      textCycle(BothAxes)
+      textCycle({})
+
+    atSize(1750, 1000)
+    atSize(1920, 1080)
+    textCycle({axTime})
+    textCycle({axTraces})
+    step("restore header at fixed text size", proc (f: FrameInfo) =
+      f.note()
+      f.apply(Command(kind: ckHeader, panel: MainPanel, header: HeaderChoice())),
+      proc (f: FrameInfo): bool =
+        result = f.settled and f.panel.shownFields.len > 1
+        if result: doAssert f.panel.view.sameView(before), "header changed span " & $f.panel.view)
+    step("time across", proc (f: FrameInfo) =
+      var d = f.panel.layers[0].display
+      d.orientation = orTimeAcross
+      f.apply(Command(kind: ckDisplay, panel: MainPanel, display: d)), proc (f: FrameInfo): bool =
+      f.panel.layers[0].display.orientation == orTimeAcross and f.settled)
+    textCycle({axTraces})
+
+    step("open Aux", proc (f: FrameInfo) =
+      f.apply(Command(kind: ckOpen, paths: @[auxPath]))
+      f.apply(Command(kind: ckAuxWindow, onScreen: true)), proc (f: FrameInfo): bool =
+      f.auxTracePanel.drawnView.rows > 0 and f.settled)
+    step("larger text in Aux", proc (f: FrameInfo) =
+      f.apply(Command(kind: ckUiSize, uiSize: ui125)), proc (f: FrameInfo): bool =
+      let aux = f.core.panels[f.core.auxIndex]
+      let v = f.auxTracePanel.drawnView
+      result = wait >= 6 and f.scale == 1.25 and v.sameSpans(aux.view) and f.settled
+      if result: doAssert v.showsAll(axTime, aux.viewLimits(v.columns)), $v)
 
     proc onFrame(f: FrameInfo) =
       if f.index == 0: f.moveMouse(vec2(4, 4))

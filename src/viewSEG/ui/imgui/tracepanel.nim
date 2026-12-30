@@ -185,6 +185,7 @@ type
     focus: FocusClicks ## a click selects only in a window that had the focus
     turned: Orientation ## the orientation the plot was drawn in last frame
     textLine: float32 ## the height of a line of text last frame
+    textChanged: bool ## the dock gets the space left by the rescaled bars one frame later
     headerExtent: float32
       ## how much of the plot's length along time the display header took
       ## last frame (its rows, or its columns when time is across)
@@ -1485,21 +1486,21 @@ proc drawPlot(tp: var TracePanelUi; st: AppState; k: int; t: Theme; fonts: Fonts
     discard igInvisibleButton("##plotinput", size, ImGui_ButtonFlags_MouseButtonLeft.cint or
       ImGui_ButtonFlags_MouseButtonRight.cint or ImGui_ButtonFlags_MouseButtonMiddle.cint)
     let hovered = igIsItemHovered(0)
-    # A new plot size keeps the scale from the top left (the whole data where
-    # the plot becomes larger than it), within the limits on the new size; a
-    # turn keeps the traces and times shown or refits a fitted view. The
-    # display header can change the plot's length along time with the
-    # selected time span left in view; another text size is a new plot size,
-    # whatever it does to the header.
+    # A text change also resizes the header. Only a header change at the
+    # same text size keeps a zoomed time span.
     let limNow = p.viewLimits(view.columns)
+    let textChanged = lineH != tp.textLine
     var after = if next.columns == 0 or turn.orientation != tp.turned:
         relimited(view, lim, limNow)
-      elif headerExtent != tp.headerExtent and lineH == tp.textLine: keptFrom(view, limNow)
+      elif headerExtent != tp.headerExtent and not textChanged: keptFrom(view, limNow)
+      elif textChanged or tp.textChanged:
+        next.resizedForText(view.columns, view.rows, lim, limNow)
       elif view.columns != next.columns or view.rows != next.rows:
         next.resized(view.columns, view.rows, limNow)
       else: view
     tp.turned = turn.orientation
     tp.headerExtent = headerExtent
+    tp.textChanged = textChanged
     tp.textLine = lineH
     var click = clNone
     tp.handleMouse(after, view, plot, turn, limNow, hovered, held, t, remember, menu, click,

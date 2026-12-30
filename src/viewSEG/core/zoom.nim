@@ -20,9 +20,11 @@
 ## limits is left exactly as it is. `fitted` is the widest view the limits
 ## allow, starting at the first trace's edge if only part of the record fits.
 ##
-## **A new plot size** (`resized`) keeps the scale (data per pixel) as far as
+## **A new window size** (`resized`) keeps the scale (data per pixel) as far as
 ## the width limits allow. A view that spans the bounds stays centred. A
 ## narrower view keeps its first position and earliest time where possible.
+## A text size change (`resizedForText`) keeps the span of each axis that
+## already showed the whole record.
 ##
 ## **The next gather** (`carried`) is shown at the same scales: the same
 ## positions and times, or all of it along an axis that showed all of the
@@ -258,6 +260,14 @@ func resized*(v: Viewport; columns, rows: int; lim: ViewLimits): Viewport =
       result.setSpan(a, keptFrom(s.lo, s.width * float64(now) / float64(was), lim[a]))
     else:
       result.setSpan(a, keptFrom(s, lim[a]))
+
+func resizedForText*(v: Viewport; columns, rows: int; was, now: ViewLimits): Viewport =
+  ## Keeps the span on each axis that showed the whole record before the text
+  ## size changed. Other axes keep their scale and origin within the new limits.
+  result = v.resized(columns, rows, now)
+  for a in Axis:
+    if v.showsAll(a, was):
+      result.setSpan(a, keptFrom(v.span(a), now[a]))
 
 func relimited*(v: Viewport; was, now: ViewLimits): Viewport =
   ## `v`, a view within `was`, within new limits `now` of the same data (the

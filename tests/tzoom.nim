@@ -61,6 +61,9 @@
 ## `backGoesToTheViewBeforeAGesture` kept 4 views where 3 differ; with the
 ## read-ahead cap removed from `requestFor`, `zoomChangesTheTracesRead`
 ## asked for 1205 traces on 800 columns.
+## With a text change always keeping scale, a fitted record was cropped.
+## Always keeping spans instead changed the scale of a zoomed axis.
+## Checking against the new bounds lost the old span when the margin grew.
 
 import std/[assertions, math, random]
 import viewSEG/core/[geometry, scales, viewport, zoom]
@@ -576,6 +579,19 @@ proc main*() =
     var unsized = v
     unsized.columns = 0
     doAssert unsized.resized(800, 600, lim).traces == v.traces
+
+  block textSizeKeepsWholeAxes:
+    let fit = fitted(lim, 800, 600)
+    let zoom = Viewport(traces: Span(lo: 100, hi: 300), timeMs: Span(lo: 1000, hi: 1600),
+      columns: 800, rows: 600)
+    let small = zoom.resized(400, 300, lim)
+    for (traces, newTraces) in [(fit.traces, fit.traces), (zoom.traces, small.traces)]:
+      for (time, newTime) in [(fit.timeMs, fit.timeMs), (zoom.timeMs, small.timeMs)]:
+        let v = Viewport(traces: traces, timeMs: time, columns: 800, rows: 600)
+        let expected = Viewport(traces: newTraces, timeMs: newTime, columns: 400, rows: 300)
+        doAssert v.resizedForText(400, 300, lim, lim) == expected, "text resize of " & $v
+    let wider = limitsOf(layout, margin = 1)
+    doAssert fit.resizedForText(400, 300, lim, wider).traces == fit.traces
 
   block scrollBarThumbs:
     let fit = fitAll(layout, 800, 600)
