@@ -737,11 +737,18 @@ found near the model) is then left out of the picture, which shows the picks tha
 something. Tick it to draw them faint as before. It is a drawing choice only (no new picking),
 kept as `breakShowWeak` in `settings.nif` and always written. The agent's `display` command takes it.
 
-If the picker finds an earlier onset at 10 dB or more in its search window, the later pick
-keeps its time and has zero confidence. **Show weak picks** draws it faint. The trace readout
-says "cannot judge: earlier onset at 412.0 ms", using the same time shift as the pick. The
-first-break key's tooltip and Explain count these picks. They are excluded from comparisons
-with the model and neighbours, including the fallback to a first-pass pick.
+If the picker finds an earlier onset at 10 dB or more in its search window, the pick has two
+possible times, and the line of the record's picks decides between them. The time on the line
+is taken and counts like any other pick. The trace readout gives the time not taken: "moved from
+482.0 ms by the record's line", or "kept by the record's line over an earlier onset at
+380.0 ms". A record with several components uses the line of the fitted ones, for their own
+traces only.
+
+When neither time is near the line, there is no line, or two lines compete, the later pick keeps
+its time and has zero confidence. **Show weak picks** draws it faint. The trace readout
+says "cannot judge: earlier onset at 412.0 ms". The first-break key's tooltip and Explain count
+these picks. They are excluded from comparisons with the model and neighbours, including the
+fallback to a first-pass pick. All these times have the same time shift as the pick.
 
 **Colours and size.** The key's popover has a colour box for each bar (the pick's and the
 model's), a **Reset colours** button (back to the theme's pink and blue) and a **Size**

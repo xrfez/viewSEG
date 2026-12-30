@@ -3,7 +3,10 @@
 ## processSEG's `qc/firstbreak`, fitting the model with `qc/breakline`'s `fitBreakLine`.
 ##
 ## 1. **First pass**: the picker's defaults over each whole trace. A trace with no visible
-##    break gets a pick on noise, anywhere in the record.
+##    break gets a pick on noise, anywhere in the record. After this pass and after each guided
+##    one, processSEG's `chooseByLine` gives a pick behind an earlier onset the one of its two
+##    times that the record's line supports, before the fit and the rule. Two competing lines
+##    change nothing.
 ## 2. **A model without the noise picks** (processSEG's `fitBreakLine`): the fit is
 ##    made again on the picks that stay near it (a robust start, then the picks within 3
 ##    sigmas, at least 12 ms, of the last fit, up to five rounds), at least 10 picks. Its
@@ -305,8 +308,10 @@ proc breaksOfRecord*(file: ptr SeismicFile; path: string; traces: Slice[int];
   ##   is in another unit than the rest's (`core/receivergather`).
   ## - `workers` is the number of threads the filtering and picking of a chunk are shared among
   ##   (0: `defaultBreakWorkers`); the result does not depend on it.
-  ## - A pick behind an earlier onset keeps its time and the onset's file time (`earlierMs`).
-  ##   It has confidence 0 and is left out of the rule's comparisons.
+  ## - A pick behind an earlier onset takes the one of its two times that the record's line
+  ##   supports, with that time's confidence, and the other time is kept (`otherMs`). Without
+  ##   such a line it keeps its time and the onset's (`earlierMs`), has confidence 0 and is
+  ##   left out of the rule's comparisons.
   ## - With `shared`, those threads are that pool's (a caller that judges many records makes
   ##   one pool and passes it to each call; `workers` is then not used). The pool is not
   ##   used by another thread meanwhile.
@@ -399,9 +404,16 @@ proc breaksOfRecord*(file: ptr SeismicFile; path: string; traces: Slice[int];
     Guided = tuple[params: FirstBreakParams; rows: seq[bool]]
     PassPicks = object
       picks: seq[FirstBreakPick]
-      earlierMs: Table[int, float64]
+      others: seq[FirstBreakPick]
+        # per row: the onset before a pick of confidence 0, the time not taken of a chosen one
+  func otherTimes(pass: PassPicks; chosen: bool): Table[int, float64] =
+    ## The second times of the picks the line chose, or of those it left doubtful.
+    result = initTable[int, float64]()
+    for i, other in pass.others:
+      if other.col >= 0 and (pass.picks[i].confidence > 0) == chosen: result[i] = other.timeMs
   proc showPass(b: var FirstBreaks; pass: PassPicks) =
-    b.earlierMs = pass.earlierMs
+    b.earlierMs = pass.otherTimes(chosen = false)
+    b.otherMs = pass.otherTimes(chosen = true)
     b.picked = 0
     for i, pick in pass.picks:
       (b.pickMs[i], b.confidence[i]) = (pick.timeMs, pick.confidence)
@@ -413,6 +425,8 @@ proc breaksOfRecord*(file: ptr SeismicFile; path: string; traces: Slice[int];
       result.why = cutStop
       result.picked = 0
       result.earlierMs.clear()
+      result.otherMs.clear()
+      result.firstOtherMs.clear()
       for i in 0 ..< n:
         result.pickMs[i] = NaN
         result.modelMs[i] = NaN
@@ -498,25 +512,22 @@ proc breaksOfRecord*(file: ptr SeismicFile; path: string; traces: Slice[int];
                     chunkKeys[r].t0Ms, dt, nSamp, meta.firstSample, live.a, live.b,
                     guides[gi].params):
                   pick = noPick()
+                  earlier[r] = noPick()
             dst.picks[row] = pick
-            if pick.col >= 0 and earlier[r].col >= 0:
-              dst.earlierMs[row] = earlier[r].timeMs
-            else:
-              dst.earlierMs.del(row)
+            dst.others[row] = earlier[r]
       first = part.b + 1
       if progress != nil and not progress(doneBefore + part.b - traces.a + 1, total):
         raise newException(JobCancelledError, "cancelled")
   # The first pass: the picker's defaults over each whole trace.
-  var firstPass = PassPicks(picks: newSeq[FirstBreakPick](n))
+  let firstParams = FirstBreakParams(windowMs: FirstPassWindowMs)
+  var firstPass = PassPicks(picks: newSeq[FirstBreakPick](n), others: newSeq[FirstBreakPick](n))
   var everyRow = newSeq[bool](n)
   for i in 0 ..< n: everyRow[i] = true
-  runPass(@[(FirstBreakParams(windowMs: FirstPassWindowMs), everyRow)], firstPass, 0, false)
+  runPass(@[(firstParams, everyRow)], firstPass, 0, false)
   stopIfCut()
   # The rows not live once the first pass has read them all, ascending. The fit's meta borrows
   # this list; `dead` may move, since each later pass adds the rows it cannot read.
   let settled = deduplicate(sorted(dead), isSorted = true)
-  result.showPass(firstPass)
-  let picks = firstPass.picks
   # Where a join set both ends in a length unit, take the distance between the survey's
   # positions (a header offset the join kept is not trusted over them: it may be scaled);
   # else the keys': the headers' (as the layout the file was opened with reads them) or
@@ -548,15 +559,23 @@ proc breaksOfRecord*(file: ptr SeismicFile; path: string; traces: Slice[int];
                           else: NaN
   for r in settled:
     if r in 0 ..< n: result.offsetAbs[r] = NaN # a killed trace has no bars
+  # one kind of sensor is fitted (a node record's components are not comparable);
+  # the others are given the model's time
+  let (mask, what) = fitMask(keys, off)
+  let zeros = newSeq[int](n)
+  let meta = initChunkMeta(rowsOf(keys, zeros), dt, 0, settled)
+  # `chooseByLine` and `fitBreakLine` take `mask`, not `eligible`: a row that is not live has no
+  # pick to count, and a confident pick without an offset counts in `used`, which the words of an
+  # untrusted pass read
+  discard chooseByLine(meta, firstPass.picks, firstPass.others, mask, firstParams)
+  result.showPass(firstPass)
+  let picks = firstPass.picks
   result.picks = picks
   result.skipped = why
   result.source = if not any: bsNone elif surveyed: bsSurvey else: bsFile
   if not any:
     (result.snrWhy, result.snr) = (snrStart(why, keys), snrSummary(result.snrDb))
     return
-  # one kind of sensor is fitted (a node record's components are not comparable);
-  # the others are given the model's time
-  let (mask, what) = fitMask(keys, off)
   result.fittedFrom = what
   let offs = result.offsetAbs
   var eligible = newSeq[bool](n)
@@ -598,23 +617,24 @@ proc breaksOfRecord*(file: ptr SeismicFile; path: string; traces: Slice[int];
         if result == 0: result = cmp(a, b))
       if side.len > 0: lines.add side
     result.geometry.lines = lines
-  let zeros = newSeq[int](n)
-  let meta = initChunkMeta(rowsOf(keys, zeros), dt, 0, settled)
-  # `fitBreakLine` takes `mask`, not `eligible`: a row that is not live has no pick to count, and
-  # a confident pick without an offset counts in `used`, which the words of an untrusted pass read
 
   proc guidedBy(m: BreakModel; src: PassPicks; doneBefore: int; halfMs: float64): PassPicks =
     ## `src` with each eligible trace picked again within `halfMs` of `m`'s time (the search
     ## interval is centred on `m`); a pick on the first or last sample of that interval is none.
+    ## The record's line then settles the doubtful picks.
+    let params = FirstBreakParams(windowMs: GuidedWindowMs, beforeMs: halfMs, afterMs: halfMs)
     var guides: seq[Guided] = @[]
     for gl in guideLines(m):
       var rows = newSeq[bool](n)
       for i in 0 ..< n:
         rows[i] = eligible[i] and offs[i] > gl.above and offs[i] <= gl.upTo
-      guides.add (FirstBreakParams(guideVelocity: gl.velocity, guideT0Ms: gl.t0Ms,
-        windowMs: GuidedWindowMs, beforeMs: halfMs, afterMs: halfMs), rows)
+      var segment = params
+      (segment.guideVelocity, segment.guideT0Ms) = (gl.velocity, gl.t0Ms)
+      guides.add (segment, rows)
     result = src
     runPass(guides, result, doneBefore, smoothed)
+    # (the confidence, all the choice reads of `params`, does not depend on the guide)
+    discard chooseByLine(meta, result.picks, result.others, mask, params)
 
   # The second pass: a model from the first pass's picks (without the noise ones), then every
   # trace picked again near it. The half-window follows that fit's scatter. Its search interval
@@ -672,6 +692,7 @@ proc breaksOfRecord*(file: ptr SeismicFile; path: string; traces: Slice[int];
     result.geometry.offsetAbs = offs
     result.geometry.firstMs = newSeq[float64](n)
     result.geometry.firstConf = newSeq[float64](n)
+    result.firstOtherMs = firstPass.otherTimes(chosen = true)
     for i in 0 ..< n:
       result.geometry.firstMs[i] = picks[i].timeMs
       result.geometry.firstConf[i] = picks[i].confidence

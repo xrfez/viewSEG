@@ -2467,7 +2467,7 @@ appended to the session log and flushed by the UI thread at once (`ui/imgui/asse
   model, a basis hashed from what the picks were made with: what they were picked on,
   the high cut, the picker's window, the second pass and its guide model, the
   component switches and fitted component, the killed traces and the picker's
-  constants) and sends one `rqPicksWrite`. The answer is taken in
+  version and constants) and sends one `rqPicksWrite`. The answer is taken in
   `core/flows/records` by its request id; a failed write is said in Messages, `wait`
   names a verdict waiting for content or a write answer. A switch of the database
   reports that each unconfirmed write may not have been kept and stops tracking it.

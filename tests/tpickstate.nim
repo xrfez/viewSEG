@@ -29,6 +29,7 @@
 ## Removing either gather cleanup left a verdict in wait without a warning. With the
 ## project departure check removed, a restart lost its warning.
 ## Taking away the request or file-state check handed a verdict after the file changed.
+## With the basis version of the picks made without the record's line, their verdict was current.
 ## Removing the basis or live-pick comparison, ignoring the killed trace numbers,
 ## misreading an absent pick, or treating a match as stale failed `staleMarks`.
 ## Cutting a blank reason crashed the readout check. Dropping the 60-character limit
@@ -252,7 +253,11 @@ proc basis() =
     other = b
     other.key.killed = @[2]
     doAssert basisOf(first) != basisOf(other), "same basis for different killed traces"
-  doAssert basisOf(b) == 17547549666439492333'u64, "the basis changed between builds: " & $basisOf(b)
+  let old = PickMark(source: psAgent, verdict: pvGood, algorithmMs: some(b.pickOf(0)),
+    basis: 17547549666439492333'u64) # the basis of `b` before the record's line chose picks
+  doAssert old.staleOf(basisOf(b), b.pickOf(0)) == msBasisChanged,
+    "a verdict on a pick made without the record's line is current"
+  doAssert basisOf(b) == 1323122892610623568'u64, "the basis changed between builds: " & $basisOf(b)
 
 proc staleMarks() =
   var b = handMade()

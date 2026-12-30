@@ -1,13 +1,14 @@
 ## The first-break job as it was before it was made faster, kept for the tests that say the
 ## faster job gives the same answer: the record read and picked a chunk at a time on one
 ## thread, whole traces filtered. The rule that joins the pieces of the fit is written out here
-## over processSEG's `qc/breakfit`; the job takes it from `fitBreakLine`. Not used by the program.
+## over processSEG's `qc/breakfit`; the job takes it from `fitBreakLine`. The doubtful picks are
+## settled by processSEG's own `chooseByLine`, as in the job. Not used by the program.
 
 import std/[algorithm, math, sequtils]
 import parseSEG
 import processSEG/core/[rows, types, workspace]
 import processSEG/filter/[design, iir]
-import processSEG/qc/[firstbreak, shotfit]
+import processSEG/qc/[breakline, firstbreak, shotfit]
 import processSEG/stack/stack
 import viewSEG/core/[breakmodel, breakrule, filesystem, firstbreakjobs, firstbreaks, jobs]
 
@@ -137,11 +138,12 @@ proc breaksOfRecordReference*(file: ptr SeismicFile; path: string; traces: Slice
   let total = n * passes
   type Guided = tuple[params: FirstBreakParams; rows: seq[bool]]
   proc runPass(guides: seq[Guided]; dst: var seq[FirstBreakPick]; doneBefore: int;
-      smooth: bool) =
+      smooth: bool): seq[FirstBreakPick] =
     ## Picks the rows each guide names with its parameters into `dst` (the others stay), the
     ## record read a chunk at a time; with `smooth`, on a zero-phase high-cut copy of the chunk.
     ## A guided pick on the first or last sample of its search window is no pick: that is the
-    ## window clamping, not an arrival.
+    ## window clamping, not an arrival. Returns the earlier onsets of the rows picked.
+    result = newSeqWith(n, noPick())
     var plans: seq[FirstBreakPlan[float32]] = @[]
     var ws = initWorkspace()
     if smooth: ws.reserve(smoothing.workspaceSize)
@@ -188,8 +190,8 @@ proc breaksOfRecordReference*(file: ptr SeismicFile; path: string; traces: Slice
         skip.sort()
         skip = deduplicate(skip, isSorted = true)
         let meta = initChunkMeta(rowsOf(chunkKeys, counts), dt, 0, skip)
-        var got = newSeq[FirstBreakPick](part.len)
-        plans[gi].pickInto(picked, meta, got, ws)
+        var got, earlier = newSeq[FirstBreakPick](part.len)
+        plans[gi].pickInto(picked, meta, got, earlier, ws)
         let pickedRows = rowBlock(picked)
         let guided = not guides[gi].params.guideVelocity.isNaN
         for r in 0 ..< part.len:
@@ -205,7 +207,9 @@ proc breaksOfRecordReference*(file: ptr SeismicFile; path: string; traces: Slice
                     chunkKeys[r].t0Ms, dt, nSamp, meta.firstSample, live.a, live.b,
                     guides[gi].params):
                   pick = noPick()
+                  earlier[r] = noPick()
             dst[row] = pick
+            result[row] = earlier[r]
       first = part.b + 1
       if progress != nil and not progress(doneBefore + part.b - traces.a + 1, total):
         raise newException(JobCancelledError, "cancelled")
@@ -213,13 +217,10 @@ proc breaksOfRecordReference*(file: ptr SeismicFile; path: string; traces: Slice
   var picks = newSeq[FirstBreakPick](n)
   var everyRow = newSeq[bool](n)
   for i in 0 ..< n: everyRow[i] = true
-  runPass(@[(FirstBreakParams(windowMs: FirstPassWindowMs), everyRow)], picks, 0, false)
+  let firstParams = FirstBreakParams(windowMs: FirstPassWindowMs)
+  var firstEarlier = runPass(@[(firstParams, everyRow)], picks, 0, false)
   dead.sort()
   dead = deduplicate(dead, isSorted = true)
-  for i in 0 ..< n:
-    result.pickMs[i] = picks[i].timeMs
-    result.confidence[i] = picks[i].confidence
-    if not picks[i].timeMs.isNaN: inc result.picked
   # The offsets: the keys' (a join's, the headers', or derived from the file's
   # coordinates); a header offset of exactly 0 is one left unset.
   var any = false
@@ -236,12 +237,19 @@ proc breaksOfRecordReference*(file: ptr SeismicFile; path: string; traces: Slice
                           else: NaN
   for r in dead:
     if r in 0 ..< n: result.offsetAbs[r] = NaN # a killed trace has no bars
-  result.picks = picks
-  result.source = if not any: bsNone elif surveyed: bsSurvey else: bsFile
-  if not any: return
   # one kind of sensor is fitted (a node record's components are not comparable);
   # the others are given the model's time
   let (mask, what) = fitMask(keys, off)
+  let zeros = newSeq[int](n)
+  let meta = initChunkMeta(rowsOf(keys, zeros), dt, 0, dead)
+  discard chooseByLine(meta, picks, firstEarlier, mask, firstParams)
+  for i in 0 ..< n:
+    result.pickMs[i] = picks[i].timeMs
+    result.confidence[i] = picks[i].confidence
+    if not picks[i].timeMs.isNaN: inc result.picked
+  result.picks = picks
+  result.source = if not any: bsNone elif surveyed: bsSurvey else: bsFile
+  if not any: return
   result.fittedFrom = what
   let offs = result.offsetAbs
   var eligible = newSeq[bool](n)
@@ -254,8 +262,6 @@ proc breaksOfRecordReference*(file: ptr SeismicFile; path: string; traces: Slice
     if not (dx.isNaN or dy.isNaN) and (dx != 0 or dy != 0): azimuth[i] = arctan2(dy, dx)
   result.geometry = RuleGeometry(eligible: eligible, lines: stationLines(lineKey, pointKey,
     eligible), azimuth: azimuth)
-  let zeros = newSeq[int](n)
-  let meta = initChunkMeta(rowsOf(keys, zeros), dt, 0, dead)
 
   proc trimOf(src: seq[FirstBreakPick]): tuple[tr: Trimmed; fit: ShotFit] =
     ## The model of `src`'s picks that noise picks do not set (`trimmedModel`): processSEG's
@@ -320,15 +326,18 @@ proc breaksOfRecordReference*(file: ptr SeismicFile; path: string; traces: Slice
       halfMs: float64): seq[FirstBreakPick] =
     ## `src` with each eligible trace picked again within `halfMs` of `m`'s time (the search
     ## interval is centred on `m`); a pick on the first or last sample of that interval is none.
+    let params = FirstBreakParams(windowMs: GuidedWindowMs, beforeMs: halfMs, afterMs: halfMs)
     var guides: seq[Guided] = @[]
     for gl in guideLines(m):
       var rows = newSeq[bool](n)
       for i in 0 ..< n:
         rows[i] = eligible[i] and offs[i] > gl.above and offs[i] <= gl.upTo
-      guides.add (FirstBreakParams(guideVelocity: gl.velocity, guideT0Ms: gl.t0Ms,
-        windowMs: GuidedWindowMs, beforeMs: halfMs, afterMs: halfMs), rows)
+      var segment = params
+      (segment.guideVelocity, segment.guideT0Ms) = (gl.velocity, gl.t0Ms)
+      guides.add (segment, rows)
     result = src
-    runPass(guides, result, doneBefore, smoothed)
+    var earlier = runPass(guides, result, doneBefore, smoothed)
+    discard chooseByLine(meta, result, earlier, mask, params)
 
   # The second pass: a model from the first pass's picks (without the noise ones), then every
   # trace picked again near it. The half-window follows that fit's scatter. Its search interval

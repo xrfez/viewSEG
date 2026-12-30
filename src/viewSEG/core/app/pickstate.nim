@@ -122,7 +122,8 @@ const MaxNamed = 5 ## Gather source names in the marks note before counting the 
 
 let NoRows = default(seq[PickMark]) ## what `markRows` lends when nothing is cached
 
-const BasisVersion = 2'u64 ## changes when the basis is made from other inputs
+const BasisVersion = 3'u64
+  ## changes when the basis is made from other inputs, or equal inputs give other picks
 
 func unavailableMarks*(why: string): PickMarks =
   ## A reason why the request cannot show stored marks.
@@ -437,7 +438,8 @@ func mix(h: var uint64; x: float64) {.inline.} =
 func basisOf*(b: FirstBreaks): uint64 =
   ## A hash of what the picks of `b` were made with: what they were picked on, the high
   ## cut, the picker's window, whether the guided pass made them, the model that guided it,
-  ## the picker's constants, component selection, fitted component and killed traces.
+  ## the picker's constants and version (`BasisVersion`), component selection, fitted component
+  ## and killed traces.
   ## Equal settings give an equal basis in every run.
   result = 0xcbf29ce484222325'u64
   result.mix(BasisVersion)

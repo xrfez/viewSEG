@@ -83,8 +83,13 @@ type
     first*: int               ## the file's trace number of the record's first trace
     pickMs*: seq[float64]     ## per trace of the record; NaN for no pick
     earlierMs*: Table[int, float64]
-      ## Detected onsets before the displayed picks, in file-time ms, keyed by record index.
-    modelMs*: seq[float64]    ## per trace of the record; NaN where the model gives none
+      ## Onsets before the displayed picks that the record's line left doubtful, in file-time
+      ## ms, keyed by record index.
+    otherMs*, firstOtherMs*: Table[int, float64]
+      ## For a pick with two times that the record's line settled, the time not taken: of the
+      ## displayed picks, and of the first pass's (`geometry.firstMs`). File-time ms, keyed by
+      ## record index.
+    modelMs*: seq[float64] ## per trace of the record; NaN where the model gives none
     confidence*: seq[float64] ## of each pick, 0 .. 1
     skipped*: seq[SkipReason]
       ## per trace of the record: why the picker left it out, as the job saw it; empty when
@@ -280,7 +285,7 @@ func confidenceOf*(b: FirstBreaks; trace: int): float64 =
 
 func differenceMs*(b: FirstBreaks; trace: int): float64 =
   ## Pick less model for file trace `trace`. NaN if either time is missing or the pick has
-  ## an earlier onset.
+  ## an earlier onset the record's line did not settle.
   let (p, m) = (b.pickOf(trace), b.modelOf(trace))
   if known(p) and known(m) and b.place(trace) notin b.earlierMs: p - m else: NaN
 
@@ -328,8 +333,9 @@ func snrCarryOf*(b: FirstBreaks; trace: int): SnrCarry =
 func setRule*(b: var FirstBreaks) =
   ## Applies the rule (`applyRule`) to the picks and the model times of `b`, and sets
   ## `flagged`, `thresholdMs`, `compared`, `offModel` and `medianDiffMs` from it, so the
-  ## flags, the counts and the words are one finding. A pick behind an earlier onset is
-  ## left out of the comparisons, including the fallback to a first-pass pick.
+  ## flags, the counts and the words are one finding. A pick left doubtful behind an earlier
+  ## onset (`earlierMs`) is left out of the comparisons, including the fallback to a first-pass
+  ## pick.
   let n = b.pickMs.len
   let intercept = if b.isGiven: b.given.interceptMs
                   elif b.hasFit: b.fit.interceptMs
@@ -453,10 +459,27 @@ func statusWords*(b: FirstBreaks): string =
 func ms(x: float64): string = formatFloat(x, ffDecimal, 1) & " ms"
 
 func earlierWords*(b: FirstBreaks; trace: int; shiftMs = 0.0): string =
-  ## Why the pick of file trace `trace` cannot be judged, or "" without an earlier onset.
-  ## The onset is in file time plus `shiftMs`, the same edit shift as the displayed pick.
+  ## Why the pick of file trace `trace` cannot be judged, or "" without an earlier onset
+  ## in doubt. The onset is in file time plus `shiftMs`, the same edit shift as the displayed
+  ## pick.
   let onset = b.earlierMs.getOrDefault(b.place(trace), NaN)
   if known(onset): "cannot judge: earlier onset at " & ms(onset + shiftMs) else: ""
+
+func otherOf*(b: FirstBreaks; trace: int): float64 =
+  ## The time the record's line did not take for the pick of file trace `trace` (`pickOf`), in
+  ## file time (ms). NaN when the line settled nothing on that trace.
+  let i = b.place(trace)
+  if i < 0: NaN
+  elif b.onFirstPick(i): b.firstOtherMs.getOrDefault(i, NaN)
+  else: b.otherMs.getOrDefault(i, NaN)
+
+func lineWords*(b: FirstBreaks; trace: int; shiftMs = 0.0): string =
+  ## What the record's line did to the pick of file trace `trace`, with the time it did not take
+  ## (file time plus `shiftMs`, as in `earlierWords`). "" when it settled nothing there.
+  let other = b.otherOf(trace)
+  if not known(other): ""
+  elif other > b.pickOf(trace): "moved from " & ms(other + shiftMs) & " by the record's line"
+  else: "kept by the record's line over an earlier onset at " & ms(other + shiftMs)
 
 func displayShiftMs*(e: FileEdits; trace: int; dtMs: float64; ruleKilled = false): float64 =
   ## The display-time move to add to a file-time pick so it sits where the plot draws the
@@ -471,10 +494,11 @@ func readoutText*(b: FirstBreaks; trace: int; edits = FileEdits(); ruleKilled = 
   ## The overlay's words for file trace `trace`, for the status bar. The model time is
   ## file time (`modelOf`). The pick time is display time: file time (`pickOf`) plus the
   ## edit shift the plot applies (`displayShiftMs`), so it matches the pick bar on the
-  ## drawn trace. An earlier onset uses the same edit shift and replaces the difference
-  ## with a reason. The difference is display pick less the file-time model. "" when
-  ## the trace has neither time nor an SNR result. A killed or dead trace keeps its reason
-  ## and the record's median even without a time.
+  ## drawn trace. An earlier onset in doubt uses the same edit shift and replaces the
+  ## difference with a reason; the time the record's line did not take (`lineWords`) uses it
+  ## too. The difference is display pick less the file-time model. "" when the trace has
+  ## neither time nor an SNR result. A killed or dead trace keeps its reason and the record's
+  ## median even without a time.
   let shift = displayShiftMs(edits, trace, b.dtMs, ruleKilled)
   let (p, m) = (b.pickOf(trace) + shift, b.modelOf(trace))
   let i = b.place(trace)
@@ -487,6 +511,8 @@ func readoutText*(b: FirstBreaks; trace: int; edits = FileEdits(); ruleKilled = 
   let d = p - m
   if earlier.len > 0: result.add ", " & earlier
   elif known(d): result.add ", " & signedMs(d)
+  let line = b.lineWords(trace, shift)
+  if line.len > 0: result.add ", " & line
   if i >= 0 and i < b.rule.flagged.len:
     if i < b.rule.firstPick.len and b.rule.firstPick[i]:
       result.add ", the first pass's pick (the guided one was not within the window)"
@@ -734,7 +760,8 @@ func modelWordsOf(b: FirstBreaks; unit: SurveyUnit): string =
 
 func modelWords*(b: FirstBreaks; unit: SurveyUnit; fromSurvey = false): string =
   ## `modelWordsOf`, with a line saying where the unit came from when it is the survey's
-  ## (`fromSurvey`: the file names none), and the count of picks with an earlier onset.
+  ## (`fromSurvey`: the file names none), and the count of picks with an earlier onset
+  ## in doubt.
   result = b.modelWordsOf(unit)
   if result.len > 0 and fromSurvey: result.add "\n" & UnitFromSurvey
   if b.earlierMs.len > 0:
@@ -778,8 +805,8 @@ type BreakFilterHits* = object
   ## What the map's first-break filters (`BreakFilters`) find in a record: the overlay's flags.
   offModel*, offNeighbours*: FilterHits
   notJudged*: string
-    ## Traces with no break found, beyond the usable offsets, or with an earlier onset,
-    ## in a line ("" when none).
+    ## Traces with no break found, beyond the usable offsets, or with an earlier onset
+    ## in doubt, in a line ("" when none).
 
 func filterHitsOf*(b: FirstBreaks; base: int): BreakFilterHits =
   ## The overlay's flags of `b` (the result as the overlay shows it: `withModel` applied) as the

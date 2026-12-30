@@ -393,6 +393,8 @@ proc pickRow(b: FirstBreaks; keys: openArray[TraceKeys]; e: FileEdits; c: PickCo
   if pick.isNaN or model.isNaN: why.add "no residual"
   let earlier = b.earlierWords(t)
   if earlier.len > 0: why.add earlier
+  let line = b.lineWords(t)
+  if line.len > 0: why.add line
   if not off.finite: why.add "no offset"
   let snr = b.snrOf(t)
   if snr.isNaN:
@@ -420,7 +422,8 @@ proc revisionOf(b: FirstBreaks; e: FileEdits; c: PickContext;
   for r in b.skipped: h = h !& hash(ord(r))
   for i in 0 ..< b.pickMs.len:
     let (a, s) = b.shiftsOf(e, c, i)
-    h = h !& hash(a) !& hash(s) !& hash(b.earlierMs.getOrDefault(i, NaN))
+    h = h !& hash(a) !& hash(s) !& hash(b.earlierMs.getOrDefault(i, NaN)) !&
+      hash(b.otherOf(b.first + i))
   # The marks themselves, not whether a read is under way: a refresh that finds the same marks
   # leaves the revision as it was.
   h = h !& hash(c.marks.whyNot) !& hash(basis)
@@ -492,8 +495,9 @@ func picksTable*(b: FirstBreaks; keys: openArray[TraceKeys]; edits: FileEdits;
   ## flags are `killed`, `offModel`, `farOff`, `offNeighbours`, `noBreak`, `beyondRange` and
   ## `faint` (a pick not compared with the model); `snrDb` is the trace's signal-to-noise ratio
   ## (`core/snrwindows`) and the summary has the record's median (`snrMedianDb`); when a
-  ## number is `null`, `why` says why. For a pick with an earlier onset, `why` names its
-  ## file time and the residual is `null`. `marks` lists the stored judgments and overrides for
+  ## number is `null`, `why` says why. For a pick with an earlier onset in doubt,
+  ## `why` names its file time and the residual is `null`. For one the record's line settled,
+  ## `why` names the time not taken. `marks` lists the stored judgments and overrides for
   ## each trace, with a stale reason when the picker inputs or live pick changed.
   ## Only the rows `only` keeps (`PickRows`) are given, `page` of them. Without a result that is
   ## done, or with no model for a filter that needs one, a sentence says so instead.

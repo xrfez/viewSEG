@@ -98,9 +98,12 @@ and instantaneous frequency and asks you to choose a reference.
 In a continuous record whose traces have their own start times, the status bar now says
 "start" instead of "shot", and the menus say "From this trace on".
 
-First-break picks with a detectable earlier onset keep their time. They appear faint with
-**Show weak picks**, and the trace readout gives the onset time. The "off the model" and
-"off its neighbours" counts can differ from an older version for the same files.
+A first-break pick with a detectable earlier onset takes the one of its two times that the
+record's line supports, and the trace readout gives the other. Where no line settles it, the
+pick keeps its time, appears faint with **Show weak picks**, and the readout gives the onset
+time. Picks, and the "off the model" and "off its neighbours" counts, can differ from an
+older version for the same files. A verdict kept on an older version's pick reads as made
+with other pick settings.
 
 **Window > Size** makes text, icons and bars larger or smaller: Automatic (the desktop's
 size for each screen, as before) or 100 % to 200 % on every screen, at once and without a

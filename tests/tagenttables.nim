@@ -120,6 +120,9 @@
 ##   allowing the first-pass fallback judged a trace with an earlier onset, replacing the mask
 ##   made an ineligible trace comparable, and keeping that residual left it in the summary.
 ##   Omitting the explanation lost the pick row's reason or the map's unjudged count.
+##   Omitting the record line's words lost a settled pick's other time, and omitting that time
+##   from the revision made a change of it look unchanged. Reading the guided pass's other time
+##   for a first-pass pick named an onset at 61.0 ms that pass never found.
 ##   Omitting the onset from the revision made a changed onset time look unchanged.
 ## - the sentences instead of rows: first breaks being made or failed, no model for a filter
 ##   that needs one, no record shown, the overlay off, no survey, a check that did not run;
@@ -4362,6 +4365,28 @@ proc main*() =
     b.geometry.eligible = @[false, true, true, true, true, true]
     b.setRule()
     doAssert b.rule.nComparable == 2, "the onset re-enabled a trace outside the rule's mask"
+
+  block aSettledPickNamesItsOtherTime:
+    var b = handMade()
+    b.setRule()
+    let before = b.table()
+    doAssert "record's line" notin b.readoutText(6), b.readoutText(6)
+    b.otherMs[4] = 61.0
+    let t = b.table()
+    let row = t.rowsOf[4]
+    doAssert row[t.col("pickMs")].getFloat == 50.0 and row[t.col("residualMs")].kind == JFloat
+    doAssert "moved from 61.0 ms by the record's line" in row[t.col("why")].getStr,
+      "the pick row lost the time not taken: " & $row
+    doAssert t["revision"] != before["revision"], "the time not taken did not change the revision"
+    doAssert b.lineWords(6, 10) == "moved from 71.0 ms by the record's line", b.lineWords(6, 10)
+    b.geometry.firstMs = @[10.0, 20.0, NaN, NaN, 62.0, 60.0]
+    b.rule.firstPick = @[false, false, false, false, true, false]
+    doAssert b.lineWords(6) == "", "a guided pick's other time for a first-pass pick: " &
+      b.lineWords(6)
+    b.firstOtherMs[4] = 42.0
+    doAssert b.lineWords(6) ==
+      "kept by the record's line over an earlier onset at 42.0 ms", b.lineWords(6)
+    doAssert b.lineWords(b.first - 1) == "", "a trace outside the record was settled"
 
   block timeBase:
     # trace 4 of the file (row 2... row index 4 - 2 = 2 is the unpicked): use trace 5 (row 3)
