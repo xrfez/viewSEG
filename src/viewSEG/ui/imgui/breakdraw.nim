@@ -37,8 +37,8 @@ proc onTime(v: Vec2; time: ScreenAxis): ImVec2_c {.inline.} =
 
 proc drawBreakMarks*(g: BreakGeometry; ink: PlotInk; d: DisplaySettings; marks: var Marks) =
   ## The marks of `g` in the current plot's clip rectangle: halos first, then the marks in
-  ## their colours. Hand-pick lines leave the waveform visible through the ink.
-  ## `d.breakSize` sets the thickness and the two
+  ## their colours; a hand pick's bar has none, so a run of them hides no more of the data than
+  ## its ink. `d.breakSize` sets the thickness and the two
   ## `d.breakShow...` switches hide a kind (`shows`). A stored mark is in `ink.breakKept`,
   ## dimmed by `markOpacity` when stale. It is named "plot.first break kept N" (or
   ## `refused`, `unjudged`, `override`, `by hand`) in either mode. A hand-pick dot is named
@@ -52,7 +52,7 @@ proc drawBreakMarks*(g: BreakGeometry; ink: PlotInk; d: DisplaySettings; marks: 
   let halo = mix(ink.background, 0.85)
   var drawn = 0
   for pass in 0 .. 1: # halos first, so no bar is covered by another's halo
-    for mk in g.glyphs:
+    for mk in g.marks:
       if not mk.kind.shows(d.breakShowPicks, d.breakShowModel): continue
       let thick = barThickness(size, mk.kind, mk.heavy, g.lines) * u
       let colour = case mk.kind
@@ -61,7 +61,7 @@ proc drawBreakMarks*(g: BreakGeometry; ink: PlotInk; d: DisplaySettings; marks: 
         of bmLink: ink.breakPick
         of bmKept .. bmHandDot: ink.breakKept
       if pass == 0:
-        if mk.kind != bmLink and not (g.lines and mk.kind == bmHand):
+        if mk.kind notin {bmLink, bmHand}:
           if mk.kind == bmHandDot:
             ImDrawList_AddCircleFilled(dl, mk.a.onTime(time), thick + u, u32(halo), 0)
           else:

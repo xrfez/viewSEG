@@ -5,8 +5,9 @@
 ## Removing the release guard writes on press. Removing the plain-button guard takes over
 ## Ctrl+click. Keeping the press trace failed "a drag did not put the pick where the
 ## button was let go".
+## With a halo under the bar of a pick by hand, "hides the data beside it".
 
-import std/[assertions, json, math, monotimes, options, os, strutils]
+import std/[assertions, json, math, monotimes, options, os, sequtils, strutils]
 import imguin/cimgui
 from parseSEG import TraceKeys
 from viewSEG/core/layouts import readLayout
@@ -168,7 +169,17 @@ proc main*() =
               mode(dmDensity)
               advance()
         of 6:
-          if ready and display.mode == dmDensity:
+          if ready and display.mode == dmDensity and frames >= 4:
+            # In a column of the bar beside its dot, only the ink itself may differ from the data.
+            let bar = f.markOf("plot.first break by hand " & $(Position - 1))
+            let (x, y) = (int(bar.centre.x + 0.35 * bar.size.x), int(bar.centre.y))
+            func light(c: Rgba): int = int(c.r) + int(c.g) + int(c.b)
+            var column: seq[int] = @[]
+            for row in y - 12 .. y + 12: column.add light(f.readPixel(x, row))
+            let data = column[0 .. 6].foldl(a + b) div 7
+            let changed = column.countIt(abs(it - data) > 60)
+            doAssert changed in 1 .. 3, "the bar of a pick by hand is not drawn, or hides the data " &
+              "beside it: " & $column
             shoot("density-dark-100")
             f.apply(Command(kind: ckUiSize, uiSize: ui200))
             advance()

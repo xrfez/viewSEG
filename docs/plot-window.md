@@ -964,12 +964,11 @@ or its picks also leaves the tool.
 
 The project saves your pick in file time, on the source trace of a shot, receiver or CMP
 gather. Reopening the same content brings it back. A header alignment or time-shift edit
-moves the pick with the trace. Killed traces keep their picks hidden. Hand-pick dots stay the
-same size at every zoom and are drawn only when the dots already drawn are more than two dot
-widths away, measured across traces and time together. Picks have bars at three pixels a
-trace or more, and a thin line joins picks on neighbouring traces below that spacing at any
-step in time. The marks use the stored-mark colour, and the program's pick stays underneath
-in a faint shade.
+moves the pick with the trace. Killed traces keep their picks hidden. At every zoom each pick
+is a thin bar at its own time, as wide as its trace has room and at least 5 pixels at 100 %.
+A dot of the same size at every zoom marks the bar when the dots already drawn are more than
+two dot widths away, measured across traces and time together. The marks use the stored-mark
+colour, and the program's pick stays underneath in a faint shade.
 Your pick stays on the plot while the program's picks are waiting, being made again (after a
 kill or a component switch) or could not be made.
 The key counts picks **by hand**, and the status bar keeps your time (**by hand**) at the

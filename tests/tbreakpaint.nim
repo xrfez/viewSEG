@@ -9,15 +9,9 @@
 ## the link painted opaque, "the link is not 0.55 of the pick's colour: 0"; with a stored mark
 ## painted in `pick`, "bmKept is not painted in the stored ink"; with the stale outline,
 ## "bmKept has no dimmed stored ink".
-## Without drawing the diagonal of a hand-pick line, "the strip lost the hand-pick line";
-## drawing it as a rectangle or blending where it has no coverage paints outside the line.
-## Inferring a line from unequal endpoints makes a standalone dot draw to the origin.
-## Sending a point mark through the diagonal painter loses its ink.
 
-import std/[assertions, math, options]
-from parseSEG import initTraceKeys
-import viewSEG/core/[firstbreaks, geometry, orientation, panels, viewport]
-from viewSEG/core/records/pickstore import PickMark, psUser
+import std/math
+import viewSEG/core/[geometry, panels]
 import viewSEG/view/[breakbars, breakpaint]
 
 const (W, H) = (60, 60)
@@ -74,31 +68,6 @@ proc main*() =
   # Every stored glyph keeps its footprint and uses the dimmed stored ink when stale.
   let green = Rgba(r: 0, g: 255, b: 0, a: 255)
   let white = Rgba(r: 255, g: 255, b: 255, a: 255)
-  for lines in [false, true]:
-    let centre = vec2(30, 30)
-    let dot = BreakGeometry(lines: lines, marks: @[BreakMark(kind: bmHandDot, a: centre)])
-    let explicit = BreakGeometry(lines: lines, marks: @[bar(bmHandDot, centre, centre)])
-    doAssert dot.painted(1) == explicit.painted(1), "the strip drew a line from a standalone dot"
-  block handPoint:
-    let p = vec2(30, 30)
-    let g = BreakGeometry(lines: true, marks: @[bar(bmHand, p, p)])
-    let point = g.painted(1)
-    doAssert point[30 * W + 30] == green and point.inked == (1, 2), "the strip lost a point mark"
-  block handLine:
-    var key = initTraceKeys()
-    key.t0Ms = 0
-    let view = Viewport(traces: Span(lo: -15, hi: 15), timeMs: Span(lo: 0, hi: 60))
-    let marks = [PickMark(trace: 0, source: psUser, pickMs: some(10.0)),
-      PickMark(trace: 1, source: psUser, pickMs: some(35.0))]
-    let g = breakGeometry(FirstBreaks(), [0, 1], PanelLayout(traces: 2, samples: H, dtMs: 1),
-      view, TimeDown, Rect(size: vec2(W.float32, H.float32)), stored = marks, keys = [key, key])
-    let paper = Rgba(r: 255, g: 255, b: 255, a: 70)
-    var pixels = newSeq[Rgba](W * H)
-    for pixel in pixels.mitems: pixel = paper
-    pixels.paintMarks(W, H, g, bzMedium, 1, true, true, white, white, green)
-    doAssert pixels[22 * W + 31].r < 80, "the strip lost the hand-pick line"
-    doAssert pixels[10 * W + 28] == green, "the strip lost the dot at the start of a line"
-    doAssert pixels[16 * W + 32] == paper, "the strip painted outside the hand-pick line"
   for lines in [false, true]:
     for kind in bmKept .. bmOverride:
       let solid = BreakGeometry(lines: lines,

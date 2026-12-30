@@ -13,16 +13,18 @@
 ## or sample checks loses the reason the pick was skipped. Without the check of an unknown
 ## start, "a trace with no known start is said to end before the pick".
 ## With a hand pick's dot as thick as a line in line mode, "the dot of a pick by hand is 1.8 px
-## in radius at 0.3 px a trace". With the old time-based joining and a dot on each bar,
-## "hand picks cover a band of pixels". With dot spacing removed, "a pair has the wrong dots";
-## with only the latest dot checked, "a dot overlaps an earlier dot"; with joining across
-## gaps or at three pixels and above, "joined the wrong traces"; without the line of a
-## dotted pick, "joined the wrong traces".
+## in radius at 0.3 px a trace". With bars only at three pixels a trace or more, with bars only for
+## the picks without a dot near them, or with a bar drawn under the program's marks of the traces
+## after it, "is not covered by the ink of a pick by hand". With a line between picks on
+## neighbouring traces, or with bars as thick as the program's, "a run that steps 8 ms covers".
+## With a least width that leaves out the interface's scale, "the bar of a pick by hand is 5.0 px
+## long"; with none, "is not covered" again. With dot spacing removed, "a straight run covers";
+## with only the latest dot checked, "a dot overlaps an earlier dot".
 ## With a removal taken for a new file, "a removal made a content for a file with none"; with it
 ## left out while a pick waits, "a removal after a waiting pick was lost". With a pick that waits
 ## for the project being opened, "a pick was kept for the project being opened".
 
-import std/[assertions, importutils, json, math, options, os, sequtils, strutils, times]
+import std/[assertions, importutils, json, math, options, os, random, sequtils, strutils, times]
 from parseSEG import initTraceKeys, TraceKeys
 import viewSEG/core/[agentlevel, edits, firstbreaks, geometry, identity, inbox, log,
   orientation, panels, session, viewport]
@@ -96,8 +98,8 @@ proc main*() =
       doAssert mark.kind notin {bmHand, bmHandDot}, "a killed trace drew its hand pick"
 
   block everyZoom:
-    ## One dot, the same pixels at every zoom, on the plot and in the picture of an agent's
-    ## strip. Nearby dots are thinned in screen space, and only consecutive positions join.
+    ## Every pick has a bar at its own time, on the plot and in the picture of an agent's strip,
+    ## and a dot of the same pixels at every zoom. Nearby dots are thinned in screen space.
     const n = 4000
     const middle = n div 2
     let layout = PanelLayout(traces: n, samples: 400, dtMs: 1)
@@ -120,15 +122,11 @@ proc main*() =
         timeMs: timeMs)
       breakGeometry(b, shown, layout, view, m, plot, size, ui, stored = rows, keys = keys)
     proc dots(g: BreakGeometry): seq[BreakMark] = g.marks.filterIt(it.kind == bmHandDot)
-    proc painted(g: BreakGeometry; ui: float32): seq[Rgba] =
+    proc painted(g: BreakGeometry; ui: float32; size = bzMedium): seq[Rgba] =
       let white = Rgba(r: 255, g: 255, b: 255, a: 255)
       let ink = Rgba(a: 255)
       result = newSeqWith(400 * 400, white)
-      result.paintMarks(400, 400, g, bzMedium, ui, true, true, white, white, ink)
-    proc coverage(g: BreakGeometry): tuple[covered, opaque: int] =
-      for p in g.painted(1):
-        if p.r < 255: inc result.covered
-        if p.r == 0: inc result.opaque
+      result.paintMarks(400, 400, g, size, ui, true, true, white, white, ink)
     proc inked(g: BreakGeometry; ui: float32): Rect =
       ## Where the picture has the ink of the picks by hand.
       var (lo, hi) = (vec2(400, 400), vec2(-1, -1))
@@ -138,15 +136,48 @@ proc main*() =
           (lo, hi) = (vec2(min(lo.x, x), min(lo.y, y)), vec2(max(hi.x, x), max(hi.y, y)))
       Rect(pos: lo, size: vec2(hi.x - lo.x, hi.y - lo.y))
     let waiting = FirstBreaks(state: bkComputing)
-    let straight = toSeq(0..<n).mapIt(user(it, 200))
-    let zigzag = toSeq(0..<n).mapIt(user(it, 200 + 8 * float64(it mod 2)))
-    let pixels = [waiting.drawn(straight, 3).coverage, waiting.drawn(zigzag, 0.3).coverage,
-      waiting.drawn(zigzag, 1).coverage, waiting.drawn(zigzag, 2).coverage]
-    echo "hand-pick pixels (straight 3, 8 ms steps at 0.3 / 1 / 2): ", pixels
-    let bounds = [2100, 4450, 4450, 4200]
-    for i, counts in pixels:
-      doAssert counts.covered < bounds[i] and counts.opaque < 3000,
-        "hand picks cover a band of pixels: " & $pixels
+    block coveredPixels:
+      # What the line that joined neighbouring picks, and the bars above it, covered of these runs.
+      const zooms = [0.3, 1.0, 2.0, 3.0, 5.0, 60.0]
+      const joinedStraight = [1398, 1343, 1343, 1811, 1813, 1656]
+      const joinedSteps = [4366, 4347, 3985, 2105, 1891, 1656]
+      let straight = toSeq(0 ..< n).mapIt(user(it, 200))
+      let steps = toSeq(0 ..< n).mapIt(user(it, 200 + 8 * float64(it mod 2)))
+      for i, perTrace in zooms:
+        let flat = waiting.drawn(straight, perTrace).painted(1).countIt(it.r < 255)
+        let stepped = waiting.drawn(steps, perTrace).painted(1).countIt(it.r < 255)
+        doAssert flat <= joinedStraight[i], "a straight run covers " & $flat & " pixels at " &
+          $perTrace & " px a trace, more than " & $joinedStraight[i]
+        doAssert stepped < joinedSteps[i], "a run that steps 8 ms covers " & $stepped &
+          " pixels at " & $perTrace & " px a trace, not under " & $joinedSteps[i]
+    block everyPickInked:
+      # Clusters of picks around the program's, which the painting draws in the paper's colour.
+      var r = initRand(20261230)
+      for round in 1 .. 300:
+        let perTrace = 0.3 * pow(200.0, r.rand(1.0)) # 0.3 to 60
+        let m = [TimeDown, turnOf(orTimeAcross)][r.rand(1)]
+        let ui = [1'f32, 2'f32][r.rand(1)]
+        let size = r.sample([bzSmall, bzMedium, bzLarge])
+        let span = r.sample([Span(lo: 0, hi: 400), Span(lo: 270, hi: 330), Span(lo: 0, hi: 1600)])
+        let gap = r.rand(1 .. 40)
+        var rows: seq[PickMark] = @[]
+        var trace = middle - r.rand(0 .. 200)
+        for _ in 1 .. r.rand(2 .. 200):
+          rows.add user(trace, 300 + r.sample([0.0, 8.0, r.rand(-30.0 .. 30.0)]))
+          trace += r.rand(1 .. gap)
+        let half = 200 / perTrace
+        let view = Viewport(traces: Span(lo: middle.float64 - half, hi: middle.float64 + half),
+          timeMs: span)
+        for b in [waiting, made]:
+          let picture = b.drawn(rows, perTrace, m, ui, size, span).painted(ui, size)
+          for row in rows:
+            let point = view.screenAt(plot, DataPoint(x: float64(row.trace), tMs: row.pickMs.get),
+              m)
+            if point.x >= 0 and point.x < 400 and point.y >= 0 and point.y < 400:
+              doAssert picture[int(point.y) * 400 + int(point.x)].r < 255, "round " & $round &
+                ": the pick on trace " & $row.trace & " at " & $row.pickMs.get &
+                " ms is not covered by the ink of a pick by hand at " & $perTrace &
+                " px a trace (" & $rows.len & " picks, " & $b.state & ")"
     for perTrace in [0.3, 1.0, 2.0, 3.0, 5.0, 60.0]:
       let at = " at " & $perTrace & " px a trace"
       for size in BreakSize:
@@ -173,17 +204,14 @@ proc main*() =
               user(middle + 1, 200), user(middle + 2, 260)], perTrace, m, ui, timeMs = span)
             doAssert g.dots.anyIt(it.position == middle + 2),
               "a pick 60 ms off the run has no dot" & at
-            let glyphs = toSeq(g.glyphs)
-            let handLines = glyphs.filterIt(it.kind == bmHand)
-            if perTrace < LineBelow:
-              doAssert g.marks.len <= 4, "more marks than picks" & at
-              doAssert handLines.mapIt(it.position) == @[middle - 2, middle + 1],
-                "joined the wrong traces" & at
-              doAssert handLines.allIt(it.a.along(time) != it.b.along(time)),
-                "a step in time did not join" & at
-            else:
-              doAssert handLines.len == 4 and handLines.allIt(it.a.along(time) == it.b.along(time)),
-                "joined the wrong traces" & at
+            let bars = g.marks.filterIt(it.kind == bmHand)
+            doAssert bars.mapIt(it.position) == @[middle - 2, middle - 1, middle + 1, middle + 2],
+              "not one bar for each pick" & at
+            for bar in bars:
+              let long = bar.b.along(time.other) - bar.a.along(time.other)
+              doAssert bar.a.along(time) == bar.b.along(time) and
+                abs(long - max(perTrace, 5 * ui)) < 0.01, "the bar of a pick by hand is " &
+                $long & " px long" & at
       for step in [1, 2]:
         let pair = waiting.drawn(@[user(middle, 200), user(middle + step, 202)], perTrace)
         let expected = if perTrace * float64(step) < 13.6: @[middle] else: @[middle, middle + step]
@@ -261,7 +289,7 @@ proc main*() =
       let plot = Rect(size: vec2(width.float32, 200))
       let g = breakGeometry(b, @[3, 4], layout, view, TimeDown, plot, edits = edits,
         killed = killed, stored = rows, keys = keys)
-      for mark in g.glyphs:
+      for mark in g.marks:
         if mark.kind in {bmHand, bmHandDot}: result.add mark
         else:
           doAssert b.state == bkDone, what & " drew a mark that needs the program's picks: " &
