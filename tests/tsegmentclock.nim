@@ -39,6 +39,8 @@
 ## Without the stop check after the header pass, a late Cancel reported the read error.
 ## Sorting a queued source by its old keys reported a failure for the newer order.
 ## Letting either sort error escape the writer left a partial file with no result sink.
+## Moving the slice's time zero by 20 ms failed "time zero of record 0"; leaving
+## the start out of the written headers failed "first sample of record 0".
 
 import std/[algorithm, assertions, math, options, os, sequtils, sets, strutils, tables, times]
 import parseSEG
@@ -698,8 +700,14 @@ proc main*() =
       for s in 0 .. 1:
         let shotUs = shots.shots[s].timeUs
         let zero = o.recordTimeZeroUs(s)
-        # a carried record's time is its first sample's (start -20 ms)
-        doAssert zero.isSome and zero.get == shotUs - 20_000, "time zero of record " & $s
+        # Time zero is the shot. The channel set states the start, so a reader
+        # sees the first sample 20 ms before it.
+        doAssert zero.isSome, "time zero of record " & $s
+        doAssert zero.get == shotUs, "time zero of record " & $s & ": " & $zero.get
+        let first = o.traceKeys(s).firstSampleUs
+        doAssert first.isSome, "first sample of record " & $s
+        doAssert first.get == shotUs - 20_000,
+          "first sample of record " & $s & ": " & $first.get
         let g0 = int((shotUs - 20_000 - BaseUs + DtUs div 2) div DtUs)
         let got = samplesOf(o, s)
         doAssert got.len == 20
