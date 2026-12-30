@@ -7,6 +7,7 @@
 ## Seen to fail: with the bars at the picker's own time origin, "the program's bar is not at its
 ## pick"; with the hand pick's words put after the program's or in their place,
 ## "a hand pick took the program's words".
+## Counting only strong program picks in the strip refused the weak pick beside a hand pick.
 ##
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
 
@@ -16,6 +17,7 @@ from parseSEG import TraceKeys
 from viewSEG/core/layouts import readLayout
 import viewSEG/core/[geometry, orientation, readout, state, viewport]
 from viewSEG/core/records/pickstore import psUser
+import viewSEG/remote/[strips, tools]
 import viewSEG/ui/imgui/app
 import utils/[breakfiles, defaultproj, fixtures, waiting]
 
@@ -106,17 +108,19 @@ proc main*() =
           let stride = strideFor(Many, v.columns)
           doAssert stride > 1
           pixel = f.at(1231, 400)
-          if round(v.dataAt(f.markOf("plot.data"), pixel).x).int mod stride == 0:
-            pixel.x += 1
         f.moveMouse(pixel),
         proc (f: FrameInfo): bool =
           result = wait > 3 and f.ready and f.pick.found
           if result:
             trace = f.pick.trace
-            if mode == dmDensity:
-              doAssert trace != round(f.pick.at.x).int, "the pixel tests no rounding difference"
-            doAssert f.pick.text(rfTrace) == $(trace + 1)
-            doAssert f.core.selection.hover == f.core.sessions[0].base + trace)
+            # The drawn column and a rounded position can coincide at some window sizes.
+            if mode == dmDensity and trace == round(f.pick.at.x).int:
+              pixel.x += 1
+              f.moveMouse(pixel)
+              result = false
+            else:
+              doAssert f.pick.text(rfTrace) == $(trace + 1)
+              doAssert f.core.selection.hover == f.core.sessions[0].base + trace)
       step($mode & " B", proc (f: FrameInfo) =
         for down in [true, false]: ImGuiIO_AddKeyEvent(igGetIO_Nil(), ImGui_Key_B, down),
         proc (f: FrameInfo): bool = f.ready and f.breaks.state == bkDone and
@@ -230,6 +234,18 @@ proc main*() =
         result = wait > 6 and f.ready and f.picks.len == 1 and "by hand" in f.pick.breaks
         if result:
           doAssert warning in f.pick.breaks, "a hand pick hid the warning: " & f.pick.breaks)
+    step("a strip of the weak program pick beside the hand pick", proc (f: FrameInfo) = discard,
+      proc (f: FrameInfo): bool =
+      doAssert not f.panel.layers[0].display.breakShowWeak and f.breaks.faintOf(0)
+      doAssert f.markOf("plot.first break pick 0").size.x > 0,
+        "the plot did not draw the weak program pick beside the hand pick"
+      let id = $f.core.sessions[f.core.shownFile(f.core.findPanel(MainPanel))].base
+      var picture: Picture
+      let answer = f.core.stripShot(f.frontend,
+        "{\"strip\":{\"traces\":[" & id & "," & id & "]}}", picture)
+      doAssert answer.len == 0 and picture.shot.width > 0,
+        "the strip refused the weak pick beside a hand pick: " & answer
+      true)
 
     proc onFrame(f: FrameInfo) =
       if at >= steps.len or failed.len > 0:

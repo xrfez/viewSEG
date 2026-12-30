@@ -50,6 +50,8 @@ type
       ## Set by whoever asks the overlay.
     handBreak*: string
       ## The displayed time of the trace's hand pick in words, or "" when none is shown.
+    handRefusal*: string
+      ## The reason hand picking was refused, also included in `breaks` when present.
 
 func noPick*(): Pick =
   ## A point over nothing.

@@ -1248,8 +1248,9 @@ window over the plot changes nothing) cut to the strip around the program's pick
 picks' and the model's bars painted on it in the overlay's colours. Only the program's picks
 set the strip's bounds: the earliest pick less `windowMs` to the latest plus `windowMs`
 (plot time), over the traces `traces` names (survey-wide ids; every trace with a program pick
-when omitted). Under a sort or a filter the strip holds the plot's positions from the first
-to the last of them, so it may hold other traces between: its
+when omitted). With **Show weak picks** off, a weak program pick counts for comparison on
+a live trace with a hand pick. Under a sort or a filter the strip holds the plot's positions
+from the first to the last of them, so it may hold other traces between: its
 text names the trace ids it holds. The plot's view decides what is in it: the part of the strip
 the plot shows (change the view with command `view`), and a strip outside the view is refused
 with a sentence. The bars are painted at the overlay's size for the display's scale and in its

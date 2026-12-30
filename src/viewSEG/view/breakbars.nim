@@ -98,18 +98,18 @@ func pickShare*(size: BreakSize): float32 =
   if size == bzSmall: 0.7 else: 0.8
 
 func barThickness*(size: BreakSize; kind: MarkKind; heavy, lines: bool): float32 =
-  ## A mark's thickness in interface units (a pixel at 100 %; the frontend scales it): at
-  ## least 3 for a bar, a pick that disagrees with the model heavier, a line thinner. A
+  ## A mark's thickness in interface units (a pixel at 100 %; the frontend scales it).
+  ## A pick that disagrees with the model is heavier, a line thinner. A
   ## `bmHand` is as thin as a line and a `bmHandDot`'s is its radius, both the same whether or
   ## not the marks are `lines`.
-  if kind == bmLink: return 1.4
-  if kind in bmKept .. bmUnjudged: return (if lines: 1.8 else: 4.4)
-  if kind == bmHand or (lines and kind != bmHandDot):
-    return (if size == bzLarge: 2.2 else: 1.8)
-  case size
-  of bzSmall: (if kind == bmModel: 2.6 elif heavy: 4.0 else: 3.2)
-  of bzMedium: (if kind == bmPick and heavy: 5.0 else: 3.4)
-  of bzLarge: (if kind == bmPick and heavy: 6.5 else: 4.6)
+  if kind == bmLink: 1.4
+  elif kind in bmKept .. bmUnjudged: (if lines: 1.8 else: 4.4)
+  elif kind == bmHand or (lines and kind != bmHandDot): (if size == bzLarge: 2.2 else: 1.8)
+  else:
+    case size
+    of bzSmall: (if kind == bmModel: 2.6 elif heavy: 4.0 else: 3.2)
+    of bzMedium: (if kind == bmPick and heavy: 5.0 else: 3.4)
+    of bzLarge: (if kind == bmPick and heavy: 6.5 else: 4.6)
 
 func isStored*(k: MarkKind): bool {.inline.} =
   ## Whether `k` is a stored mark's kind (a third ink), not the model's, the pick's or a link.
@@ -238,13 +238,6 @@ func breakGeometry*(b: FirstBreaks; shown: openArray[int]; layout: PanelLayout;
       killed.binarySearch(trace) >= 0))
   func timeY(t, shift: float64): float32 =
     if t.isNaN: NaN.float32 else: screenOf(view, m, plot, axTime, t + shift)
-  func byHand(stored: openArray[PickMark]; trace: int): bool =
-    result = false
-    let i = stored.firstMark(trace)
-    if i < stored.len:
-      let mark {.cursor.} = stored[i]
-      result = mark.trace == trace and mark.source == psUser and mark.pickMs.isSome and
-        not edits.has(teKilled, trace) and killed.binarySearch(trace) < 0
   let tick = 3 * ui ## half the length of a verdict's tick along time
   proc addStored(o: var seq[BreakMark]; rows: openArray[PickMark];
       starts: openArray[TraceKeys]; trace, p: int; c, h: float32; lines: bool;
@@ -301,7 +294,7 @@ func breakGeometry*(b: FirstBreaks; shown: openArray[int]; layout: PanelLayout;
       let (model, pick) = times(trace)
       let c = centre(p)
       let off = b.mismatched(trace)
-      let hand = byHand(stored, trace)
+      let hand = handPickVisible(stored, trace, edits, killed)
       var ym, yp = NaN.float32
       if not model.isNaN: ym = screenOf(view, m, plot, axTime, model)
       if not pick.isNaN: yp = screenOf(view, m, plot, axTime, pick)
@@ -337,7 +330,7 @@ func breakGeometry*(b: FirstBreaks; shown: openArray[int]; layout: PanelLayout;
       let (model, pick) = times(trace)
       let c = centre(p)
       let col = clamp(int(floor(c - plot.pos.along(ta))), 0, width - 1)
-      let hand = byHand(stored, trace)
+      let hand = handPickVisible(stored, trace, edits, killed)
       var ys: array[bmModel .. bmPick, float32]
       for (kind, value) in [(bmModel, model), (bmPick, pick)]:
         ys[kind] = NaN.float32

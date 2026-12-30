@@ -19,6 +19,9 @@
 ## Giving the picker note its text width moved the detached plot's hand dot by 34 px
 ## when picking finished. Leaving the held readout in place repeated the hand time in
 ## the trace menu while the record check was waiting.
+## Sizing the gain control from the current picker's label moved the density plot's top
+## at 780 pixels after choosing Pick, setting gain around the first break and killing a trace.
+## Reserving that whole width for the other normalization scopes made their controls wider.
 ##
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
 ## `VIEWSEG_SCREENSHOTS` saves the dark status bar and picker states.
@@ -30,6 +33,8 @@ import viewSEG/core/[firstbreaks, jobs, geometry, mapkinds, state]
 from viewSEG/core/records/pickstore import psUser, pvGood
 import viewSEG/ui/imgui/app
 from viewSEG/ui/imgui/fittext import textWidth
+import viewSEG/ui/imgui/[marks, plotgain]
+from viewSEG/view/theme import EverforestDark
 import utils/[breakfiles, defaultproj, fixtures, waiting]
 
 const Half = Traces div 2 ## the traces of each of the two records
@@ -354,6 +359,51 @@ proc drive(maker: Maker; width = 1600; detached = false; doubled = false; offset
         doAssert stoppedKeyStable and f.sameKey, "the first-break key changed width"
         f.shot("done"))
 
+    if width == 1920 and offsets:
+      step("Pick on in density", proc (f: FrameInfo) = pressB(),
+        proc (f: FrameInfo): bool = wait > 4 and f.ready and "Pick: click" in f.pick.breaks)
+      step("gain around the first break", proc (f: FrameInfo) =
+        var d = f.panel.layers[0].display
+        (d.gain, d.normScope, d.normAround) = (dgNormalized, perTrace, true)
+        (d.normBeforeMs, d.normAfterMs) = (8.0, 8.0)
+        f.apply(Command(kind: ckDisplay, panel: MainPanel, display: d)),
+        proc (f: FrameInfo): bool = wait > 6 and f.ready and f.panel.around.effective == amOn)
+      step("a killed trace at 780 pixels", proc (f: FrameInfo) =
+        f.holdLane()
+        f.killTrace(18)
+        let w = igFindWindowByName("###plot")
+        igSetWindowSize_WindowPtr(w, ImVec2_c(x: 780, y: w.Size.y), ImGui_Cond_Always.cint),
+        proc (f: FrameInfo): bool =
+        result = wait > 10 and f.ready and f.breaks == bkComputing and
+          f.panel.around.effective == amWaiting
+        if result: beforePlot = f.markOf("plot.data"))
+      step("picks finish at 780 pixels", proc (f: FrameInfo) = go.store(true),
+        proc (f: FrameInfo): bool =
+        result = wait > 10 and f.ready and f.breaks == bkDone and f.panel.around.effective == amOn
+        if result:
+          let top = f.markOf("plot.data").pos.y
+          doAssert top == beforePlot.pos.y,
+            "gain around the first break moved the plot's top at 780 px: " &
+              $beforePlot.pos.y & " to " & $top)
+      step("Pick off with hand picks", proc (f: FrameInfo) =
+        f.moveMouse(f.markOf("plot.first break hand dot 5").centre),
+        proc (f: FrameInfo): bool =
+        if wait == 3: pressB()
+        wait > 6 and f.ready and f.pick.handBreak.len > 0 and "Pick: click" notin f.pick.breaks)
+      step("a killed trace with Pick off", proc (f: FrameInfo) =
+        f.holdLane()
+        f.killTrace(17),
+        proc (f: FrameInfo): bool =
+        result = wait > 10 and f.ready and f.panel.around.effective == amWaiting
+        if result: beforePlot = f.markOf("plot.data"))
+      step("the picks are cancelled with Pick off", cancelPicker,
+        proc (f: FrameInfo): bool =
+        result = wait > 10 and f.ready and f.breaks == bkFailed and
+          f.panel.around.effective == amNoModel
+        if result:
+          doAssert f.markOf("plot.data").pos.y == beforePlot.pos.y,
+            "cancelling the picker moved the plot's top at 780 px")
+
     # A step starts after the plot has settled from opening, resizing or changing the layout.
     var plot = Rect()
     var still = 0
@@ -388,6 +438,42 @@ proc drive(maker: Maker; width = 1600; detached = false; doubled = false; offset
     doAssert failed.len == 0, failed
     doAssert at == steps.len, "stopped at " & steps[min(at, steps.high)].name
 
+proc checkGainWidths(scale: float32) =
+  let ctx = igCreateContext(nil)
+  defer: igDestroyContext(ctx)
+  let io = igGetIO_Nil()
+  io.IniFilename = nil
+  io.DeltaTime = 1.0 / 60
+  io.BackendFlags = ImGui_BackendFlags_RendererHasTextures.cint
+  let style = igGetStyle()
+  style.FontSizeBase = 15 * scale
+  ImGuiStyle_ScaleAllSizes(style, scale)
+  var p = Panel(id: MainPanel, kind: gkShot, layers: @[Layer(display:
+    DisplaySettings(gain: dgNormalized, normBeforeMs: 8, normAfterMs: 8))])
+  var box: GainBox
+  for width in [700'f32, 780, 900, 1280, 1600, 1920]:
+    io.DisplaySize = ImVec2_c(x: width, y: 1000)
+    var widths: array[3, float32]
+    for i, (scope, around) in [(perPanel, true), (perTrace, false), (perTrace, true)]:
+      (p.layers[0].display.normScope, p.layers[0].display.normAround) = (scope, around)
+      for mode in AroundMode:
+        p.around.mode = mode
+        var marks: Marks = @[]
+        var cmds: seq[Command] = @[]
+        var notes: seq[string] = @[]
+        igNewFrame()
+        igSetNextWindowPos(ImVec2_c(), 0, ImVec2_c())
+        igSetNextWindowSize(io.DisplaySize, 0)
+        discard igBegin("Plot", nil, ImGui_WindowFlags_NoTitleBar.cint)
+        let needed = drawGainControls(p, box, EverforestDark, marks, cmds, notes, width)
+        igEnd()
+        igRender()
+        if mode == amOn: widths[i] = needed
+        else:
+          doAssert needed == widths[i], "the gain control changed width: " & $(width, scale, mode)
+    doAssert widths[0] < widths[2] and widths[1] < widths[2],
+      "the other normalization scopes took the width for gain around the first break"
+
 proc main*() =
   drive(mkPicker, width = 900, detached = true, top = 105)
   drive(mkPicker)
@@ -398,6 +484,7 @@ proc main*() =
   drive(mkPicker, width = 1920, doubled = true, top = 314)
   drive(mkPicker, width = 1920, offsets = false, top = 125)
   if getEnv("VIEWSEG_SCREENSHOTS").len > 0: drive(mkPicker, width = 900)
+  for scale in [1'f32, 2]: checkGainWidths(scale)
 
 when isMainModule:
   main()

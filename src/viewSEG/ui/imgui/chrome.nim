@@ -805,7 +805,10 @@ proc agentField(a: AgentSign; t: Theme; marks: var Marks; res: var StatusOutput)
   igSameLine(0, 16)
 
 type StatusNote = object
-  name, text: string ## the mark's name, the whole sentence
+  name, text: string
+    ## The mark's name and the preferred label.
+  fallback, tip: string
+    ## An optional shorter label and the full readout.
   colour: Rgba
   keep: float32
 
@@ -866,17 +869,22 @@ proc noteFields(notes: openArray[StatusNote]; edge, keep: float32; marks: var Ma
   let room = edge - igGetCursorPosX() - Gap * float32(max(0, notes.len - 1))
   let widths = shares(wants, room - keep)
   for i, note in notes:
-    let shown = shortenEnd(note.text, note.keep + widths[i])
+    let width = note.keep + widths[i]
+    let label = if note.fallback.len > 0 and width < wants[i] + note.keep:
+        note.fallback
+      else: note.text
+    let shown = shortenEnd(label, width)
+    let tip = if note.tip.len > 0: note.tip else: note.text
     igPushStyleColor_Vec4(ImGui_Col_Text.cint, vec4(note.colour))
     igTextUnformatted(shown.cstring, nil)
     igPopStyleColor(1)
     marks.mark(note.name)
     marks.mark(note.name & ".label:" & shown)
-    if shown != note.text and igIsItemHovered(ImGui_HoveredFlags_ForTooltip.cint) and
+    if shown != tip and igIsItemHovered(ImGui_HoveredFlags_ForTooltip.cint) and
         igBeginItemTooltip():
       igPushTextWrapPos(igGetCursorPosX() + igGetFontSize() * TipWidth)
-      igTextUnformatted(note.text.cstring, nil)
-      marks.mark(note.name & ".tip:" & note.text)
+      igTextUnformatted(tip.cstring, nil)
+      marks.mark(note.name & ".tip:" & tip)
       igPopTextWrapPos()
       igEndTooltip()
     igSameLine(0, Gap)
@@ -897,7 +905,8 @@ proc drawStatusBar*(fonts: Fonts; t: Theme; info: ChromeInfo; job: JobStatus;
   ## whole one on hover), and what else is too long is clipped there. An unseen
   ## `error` stands left of the theme, in the room the fields and notes leave;
   ## where they leave too little it keeps a share and they are cut before it.
-  ## The hovered trace's hand-pick time keeps room at the start of its first-break note.
+  ## The hand-pick time keeps room at the start of its first-break note. A hand-picking
+  ## refusal takes priority, with the time beside it if it fits and on hover otherwise.
   ## `fieldsWidth` is what the last call returned. A right click on the bar
   ## opens the menu that chooses the fields.
   result = StatusOutput(cancel: NoJob)
@@ -943,24 +952,32 @@ proc drawStatusBar*(fonts: Fonts; t: Theme; info: ChromeInfo; job: JobStatus;
     let right = info.themeName & "   " & $int(round(info.scale * 100)) & " %"
     let left = igGetCursorPosX()
     let rightX = left + igGetContentRegionAvail().x - textWidth(right)
-    let handWidth = if mapCursor.len == 0 and at.handBreak.len > 0:
-        min(textWidth(at.handBreak & Ellipsis), textWidth(at.breaks))
-      else: 0'f32
     var edge = rightX - 16 # where the fields and notes end
+    var firstBreak = StatusNote(name: "status.firstbreak", text: at.breaks,
+      colour: t.roles[rlText])
+    if mapCursor.len == 0 and at.handBreak.len > 0:
+      if at.handRefusal.len > 0:
+        firstBreak.text = at.handBreak & "  " & at.handRefusal
+        firstBreak.fallback = at.handRefusal
+        firstBreak.tip = at.breaks
+        firstBreak.keep = min(textWidth(at.handRefusal), max(0'f32, edge - left))
+      else:
+        firstBreak.keep = min(textWidth(at.handBreak & Ellipsis), textWidth(at.breaks))
+    let breakWidth = firstBreak.keep
     var errorX, errorWidth = 0'f32
     if error.text.len > 0:
-      # After reserving the hand time, give the error a minimum share when it fits.
+      # After reserving the first-break note's minimum, give the error its share.
       let least = 24 * igGetFontSize()
-      let reserve = if handWidth > 0: handWidth + 16 else: 0'f32
+      let reserve = if breakWidth > 0: breakWidth + 16 else: 0'f32
       let room = max(0'f32, edge - left - reserve)
       errorWidth = min(errorWants(error, t).width,
         min(room, max(least, edge - fieldsWidth - 16)))
       errorX = edge - errorWidth
       edge = errorX - 16
     let (barPos, barSize) = (igGetWindowPos(), igGetWindowSize())
-    # Even when the job and readout fill the line, the hand time needs its own pixels.
-    let fieldsEdge = max(left, edge - handWidth)
-    let clipEdge = max(left, fieldsEdge - (if handWidth > 0: 8 else: 0))
+    # Even when the job and readout fill the line, the first-break note may need room.
+    let fieldsEdge = max(left, edge - breakWidth)
+    let clipEdge = max(left, fieldsEdge - (if breakWidth > 0: 8 else: 0))
     igPushClipRect(barPos, ImVec2_c(x: barPos.x + clipEdge, y: barPos.y + barSize.y), true)
     igDummy(ImVec2_c(x: 0, y: 0))
     igSameLine(0, 0) # a note stays on this line with nothing before it
@@ -986,8 +1003,7 @@ proc drawStatusBar*(fonts: Fonts; t: Theme; info: ChromeInfo; job: JobStatus;
       if at.editNote.len > 0: igSameLine(0, -1)
       add("status.edits", at.editNote, rlWarning) # whatever the fields: the trace's edits
       if at.breaks.len > 0:
-        notes.insert(StatusNote(name: "status.firstbreak", text: at.breaks,
-          colour: t.roles[rlText], keep: handWidth), if handWidth > 0: 0 else: notes.len)
+        notes.insert(firstBreak, if breakWidth > 0: 0 else: notes.len)
     add("status.link", linkNote, rlTextDim)
     add("status.profile", profileNote, rlTextDim)
     result.fieldsWidth = igGetCursorPosX()
@@ -995,11 +1011,14 @@ proc drawStatusBar*(fonts: Fonts; t: Theme; info: ChromeInfo; job: JobStatus;
     igPopClipRect()
     igPushClipRect(barPos, ImVec2_c(x: barPos.x + edge, y: barPos.y + barSize.y), true)
     igSetCursorPosX(min(igGetCursorPosX(), fieldsEdge))
-    noteFields(notes, edge, handWidth, marks)
+    noteFields(notes, edge, breakWidth, marks)
     igPopClipRect()
     if error.text.len > 0:
       igSetCursorPosX(errorX)
+      igPushClipRect(barPos, ImVec2_c(x: barPos.x + errorX + errorWidth,
+        y: barPos.y + barSize.y), true)
       errorField(error, errorWidth, t, marks, result)
+      igPopClipRect()
       igSameLine(0, 0)
     igSetCursorPosX(rightX)
     igPushStyleColor_Vec4(ImGui_Col_Text.cint, vec4(t.roles[rlTextDim]))

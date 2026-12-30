@@ -268,11 +268,19 @@ proc drawModelChoice(b: FirstBreaks; unit: SurveyUnit; m: var BreakModel; t: The
   igPopStyleColor(1)
   m = m.bounded
 
+type BreakKeyResult* = object
+  ## The display settings and extra width after drawing the first-break key.
+  changed*: bool
+    ## Whether the display settings changed.
+  display*: DisplaySettings
+    ## The settings to use after the key's controls.
+  extra*: float32
+    ## The extra width taken by a note that exceeds its slot, in pixels.
+
 proc drawBreakKey*(b: FirstBreaks; unit: SurveyUnit; fromSurvey: bool; d: DisplaySettings;
     ink: PlotInk; t: Theme; height: float32; marks: var Marks; stored = 0; stale = false;
     gatherAgain = false; restored = false; hand = 0; steady = false; edge = 0'f32;
-    reserve = 0'f32; later: openArray[float32] = []):
-    tuple[changed: bool; display: DisplaySettings; extra: float32] =
+    reserve = 0'f32; later: openArray[float32] = []): BreakKeyResult =
   ## The key, in the strip right of the overlay's button (never over the
   ## traces), one width whatever the model: a swatch and a word for each bar ("model",
   ## "pick"), then a small "given" when the model is the given one and, in the warning
@@ -292,7 +300,7 @@ proc drawBreakKey*(b: FirstBreaks; unit: SurveyUnit; fromSurvey: bool; d: Displa
   ## With `restored` (the plot's traces have their low end restored, and the picks are of the
   ## traces as recorded) the key ends in `PickedAsRecorded`.
   ## With picks shown, `gatherAgain` draws the changed-source warning in the warning colour.
-  result = (false, d, 0'f32)
+  result = BreakKeyResult(display: d)
   let dl = igGetWindowDrawList()
   let u = max(1'f32, igGetFontSize() / 15)
   let words = [seismicWords(soKeyModel).label, seismicWords(soKeyPicks).label]
@@ -349,7 +357,7 @@ proc drawBreakKey*(b: FirstBreaks; unit: SurveyUnit; fromSurvey: bool; d: Displa
     if igInvisibleButton(("##breakKey" & words[i]).cstring, ImVec2_c(x: partW[i], y: height), 0):
       if i == 0: nd.breakShowModel = not d.breakShowModel
       else: nd.breakShowPicks = not d.breakShowPicks
-      result = (true, nd, result.extra)
+      result = BreakKeyResult(changed: true, display: nd, extra: result.extra)
     marks.markRect(KeyToggleMarks[i], ImVec2_c(x: x, y: top.y),
       ImVec2_c(x: x + partW[i], y: top.y + height))
     if igIsItemHovered(0) and not igIsPopupOpen_Str(BreakPopup, 0):
@@ -376,17 +384,17 @@ proc drawBreakKey*(b: FirstBreaks; unit: SurveyUnit; fromSurvey: bool; d: Displa
     nd = result.display
     if drawModelChoice(b, unit, m, t, marks):
       nd.breakModel = m
-      result = (true, nd, result.extra)
+      result = BreakKeyResult(changed: true, display: nd, extra: result.extra)
     if fromSurvey:
       igPushStyleColor_Vec4(ImGui_Col_Text.cint, vec4(t.roles[rlTextDim]))
       igTextWrapped(UnitFromSurvey.cstring)
       igPopStyleColor(1)
     if drawPickChoice(b, nd, t, marks):
       nd.breakModel = m
-      result = (true, nd, result.extra)
+      result = BreakKeyResult(changed: true, display: nd, extra: result.extra)
     if drawLookChoice(nd, ink, marks):
       nd.breakModel = m
-      result = (true, nd, result.extra)
+      result = BreakKeyResult(changed: true, display: nd, extra: result.extra)
     igPopTextWrapPos()
     igEndPopup()
   let y = top.y + (height - h) / 2

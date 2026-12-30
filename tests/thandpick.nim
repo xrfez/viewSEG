@@ -288,8 +288,8 @@ proc main*() =
 
   block noResult:
     ## The same record, with one more hand pick on a shifted trace and an agent's override:
-    ## his picks stand at one pixel whatever the program's picks are doing, as bars and as a
-    ## line; the program's bars, his link to them and the agent's marks come with the result.
+    ## his bars stay at the same pixels in both modes whatever the program's picks are doing.
+    ## The program's marks, his link to them and the agent's marks come with the result.
     let made = FirstBreaks(state: bkDone, first: 2, dtMs: 2, originMs: 50,
       shiftMs: @[0.0, 50.0, 50.0], pickMs: @[60.0, 131.0, 140.0], modelMs: @[55.0, 122.0, 125.0])
     var waiting, failed = made

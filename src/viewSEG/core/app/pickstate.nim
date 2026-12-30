@@ -24,7 +24,7 @@
 import std/[algorithm, math, options, os, sets, strutils, tables]
 from std/unicode import runeSubStr
 from ../stationmoves import cleanNote
-import ../[breakmodel, command, firstbreaks, log, panels, session]
+import ../[breakmodel, command, edits, firstbreaks, log, panels, session]
 import ../records/[pickstore, queries, storeprotocol, storethread]
 
 type
@@ -162,6 +162,16 @@ func note*(marks: PickMarks): lent string {.inline.} =
 func firstMark*(marks: openArray[PickMark]; trace: int): int {.inline.} =
   ## Lower bound of `trace` in marks ordered by trace ordinal.
   marks.lowerBound(int64(trace), proc (mark: PickMark; key: int64): int = cmp(mark.trace, key))
+
+func handPickVisible*(stored: openArray[PickMark]; trace: int; edits: FileEdits;
+    killed: openArray[int]): bool =
+  ## Whether the sorted marks hold a hand pick for this trace and its edits keep it visible.
+  result = false
+  let i = stored.firstMark(trace)
+  if i < stored.len:
+    let mark {.cursor.} = stored[i]
+    result = mark.trace == trace and mark.source == psUser and mark.pickMs.isSome and
+      not edits.has(teKilled, trace) and killed.binarySearch(trace) < 0
 
 func markedIn*(rows: openArray[PickMark]; traces: Slice[int]): int =
   ## How many of `rows` (record or gather trace order) lie in the range `traces`.

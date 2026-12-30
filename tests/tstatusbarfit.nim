@@ -19,6 +19,9 @@
 ## Leaving the hand time out of the fields' or the error's width calculation, dropping its
 ## own reserved width, or letting another note go first all failed "the hand time does not
 ## fit in the status bar".
+## Showing the hand time before the refusal at every width hid the reason. Dropping the full
+## tooltip lost the hand time when only the refusal fit.
+## Without clipping the squeezed error field, "text is drawn into the gap before the theme".
 
 import std/[assertions, strutils]
 import imguin/cimgui
@@ -81,7 +84,7 @@ proc draw(width: float32; at = Pick(); mapCursor = ""; linkNote = "";
       ChromeInfo(themeName: "Everforest Dark", scale: scale), job, fields, at, result,
       mapCursor, linkNote, profileNote, error = error, fieldsWidth = fieldsWidth).fieldsWidth
     igRender()
-  if at.breaks.startsWith(Hand):
+  if at.breaks.startsWith(Hand) and at.handRefusal.len == 0:
     let label = result.labelOf("status.firstbreak")
     let rect = result.markOf("status.firstbreak.label:" & label)
     let edge = result.markOf(if error.text.len > 0: "status.error" else: "status.theme")
@@ -181,5 +184,19 @@ proc main*() =
     doAssert hovered.labelOf("status.firstbreak").endsWith("…")
     doAssert hovered.markOf("status.firstbreak.tip:" & sentence).size.x > 0,
       "the hand time's tooltip lost the rest of the first-break readout"
+
+  block the_read_only_reason_keeps_its_pixels:
+    const Why = "the project's records database is read-only, so hand picks cannot be kept"
+    let sentence = Hand & "; " & Long & "  " & Why
+    let at = Pick(inside: true, found: true, breaks: sentence, handBreak: Hand, handRefusal: Why)
+    let narrow = draw(720, at, hover = "status.firstbreak",
+      linkNote = Long, error = ErrorLine(text: Long))
+    doAssert narrow.labelOf("status.firstbreak") == Why,
+      "the refusal alone should occupy the narrow first-break note"
+    doAssert narrow.markOf("status.firstbreak.tip:" & sentence).size.x > 0,
+      "the refusal's tooltip lost the full first-break readout"
+    let wide = draw(1600, at)
+    doAssert wide.labelOf("status.firstbreak") == Hand & "  " & Why,
+      "the hand time and the refusal should both appear in the wide first-break note"
 
 when isMainModule: main()

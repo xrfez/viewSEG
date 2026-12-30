@@ -20,11 +20,13 @@
 ## on a trace with no mark".
 ##
 ## Needs a display: run under `xvfb-run -a -s "-screen 0 1920x1080x24" nim test`.
+## Appending the refusal to the comparison hid the read-only reason beside a hand pick.
 
 import std/[assertions, importutils, math, monotimes, options, os, strutils]
 import imguin/cimgui
 from parseSEG import TraceKeys
 import viewSEG/core/[geometry, seismicdocs, state, viewport]
+from viewSEG/core/readout import rfTrace
 from viewSEG/core/records/pickstore import psUser, pvCannotJudge
 from viewSEG/core/records/storethread import stop
 from viewSEG/core/records/storeprotocol import StoreState
@@ -242,6 +244,41 @@ proc main*() =
       result = wait > 3
       if result: doAssert f.whyGone, "the words came back unasked")
     access("the database can be written again", ssReady, whyGone)
+    step("the earlier record has the hand pick", proc (f: FrameInfo) =
+      f.apply(Command(kind: ckGather, panel: MainPanel, gather: 0)),
+      proc (f: FrameInfo): bool = wait > 6 and f.ready and
+        f.markOf("plot.first break hand dot 5").size.x > 0)
+    access("the hand pick's database is read-only", ssReadOnly, whyGone)
+    proc atWidth(width: int; showHand: bool) =
+      step("the status bar at " & $width, proc (f: FrameInfo) =
+        if showHand:
+          var settings = f.core.settings
+          settings.readout = @[rfTrace]
+          f.apply(Command(kind: ckSettings, settings: settings))
+        f.resizeWindow(width, 900),
+        proc (f: FrameInfo): bool = wait > 8 and f.ready and f.windowSize == (width, 900))
+      step("fit the resized plot", proc (f: FrameInfo) =
+        igSetWindowFocus_Str("###plot")
+        let v = f.panel.view
+        f.showView(f.panel.layout.fitAll(v.columns, v.rows)),
+        proc (f: FrameInfo): bool = wait > 8 and f.ready and
+          f.markOf("plot.first break hand dot 5").size.x > 0)
+      step("hover on the hand pick", proc (f: FrameInfo) =
+        f.moveMouse(f.markOf("plot.first break hand dot 5").centre),
+        proc (f: FrameInfo): bool = wait > 4 and f.ready and f.pick.handBreak.len > 0)
+      tap("B gives the hand pick refusal", ImGui_Key_B, proc (f: FrameInfo): bool =
+        result = wait > 4 and f.whySaid
+        if result:
+          let labels = f.markNames("status.firstbreak.label:")
+          let why = f.core.handPickWhy(f.core.findPanel(MainPanel))
+          doAssert labels.len == 1 and why in labels[0],
+            "the read-only reason was clipped at " & $width & ": " & $labels
+          doAssert (f.pick.handBreak in labels[0]) == showHand,
+            "the hand time's status at " & $width & ": " & $labels)
+      tap("Esc takes the reason away", ImGui_Key_Escape, whyGone)
+    atWidth(1000, showHand = false)
+    atWidth(1920, showHand = true)
+    access("the hand pick's database is writable", ssReady, whyGone)
     toolOn()
     step("the records thread stops", proc (f: FrameInfo) =
       privateAccess(AppState)

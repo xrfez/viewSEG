@@ -1545,6 +1545,7 @@ proc drawPlot(tp: var TracePanelUi; st: AppState; k: int; t: Theme; fonts: Fonts
       # A held pick carries the last readout. Rebuild its first-break words.
       res.pick.breaks.setLen(0)
       res.pick.handBreak.setLen(0)
+      res.pick.handRefusal.setLen(0)
       if layer.display.firstBreaks and res.pick.found and res.pick.trace >= 0:
         let trace = res.pick.trace
         if st.breaksIndex(k) >= 0:
@@ -1611,8 +1612,9 @@ proc drawPlot(tp: var TracePanelUi; st: AppState; k: int; t: Theme; fonts: Fonts
       res.pick.breaks.addSep("  ")
       res.pick.breaks.add "Pick: click, Delete, Esc"
     elif tp.stripUi.refused:
+      res.pick.handRefusal = st.handPickWhy(k)
       res.pick.breaks.addSep("  ")
-      res.pick.breaks.add st.handPickWhy(k)
+      res.pick.breaks.add res.pick.handRefusal
     tp.cur = after
     if after != p.view:
       res.commands.add Command(kind: ckView, panel: p.id, view: after, remember: remember)

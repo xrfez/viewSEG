@@ -254,6 +254,7 @@
     40 ms by default, two boxes under the radio; the two numbers are kept with the other
     settings and in a display preset), and scales the whole trace so that level is
     drawn at full scale at 0 dB, as the whole-trace scope does for the whole trace.
+    The gain control keeps its width as the picker runs, finishes or falls back to whole traces.
 
     - The centre is the **model's** time at the trace, never the pick (the scale does not
       jump between a picked trace and an unpicked neighbour), at the time the model bar is drawn: the
@@ -980,9 +981,10 @@ where the strip has no free room for them; hover over the key to read them whole
 
 The tool needs a writable project records database. Its tooltip explains an unavailable
 database or a correlated view, and **B** there puts the reason in the status bar until you
-press **B** or **Esc**. A time outside the samples is refused. If a source has changed, reopen
-the file or make the gather again. The first-break fit and the QC rules use the program's
-picks.
+press **B** or **Esc**. The hand time appears beside the reason when both fit. In a narrower
+status bar, hover over the reason to see the hand time. A time outside the samples is refused.
+If a source has changed, reopen the file or make the gather again. The first-break fit and
+the QC rules use the program's picks.
 
 ## Polarity
 

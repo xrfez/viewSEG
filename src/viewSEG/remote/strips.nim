@@ -10,6 +10,7 @@
 
 import std/[algorithm, json, math]
 import ../core/[firstbreaks, pickstrip, state]
+from ../core/app/pickstate import handPickVisible
 import protocol, tools
 
 const
@@ -85,6 +86,7 @@ proc stripShot*(state: AppState; fe: Frontend; arguments: string;
   let base = state.sessions[i].base
   let edits = state.editsOf(k)
   let killed = state.cachedEffective(k).killed
+  let stored {.cursor.} = state.shownPickRows(k)
   let layout = state.panels[k].layout
   var ask = StripAsk(firstPos: high(int), lastPos: -1, loMs: Inf, hiMs: -Inf)
   var picks = 0
@@ -93,7 +95,8 @@ proc stripShot*(state: AppState; fe: Frontend; arguments: string;
     let id = base + t
     let pick = b.pickOf(t)
     if id >= first and id <= last and not pick.isNaN and
-        (layer.display.breakShowWeak or not b.faintOf(t)):
+        (layer.display.breakShowWeak or not b.faintOf(t) or
+          handPickVisible(stored, t, edits, killed)):
       # where the plot draws the pick (`view/breakbars`)
       let drawn = pick + b.plotShift(t, layout.t0Ms) +
         displayShiftMs(edits, t, layout.dtMs, killed.binarySearch(t) >= 0)
