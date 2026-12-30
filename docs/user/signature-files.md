@@ -151,10 +151,13 @@ carries a warning sign.
   window is kept in the project as the vibrator QC profile, as you set it, with no button:
   the limits, the statistics window, the harmonics, the accelerometer set, a typed 100 % force
   and drive level, the top frequency typed for the reference, and the name of the file you were
-  looking at. The force scale is the one in the settings now, and the reference is the project's
-  chosen one. Only the settings you change in a window are written into the profile, so a
-  second window cannot wipe what the first one set; a window opened on a file starts from the
-  profile, and Messages says once what changed. Nothing read from the file is copied. The
+  looking at. The force scale comes from Settings. If the scale changes while a job holds the
+  signature file, the window says “These numbers use the previous force scale.” It updates the
+  numbers when the file is free. This also applies to frozen Vibrator windows with the file
+  still open, and when the same file is reopened before the new numbers arrive.
+  The reference is the project's chosen one. The profile keeps the settings you change in each
+  window, so a second window cannot wipe what the first one set. A window opened on a file starts
+  from the profile, and Messages says once what changed. Nothing read from the file is copied. The
   folder QC judges each file as a window opened on that file would: with the profile, the
   ground force polarity chosen for the file's layout, the top frequency typed for its layout
   (against the recorded reference) or the one the project keeps for the stored reference now

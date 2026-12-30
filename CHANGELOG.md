@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+Vibrator windows show the force at the new scale after **Reset settings** and after settings are
+imported. If a job holds the file, the window warns that the numbers use the previous scale and
+updates them when the file is free, even if the same file is reopened meanwhile.
+
 A saved project or named layout adapts each floating window to the current scale of its
 screen when it is opened, where the desktop has told that scale by then, and keeps the
 windows inside the main window within it. Docked panel sizes stay in pixels.

@@ -44,6 +44,7 @@
 ## average over 60 %" did not finish; with the controller's line drawn whatever file the value
 ## was set on, "the next sweep's controller is held against a value set on another sweep";
 ## drawn for a typed value too, "a typed 100 % force is said to be set from this sweep".
+## Without the scale warning, a busy file showed its old numbers without saying so.
 
 import std/[assertions, importutils, math, monotimes, options, os, strutils, times]
 import parseSSDAT
@@ -51,6 +52,8 @@ import parseSSVIB
 import viewSEG/core/[analysis, filelist, geometry, references, settings, state, vibdocs]
 import viewSEG/ui/imgui/[app, plotwindows, vibsettings]
 import utils/[fixtures, sigfiles, vibfiles, waiting]
+
+var scaleGate: Gate
 
 func centre(r: Rect): Vec2 = vec2(round(r.pos.x + r.size.x / 2), round(r.pos.y + r.size.y / 2))
 
@@ -200,7 +203,26 @@ proc main*() =
       list.step "the force in pounds opened":
         f.click(W & ".advanced")
       do: f.shown(W & ".force scale") and f.shown(W & ".advanced note")
+      list.step "the old scale is visible while the file is busy":
+        scaleGate.close()
+        discard f.core.jobs.submit(JobSpec(title: "Hold the sweep", lane: jlBackground,
+          exclusive: @[path]), proc(ctx: JobContext) {.gcsafe.} = scaleGate.waitAt(ctx))
+        var filter = f.core.panel(MainPanel).layers[0].filter
+        filter.templateOnly = not filter.templateOnly
+        f.apply Command(kind: ckFilter, panel: MainPanel, filter: filter)
+        var s = f.core.settings
+        s.forceScale.datCountsPerLbf = 4
+        f.apply Command(kind: ckSettings, settings: s)
+      do:
+        scaleGate.open()
+        doAssert f.shown(W & ".old scale"), "no warning about the old force scale"
+        true
+      list.step "the new numbers clear the warning":
+        discard
+      do:
+        "4 counts per lbf" in f.core.plots[0].result.scaleWords
       list.step "a scale is set":
+        doAssert not f.shown(W & ".old scale"), "warning remained after the refresh"
         var s = f.core.settings
         s.forceScale.datCountsPerLbf = 8
         f.apply Command(kind: ckSettings, settings: s)

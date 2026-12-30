@@ -595,8 +595,14 @@ proc drawBody(ui: var PlotWindowsUi; st: AppState; w: AnalysisWindow; t: Theme;
   # Skip the folder scan without a verdict and clear the wheel's earlier findings.
   var found: seq[string] = @[]
   if w.view == avVibrator:
+    let planeAt = st.findPlot(w.id)
+    if st.scaleBehind(planeAt):
+      igPushStyleColor_Vec4(ImGui_Col_Text.cint, vec4(t.roles[rlWarning]))
+      fittedText("These numbers use the previous force scale.", igGetContentRegionAvail().x)
+      igPopStyleColor(1)
+      marks.mark(name & ".old scale")
     if w.result.vibJudged:
-      found = ui.vib.vibFindings(st, w, st.findPlot(w.id))
+      found = ui.vib.vibFindings(st, w, planeAt)
     ui.vib.noteFindings(w.id, found)
   if w.view == avVibrator and w.result.vibJudged:
     drawIdentity(w, name, t, marks)

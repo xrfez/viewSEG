@@ -359,6 +359,9 @@ type
       ## a signature file's: what to type for the file to give the 100 % force ("" for none)
     hundredProblem*: string
       ## a signature file's: a typed 100 % force not applied (typed in another unit)
+    gfToN*: float64 = NaN
+      ## Factor for converting a signature file's ground force to newtons at request time.
+      ## NaN when no scale applies.
     scaleWords*: string ## a signature file's force scale ("8 counts per lbf"); "" for none
     problem*: string ## why there is none; "" when there is one
 

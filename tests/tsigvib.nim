@@ -42,16 +42,26 @@
 ## phases a direction, and counting an infinite phase let seven points meet the minimum.
 ## Without the reset on opening a signature file, B kept a reversal. Explicit trace places
 ## also let a reversal through when only code-based opening reset the polarities.
+## With scale changes handled only by Settings, a busy file kept its old numbers after
+## release, including after typing a force and freezing the other window. Closing the new
+## file before its answer arrived also left the previous sweep at its old scale.
+## Without the scale comparison even the first window never settled. Ignoring an outstanding
+## request asked twice. Dropping the force owner or plot checks asked an envelope or a window
+## without numbers. Looking up a closed file without checking its index used -1.
 
-import std/[assertions, importutils, json, math, monotimes, os, random, sequtils, strutils, times]
+import std/[assertions, importutils, json, math, monotimes, options, os, random, sequtils,
+  strutils, times]
 from processSEG/vibroseis/sweeptrack import wrapDeg
 import parseSEG
 import parseSSDAT
 import parseSSVIB
-import viewSEG/core/[analysis, sigjudge, persist, plotoptions, settings, signatures, state, units,
-  vendormaps, vibprofile]
+import viewSEG/core/[analysis, appstate, openchoice, persist, plotoptions, settings, sigjudge,
+  signatures, state, units, vendormaps, vibprofile, watch]
+from viewSEG/core/state {.all.} import folderWatch, mailbox
 import viewSEG/remote/tools
 import utils/[fixtures, sigfiles, waiting]
+
+var scaleGate, nextScaleGate: Gate
 
 proc settleIt(st: var AppState; w: int): bool =
   st.settle(st.plots[w].result.gen > 0 and not st.plots[w].waiting and
@@ -85,10 +95,31 @@ proc change(st: var AppState; w: int; p: AnalysisParams; origin = coWindow) =
     (st.plots[w].result.plots.len > 0 or st.plots[w].result.problem.len > 0)),
     "the window was not worked out again"
 
-proc setScale(st: var AppState; dat, vib: float64) =
+proc setScale(st: var AppState; dat, vib: float64; origin = coWindow) =
   var s = st.settings
   s.forceScale = ForceScale(datCountsPerLbf: dat, vibAccMvPerCount: vib)
-  st.apply Command(kind: ckSettings, settings: s)
+  st.apply Command(kind: ckSettings, settings: s, origin: origin)
+
+proc holdScaleFile(st: var AppState; path: string): JobId =
+  scaleGate.close()
+  result = st.jobs.submit(JobSpec(title: "Hold the signature file", lane: jlBackground,
+    exclusive: @[path]), proc(ctx: JobContext) {.gcsafe.} = scaleGate.waitAt(ctx))
+  # A new source releases the Seismic reader's hold while the signature stays open.
+  var filter = st.panel(MainPanel).layers[0].filter
+  filter.templateOnly = not filter.templateOnly
+  st.apply Command(kind: ckFilter, panel: MainPanel, filter: filter)
+  doAssert waitUntil(st.jobs.info(result).get.state == jsRunning), "the file was not busy"
+
+proc finishScaleJob(st: AppState; job: JobId; gate: var Gate) =
+  gate.open()
+  doAssert waitUntil(st.jobs.info(job).get.state == jsDone), "the exclusive job did not end"
+
+proc freezePlot(st: var AppState; w: int; frozen: bool) =
+  st.apply Command(kind: ckPlotDisplay, plot: st.plots[w].id, plotParams: st.plots[w].params,
+    plotFrozen: frozen)
+
+proc reopenFile(st: var AppState; path: string) =
+  st.apply Command(kind: ckReopen, reopenPath: path, openChoice: OpenChoice())
 
 func cell(r: AnalysisResult; signal, column: string): string =
   ## The table's cell of the row of `signal` under `column`.
@@ -489,6 +520,418 @@ proc main*() =
         let ratio = st.plots[w].result.cell("GF", "Max peak").parseFloat / (scaledB / 2.0)
         doAssert abs(ratio - factorA / factorB) < 0.05 * factorA / factorB, $(ratio, factorA / factorB)
         st.shutdown()
+
+  block scaleAfterBusyFile:
+    withFixtures fx:
+      var st = initAppState()
+      defer: st.shutdown()
+      defer: scaleGate.open()
+      let path = datFile(fx.dir, "busy.dat", datOf(1))
+      let w = st.window(path)
+      let asks = st.plots[w].asks
+      let counts = st.plots[w].result.cell("GF", "Max peak").parseFloat
+      let job = st.holdScaleFile(path)
+      st.setScale(8, NaN)
+      doAssert st.plots[w].asks == asks and st.plots[w].result.forceUnits[1] == "counts",
+        "the old force should stay visible while its file is busy"
+      doAssert st.scaleBehind(w), "the busy window did not report the old scale"
+      st.finishScaleJob(job, scaleGate)
+      discard st.drainInbox()
+      doAssert st.plots[w].asks == asks + 1, "the window did not ask when the file became free"
+      st.setScale(8, NaN)
+      doAssert st.plots[w].asks == asks + 1, "a second request overtook the first"
+      doAssert st.settleIt(w) and "8 counts per lbf" in st.plots[w].result.scaleWords,
+        "the force was not worked out with the new scale"
+      doAssert st.plots[w].result.gfToN == NPerLbf / 8 and not st.scaleBehind(w)
+      let newtons = st.plots[w].result.cell("GF", "Max peak").parseFloat
+      doAssert abs(newtons / (counts * NPerLbf / 8) - 1) < 0.002
+      st.setScale(8, NaN)
+      doAssert st.plots[w].asks == asks + 1, "the unchanged scale asked again"
+
+      let resetJob = st.holdScaleFile(path)
+      st.apply Command(kind: ckResetSettings)
+      doAssert not st.plots[w].waiting and st.plots[w].asks == asks + 1,
+        "reset asked while the file was busy"
+      st.finishScaleJob(resetJob, scaleGate)
+      discard st.drainInbox()
+      doAssert st.plots[w].asks == asks + 2, "reset did not ask when the file became free"
+      doAssert st.settleIt(w) and st.plots[w].result.forceUnits[1] == "counts",
+        "the reset scale was not applied"
+
+      let saved = fx.dir / "scale.nif"
+      var settings = st.settings
+      settings.forceScale.datCountsPerLbf = 16
+      writeFile(saved, settingsDocument(settings))
+      let importJob = st.holdScaleFile(path)
+      st.apply Command(kind: ckImportSettings, docPath: saved)
+      doAssert st.settle(st.settings.forceScale.datCountsPerLbf == 16)
+      doAssert not st.plots[w].waiting and st.plots[w].asks == asks + 2,
+        "import asked while the file was busy"
+      st.finishScaleJob(importJob, scaleGate)
+      discard st.drainInbox()
+      doAssert st.plots[w].asks == asks + 3, "import did not ask when the file became free"
+      doAssert st.settleIt(w) and "16 counts per lbf" in st.plots[w].result.scaleWords
+
+  block scaleFreeSettings:
+    withFixtures fx:
+      var st = initAppState()
+      defer: st.shutdown()
+      let w = st.window(datFile(fx.dir, "free.dat", datOf(1)))
+      st.setScale(8, NaN)
+      doAssert st.settleIt(w)
+      let saved = fx.dir / "scale.nif"
+      writeFile(saved, settingsDocument(st.settings))
+      st.apply Command(kind: ckResetSettings)
+      doAssert st.settleIt(w) and st.plots[w].result.forceUnits[1] == "counts", "reset missed"
+      st.apply Command(kind: ckImportSettings, docPath: saved)
+      doAssert st.settle(st.settings.forceScale.datCountsPerLbf == 8)
+      doAssert st.settleIt(w) and "8 counts per lbf" in st.plots[w].result.scaleWords,
+        "import missed"
+
+  block scaleAcrossTwoJobs:
+    withFixtures fx:
+      var st = initAppState()
+      defer: st.shutdown()
+      defer:
+        scaleGate.open()
+        nextScaleGate.open()
+      let path = datFile(fx.dir, "twice.dat", datOf(1))
+      st.setScale(8, NaN)
+      let w = st.window(path)
+      let other = st.window(path)
+      let asks = [st.plots[w].asks, st.plots[other].asks]
+      let job = st.holdScaleFile(path)
+      nextScaleGate.close()
+      let next = st.jobs.submit(JobSpec(title: "Hold the signature again", lane: jlBackground,
+        exclusive: @[path]), proc(ctx: JobContext) {.gcsafe.} = nextScaleGate.waitAt(ctx))
+      st.setScale(16, NaN, coAgent)
+      doAssert st.settings.forceScale.datCountsPerLbf == 16 and
+        st.keptSettings.forceScale.datCountsPerLbf == 8
+      doAssert not (st.plots[w].waiting or st.plots[other].waiting),
+        "a busy file started a wait"
+      st.finishScaleJob(job, scaleGate)
+      doAssert waitUntil(st.jobs.info(next).get.state == jsRunning), "the second job did not run"
+      discard st.drainInbox()
+      st.setScale(8, NaN)
+      doAssert [st.plots[w].asks, st.plots[other].asks] == asks and
+        not (st.plots[w].waiting or st.plots[other].waiting), "changing back started a wait"
+      doAssert not (st.scaleBehind(w) or st.scaleBehind(other)), "changing back left a scale due"
+      st.setScale(16, NaN, coAgent)
+      st.finishScaleJob(next, nextScaleGate)
+      discard st.drainInbox()
+      for i, k in [w, other]:
+        doAssert st.plots[k].asks == asks[i] + 1, "each window must ask once when both jobs end"
+        doAssert st.settleIt(k) and "16 counts per lbf" in st.plots[k].result.scaleWords,
+          "the scale set while waiting was not used"
+
+  block scaleWhileWindowsChange:
+    withFixtures fx:
+      var st = initAppState()
+      defer: st.shutdown()
+      defer: scaleGate.open()
+      let path = datFile(fx.dir, "first.dat", datOf(1))
+      let other = datFile(fx.dir, "second.dat", datOf(-1))
+      let w = st.window(path)
+      let frozen = st.window(path)
+      let closing = st.window(path)
+      let closedId = st.plots[closing].id
+      let job = st.holdScaleFile(path)
+      st.setScale(8, NaN)
+      let pick = st.plots[frozen].result.pick
+      let frozenAsks = st.plots[frozen].asks
+      st.apply Command(kind: ckClosePlot, plot: closedId)
+      st.apply Command(kind: ckPlotDisplay, plot: st.plots[frozen].id,
+        plotParams: st.plots[frozen].params, plotFrozen: true)
+      discard st.shown(other)
+      doAssert st.settle(st.plots[w].result.pick.path == other and not st.plots[w].waiting)
+      doAssert not st.plots[frozen].waiting and st.plots[frozen].asks == frozenAsks,
+        "freezing started a wait on a busy file"
+      let followedAsks = st.plots[w].asks
+      st.finishScaleJob(job, scaleGate)
+      discard st.drainInbox()
+      doAssert st.findPlot(closedId) < 0 and st.plots[w].asks == followedAsks,
+        "completion of the old file asked a closed or switched window again"
+      doAssert st.plots[frozen].asks == frozenAsks + 1, "the frozen window did not ask again"
+      doAssert st.settleIt(frozen) and st.plots[frozen].result.pick.traces == pick.traces and
+        st.plots[frozen].result.pick.path == path and
+        "8 counts per lbf" in st.plots[frozen].result.scaleWords
+
+      scaleGate.close()
+      let closeJob = st.jobs.submit(JobSpec(title: "Hold the frozen file", lane: jlBackground,
+        exclusive: @[path]), proc(ctx: JobContext) {.gcsafe.} = scaleGate.waitAt(ctx))
+      doAssert waitUntil(st.jobs.info(closeJob).get.state == jsRunning)
+      st.setScale(16, NaN)
+      doAssert not st.plots[frozen].waiting
+      let file = st.sessions[st.findTrace(pick.traces[0])].id
+      st.apply Command(kind: ckClose, file: file)
+      scaleGate.open()
+      doAssert st.settle(st.findSession(file) < 0 and not st.jobBusy())
+      doAssert not st.plots[frozen].waiting and st.plots[frozen].asks == frozenAsks + 1 and
+        "8 counts per lbf" in st.plots[frozen].result.scaleWords,
+        "closing the file must keep the last answer and clear the wait"
+
+  block scaleFreezeOnClosedAnswer:
+    withFixtures fx:
+      var st = initAppState()
+      defer: st.shutdown()
+      defer: scaleGate.open()
+      let path = datFile(fx.dir, "next.dat", datOf(1))
+      let previous = datFile(fx.dir, "previous.dat", datOf(-1))
+      let keeper = st.window(path)
+      st.apply Command(kind: ckPlotDisplay, plot: st.plots[keeper].id,
+        plotParams: st.plots[keeper].params, plotFrozen: true)
+      let w = st.window(previous)
+      let oldFile = st.sessions[st.findTrace(st.plots[w].traces[0])].id
+      # Switch to an already open file without taking in its analysis answer.
+      st.apply Command(kind: ckShowFile, panel: MainPanel, path: path)
+      doAssert st.plots[w].path == path and st.plots[w].result.pick.path == previous
+      doAssert st.findSession(oldFile) < 0, "the previous file should close after the switch"
+      let job = st.holdScaleFile(path)
+      let asks = st.plots[w].asks
+      st.setScale(8, NaN)
+      st.freezePlot(w, true)
+      doAssert st.plots[w].result.pick.path == previous and st.plots[w].asks == asks,
+        "freeze asked for the closed file"
+      st.finishScaleJob(job, scaleGate)
+      doAssert st.settleIt(w) and st.plots[w].result.pick.path == path and
+        "8 counts per lbf" in st.plots[w].result.scaleWords,
+        "the open file's answer stayed at the old scale"
+
+  block scaleOverReopen:
+    # `held`: the refresh waits for a busy file as the file is swapped; else its answer is
+    # on its way.
+    for held in [true, false]:
+      withFixtures fx:
+        var st = initAppState(watchEvery = initDuration(hours = 1))
+        defer: st.shutdown()
+        defer: scaleGate.open()
+        let path = datFile(fx.dir, "again.dat", datOf(1))
+        let frozen = st.window(path)
+        let live = st.window(path)
+        st.freezePlot(frozen, true)
+        let old = st.sessions[0].id
+        if held:
+          let job = st.holdScaleFile(path)
+          st.setScale(16, NaN)
+          st.reopenFile(path)
+          st.finishScaleJob(job, scaleGate)
+          doAssert waitUntil(st.jobs.active.len == 0), "the reread did not finish"
+        else:
+          st.reopenFile(path)
+          doAssert waitUntil(st.jobs.active.len == 0), "the reread did not finish"
+          st.setScale(16, NaN)
+        doAssert st.settle(st.findSession(old) < 0 and st.sessions.len == 1 and
+          not st.jobBusy())
+        for k in [frozen, live]:
+          doAssert st.settleIt(k) and "16 counts per lbf" in st.plots[k].result.scaleWords,
+            "the reopen lost the new scale: " & $(held, k)
+          doAssert st.plots[k].traces[0] == st.sessions[0].base and
+            st.plots[k].result.pick.traces == st.plots[k].traces
+        # answered: the next reopen asks the frozen window nothing
+        let asks = st.plots[frozen].asks
+        let now = st.sessions[0].id
+        st.reopenFile(path)
+        doAssert st.settle(st.findSession(now) < 0 and st.sessions.len == 1 and
+          st.panel(MainPanel).laidOut and not st.jobBusy())
+        doAssert st.plots[frozen].frozen and st.plots[frozen].asks == asks and
+          not st.plots[frozen].waiting,
+          "a frozen window without a pending refresh was asked again"
+        doAssert "16 counts per lbf" in st.plots[frozen].result.scaleWords
+
+  block scaleReopenThenFreeze:
+    # Frozen, or let go, after the file was swapped and before the new force is there.
+    for freeze in [true, false]:
+      withFixtures fx:
+        var st = initAppState(watchEvery = initDuration(hours = 1))
+        defer: st.shutdown()
+        let path = datFile(fx.dir, "turn.dat", datOf(1))
+        let w = st.window(path)
+        if not freeze: st.freezePlot(w, true)
+        let old = st.sessions[0].id
+        st.reopenFile(path)
+        doAssert waitUntil(st.jobs.active.len == 0), "the reread did not finish"
+        st.setScale(16, NaN)
+        discard st.drainInbox()
+        doAssert st.findSession(old) < 0, "the file was not replaced"
+        doAssert st.plots[w].waiting or st.scaleBehind(w), "the refresh was dropped"
+        st.freezePlot(w, freeze)
+        doAssert st.settle(st.sessions.len == 1 and not st.jobBusy())
+        doAssert st.settleIt(w) and "16 counts per lbf" in st.plots[w].result.scaleWords,
+          "freezing or unfreezing lost the new scale: " & $freeze
+
+  block scaleReopenOfTheFileLeft:
+    # Frozen before the first answer of its new file, a window goes back to its old file's as
+    # the new one is reopened. That file is closed: there is nothing to wait for.
+    withFixtures fx:
+      var st = initAppState(watchEvery = initDuration(hours = 1))
+      defer: st.shutdown()
+      let path = datFile(fx.dir, "next.dat", datOf(1))
+      let previous = datFile(fx.dir, "previous.dat", datOf(-1))
+      let keeper = st.window(path)
+      st.freezePlot(keeper, true)
+      let w = st.window(previous)
+      let old = st.sessions[st.findTrace(st.plots[keeper].traces[0])].id
+      st.reopenFile(path)
+      doAssert waitUntil(st.jobs.active.len == 0), "the reread did not finish"
+      st.apply Command(kind: ckShowFile, panel: MainPanel, path: path)
+      st.setScale(16, NaN)
+      st.freezePlot(w, true)
+      doAssert st.plots[w].path == path and st.plots[w].result.pick.path == previous
+      doAssert st.settle(st.findSession(old) < 0 and not st.jobBusy())
+      doAssert st.settleIt(keeper) and "16 counts per lbf" in st.plots[keeper].result.scaleWords
+      doAssert st.plots[w].result.pick.path == previous and not st.plots[w].waiting,
+        "the window waits for a file that is closed"
+
+  block scaleReopenOfOtherTraces:
+    # Another sweep took the file's name: nothing is carried to it. A frozen window keeps its
+    # picture and waits for nothing, a following one shows the new sweep at the new scale.
+    for watched in [false, true]:
+      withFixtures fx:
+        var st = initAppState(watchEvery = initDuration(hours = 1))
+        defer: st.shutdown()
+        let path = datFile(fx.dir, "name.dat", datOf(1))
+        let other = datFile(fx.dir, "other.dat", datOf(-1))
+        let w = st.window(path)
+        let live = st.window(path)
+        st.folderWatch.stop()
+        st.freezePlot(w, true)
+        let (old, traces) = (st.sessions[0].id, st.plots[w].traces)
+        let modified = getLastModificationTime(path) + initDuration(seconds = 30)
+        moveFile(other, path)
+        setLastModificationTime(path, modified)
+        if watched:
+          st.mailbox.post Msg(kind: mkWatched, watched: @[WatchedFile(path: path, exists: true,
+            kind: fkDat, size: getFileSize(path), modified: modified)])
+        else:
+          st.reopenFile(path)
+          doAssert waitUntil(st.jobs.active.len == 0), "the reread did not finish"
+        st.setScale(16, NaN)
+        doAssert st.plots[w].waiting and st.plots[live].waiting
+        doAssert st.settle(st.findSession(old) < 0 and st.sessions.len == 1 and
+          st.panel(MainPanel).laidOut and not st.jobBusy())
+        doAssert st.settleIt(live) and "16 counts per lbf" in st.plots[live].result.scaleWords and
+          st.plots[live].traces[0] == st.sessions[0].base
+        doAssert not st.plots[w].waiting and st.plots[w].traces == traces and
+          "16 counts per lbf" notin st.plots[w].result.scaleWords,
+          "a frozen window waits for, or took, another sweep's numbers"
+        let asks = st.plots[live].asks
+        st.apply Command(kind: ckResetSettings)
+        doAssert st.plots[live].asks == asks + 1, "reset missed the replacement sweep"
+        doAssert st.settleIt(live) and st.plots[live].result.forceUnits[1] == "counts"
+        doAssert st.plots[w].traces == traces and not st.plots[w].waiting
+
+  block scaleThenForceThenFreeze:
+    withFixtures fx:
+      var st = initAppState()
+      defer: st.shutdown()
+      defer: scaleGate.open()
+      let path = datFile(fx.dir, "shared.dat", datOf(1))
+      st.setScale(4, NaN)
+      let w = st.window(path)
+      let other = st.window(path)
+      var p = st.plots[w].params
+      (p.forceHundredPct, p.forceHundredUnit) = (500.0, "N")
+      st.change(w, p)
+      doAssert st.settleIt(other) and st.plots[other].result.qc.hundredPct == 500
+      let job = st.holdScaleFile(path)
+      st.setScale(8, NaN)
+      p.forceHundredPct = 1000
+      st.apply Command(kind: ckPlotDisplay, plot: st.plots[w].id, plotParams: p)
+      st.freezePlot(other, true)
+      doAssert st.plots[other].frozen and st.plots[other].params.forceHundredPct == 1000,
+        "freezing restored the old 100 % force"
+      st.finishScaleJob(job, scaleGate)
+      for k in [other, w]:
+        doAssert st.settleIt(k) and "8 counts per lbf" in st.plots[k].result.scaleWords,
+          "freezing left the old force scale"
+        doAssert st.plots[k].params.forceHundredPct == 1000 and
+          st.plots[k].result.qc.hundredPct == 1000, "freezing restored the old 100 % force"
+      let asks = [st.plots[w].asks, st.plots[other].asks]
+      for _ in 1..50: discard st.drainInbox()
+      doAssert [st.plots[w].asks, st.plots[other].asks] == asks, "idle windows asked again"
+
+  block scaleCloseSecondFile:
+    withFixtures fx:
+      var st = initAppState()
+      defer: st.shutdown()
+      let a = datFile(fx.dir, "first.dat", datOf(1))
+      let b = datFile(fx.dir, "second.dat", datOf(-1))
+      let keeper = st.window(b)
+      st.freezePlot(keeper, true)
+      let second = st.sessions[0].id
+      let peer = st.window(a)
+      st.freezePlot(peer, true)
+      let w = st.window(a)
+      st.apply Command(kind: ckShowFile, panel: MainPanel, path: b)
+      doAssert st.plots[w].path == b and st.plots[w].result.pick.path == a
+      st.setScale(16, NaN)
+      st.freezePlot(w, true)
+      st.apply Command(kind: ckClose, file: second)
+      doAssert st.findSession(second) < 0
+      for k in [peer, w]:
+        doAssert st.settleIt(k) and st.plots[k].result.pick.path == a and
+          "16 counts per lbf" in st.plots[k].result.scaleWords,
+          "closing the second file left the first at the old scale"
+      st.freezePlot(w, false)
+      doAssert st.settleIt(w) and "16 counts per lbf" in st.plots[w].result.scaleWords
+
+  block scaleFrozenVib:
+    withFixtures fx:
+      var st = initAppState()
+      defer: st.shutdown()
+      let path = vibFile(fx.dir, "0007.VIB", sweepOf(1, 0.3))
+      let w = st.window(path)
+      st.freezePlot(w, true)
+      let asks = st.plots[w].asks
+      st.setScale(8, NaN)
+      doAssert st.plots[w].asks == asks, "the .dat scale asked a .vib window"
+      st.setScale(8, 12.5)
+      doAssert st.settleIt(w) and st.plots[w].asks == asks + 1 and
+        "accelerometer constant 12.5" in st.plots[w].result.scaleWords,
+        "the frozen window did not take the accelerometer constant once"
+
+  block scaleOnlyOnForcePlots:
+    withFixtures fx:
+      var st = initAppState()
+      defer: st.shutdown()
+      var sweep = sweepOf(1, 0.3)
+      sweep.header.baseplateLb = 3e15
+      let i = st.shown(vibFile(fx.dir, "0007.VIB", sweep))
+      for view in [avVibrator, avEnvelope]:
+        st.apply Command(kind: ckOpenPlot, plotView: view, plotTraces: @[st.sessions[i].base])
+        doAssert st.settleIt(st.plots.high)
+      doAssert st.plots[0].result.plots.len == 0 and st.plots[0].result.problem.len > 0
+      doAssert st.plots[1].result.plots.len > 0
+      let asks = [st.plots[0].asks, st.plots[1].asks]
+      st.setScale(NaN, 12.5)
+      doAssert st.plots[0].asks == asks[0], "a window without numbers asked again"
+      doAssert st.plots[1].asks == asks[1], "the envelope asked for a force scale"
+
+  block scaleAfterRestart:
+    withFixtures fx:
+      let config = fx.dir / "config"
+      createDir(config)
+      let project = fx.dir / "job"
+      let path = datFile(fx.dir, "back.dat", datOf(1))
+      block:
+        var st = started(config)
+        st.keepLayoutsIn(config, [])
+        st.apply Command(kind: ckNewProject, projectPath: project, projectName: "Job")
+        doAssert st.settle(st.inProject)
+        st.freezePlot(st.window(path), true)
+        st.shutdown()
+      var back = started(config)
+      defer: back.shutdown()
+      back.keepLayoutsIn(config, [])
+      back.openStartupProject(some(project), coWindow, @[])
+      doAssert back.settle(back.inProject and back.plots.len == 1)
+      back.setScale(8, NaN)
+      doAssert back.plots[0].frozen and back.plots[0].asks == 0 and back.plots[0].traces.len == 0
+      discard back.shown(path)
+      doAssert back.settleIt(0) and "8 counts per lbf" in back.plots[0].result.scaleWords
+      back.apply Command(kind: ckResetSettings)
+      doAssert back.settleIt(0) and back.plots[0].result.forceUnits[1] == "counts",
+        "reset missed the restored window"
 
   block hundred:
     block:

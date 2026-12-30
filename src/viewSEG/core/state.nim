@@ -411,7 +411,7 @@ export flowPlots.plots, flowPlots.findPlot,
   flowPlots.selectedIn, flowPlots.traceNames, flowPlots.analysisQueued, flowPlots.plotsWaiting,
   flowPlots.noFileReference, flowPlots.vibRefWords, flowPlots.vibRefNoun, flowPlots.vibTopKey,
   flowPlots.fileReferenceName, flowPlots.hasFileReference, flowPlots.vibReferencePlace,
-  flowPlots.vibTyped, flowPlots.vibratorOf, flowPlots.hundredConflictNote,
+  flowPlots.vibTyped, flowPlots.vibratorOf, flowPlots.hundredConflictNote, flowPlots.scaleBehind,
   flowPlots.vibProfileOf, flowPlots.vibConverter, flowPlots.vibRoleChoices, flowPlots.codeRoles,
   flowPlots.vibTraceNames, flowPlots.vibForceNote, flowPlots.vibSignature, flowPlots.vibWeights,
   flowPlots.vibWeightFindings, flowPlots.vibChoiceNotes, flowPlots.vibRolesLine, flowPlots.ofSweep,
@@ -3352,13 +3352,7 @@ proc applyCmdSettings(state: var AppState; cmd: Command) =
     s.amplitudeIn != state.settings.amplitudeIn
   # The settings a window sends are those in effect with its change: only
   # that change is the user's (what an agent changed meanwhile is not).
-  let scaled = not sameScale(s.forceScale, state.settings.forceScale)
   state.change(cmd.origin, x): x = carried(x, state.settings, s)
-  if scaled:
-    # a signature file's force scale changed: its Vibrator windows are worked out again
-    for w in 0 ..< state.plots.len:
-      if state.plots[w].view == avVibrator and state.vibSignature(w) != sgNone:
-        discard state.askPlot(w)
   if follow: state.followNewest() # the newest file whole now, at once
   state.prepareNext() # (turned on or off)
   if raw: # the tiles carry their raw samples, or no longer: made again from the samples held

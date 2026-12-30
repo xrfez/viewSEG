@@ -1193,6 +1193,17 @@ proc vibSignature*(state: AppState; w: int): SignatureKind =
   let i = state.vibWindowFile(w)
   if i >= 0: state.sessions[i].signature.kind else: sgNone
 
+func scaleBehind*(state: AppState; w: int): bool =
+  ## Whether the numbers in Vibrator window `w` use an older force scale than its open
+  ## signature file would use now.
+  template pw: untyped = state.plots[w]
+  result = false
+  if pw.result.pick.forces == foSignature and pw.result.plots.len > 0:
+    let i = state.vibWindowFile(w)
+    if i >= 0:
+      let now = state.signatureAsk(state.sessions[i], pw.params).gfToN
+      result = not sameValue(now, pw.result.gfToN)
+
 proc vibWeights*(state: AppState; w: int): VibWeights =
   ## The header's weights and sensitivities of the `.vib` plot `w` is of (NaN for any other
   ## file).
@@ -1992,6 +2003,7 @@ proc followPlots*(state: var AppState) =
   ## by the caller (`releaseFollowed`), once both have followed.
   ## Once a window's file is closed, its curves and their reference name stay on display.
   ## A change of the project's reference choice gives an empty window the missing-file reason.
+  ## A Vibrator window, even frozen, retries a changed force scale when its file is free.
   ## A carried window that still needs a request retries while the old file closes.
   ## One whose file does not come back returns to what its answer on show is of.
   state.followSpectra()
@@ -2020,3 +2032,5 @@ proc followPlots*(state: var AppState) =
         if pw.asked < pw.since: # once: a setting typed from here on stays
           inc state.plotGen
           pw.asked = state.plotGen
+    # A busy file refuses the request. The displayed answer still differs on the next pass.
+    if not pw.waiting and state.scaleBehind(w): discard state.askPlot(w)

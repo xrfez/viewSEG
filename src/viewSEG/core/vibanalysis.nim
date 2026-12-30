@@ -829,6 +829,7 @@ proc vibratorOf*(rows: openArray[seq[float32]]; names: openArray[string];
   if sig.given:
     result.controller = controllerRows(sig, result.qc.stats, hundredFor, hundredFromFile)
     result.controllerNote = controllerNote(sig)
+    result.gfToN = sig.gfToN
     result.scaleWords = sig.scaleWords
   # The table: one row per signal
   var head = @["Signal", "Trace", "Polarity", "Mean |phase| (°)", "Max |phase| (°)",
