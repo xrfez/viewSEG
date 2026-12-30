@@ -20,9 +20,9 @@
 ## bar of a pick by hand is 3.2 px thick".
 ## With a least width that leaves out the interface's scale, "the bar of a pick by hand is 5.0 px
 ## long"; with none, "is not covered" again. With dot spacing removed, "a straight run covers";
-## with it at two dot widths, "a pair has the wrong dots"; at one, without the interface's scale, or
-## with the larger of the distances across traces and time, "dots for two picks"; with only the
-## latest dot checked, "a dot overlaps an earlier dot".
+## with it at 1.25 dot widths, "1 dots for two picks 8 traces and 8 ms apart"; at one, without the
+## interface's scale, or with the larger of the distances across traces and time, "dots for two
+## picks"; with only the latest dot checked, "a dot overlaps an earlier dot".
 ## With a removal taken for a new file, "a removal made a content for a file with none"; with it
 ## left out while a pick waits, "a removal after a waiting pick was lost". With a pick that waits
 ## for the project being opened, "a pick was kept for the project being opened".
@@ -218,21 +218,28 @@ proc main*() =
                 $long & " px long" & at
       for step in [1, 2]:
         let pair = waiting.drawn(@[user(middle, 200), user(middle + step, 202)], perTrace)
-        let expected = if hypot(perTrace * float64(step), 2) < 8.5: @[middle]
+        let expected = if hypot(perTrace * float64(step), 2) < 7.14: @[middle]
           else: @[middle, middle + step]
         doAssert pair.dots.mapIt(it.position) == expected, "a pair has the wrong dots" & at
-    # A dot is 6.8 px wide: 8 px apart, the second pick has its own dot only when it is also later.
+    # A dot is 6.8 px wide: 7 px apart, the second pick has its own dot only when it is also later.
     for m in [TimeDown, turnOf(orTimeAcross)]:
+      # Two picks 8 traces and 8 ms apart on a wide plot of 1500 traces: 7.4 px as a density
+      # picture, 8.3 px as wiggles.
+      for perTrace in [0.89, 1.0]:
+        let pair = waiting.drawn(@[user(middle, 200), user(middle + 8, 208)], perTrace, m,
+          timeMs = Span(lo: 0, hi: 1600))
+        doAssert pair.dots.mapIt(it.position) == @[middle, middle + 8], $pair.dots.len &
+          " dots for two picks 8 traces and 8 ms apart at " & $perTrace & " px a trace"
       for ui in [1, 2]:
-        for (traces, later, count) in [(8, 0, 1), (8, 8, 2), (9, 0, 2)]:
+        for (traces, later, count) in [(7, 0, 1), (7, 3, 2), (8, 0, 2)]:
           let pair = waiting.drawn(@[user(middle, 200),
             user(middle + traces * ui, float64(200 + later * ui))], 1, m, float32(ui))
           doAssert pair.dots.len == count, $pair.dots.len & " dots for two picks " & $traces &
             " px and " & $later & " ms apart at scale " & $ui
-    let separated = waiting.drawn(@[user(middle, 200), user(middle + 1, 207.4)], 5)
+    let separated = waiting.drawn(@[user(middle, 200), user(middle + 1, 205.5)], 5)
     doAssert separated.dots.len == 2, "diagonal distance between dots was lost"
     let earlier = waiting.drawn(@[user(middle, 200), user(middle + 1, 222),
-      user(middle + 2, 205)], 3)
+      user(middle + 2, 202)], 3)
     doAssert earlier.dots.mapIt(it.position) == @[middle, middle + 1], "a dot overlaps an earlier dot"
 
   block weakComparison:
