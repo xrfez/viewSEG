@@ -43,7 +43,7 @@
 ##   agent); one not touching it is made, and the newer gather edits it.
 ##
 ## Seen to fail: a 550 ms busy loop inside the 5000-source ask exceeded the processor
-## budget; a 1100 ms sleep inside the ask exceeds the 1000 ms elapsed-time bound. With an agent's
+## budget; a 1100 ms sleep inside the ask exceeds the 1000 ms own-time bound. With an agent's
 ## gather edit written (the send not skipped when `keeps` is false), "an agent's gather edit sent a
 ## write"; with a file left out of `taken`, "the
 ## session-only file is taken back too"; with a write in flight not refused before the edit,
@@ -82,7 +82,7 @@ import viewSEG/core/appstate
 import viewSEG/core/app/[gatheredits, gathersources]
 import viewSEG/core/records/[queries, storeprotocol, storethread]
 import viewSEG/view/editwait
-import utils/[cputime, fixtures, gatherfiles, records, waiting]
+import utils/[cputime, fixtures, gatherfiles, owntime, records, waiting]
 
 privateAccess(AppState)
 privateAccess(Bound)
@@ -343,6 +343,7 @@ proc manySources(dir: string) =
   const
     N = 5000
     CpuBudgetMs = when defined(release): 33 else: 500
+    OwnBudgetMs = 1000
     CpuClockSlack = initDuration(microseconds = int64(CpuClockTickMs * 1000))
   createDir(dir)
   var paths: seq[string]
@@ -358,17 +359,20 @@ proc manySources(dir: string) =
   var keys = paths
   var changed: seq[string]
   var refused: bool
-  let uiStart = getMonoTime()
+  # Own time, not the wall clock: a wait for a core is left out, but a sleep or a lock is kept.
+  let uiStart = ownTime()
   let cpu0 = threadCpuTime()
   let said = ge.ask(Command(kind: ckReverseAll, reverse: true), s, looks,
     newSeq[SourceFacts](N), 2.0, true, keys, edits, changed, refused)
   var entries: seq[WriteEntry]
   let ops = ge.writeOps(changed, looks, keys, newSeq[OpenedWrite](N), edits, entries)
   let uiCpu = threadCpuTime() - cpu0
-  let uiElapsed = getMonoTime() - uiStart
+  let uiOwn = ownTime() - uiStart
   doAssert not refused and changed.len == N and ops.len == N, said
   doAssert uiCpu < initDuration(milliseconds = CpuBudgetMs) + CpuClockSlack,
     "the UI thread's share used " & $uiCpu.inMilliseconds & " ms of processor time"
+  doAssert uiOwn < initDuration(milliseconds = OwnBudgetMs),
+    "the UI step took " & $uiOwn.inMilliseconds & " ms of its own time"
   let config = dir / "db.vsdb"
   var box = initInbox()
   let th = newStoreThread(box.poster)
@@ -389,7 +393,7 @@ proc manySources(dir: string) =
   doAssert ans.kind == akOk and ans.results.allIt(it.failed.len == 0 and
     it.edits.outcome == ewWritten), "the 5000 writes were not all made"
   echo "5000 sources: the step ", uiCpu.inMilliseconds, " CPU ms, ",
-    uiElapsed.inMilliseconds, " ms elapsed; store ", storeMs, " ms elapsed, ",
+    uiOwn.inMilliseconds, " ms own time; store ", storeMs, " ms elapsed, ",
     float64(storeCpu.inMicroseconds) / 1000, " CPU ms"
   # The slowest measured store task used 836 ms. Allow extra time under AddressSanitizer.
   const SlowBuild = when defined(addressSanitizer): 3 else: 1
