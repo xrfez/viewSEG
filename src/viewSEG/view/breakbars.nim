@@ -21,8 +21,8 @@
 ##   (`displayShiftMs`). The model is not moved by an edit. `fileTime` is the way back,
 ##   from what is under the pointer.
 ## - Every hand pick in view is a thin bar at its own time, as wide as its trace has room and
-##   at least `HandWidth`, at every zoom. Where no other dot lies within two dot widths it has a
-##   dot as well, the same size at every zoom (`addHandPicks`).
+##   at least `HandWidth`, at every zoom. Where no other dot lies within one and a quarter dot
+##   widths it has a dot as well, the same size at every zoom (`addHandPicks`).
 ##   The program's pick on that trace stays faint. Killing the trace hides the hand pick.
 ##   It needs nothing of the program's result: its place is its file time on its trace's own
 ##   start (`ownShift`), so it is drawn while the picks are waiting, being made or failed.
@@ -175,11 +175,13 @@ func ownShift*(keys: openArray[TraceKeys]; trace: int; plotT0Ms: float64): float
 func addHandPicks(g: var BreakGeometry; dots: openArray[BreakMark]; time: ScreenAxis;
     size: BreakSize; ui: float32) =
   ## Adds the hand picks of the view: `dots`, one for each pick, in displayed trace order. Every
-  ## pick gets its bar; its dot only where no dot already added lies within two dot widths on the
-  ## screen, as a dot on each would hide the data under a long run.
+  ## pick gets its bar; its dot only where no dot already added lies within one and a quarter dot
+  ## widths on the screen, as a dot on each would hide the data under a long run.
   let traces = time.other
   let half = max(g.perPosition, HandWidth * ui) / 2
-  let spacing = 4 * barThickness(size, bmHandDot, false, g.lines) * ui
+  # A dot's thickness is its radius. The quarter keeps a gap between two dots, yet the second of
+  # two picks made close together has its own.
+  let spacing = 2.5 * barThickness(size, bmHandDot, false, g.lines) * ui
   var drawn: seq[Vec2] = @[]
   for dot in dots:
     let (c, y) = (dot.a.along(traces), dot.a.along(time))

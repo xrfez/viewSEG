@@ -16,10 +16,13 @@
 ## in radius at 0.3 px a trace". With bars only at three pixels a trace or more, with bars only for
 ## the picks without a dot near them, or with a bar drawn under the program's marks of the traces
 ## after it, "is not covered by the ink of a pick by hand". With a line between picks on
-## neighbouring traces, or with bars as thick as the program's, "a run that steps 8 ms covers".
+## neighbouring traces, "a run that steps 8 ms covers". With bars as thick as the program's, "the
+## bar of a pick by hand is 3.2 px thick".
 ## With a least width that leaves out the interface's scale, "the bar of a pick by hand is 5.0 px
 ## long"; with none, "is not covered" again. With dot spacing removed, "a straight run covers";
-## with only the latest dot checked, "a dot overlaps an earlier dot".
+## with it at two dot widths, "a pair has the wrong dots"; at one, without the interface's scale, or
+## with the larger of the distances across traces and time, "dots for two picks"; with only the
+## latest dot checked, "a dot overlaps an earlier dot".
 ## With a removal taken for a new file, "a removal made a content for a file with none"; with it
 ## left out while a pick waits, "a removal after a waiting pick was lost". With a pick that waits
 ## for the project being opened, "a pick was kept for the project being opened".
@@ -137,19 +140,17 @@ proc main*() =
       Rect(pos: lo, size: vec2(hi.x - lo.x, hi.y - lo.y))
     let waiting = FirstBreaks(state: bkComputing)
     block coveredPixels:
-      # What the line that joined neighbouring picks, and the bars above it, covered of these runs.
-      const zooms = [0.3, 1.0, 2.0, 3.0, 5.0, 60.0]
-      const joinedStraight = [1398, 1343, 1343, 1811, 1813, 1656]
-      const joinedSteps = [4366, 4347, 3985, 2105, 1891, 1656]
+      # The most a dot on every pick covers of these runs: at 3 px a trace, and at 0.3 px.
+      const (EveryStraight, EverySteps) = (2400, 4800)
       let straight = toSeq(0 ..< n).mapIt(user(it, 200))
       let steps = toSeq(0 ..< n).mapIt(user(it, 200 + 8 * float64(it mod 2)))
-      for i, perTrace in zooms:
+      for perTrace in [0.3, 1.0, 2.0, 3.0, 5.0, 60.0]:
         let flat = waiting.drawn(straight, perTrace).painted(1).countIt(it.r < 255)
         let stepped = waiting.drawn(steps, perTrace).painted(1).countIt(it.r < 255)
-        doAssert flat <= joinedStraight[i], "a straight run covers " & $flat & " pixels at " &
-          $perTrace & " px a trace, more than " & $joinedStraight[i]
-        doAssert stepped < joinedSteps[i], "a run that steps 8 ms covers " & $stepped &
-          " pixels at " & $perTrace & " px a trace, not under " & $joinedSteps[i]
+        doAssert flat < EveryStraight, "a straight run covers " & $flat & " pixels at " &
+          $perTrace & " px a trace, not under " & $EveryStraight
+        doAssert stepped < EverySteps, "a run that steps 8 ms covers " & $stepped &
+          " pixels at " & $perTrace & " px a trace, not under " & $EverySteps
     block everyPickInked:
       # Clusters of picks around the program's, which the painting draws in the paper's colour.
       var r = initRand(20261230)
@@ -185,6 +186,9 @@ proc main*() =
         doAssert barThickness(size, bmHandDot, false, g.lines) ==
           barThickness(size, bmHandDot, false, false), "the dot of a pick by hand is " &
           $barThickness(size, bmHandDot, false, g.lines) & " px in radius" & at
+        doAssert barThickness(size, bmHand, false, g.lines) ==
+          barThickness(size, bmHand, false, true), "the bar of a pick by hand is " &
+          $barThickness(size, bmHand, false, g.lines) & " px thick" & at
       for m in [TimeDown, turnOf(orTimeAcross)]:
         let time = m.along[axTime]
         for ui in [1'f32, 2'f32]:
@@ -214,9 +218,18 @@ proc main*() =
                 $long & " px long" & at
       for step in [1, 2]:
         let pair = waiting.drawn(@[user(middle, 200), user(middle + step, 202)], perTrace)
-        let expected = if perTrace * float64(step) < 13.6: @[middle] else: @[middle, middle + step]
+        let expected = if hypot(perTrace * float64(step), 2) < 8.5: @[middle]
+          else: @[middle, middle + step]
         doAssert pair.dots.mapIt(it.position) == expected, "a pair has the wrong dots" & at
-    let separated = waiting.drawn(@[user(middle, 200), user(middle + 1, 212.8)], 5)
+    # A dot is 6.8 px wide: 8 px apart, the second pick has its own dot only when it is also later.
+    for m in [TimeDown, turnOf(orTimeAcross)]:
+      for ui in [1, 2]:
+        for (traces, later, count) in [(8, 0, 1), (8, 8, 2), (9, 0, 2)]:
+          let pair = waiting.drawn(@[user(middle, 200),
+            user(middle + traces * ui, float64(200 + later * ui))], 1, m, float32(ui))
+          doAssert pair.dots.len == count, $pair.dots.len & " dots for two picks " & $traces &
+            " px and " & $later & " ms apart at scale " & $ui
+    let separated = waiting.drawn(@[user(middle, 200), user(middle + 1, 207.4)], 5)
     doAssert separated.dots.len == 2, "diagonal distance between dots was lost"
     let earlier = waiting.drawn(@[user(middle, 200), user(middle + 1, 222),
       user(middle + 2, 205)], 3)

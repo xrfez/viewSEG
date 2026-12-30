@@ -967,8 +967,9 @@ gather. Reopening the same content brings it back. A header alignment or time-sh
 moves the pick with the trace. Killed traces keep their picks hidden. At every zoom each pick
 is a thin bar at its own time, as wide as its trace has room and at least 5 pixels at 100 %.
 A dot of the same size at every zoom marks the bar when the dots already drawn are more than
-two dot widths away, measured across traces and time together. The marks use the stored-mark
-colour, and the program's pick stays underneath in a faint shade.
+one and a quarter dot widths away, measured across traces and time together, so dots stand
+apart by a small gap. The marks use the stored-mark colour, and the program's pick stays
+underneath in a faint shade.
 Your pick stays on the plot while the program's picks are waiting, being made again (after a
 kill or a component switch) or could not be made.
 The key counts picks **by hand**, and the status bar keeps your time (**by hand**) at the
