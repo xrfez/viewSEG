@@ -611,7 +611,7 @@ func usable(x, y: float64): bool {.inline.} =
   abs(x) < Inf and abs(y) < Inf and not (x == 0 and y == 0)
 
 const
-  JoinPlanChunk* = 65_536 ## Maximum number of trace keys copied at a time by planJoin.
+  JoinPlanChunk = 65_536 ## Maximum number of trace keys copied at a time by planJoin.
   SharedRelations* = compiles((var k = initTraceKeys();
     discard k.applySurvey(initSurveyGeometry(), initSurveyGeometry())))
     ## parseSEG joins with the stations of one geometry and the relations of

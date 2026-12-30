@@ -19,14 +19,10 @@
 ## lookup nothing said that traces lay where their headers put them. Reading the join's
 ## change marks, or passing over the station moves, counted traces of known positions.
 ## Saying that the stack left station names blank even with no section gave a false note.
-## Counting only the kernel let a file whose headers alone exceeded the budget stack.
-## Dropping the checked sum overflowed when file buffers were added to the kernel estimate.
-## Counting only picks during lookahead missed the survey join's copy of the next file's keys.
-## Counting that copy for the next file alone let one file with few traces on the line stack
-## in two thirds of its peak. Without the scans before the plan a large file off the line cost
-## nothing, and neither did the picks waiting beside its scan. Adding the kernel to those scans
-## counted memory not yet held. Leaving out the join's list of traces the survey lacks, or the
-## copy and table the kernel makes of a selection, put the estimate under the measured peak.
+## Ignoring the second largest file let a budget one byte short through. Refusing equality
+## rejected the exact budget. Skipping the budget for an empty line lost the header bound.
+## Discarding a changed file's trace count understated the bound.
+## Without checked addition the header allowance overflowed the kernel estimate.
 
 import std/[assertions, atomics, math, options, os, sequtils, strutils, tempfiles, times]
 import parseSEG
@@ -579,49 +575,61 @@ proc main*() =
 
   block stackMemory:
     const
-      traceCount = 30_000
+      large = 67_000
+      small = 3_000
       sampleCount = 2
-      headerBytes = traceCount * sizeof(TraceKeys)
-    let recording = write(dir / "dense.sgy",
-      newSeqWith(traceCount, Input(record: 1, channel: 1, centre: 1000, north: 1000,
+    let offLine = write(dir / "off-line.sgy",
+      newSeqWith(large, Input(record: 1, channel: 1, centre: 1000, north: 800,
+        samples: sampleCount)))
+    let onLine = write(dir / "on-line.sgy",
+      newSeqWith(small, Input(record: 1, channel: 1, centre: 1000, north: 1000,
         samples: sampleCount)))
     var dense = ask
-    dense.files = @[recording]
     dense.folder = dir / "dense stack"
     let kernel = bruteStackMemory(float32, 3, sampleCount, sampleCount, dense.workers,
       velocityCacheBytes = 0)
-    doAssert kernel < headerBytes
-    dense.memoryBudget = headerBytes - 1
+    dense.files = @[onLine, offLine]
+    let bytes = kernel + (large + small) * 1024
+    dense.memoryBudget = bytes - 1
     decodedFiles.store(0)
     setJobHook(countDecode)
-    let refused = jobs.collect(dense)
-    setJobHook(nil)
-    doAssert refused.replies == 0 and decodedFiles.load == 0,
-      "stacked samples although headers alone exceeded the budget"
-    doAssert not dirExists(dense.folder)
-
-    let words = "The estimate is "
-    let bytes = refused.info.error.split(words)[1].split(' ')[0].parseInt
-    doAssert bytes > kernel + headerBytes, "picks and selections were missing"
-    dense.memoryBudget = bytes - 1
     let short = jobs.collect(dense)
-    doAssert short.replies == 0 and words & $bytes & " bytes." in short.info.error,
-      "stack accepted a budget one byte short"
+    setJobHook(nil)
+    doAssert short.replies == 0 and decodedFiles.load == 0 and
+      "The estimate is about 74 MB." in short.info.error, "stack accepted a budget one byte short"
+    doAssert not dirExists(dense.folder)
     dense.memoryBudget = bytes
     let exact = jobs.collect(dense)
-    doAssert exact.info.state == jsDone and exact.answer.tracesStacked == traceCount and
-      words & $bytes & " bytes." in exact.answer.said, "stack refused its exact budget"
+    doAssert exact.info.state == jsDone and exact.answer.tracesStacked == small and
+      "The estimate is about 74 MB." in exact.answer.said, "stack refused its exact budget"
 
-    let next = dir / "next dense.sgy"
-    copyFile(recording.path, next)
-    dense.files.add BruteStackFile(path: next)
-    let paired = jobs.collect(dense)
-    doAssert paired.replies == 0 and words in paired.info.error,
-      "the next file's index and picks were missing"
-    let pairedBytes = paired.info.error.split(words)[1].split(' ')[0].parseInt
-    doAssert pairedBytes >= bytes + 2 * headerBytes, "the survey join's key copy was missing"
+    let tiny = write(dir / "tiny.sgy", @[Input(record: 1, channel: 1, centre: 1000,
+      north: 800, samples: sampleCount)])
+    dense.files = @[tiny, offLine, onLine]
+    let many = jobs.collect(dense)
+    doAssert many.info.state == jsDone and many.answer.tracesStacked == small,
+      "counted more than the two largest files"
+    dec dense.memoryBudget
+    let tooSmall = jobs.collect(dense)
+    doAssert tooSmall.replies == 0 and "about 74 MB" in tooSmall.info.error,
+      "missed one of the two largest files"
 
-    dense.files.setLen(1)
+    dense.files = @[offLine]
+    dense.memoryBudget = large * 1024
+    let emptyLine = jobs.collect(dense)
+    doAssert emptyLine.info.state == jsDone and emptyLine.answer.path.len == 0 and
+      "The estimate is about 66 MB." in emptyLine.answer.said, "missing header-only bound"
+    dec dense.memoryBudget
+    let emptyShort = jobs.collect(dense)
+    doAssert emptyShort.replies == 0 and "about 66 MB" in emptyShort.info.error,
+      "empty line exceeded its budget"
+
+    dense.files = @[onLine]
+    dense.memoryBudget = kernel + (64 shl 20) - 1
+    let floor = jobs.collect(dense)
+    doAssert floor.replies == 0 and "The estimate is about 70 MB." in floor.info.error,
+      "missing 64 MiB minimum"
+
     dense.memoryBudget = 1
     var lo = 1
     var hi = high(int) div 2
@@ -633,65 +641,11 @@ proc main*() =
         lo = mid
       except ValueError:
         hi = mid - 1
-    # The largest representable kernel estimate leaves less room than the trace index.
+    # The largest representable kernel estimate leaves less room than the header allowance.
     dense.workers = lo
     let overflow = jobs.collect(dense)
     doAssert overflow.replies == 0 and "The memory estimate overflows." in overflow.info.error,
       "adding file memory did not report estimate overflow"
-
-  block memoryMoments:
-    const
-      many = 60_000
-      few = 4
-      keyBytes = many * sizeof(TraceKeys)
-      indexBytes = keyBytes + many * sizeof(TraceEntry)
-    proc recording(name: string; onLine, offLine: int; otherInterval = 0): BruteStackFile =
-      var rows = newSeqWith(onLine, Input(record: 1, channel: 1, centre: 1000, north: 1000,
-        samples: 2))
-      rows.add newSeqWith(offLine, Input(record: 1, channel: 1, centre: 1000, north: 800,
-        samples: 2))
-      rows.add newSeqWith(otherInterval, Input(record: 1, channel: 1, centre: 1000,
-        north: 1000, samples: 2, interval: 4000))
-      result = write(dir / name, rows)
-    proc estimate(files: varargs[BruteStackFile]): int =
-      var tight = ask
-      tight.files = @files
-      tight.memoryBudget = 1
-      let got = jobs.collect(tight)
-      doAssert got.replies == 0 and "The estimate is " in got.info.error, got.info.error
-      result = got.info.error.split("The estimate is ")[1].split(' ')[0].parseInt
-    let kernel = bruteStackMemory(float32, 3, 2, 2, ask.workers, velocityCacheBytes = 0)
-    let fewOnLine = recording("few on line.sgy", few, many - few)
-    let offLine = recording("off line.sgy", 0, many)
-    let small = recording("small.sgy", few, 0)
-    let dense = recording("all on line.sgy", many div 2, 0)
-    let halfFits = recording("half fits.sgy", many div 4, 0, otherInterval = many div 4)
-
-    # The estimate before the key copy of the file being joined was counted.
-    var tight = ask
-    tight.files = @[fewOnLine]
-    tight.folder = dir / "few on line"
-    tight.memoryBudget = 17_727_080
-    let refused = jobs.collect(tight)
-    doAssert refused.replies == 0 and "The estimate is " in refused.info.error,
-      "a budget without the join's key copy was accepted"
-
-    let one = estimate(fewOnLine)
-    doAssert one >= indexBytes + keyBytes + many * sizeof(int),
-      "the join's list of traces the survey lacks was missing: " & $one
-    doAssert one < kernel + indexBytes + keyBytes,
-      "the kernel was counted before it holds anything: " & $one
-    for files in [@[small, offLine], @[offLine, small]]:
-      doAssert estimate(files) >= indexBytes + keyBytes, "a file off the line was not counted"
-    doAssert estimate(small, fewOnLine) >= kernel + indexBytes + keyBytes,
-      "the next file's scan was not counted beside the kernel"
-    doAssert estimate(dense, offLine) >= estimate(small, offLine) + many div 2 * 64,
-      "picks waiting beside the next scan were not counted"
-
-    # Both files hold as many keys and picks. The kernel's table has at least 1.5 slots a trace.
-    let selected = estimate(dense) - estimate(halfFits)
-    doAssert selected >= many div 4 * (3 * sizeof(int) + sizeof(TraceCorrection) +
-      3 * 3 * sizeof(int) div 2), "a selection's copy and table were not counted: " & $selected
 
   block multiplexed:
     var mixed = ask
@@ -802,11 +756,13 @@ proc main*() =
     var got: Run
     let id = jobs.submit(bruteStackSpec(pending), bruteStackWork(pending, addr got, receive))
     doAssert waitUntil(hung() > 0), "stack did not reach the header walk"
-    discard write(original.path, rows & rows)
+    discard write(original.path, newSeqWith(67_000,
+      Input(record: 1, channel: 1, centre: 1000, north: 1000, samples: 2)))
     release(original.path)
     doAssert jobs.done(id).state == jsDone and got.answer.tracesStacked == 2 and
       "changed while its keys were read" in got.answer.said,
       "the preflight accepted a recording changed during the header walk"
+    doAssert "about 72 MB" in got.answer.said, "lost the changed file's trace count"
 
   block output:
     var outAsk = ask

@@ -1212,14 +1212,13 @@ so the wait the user notices is never behind a long job.
   in `core/receivergather`.
 - The brute stack job (`core/brutestack`) uses the same survey join, midpoint bins, component
   selection and kill rules as the CMP gather. It takes one inline, one crossline or the
-  whole 2D line, with explicit RMS time–velocity pairs and a stretch mute. A header pass
-  chooses the first usable sample interval and time grid, sizes the window from compatible
-  traces, and checks the estimated peak against the budget (1 GiB by default) before decoding
-  samples. The peak is the larger of two sums. While a file stacks, it is processSEG's kernel
-  estimate, the file's trace index, picks and selections, and the scan of the next file. In the
-  header pass, which reads every listed file, it is one scan and the picks of the file before.
-  A scan holds the trace index and the larger of its picks and what the survey join holds: its
-  copy of the keys and its list of traces the survey does not place. Aligned starts
+  whole 2D line, with explicit RMS time–velocity pairs and a stretch mute. The header pass
+  reads every listed file, chooses the first usable sample interval and time grid, and sizes
+  the window from compatible traces. After this pass and before decoding samples, the job
+  checks a memory bound against the budget (1 GiB by default). It adds to processSEG's kernel
+  estimate one header allowance of 1 KiB per trace in the two largest listed files combined,
+  with a minimum of 64 MiB. If no trace fits the line, only the header allowance applies.
+  The refusal and summary give the bound rounded up to whole MB. Aligned starts
   extend the window, and an unknown start counts as 0 ms. The job reports traces with
   incompatible timing and files it cannot read, including multiplexed SEG-D that needs
   a demultiplexed copy.
